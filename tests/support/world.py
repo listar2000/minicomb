@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,7 +97,7 @@ class World:
         self._trials: Script = []
         self._turns: list[AgentTurn] = []
         self._requests: list[CompletionRequest] = []
-        self._chats: Counter[str] = Counter()
+        self._chats: dict[str, list[Path]] = {}
         self._written: Mapping[str, Files] | None = None
         self._interruption: tuple[str, int, asyncio.Event] | None = None
         fakes.current = self
@@ -106,7 +105,8 @@ class World:
     # What a test sets up
 
     def agent(self, name: str, script: Script | None = None, **settings: Any) -> None:
-        """Say what an agent does. `settings` are fields of its `AgentSettings`, such as `model`."""
+        """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
+        `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
         table = {"harness": "tests.support.fakes:FakeHarness", "model": f"{name}/1", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
@@ -199,9 +199,12 @@ class World:
 
     # What the fakes call
 
-    def count_chat(self, agent: str) -> int:
-        self._chats[agent] += 1
-        return self._chats[agent]
+    def count_chat(self, agent: str, memory: Path) -> int:
+        """Which of the agent's chats this is, by the folder that holds its memory."""
+        chats = self._chats.setdefault(agent, [])
+        if memory not in chats:
+            chats.append(memory)
+        return chats.index(memory) + 1
 
     async def take_turn(self, turn: AgentTurn) -> Any:
         self._turns.append(turn)

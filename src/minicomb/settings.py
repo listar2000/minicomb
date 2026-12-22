@@ -129,6 +129,8 @@ class LLMSettings:
 class TrialSettings:
     use: str = "harbor"
     options: Mapping[str, Any] = field(default_factory=dict)
+    pass_env: Sequence[str] = ()
+    """The environment variables that the trial runner gets, such as the key of the service where the trials run."""
 
 
 @dataclass(frozen=True)
@@ -215,10 +217,6 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
         raise SettingsError(f'{kind} "{use}": {problem}') from (None if key else error)
 
 
-def is_built_in(kind: str, use: str) -> bool:
-    return use in _BUILT_IN[kind]
-
-
 def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)](
     kind: str, name: str, tables: Mapping[str, T]
 ) -> T:
@@ -292,22 +290,30 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
             raise SettingsError(f"{source}: endpoint.{name}.key_env: expected the name of an environment variable")
     agents = each(AgentSettings, "agent")
     for name, agent in agents.items():
-        if not all(isinstance(variable, str) and variable.isidentifier() for variable in agent.pass_env):
-            raise SettingsError(f"{source}: agent.{name}.pass_env: expected the names of environment variables")
+        _check_variables(agent.pass_env, f"{source}: agent.{name}.pass_env")
         if name == DEFAULT and agent.pass_env:  # An agent that is added later would get the keys unnoticed.
             raise SettingsError(
                 f"{source}: agent.{name}.pass_env: keys go only to an agent that the settings name; give that agent a "
                 "table of its own, such as [agent.writer], with pass_env in it"
             )
+    trials = one(TrialSettings, "trials")
+    _check_variables(trials.pass_env, f"{source}: trials.pass_env")
+    if "env" in trials.options:  # The record keeps the options as they are, and this could be a key.
+        raise SettingsError(f"{source}: trials.options.env: name the variables in pass_env in [trials] instead")
     return Settings(
         run=one(RunSettings, "run"),
         agents=agents,
         llms=each(LLMSettings, "llm"),
         endpoints=endpoints,
         sandboxes=sandboxes,
-        trials=one(TrialSettings, "trials"),
+        trials=trials,
         pipeline=tables.get("pipeline", {}),
     )
+
+
+def _check_variables(names: Sequence[Any], where: str) -> None:
+    if not all(isinstance(name, str) and name.isidentifier() for name in names):
+        raise SettingsError(f"{where}: expected the names of environment variables")
 
 
 def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> dict[str, Any]:

@@ -16,10 +16,10 @@ from typing import Any
 
 import modal
 import pytest
-from modal.exception import ConflictError, InvalidError, NotFoundError
+from modal.exception import ConflictError, ImageBuildError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
-from minicomb.errors import FileProblem, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.plugins.sandboxes.modal import ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -276,6 +276,47 @@ async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, t
 def test_a_runtime_that_modal_does_not_have_is_refused_before_a_sandbox_is_made():
     with pytest.raises(SettingsError, match="gvisor or vm"):
         ModalProvider(**{"runtime": "VM"})
+
+
+@pytest.mark.parametrize("host", ["localhost", "10.0.0.1", "::1"])
+async def test_a_closed_network_is_not_opened_for_a_host_that_modal_cannot_recognise(host):
+    with pytest.raises(SettingsError, match=host):
+        await ModalProvider().create(SandboxSpec(image="python:3.12", network=False, reachable=host))
+
+
+@pytest.mark.parametrize(
+    ("failing", "error", "expected"),
+    [
+        ("image", "it failed", MinicombError),
+        ("Dockerfile", "it failed", FileProblem),
+        ("Dockerfile", "terminated due to external shut-down", TransientError),
+        ("setup", "it failed", TransientError),
+    ],
+)
+async def test_what_did_not_build_decides_whether_to_try_again(failing, error, expected, monkeypatch, tmp_path):
+    async def build(_: Any) -> Any:
+        return SimpleNamespace(dockerfile_commands=lambda *_, **__: broken)
+
+    async def fail(_: Any) -> Any:
+        raise ImageBuildError(error, "im-1")
+
+    async def log() -> AsyncIterator[Any]:
+        yield SimpleNamespace(message="no such bird: dodo\nTerminating task due to error: exit status 3")
+
+    async def nothing(*_: Any, **__: Any) -> None: ...
+
+    broken = SimpleNamespace(build=aio(fail), logs=SimpleNamespace(tail=aio(log)))
+    first = SimpleNamespace(build=aio(build)) if failing == "setup" else broken
+    image = SimpleNamespace(entrypoint=lambda _: first)
+    monkeypatch.setattr(modal.App, "lookup", aio(nothing))
+    monkeypatch.setattr(modal.Image, "from_registry", lambda _: image)
+    monkeypatch.setattr(modal.Image, "from_dockerfile", lambda *_, **__: image)
+    (tmp_path / "Dockerfile").touch()
+
+    spec = SandboxSpec(image="python:3.12") if failing == "image" else SandboxSpec(build=tmp_path, setup="exit 3")
+    with pytest.raises(MinicombError, match="dodo" if error == "it failed" else error) as caught:
+        await ModalProvider().create(spec)
+    assert type(caught.value) is expected
 
 
 @pytest.fixture

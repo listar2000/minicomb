@@ -49,9 +49,6 @@ class Run:
     plugins: Plugins
     record: RecordWriter
     on_event: Callable[[Event], None] | None
-    passed: Mapping[str, str]
-    """The variables that agents get in their sandboxes, by name. They are read once, so that the record knows every
-    value that an agent has seen."""
     changing: set[Path] = field(default_factory=set)
     """The workspaces that a call is changing now."""
     stopping: bool = False
@@ -103,7 +100,7 @@ class Call:
     """The settings tables it depends on, such as `agent.writer`."""
     messages: list[Message] = field(default_factory=list)
     sessions: dict[object, Session] = field(default_factory=dict)
-    """What `KeepsSession.read_session` gave last, for each chat with an agent."""
+    """Each chat with an agent, as its harness keeps it."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
     task: asyncio.Task[Any] | None = None

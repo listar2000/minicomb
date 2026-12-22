@@ -29,7 +29,7 @@ If the service does not say what a request cost, minicomb shows `$ ?`.
 
 ## More than one
 
-Each agent and each LLM can name its own endpoint:
+Each agent and each LLM can name its own endpoint. An agent calls it from its [sandbox](../harnesses/README.md), so a service at `localhost` on your machine works only for an LLM:
 
 ```toml
 [endpoint.local]

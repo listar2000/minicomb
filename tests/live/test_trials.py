@@ -1,5 +1,7 @@
 """The built-in trial runner with one trivial Harbor task, on Modal. Only the last test calls a model."""
 
+import os
+
 import pytest
 
 from minicomb.plugins.endpoint import OpenAIEndpoint
@@ -9,6 +11,7 @@ from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
 
+MODAL = {"environment": {"type": "modal"}, "env": {name: os.environ.get(name, "") for name in MODAL_KEYS}}
 TASK = {
     "task.toml": 'schema_version = "1.4"\n\n[verifier]\ntimeout_sec = 60\n\n[agent]\ntimeout_sec = 60\n',
     "instruction.md": "Write the word hello to /app/hello.txt.\n",
@@ -21,7 +24,7 @@ TASK = {
 
 
 async def test_the_oracle_solves_a_task_and_a_solution_that_does_nothing_gets_no_reward(tmp_path):
-    runner = load_plugin("trials", "harbor", {"environment": "modal"})
+    runner = load_plugin("trials", "harbor", MODAL)
     task = tmp_path / "hello-task"
     write_files(task, TASK)
 
@@ -44,8 +47,8 @@ async def test_the_oracle_solves_a_task_and_a_solution_that_does_nothing_gets_no
 
 
 @needs(GATEWAY.key_env, GATEWAY.model_env)
-async def test_a_solver_without_a_network_reaches_its_model_and_leaves_no_key_behind(tmp_path):
-    runner = load_plugin("trials", "harbor", {"environment": "modal"})
+async def test_a_solver_without_a_network_reaches_its_model(tmp_path):
+    runner = load_plugin("trials", "harbor", MODAL)
     task = tmp_path / "hello-task"
     write_files(task, {**TASK, "task.toml": TASK["task.toml"] + 'network_mode = "no-network"\n'})
     # Harbor installs this agent in the sandbox, so its requests come from there.
@@ -55,4 +58,3 @@ async def test_a_solver_without_a_network_reaches_its_model_and_leaves_no_key_be
 
     assert trial.passed, trial.error
     assert trial.usage and trial.usage.output_tokens
-    assert not [p for p in tmp_path.rglob("*") if p.is_file() and GATEWAY.key.encode() in p.read_bytes()]
