@@ -30,4 +30,4 @@ For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` b
 
 Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
 
-There is one exception. A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb can only repeat the whole turn, which is many requests, so one overload would cost all the work before it.
+There is one exception. A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb can only repeat the whole turn, which is many requests. The files stay, but the agent forgets all that it learned in the turn.

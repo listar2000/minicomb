@@ -223,7 +223,8 @@ class Agent:
     def chat(self, ws: Workspace, *, reading: Reading | None = None) -> Chat:
         """Open a conversation. The agent gets `ws` as it is at each message, and after each reply `ws` holds its
         edits. So it does after a turn that `turn_timeout_s` stopped, because the agent remembers making them. If you
-        cancel `say` yourself, the edits of that turn are lost."""
+        cancel `say` yourself, the edits of that turn are lost. A chat ends with its sandbox, so `lifetime_s` has to
+        allow for the longest one."""
         return Chat(_OpenAgent(self.name, ws, _workspaces(reading)))
 
 
@@ -268,32 +269,40 @@ class _OpenAgent:
         """Take one turn on the workspace as it is now, and leave the agent's edits in it. The message ends with the
         `problems` that checks found.
 
-        When a service breaks the turn off, the next try goes on with the files that it left."""
+        When a service breaks the turn off, the next try goes on with the files that it left. When the sandbox has
+        ended, it starts another one, unless that would lose what was said in the chat."""
         mine = agent_settings(self.name)
         files, broke_off = self._ws, False
 
         async def turn() -> tuple[_Reply, Workspace]:
             nonlocal files, broke_off
             sandbox = self._sandbox or await self._start_sandbox(mine)
+            has_ended = False
             try:
+                await sandbox.upload(files.path, WORKSPACE)
                 told = await self._whole(message, schema, problems, sandbox)
-                return await self._turn(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, files, sandbox, mine)
             except TransientError as error:
-                failure = str(error)
+                failure, has_ended = error, True  # Copying was retried already.
+            else:
+                try:
+                    return await self._turn(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, sandbox, mine)
+                except TransientError as error:
+                    failure = error
                 try:
                     left = await _download(sandbox)
                 except TransientError:
-                    if not (self._opening or self._is_new):
-                        raise
+                    has_ended = True
+                except MinicombError:
+                    pass  # There is nothing to go on from, so the next try starts from the same files.
                 else:
                     if await in_thread(lambda: left.hashes() != files.hashes()):
                         files, broke_off = left, True
-                    raise
-            # The sandbox has ended, so another one is needed, and a chat that knows nothing yet.
-            await self._open.aclose()
-            self._sandbox, self._chat, self._is_new = None, None, True
-            # Not the error from above: `retrying` does not try again after one that it has given up on.
-            raise TransientError(failure)
+            if has_ended and (self._opening or self._is_new):
+                await self._open.aclose()
+                self._sandbox, self._chat, self._is_new = None, None, True
+                # A new error, because `retrying` does not try again after one that it has given up on.
+                raise TransientError(str(failure))
+            raise failure
 
         with changing(self._ws):
             reply, left = await retrying(turn)
@@ -316,11 +325,8 @@ class _OpenAgent:
             parts.append(await _told(problems, sandbox))
         return "\n\n".join(filter(None, parts))
 
-    async def _turn(
-        self, message: str, files: Workspace, sandbox: Sandbox, mine: AgentSettings
-    ) -> tuple[_Reply, Workspace]:
-        """The agent's reply, and `files` with its edits."""
-        await sandbox.upload(files.path, WORKSPACE)
+    async def _turn(self, message: str, sandbox: Sandbox, mine: AgentSettings) -> tuple[_Reply, Workspace]:
+        """The agent's reply, and the files as it leaves them."""
         if self._chat is None:
             harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
             self._chat = await harness.open(sandbox, mine, endpoint)
@@ -338,7 +344,7 @@ class _OpenAgent:
             reply = _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
         remember(*_exchange(message, reply.text))
         if isinstance(self._chat, KeepsSession):
-            keep_session(self, self.name, await self._chat.read_session())
+            keep_session(self._chat, self.name, await self._chat.read_session())
         return reply, await _download(sandbox)
 
     async def _start_sandbox(self, mine: AgentSettings) -> Sandbox:
