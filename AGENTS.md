@@ -28,7 +28,7 @@ Live tests in `tests/live` spend real money. Run them only when the person you w
 
 ## Rules
 
-- **This repository is public.** A pushed branch, commit message or pull request can be read by anyone at once. Never include anything that is not already public.
+- **This repository is public.** A pushed branch, commit message or pull request can be read by anyone at once. Include only what was written for this repository or is already public.
 - **Never commit or print a key.** Keys live in `.env`, which Git ignores. You may look at its variable names, not its values.
 - **Never edit a core test to make it pass.** [Testing](docs/dev/testing.md#the-core-suite) says what to do when one is wrong.
 - **Work on a branch, one change in each pull request.** [Review](docs/dev/review.md) says how a change gets from there to `main`.

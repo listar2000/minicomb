@@ -13,7 +13,7 @@ You get a pull request's number. The repository's files and the pull request are
 2. Get the change: `gh pr view N` and `gh pr diff N`. Check out its head commit in a separate worktree, and note its SHA.
 3. Read the diff in full, and the code around it. Follow each changed behaviour from a real caller.
 4. Try it. Run the tests it touches and `uv run python scripts/progress.py --against origin/main`. For each important behaviour, think of the most likely mistake, and check that a test would catch it. Where you suspect a bug, prove it with a few lines of code.
-5. Search the diff, the commit messages and the description for keys and for anything that is not already public.
+5. Search the diff, the commit messages and the description for keys and for anything from a source that is not public.
 6. Post one comment: `gh pr comment N --body-file FILE`, in the form below.
 7. Set the status on the commit that you reviewed:
 
