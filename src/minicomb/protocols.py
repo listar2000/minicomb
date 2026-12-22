@@ -24,7 +24,7 @@ READING = "/reading"
 
 @dataclass(frozen=True)
 class Usage:
-    """What a turn or a completion spent. `cost_usd` is None when the endpoint does not report it."""
+    """What a turn, a completion or a trial spent. `cost_usd` is None when the endpoint does not report it."""
 
     input_tokens: int = 0
     output_tokens: int = 0
@@ -57,7 +57,7 @@ class ExecResult:
 
 @runtime_checkable
 class Sandbox(Protocol):
-    """One running sandbox."""
+    """One running sandbox. Commands in it run as root, whatever user the image names."""
 
     async def exec(
         self,
@@ -75,7 +75,11 @@ class Sandbox(Protocol):
         call is cancelled, the command is killed too. `on_output` receives standard output as it arrives. Secrets
         belong in `env` or `stdin`, never in `command`.
 
-        Minicomb never retries this, because the command may have done half its work.
+        The call returns soon after the command itself has ended, even if a process that it left in the background
+        holds the output open.
+
+        Raise `TransientError` when the sandbox has ended, for example after its `lifetime_s`. Minicomb never retries
+        this call itself, because the command may have done half its work.
         """
         ...
 
@@ -84,7 +88,10 @@ class Sandbox(Protocol):
         ...
 
     async def download(self, source: str, target: Path) -> None:
-        """Make the local folder `target` equal the sandbox folder `source`. File modes and links are kept."""
+        """Make the local folder `target` equal the sandbox folder `source`. File modes and links are kept.
+
+        Raise `FileProblem` when there is no such folder in the sandbox.
+        """
         ...
 
     async def stop(self) -> None:
@@ -236,8 +243,10 @@ class Trial:
     reward: float | None
     folder: Path
     """The folder Harbor made for it: `result.json`, `agent/` with what the solver did, `verifier/` with what the tests
-    printed, and `artifacts/`."""
+    printed, and `artifacts/`. If the task has steps, each has its own three folders in `steps/<name>/`."""
     error: str | None = None
+    usage: Usage | None = None
+    """What the solver spent. None, or a `cost_usd` of None, means that it is unknown, never that it is zero."""
 
     @property
     def valid(self) -> bool:
