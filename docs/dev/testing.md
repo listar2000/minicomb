@@ -30,7 +30,7 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 | `AWS_BEARER_TOKEN_BEDROCK` | For the tests that call a model on Amazon Bedrock, in the region `us-east-1`. |
 | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | For the tests that create Modal sandboxes. |
 | `MINICOMB_LIVE_MODEL` | The ID of the model to call, as Vercel AI Gateway names it. Choose a cheap one that can use tools and JSON schemas. It has to be a Claude model for the test of `claude-code`. |
-| `MINICOMB_LIVE_BEDROCK_MODEL` | The same for Amazon Bedrock, such as `us.moonshotai.kimi-k3`. It has to be a model at the first address in [the settings guide](../settings.md#amazon-bedrock). |
+| `MINICOMB_LIVE_BEDROCK_MODEL` | The same for Amazon Bedrock, such as `us.moonshotai.kimi-k3.1`. It has to be a model at the first address in [the settings guide](../settings.md#amazon-bedrock). |
 | `MINICOMB_LIVE_SANDBOX` | A sandbox provider of your own to test, as `package.module:Class`. Leave it empty to test only the built-in ones. |
 
 ```sh
