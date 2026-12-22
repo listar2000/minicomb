@@ -5,6 +5,7 @@
 import asyncio
 import io
 import os
+import shutil
 import signal
 import tarfile
 import time
@@ -15,6 +16,7 @@ from typing import Any
 
 import modal
 import pytest
+from modal.exception import ConflictError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
 from minicomb.errors import FileProblem, TransientError
@@ -32,15 +34,15 @@ def aio(function: Callable[..., Awaitable[Any]]) -> Any:
 class LocalSandbox:
     """The part of `modal.Sandbox` that the provider uses. Its commands run on this machine."""
 
-    def __init__(self, path: str = "", lost: bool = False) -> None:
+    def __init__(self, path: str = "", error: Exception | None = None) -> None:
         self.exec = aio(self._exec)
         self.terminate = aio(self._terminate)
         self.status = aio(self._status)
         self.running = True
         self._path = path
         """A folder whose programs hide the machine's own."""
-        self._lost = lost
-        """Whether the connection breaks after the first output."""
+        self._error = error
+        """What Modal raises after the first output."""
 
     async def _exec(self, *command: str, workdir: str | None = None, env: Any = None, **_: Any) -> Any:
         pipe = asyncio.subprocess.PIPE
@@ -54,11 +56,17 @@ class LocalSandbox:
         async def pieces(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
             while piece := await stream.read(1):
                 yield piece
-                if self._lost:
-                    raise modal.exception.ServiceError("the connection was lost")
+                if self._error:
+                    raise self._error
+
+        async def drain() -> None:
+            try:
+                await stdin.drain()
+            except ConnectionError as error:
+                raise ConflictError("the process takes no more input") from error
 
         return SimpleNamespace(
-            stdin=SimpleNamespace(write=stdin.write, write_eof=stdin.write_eof, drain=aio(stdin.drain)),
+            stdin=SimpleNamespace(write=stdin.write, write_eof=stdin.write_eof, drain=aio(drain)),
             stdout=pieces(stdout),
             stderr=pieces(stderr),
             wait=aio(process.wait),
@@ -84,7 +92,8 @@ async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp
     command = f"{start} bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
     command += "echo x; sleep 60"
     started = asyncio.Event()
-    sandbox = sandbox_on(LocalSandbox(lost=ending == "lost connection"))
+    lost = modal.exception.ServiceError("the connection was lost")
+    sandbox = sandbox_on(LocalSandbox(error=lost if ending == "lost connection" else None))
     running = asyncio.create_task(
         sandbox.exec(
             command,
@@ -121,13 +130,58 @@ async def test_a_timeout_does_not_wait_for_a_process_that_escaped_the_kill(tmp_p
     await asyncio.sleep(0.1)
 
 
-@pytest.mark.parametrize("code", [128, 137])
-async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(code):
+async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails():
     local = LocalSandbox()
-    assert (await sandbox_on(local).exec(f"exit {code}")).exit_code == code
+    assert (await sandbox_on(local).exec("exit 1")).exit_code == 1
     local.running = False
     with pytest.raises(TransientError, match="its lifetime is over"):
-        await sandbox_on(local).exec(f"exit {code}")
+        await sandbox_on(local).exec("exit 1")
+
+
+async def test_a_command_that_fails_does_not_wait_for_a_status_that_never_comes(monkeypatch):
+    local = LocalSandbox()
+    local.status = aio(asyncio.Event().wait)
+    monkeypatch.setattr("minicomb.sandboxes.modal.LIMIT_S", 0.1)
+    async with asyncio.timeout(5):
+        with pytest.raises(TransientError):
+            await sandbox_on(local).exec("exit 1")
+
+
+@pytest.mark.parametrize("kind", [InvalidError, NotFoundError])
+async def test_an_error_from_a_sandbox_that_has_ended_is_transient(kind):
+    local = LocalSandbox(error=kind("Modal does not say why"))
+    with pytest.raises(kind):
+        await sandbox_on(local).exec("echo x")
+    local.running = False
+    with pytest.raises(TransientError, match="its lifetime is over"):
+        await sandbox_on(local).exec("echo x")
+
+
+async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_as_it_was(tmp_path):
+    # The archive is cut off after its first entry, so it reads as the whole archive of an empty folder.
+    (tmp_path / "tar").write_text(f'#!/bin/sh\n{shutil.which("tar")} "$@" | head -c 512\n')
+    (tmp_path / "tar").chmod(0o755)
+    (tmp_path / "target").mkdir()
+    (tmp_path / "target/notes.txt").write_text("robin")
+    local = LocalSandbox(path=str(tmp_path))
+    local.running = False
+
+    with pytest.raises(TransientError, match="its lifetime is over"):
+        await sandbox_on(local).download(str(tmp_path), tmp_path / "target")
+
+    assert (tmp_path / "target/notes.txt").read_text() == "robin"
+
+
+async def test_an_upload_that_fails_because_the_sandbox_has_ended_is_transient(tmp_path):
+    (tmp_path / "file").touch()
+    local = LocalSandbox()
+    local.running = False
+    with pytest.raises(TransientError, match="its lifetime is over"):
+        await sandbox_on(local).upload(tmp_path, str(tmp_path / "file"))
+
+
+async def test_a_command_need_not_read_its_input():
+    assert (await sandbox_on(LocalSandbox()).exec("exec <&-; sleep 0.1; exit 3", stdin="x" * 1_000_000)).exit_code == 3
 
 
 async def test_a_command_with_a_nul_is_refused_and_not_run_in_part(tmp_path):

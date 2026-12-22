@@ -34,7 +34,6 @@ from modal.exception import (
     InternalError,
     InternalFailure,
     InvalidError,
-    NotFoundError,
     ResourceExhaustedError,
     ServiceError,
 )
@@ -198,6 +197,8 @@ class ModalSandbox:
         given = io.BytesIO(f"{command}\0{stdin or ''}".encode())
         exit_code, stderr = await self._run(RUN, given, receive, cwd=cwd, env=env, timeout_s=timeout_s)
         receive(b"", final=True)
+        if exit_code:
+            await self._check_running()
         return ExecResult(exit_code, "".join(pieces), stderr.decode(errors="replace"))
 
     async def upload(self, source: Path, target: str) -> None:
@@ -205,11 +206,14 @@ class ModalSandbox:
             await _to_the_end(asyncio.to_thread(_pack, source, archive))
             exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
         if exit_code:
+            await self._check_running()
             raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
 
     async def download(self, source: str, target: Path) -> None:
         with tempfile.TemporaryFile() as archive:
             exit_code, stderr = await self._run(PACK, io.BytesIO(), archive.write, argument=source)
+            # Whatever the exit code is, the end of a sandbox may have cut the archive off.
+            await self._check_running()
             if exit_code == NO_FOLDER:
                 raise FileProblem(f"The sandbox has no folder {source}.")
             # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
@@ -232,7 +236,10 @@ class ModalSandbox:
         env: Mapping[str, str] | None = None,
         timeout_s: float | None = None,
     ) -> tuple[int, bytes]:
-        """Run `script` in bash with the input `given`, and return its exit code and standard error."""
+        """Run `script` in bash with the input `given`, and return its exit code and standard error.
+
+        The end of the sandbox also ends the script, with an exit code or an error that need not say why.
+        """
         mark = uuid.uuid4().hex
         errors = bytearray()
 
@@ -267,8 +274,6 @@ class ModalSandbox:
             else:
                 if not done:
                     await _to_the_end(self._kill(mark, starting, command))
-                elif exit_code in (128, 137):
-                    await self._check_running()
                 return exit_code, bytes(errors)
             finally:
                 command.cancel()
@@ -295,19 +300,18 @@ class ModalSandbox:
     @asynccontextmanager
     async def _errors(self) -> AsyncIterator[None]:
         """As `_modal_errors`, and say so when the error comes from a sandbox that has ended."""
-        with _modal_errors():
-            try:
+        try:
+            with _modal_errors():
                 yield
-            except (ConflictError, NotFoundError):
-                await self._check_running()
-                raise
+        except modal.exception.Error:
+            await self._check_running()
+            raise
 
     async def _check_running(self) -> None:
-        """Raise if the sandbox has ended, which looks as if somebody had killed the command.
-
-        What failed may work in a new sandbox.
-        """
-        status = await self._sandbox.status.aio()
+        """Raise if the sandbox has ended. What failed may work in a new one."""
+        with _modal_errors():
+            async with asyncio.timeout(LIMIT_S):
+                status = await self._sandbox.status.aio()
         if status.state in (SandboxState.TERMINATING, SandboxState.TERMINATED):
             raise TransientError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
 
