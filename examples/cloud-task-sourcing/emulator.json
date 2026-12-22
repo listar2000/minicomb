@@ -1,14 +1,15 @@
 {
-  "name": "moto server 5.2.7",
-  "documentation": "https://docs.getmoto.org/en/latest/docs/services/",
+  "name": "Floci 2.2.0",
+  "documentation": "https://github.com/floci-io/floci/tree/2.2.0/docs/services",
   "features": {
-    "sqs": {"works": true, "note": "Standard and FIFO queues, with delays, visibility timeouts and dead-letter queues. An expired message is not delivered, but it is still counted and can reach the dead-letter queue."},
-    "sns": {"works": true, "note": "Topics that send to SQS. Filter policies cannot use the cidr operator."},
-    "s3": {"works": true, "note": "Buckets, versions, conditional writes, and events to SQS. Every caller with a key may do everything, except what a bucket policy denies, and that is denied to everyone."},
-    "dynamodb": {"works": true, "note": "Tables, conditional writes, transactions and streams. Expired items stay, and there are no global tables."},
-    "kinesis": {"works": true, "note": "Streams that keep the order within a shard. A shard has no limit on how much it takes."},
-    "eventbridge": {"works": true, "note": "Rules that match events and send them to SQS. A rule with a schedule never runs."},
-    "lambda": {"works": false, "note": "A function needs Docker, which the task's container does not have. Run the code as a process instead."},
-    "iam-enforcement": {"works": false, "note": "By default, policies of users and roles are stored and nothing is refused because of them."}
+    "sqs": {"works": true, "note": "Standard and FIFO queues, with delays, visibility timeouts and dead-letter queues. A receipt handle that is out of date still deletes its message."},
+    "sns": {"works": true, "note": "Topics that send to SQS, with filter policies."},
+    "s3": {"works": true, "note": "Buckets, versions, conditional writes, and events to SQS. After a conditional write that was refused, the next request on the same connection fails too, so continue with a new client."},
+    "dynamodb": {"works": true, "note": "Tables, conditional writes, transactions and streams. An item is gone as soon as it expires. There are no global tables."},
+    "kinesis": {"works": true, "note": "Streams that keep the order within a shard, and shards that split and merge. A shard has no limit on how much it takes."},
+    "eventbridge": {"works": true, "note": "Rules and schedules that send to SQS. A rule that compares numbers never matches."},
+    "stepfunctions": {"works": true, "note": "Workflows that retry a step or wait for a task token. A second answer with the same token is accepted."},
+    "lambda": {"works": true, "note": "Functions that are called directly or get messages from SQS. Floci runs each one in a container, so the task needs a Docker daemon beside it, out of the solver's reach."},
+    "iam-enforcement": {"works": false, "note": "By default, policies of users, roles and buckets are stored and nothing is refused because of them."}
   }
 }
