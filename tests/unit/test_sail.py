@@ -42,15 +42,18 @@ class LocalBox:
 
     sailbox_id = "sb_1"
 
-    def __init__(self, piece: int = 65536, lost: Callable[[int], bool] = lambda _: False) -> None:
+    def __init__(
+        self, piece: int = 65536, lost: Callable[[int], bool] = lambda _: False, stream: str = "stdout"
+    ) -> None:
         self.exec = aio(self._exec)
         self.run = aio(self._run)
         self._piece = piece
         """How many bytes of output arrive at once."""
         self._lost = lost
-        """Whether the piece with this number gets lost on its way."""
-        self.keys: list[str] = []
-        """Of the commands so far."""
+        """Whether the piece of `stream` with this number gets lost on its way."""
+        self._stream = stream
+        self.started: dict[str, asyncio.subprocess.Process] = {}
+        """The commands so far, by their keys."""
         self.killed: list[str] = []
         """The keys of the commands whose control groups were killed."""
 
@@ -60,11 +63,11 @@ class LocalBox:
     async def _exec(
         self, command: list[str], *, cwd: str | None, env: dict[str, str], idempotency_key: str, **_: Any
     ) -> Any:
-        self.keys.append(idempotency_key)
         pipe = asyncio.subprocess.PIPE
         process = await asyncio.create_subprocess_exec(
             *command, cwd=cwd, env={**os.environ, **env}, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
+        self.started[idempotency_key] = process
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 
@@ -72,7 +75,7 @@ class LocalBox:
             for number in itertools.count():
                 if not (piece := await stream.read(self._piece)):
                     return
-                if stream is stderr or not self._lost(number):
+                if stream is not getattr(process, self._stream) or not self._lost(number):
                     yield piece
 
         async def write(data: bytes) -> None:
@@ -142,29 +145,34 @@ async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(status)
         await sandbox_on(LocalBox()).exec("kill -KILL $PPID")
 
 
-async def test_a_command_that_takes_too_long_is_killed_and_gives_124(tmp_path):
+async def test_a_command_that_takes_too_long_is_killed_and_gives_124():
     box = LocalBox()
-    result = await sandbox_on(box).exec(f"echo early; sleep 1; touch {tmp_path}/late", timeout_s=0.5)
+    result = await sandbox_on(box).exec("echo early; sleep 60", timeout_s=0.3)
     assert (result.exit_code, result.stdout) == (124, "early\n")
-    assert box.killed == box.keys
-    await asyncio.sleep(1)
-    assert not (tmp_path / "late").exists()
+    await is_killed(box)
 
 
-async def test_a_command_whose_call_is_cancelled_is_killed(tmp_path):
+async def test_a_command_whose_call_is_cancelled_is_killed():
     box = LocalBox()
     with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.5):
-            await sandbox_on(box).exec(f"sleep 1; touch {tmp_path}/late")
-    assert box.killed == box.keys
-    await asyncio.sleep(1)
-    assert not (tmp_path / "late").exists()
+        async with asyncio.timeout(0.3):
+            await sandbox_on(box).exec("sleep 60")
+    await is_killed(box)
 
 
-@pytest.mark.parametrize("command", ["seq 1 100000", "seq 1 100000; exit 1"])
-async def test_an_output_whose_end_gets_lost_is_not_taken_for_a_whole_one(command):
+async def is_killed(box: LocalBox) -> None:
+    """Check that the one command of `box` was killed, and its control group too."""
+    ((key, process),) = box.started.items()
+    async with asyncio.timeout(5):
+        assert await process.wait() == -signal.SIGKILL
+    assert box.killed == [key]
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("command", ["seq 1 100000 | tee /dev/stderr", "seq 1 100000 | tee /dev/stderr; exit 1"])
+async def test_an_output_whose_end_gets_lost_is_not_taken_for_a_whole_one(command, stream):
     with pytest.raises(TransientError, match="lost"):
-        await sandbox_on(LocalBox(4096, lost=lambda number: number > 1)).exec(command)
+        await sandbox_on(LocalBox(4096, lost=lambda number: number > 1, stream=stream)).exec(command)
 
 
 async def test_a_folder_arrives_whole_or_not_at_all(tmp_path):

@@ -241,7 +241,8 @@ class SailSandbox:
                     feeding = group.create_task(_feed(process, given))
                     reading = group.create_task(_read(process.stderr_bytes, mark, errors.extend))
                     exit_code = await _read(process.stdout_bytes, mark, receive)
-                    await reading
+                    if await reading is None:
+                        exit_code = None
                     feeding.cancel()
             except ExceptionGroup as failed:
                 raise failed.exceptions[0] from None
