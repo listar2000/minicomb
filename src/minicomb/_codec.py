@@ -59,7 +59,10 @@ def _encode(value: Any, save: Callable[[Workspace], str], place: str) -> Any:
     if kind is type(Path()):
         return {"$path": str(value)}
     if kind is FunctionType:
-        return {"$function": _name_of(value), "source": _read_source(value)}
+        try:
+            return {"$function": _name_of(value), "source": source_of(value)}
+        except OSError as error:
+            raise TypeError(f"minicomb cannot save {place}, because its source is in no file") from error
     if _comes_back(kind):
         attributes = _attributes(value)
         extra = attributes.keys() - {field.name for field in fields(kind)} if is_dataclass(kind) else set()
@@ -70,6 +73,11 @@ def _encode(value: Any, save: Callable[[Workspace], str], place: str) -> Any:
             )
         encoded = {name: _encode(item, save, f"{place}.{name}") for name, item in attributes.items()}
         return {"$object": _name_of(kind), "shape": _shape(kind), "attributes": encoded}
+    if is_dataclass(kind) or _is_check(kind):
+        raise TypeError(
+            f"minicomb cannot save {place}, because {kind.__name__} has a `__new__` of its own, as an enum, an "
+            "exception or a container has. Use a plain dataclass."
+        )
     raise TypeError(
         f"minicomb cannot save {place}, of type {kind.__name__}. It saves JSON values, tuples, workspaces, paths, "
         "dataclasses, agents, LLMs, checks and functions. Use a list for a set, `.value` for an enum, and "
@@ -116,12 +124,18 @@ def source_of(function: Callable[..., Any]) -> str:
     """The source of a step's or a check's function, to notice when it changes.
 
     Get it when the step or check is made and keep it as an attribute, because someone may edit the file during a run.
+    It is read once for each `def` or `lambda` in the code, also when that makes a new function at every call.
     """
-    return inspect.getsource(function)
+    function = inspect.unwrap(function)
+    code = getattr(function, "__code__", function)
+    # By identity, because Python calls two codes equal that differ only in a default.
+    if id(code) not in _sources:
+        _sources[id(code)] = code, inspect.getsource(code)
+    return _sources[id(code)][1]
 
 
-_read_source = functools.cache(source_of)
-"""The same for a class or a function that keeps no such attribute. It is read once, at the first call."""
+_sources: dict[int, tuple[Any, str]] = {}
+"""What `source_of` has read, with the code itself, so that no other code gets the same `id`."""
 
 
 def fingerprint(ws: Workspace) -> dict[str, str]:
@@ -166,14 +180,18 @@ def _comes_back(kind: Any) -> bool:
 def _shape(kind: type) -> str | list[str] | None:
     """What must stay the same about a class for a saved object to fit it."""
     if _is_check(kind) and kind.__module__.split(".")[0] != "minicomb":
-        return _read_source(kind)
+        return source_of(kind)
     return sorted(field.name for field in fields(kind)) if is_dataclass(kind) else None
 
 
 def _attributes(value: object) -> dict[str, Any]:
-    """The attributes of an object, whether or not its class has `__slots__`, but not what it can compute again."""
+    """The attributes of an object, whether or not its class has `__slots__`, but not what it can compute again or what
+    `Box[int](1)` adds."""
     state: Any = object.__getstate__(value) or {}
     if isinstance(state, tuple):
         state = {**(state[0] or {}), **state[1]}
-    cached = functools.cached_property
-    return {name: item for name, item in state.items() if not isinstance(getattr(type(value), name, None), cached)}
+    return {
+        name: item
+        for name, item in state.items()
+        if name != "__orig_class__" and not isinstance(getattr(type(value), name, None), functools.cached_property)
+    }

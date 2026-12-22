@@ -32,6 +32,11 @@ class Sighting:
         return len(self.bird)
 
 
+@dataclass
+class Nest[T]:
+    eggs: T
+
+
 class Shorter:
     """A check that is not one of minicomb's own."""
 
@@ -101,8 +106,9 @@ def no_files(ws):
         by_size,
         by_name.__wrapped__,
         by_weight,
+        Nest[int](3),
     ],
-    ids=["json", "looks-like-ours", "paths-and-agents", "function", "marked-function", "wrapped-function"],
+    ids=["json", "looks-like-ours", "paths-and-agents", "function", "marked", "wrapped", "generic"],
 )
 def test_a_value_comes_back_as_it_was(value):
     assert saved(value) == value
@@ -159,14 +165,15 @@ class Season(Sighting, Enum):
         (Counter("wren"), "Counter"),
         (Size(9), "Size"),
         (Colour.BROWN, "Colour"),
-        (Season.SPRING, "Season"),
-        (Mistaken("wren"), "Mistaken"),
-        (Tally("wren"), "Tally"),
+        (Season.SPRING, "Season has a `__new__` of its own"),
+        (Mistaken("wren"), "Mistaken has a `__new__` of its own"),
+        (Tally("wren"), "Tally has a `__new__` of its own"),
         (Counted("wren"), r"value\.letters is not a field of Counted"),
         (PurePosixPath("birds"), "PurePosixPath"),
         (Shorter, "type"),
         (Shorter(1).judge, "method"),
         (endless, "contains itself"),
+        ([eval("lambda bird: bird")], r"value\[0\], because its source"),
     ],
 )
 def test_what_would_not_come_back_the_same_is_a_type_error_that_says_where_it_is(value, found):
@@ -176,6 +183,7 @@ def test_what_would_not_come_back_the_same_is_a_type_error_that_says_where_it_is
 
 RULES = """
 from dataclasses import dataclass
+from functools import wraps
 
 class Rule:
     limit = 3
@@ -186,10 +194,20 @@ class Rule:
 class Nest:
     eggs: int
 
-def rank(bird):
-    return 1
+def rank(bird, limit=1):
+    return limit
 
 shorter = lambda bird: len(bird)
+
+def in_a_step():
+    return lambda bird: bird.weight
+
+def twice(function):
+    return wraps(function)(lambda bird: 2 * function(bird))
+
+@twice
+def count(bird):
+    return 9
 """
 
 
@@ -213,18 +231,20 @@ def rules(tmp_path, monkeypatch):
     ("get", "old", "new"),
     [
         (lambda module: module.Rule(), "limit = 3", "limit = 4"),
-        (lambda module: module.rank, "return 1", "return 2"),
+        (lambda module: module.rank, "limit=1", "limit=2"),
         (lambda module: module.shorter, "len(bird)", "-len(bird)"),
+        (lambda module: module.in_a_step(), "bird.weight", "-bird.weight"),
+        (lambda module: module.count, "return 9", "return 8"),
     ],
-    ids=["check", "function", "lambda"],
+    ids=["check", "function", "lambda", "lambda-in-a-step", "decorated"],
 )
 def test_code_in_a_value_changes_when_its_source_does(rules, get, old, new):
-    value = get(rules(RULES))
-    before = encode(value, no_files)
+    running = rules(RULES)
+    before = encode(get(running), no_files)
     assert encode(get(rules(RULES + "\nother = 1\n")), no_files) == before
 
     assert encode(get(rules(RULES.replace(old, new))), no_files) != before
-    assert encode(value, no_files) == before, "an edit during a run does not reach the code that is running"
+    assert encode(get(running), no_files) == before, "an edit during a run does not reach the code that is running"
 
 
 @pytest.mark.parametrize("name", ["Rule()", "Nest(3)", "rank"])
@@ -254,6 +274,11 @@ def test_a_function_that_has_no_name_in_a_module_cannot_come_back():
     encoded = encode(lambda bird: bird, no_files)
     with pytest.raises(LookupError, match="<lambda>"):
         decode(encoded, no_files)
+
+
+def test_a_record_cannot_make_an_object_of_any_class():
+    with pytest.raises(LookupError, match="Marked"):
+        decode({"$object": f"{__name__}:Marked", "shape": None, "attributes": {}}, no_files)
 
 
 def test_a_fingerprint_shows_every_change_that_matters(tmp_path):
