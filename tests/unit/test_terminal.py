@@ -43,6 +43,8 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     items.insert(20, running("retried", last_at=980, retrying="endpoint overloaded", retry=1))
     items.insert(30, running("quiet", text="→ bash: python tool.py --forever", last_at=700))
     items.insert(40, running("quieter", text="→ bash: make world", last_at=400))
+    items.append(running("in-trials", trials=5, trials_ended=2, last_at=100))
+    items += [ItemState(f"done-{n}", "done") for n in range(50)]
 
     state = RunState("pipe", {item.id: item for item in items})
     shown = [line.plain for line in _lines(console(), state, 1000, 80, 24)]
@@ -54,6 +56,7 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
         assert all(text in shown[first + 2 * n + 1] for text in texts)
     assert "busy-0" in shown[first + 6]
     assert any("2 quiet" in line for line in shown[:first])
+    assert any("1 retrying" in line for line in shown[:first])
 
 
 def test_items_that_all_fit_stay_where_they_are_when_one_is_quiet():

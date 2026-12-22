@@ -32,7 +32,8 @@ MARKS: dict[Status, tuple[str, str]] = {
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
 _QUIET_S = 120
-"""A running item is quiet when nothing has happened in it for this long. Most tools and requests take less."""
+"""A running item is quiet when nothing has happened in it for this long. Most tools and requests take less. Trials take
+much longer, so an item that waits for the trials of a `solve` is never quiet."""
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 WIDEST = 100
 """In a wider terminal, the figures at the right would be too far from the names at the left."""
@@ -217,7 +218,7 @@ def _too_many(rows: list[int], room: int) -> int:
 def _quiet_s(item: ItemState, now: float) -> float:
     """How long nothing has happened in a running item, or 0 if that is not long yet."""
     seconds = now - (item.last_at or now)
-    return seconds if seconds >= _QUIET_S else 0
+    return seconds if seconds >= _QUIET_S and not item.trials else 0
 
 
 def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
@@ -234,13 +235,12 @@ def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
     running = [item for item in state.items.values() if item.status == "running"]
     retrying = sum(item.retrying is not None for item in running)
     quiet = sum(not item.retrying and _quiet_s(item, now) > 0 for item in running)
-    more = Text()
-    for (mark, style), count, status in ((_RETRY, retrying, "retrying"), (_QUIET, quiet, "quiet")):
-        text = Text(f"{'   ' if more else ''}{mark} {count} {status}", style)
-        if count and counts[-1].cell_len + 2 + more.cell_len + text.cell_len <= layout.width:
-            more.append(text)
-    if more:
+    look = ((_RETRY, retrying, "retrying"), (_QUIET, quiet, "quiet"))
+    more = Text("   ").join(Text(f"{mark} {count} {status}", style) for (mark, style), count, status in look if count)
+    if more and counts[-1].cell_len + 2 + more.cell_len <= layout.width:
         counts[-1] = _spread(counts[-1], more, layout.width)
+    elif more:
+        counts.append(more)
 
     titles = [_spread(title, figures, layout.width)] if one_line else [title, figures]
     return [*titles, _bar(state, layout.width), *counts]

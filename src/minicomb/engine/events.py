@@ -72,7 +72,7 @@ class ItemState:
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
-    last_at: float | None = field(default=None, compare=False)
+    last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     tokens: int = 0
     cost_usd: float = 0.0
@@ -88,7 +88,6 @@ class ItemState:
 
     def _apply(self, event: Event) -> None:
         data = event.data
-        self.last_at = event.at
         match event.kind:
             case "item_started":
                 self.status = "running"
@@ -131,6 +130,9 @@ class ItemState:
                 self.ended_at = event.at
                 for doing in (self.steps, self._attempts, self._texts, self._retries, self._trials, self._problems):
                     doing.clear()
+            case _:
+                return
+        self.last_at = event.at
         self.attempt, self.attempts = next(reversed(self._attempts.values()), (0, 0))
         self.text = next(reversed(self._texts.values()), "")
         self.retrying, self.retry = next(reversed(self._retries.values()), (None, 0))
