@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import secrets
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
+from minicomb._context import in_thread
 from minicomb.agent import LLM, Agent
 from minicomb.checks import CheckResult
 from minicomb.errors import FileProblem, MinicombError
@@ -95,7 +95,7 @@ class Rubric:
 
     async def judge(self, ws: Workspace) -> CheckResult:
         try:
-            given, missing = await asyncio.to_thread(self._gather, ws.at(self._folder))
+            given, missing = await in_thread(self._gather, ws.at(self._folder))
         except FileProblem as problem:
             return self._failed([problem.reason])
         if missing:
@@ -134,17 +134,17 @@ class Rubric:
     async def _verdict(self, given: Workspace) -> Mapping[str, Any]:
         """What the judge says about the files it was given, after it has corrected its quotes."""
         if isinstance(self._judge, LLM):
-            files = _in_message(await asyncio.to_thread(self._texts, given))
+            files = _in_message(await in_thread(self._texts, given))
             chat = self._judge.chat()
         else:
             files = _IN_FOLDER
-            chat = self._judge.chat(await asyncio.to_thread(given.fork))
+            chat = self._judge.chat(await in_thread(given.fork))
 
         schema = self._schema()
         corrections = 0
         async with chat:
             verdict = await chat.say(self._question(files), schema=schema)
-            while mistakes := await asyncio.to_thread(_mistakes, verdict, given):
+            while mistakes := await in_thread(_mistakes, verdict, given):
                 if corrections == _CORRECTIONS:
                     break
                 corrections += 1
