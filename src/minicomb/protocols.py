@@ -235,6 +235,20 @@ class HarnessChat(Protocol):
 
 
 @runtime_checkable
+class KeepsSession(Protocol):
+    """What a `HarnessChat` can do besides, so that the record shows how its agent worked."""
+
+    async def session(self) -> Sequence[Mapping[str, Any]]:
+        """Everything in the chat so far: what the agent thought, each tool call and what came back.
+
+        Each entry is a JSON value in the harness's own form. Minicomb asks after each turn, also one that was stopped,
+        and replaces the keys in all texts before it saves them. It cannot find a key in a text that is JSON itself if
+        that writes a character of the key in another way, so leave out such texts.
+        """
+        ...
+
+
+@runtime_checkable
 class Harness(Protocol):
     """A program that lets a model work inside a sandbox, such as Claude Code."""
 

@@ -19,7 +19,7 @@ from weakref import WeakKeyDictionary
 from minicomb.engine.codec import decode, encode, fingerprint
 from minicomb.engine.events import Event, EventKind
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, can_be_raised_again
+from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, Session, can_be_raised_again
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.protocols import Message
 from minicomb.settings import Settings
@@ -102,6 +102,8 @@ class Call:
     uses: set[str] = field(default_factory=set)
     """The settings tables it depends on, such as `agent.writer`."""
     messages: list[Message] = field(default_factory=list)
+    sessions: dict[object, Session] = field(default_factory=dict)
+    """What `KeepsSession.session` gave last, for each chat with an agent."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
     task: asyncio.Task[Any] | None = None
@@ -231,7 +233,7 @@ class Call:
         chat = () if outcome == "cut off" else self.messages
         if not self.cleans:
             files = files.fork()
-        self.saved = self.item.save(call, files, result, chat, replaces=self.saved)
+        self.saved = self.item.save(call, files, result, chat, [*self.sessions.values()], replaces=self.saved)
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -290,6 +292,7 @@ class Call:
         if self.around and not self.around.saves_inner:
             self.around.uses |= self.uses
             self.around.messages += self.messages
+            self.around.sessions |= self.sessions
         return errors
 
     def place_of(self, ws: Workspace) -> PurePosixPath | None:

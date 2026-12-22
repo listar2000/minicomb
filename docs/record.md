@@ -10,7 +10,7 @@ runs/june/
 └── items/<id>/
     ├── workspace/        its files after the last step that finished
     ├── outcome.json      status, reason, problems, value
-    └── calls/            saved calls: their files, problems and chat
+    └── calls/            saved calls: their files, problems, chat and sessions
 ```
 
 You can rely on `results/<id>/`, `items/<id>/workspace/`, `items/<id>/outcome.json` and `events.jsonl`. Other files may change between versions. In Python, `minicomb.engine.record.open_record` reads all of it.
@@ -19,7 +19,9 @@ You can rely on `results/<id>/`, `items/<id>/workspace/`, `items/<id>/outcome.js
 
 `workspace/` follows every step on the item's own files, inner ones too, but not steps on forks. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
-No key that `key_env` or `pass_env` names in the settings is written to the record, except in a form that minicomb [does not find](settings.md#keys-for-an-agent), such as a part of it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no agent gets, so keep them out of files and messages.
+With the harness `pi`, the folder of a saved call also has `sessions/`, with a file for each chat with an agent in that call, also a judge's. There you see how the agent worked: what the model thought, each command and what it printed. Each line is one entry, as Pi writes it. A long chat can take a megabyte. A session is saved after each turn of a loop, so you also find it when an item fails later.
+
+No key that `key_env` or `pass_env` names in the settings is written to the record, except in a form that minicomb [does not find](settings.md#keys-for-an-agent), such as a part of it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no agent gets, so keep them out of files and messages, and out of a sandbox's image. A session has everything that a command printed, so look for such secrets before you pass a record on. If an agent has a key from `pass_env`, treat its sessions as if they held that key: a model that thinks about a key may spell it out with spaces, and minicomb does not find that.
 
 ## Resuming
 

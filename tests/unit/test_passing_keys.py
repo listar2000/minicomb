@@ -1,11 +1,16 @@
 """Keys that an agent gets in its sandbox, with `pass_env`."""
 
+import json
+from typing import Any
+
 import pytest
 
-from minicomb import Agent, check, open_sandbox, step
+from minicomb import Agent, Rubric, check, open_sandbox, step
 from minicomb.engine.runner import check_run
 from minicomb.errors import SettingsError
 from minicomb.harbor import solve
+from tests.support.fakes import FakeHarness
+from tests.support.world import score
 
 NAME = "MINICOMB_TEST_TOKEN"
 TOKEN = "tok-0123456789-abcdef"
@@ -69,6 +74,61 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
     assert "[secret]\n" in [text for path, text in written.items() if path.name == f"{NAME}.txt"]
     assert TOKEN not in str(shown)
     assert "I used [secret]" in "".join(event.data["text"] for event in shown if event.kind == "text")
+
+
+class SessionHarness(FakeHarness):
+    """Its agents have a session: what the variable was in the sandbox at each turn."""
+
+    async def open(self, sandbox, agent, endpoint):
+        chat: Any = await super().open(sandbox, agent, endpoint)
+        entries = []
+
+        async def session():
+            printed = (await sandbox.exec(LOOK)).stdout
+            entries.append({"agent": agent.name, "printed": [printed], printed: None})
+            return entries
+
+        chat.session = session
+        return chat
+
+
+async def test_the_record_has_the_session_of_each_agent_without_keys(world, monkeypatch):
+    token = 'tok-"01234\n\\56789"-é'
+    monkeypatch.setenv(NAME, token)
+
+    @step
+    async def pipeline(ws):
+        good = Rubric(Agent("judge"), {"clear": "A child can follow it."})
+        await Agent("deployer").work(ws, "Deploy it.", until=[good])
+
+    harness = f"{__name__}:SessionHarness"
+    world.agent("deployer", lambda turn: "Deployed.", harness=harness, pass_env=[NAME])
+    world.agent("judge", [{"clear": score(0)}, {"clear": score(1, ("page.md", "It rains."))}], harness=harness)
+    item = await world.run_one(pipeline, {"page.md": "It rains."})
+
+    assert item.status == "done", item.reason
+    files = sorted(world.out.glob("items/item/calls/*/sessions/*"))
+    assert [path.name for path in files] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
+    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in files]
+    assert deployer == [{"agent": "deployer", "printed": ["[secret]\n"], "[secret]\n": None}] * 2
+    assert judge == [{"agent": "judge", "printed": ["none\n"], "none\n": None}]
+
+
+async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):
+    @check
+    def broken(ws):
+        raise RuntimeError("the check is broken")
+
+    @step
+    async def pipeline(ws):
+        await Agent("deployer").work(ws, "Deploy it.", until=[broken])
+
+    world.agent("deployer", lambda turn: "Deployed.", harness=f"{__name__}:SessionHarness", pass_env=[NAME])
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed"
+    (session,) = world.out.glob("items/item/calls/*/sessions/*")
+    assert "[secret]" in session.read_text()
 
 
 async def test_a_variable_that_changes_during_the_run_does_not_reach_the_agent(world, monkeypatch):

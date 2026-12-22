@@ -71,6 +71,8 @@ model = "your/model"
 
 It leaves out what a harness needs in the long run. A tool call that is not valid fails the item, and a very long output fills up the chat. A reply that the output limit cut off counts as finished. When a turn is stopped during a command, the chat forgets the reply that asked for it.
 
+If a chat also has the method `session`, the record keeps what it returns, so that you can see later how the agent worked. `KeepsSession` in `protocols.py` describes it. In the harness above, it would return `[asdict(message) for message in self.messages]`.
+
 The other kinds work the same way:
 
 | Kind | Where you name it | What minicomb calls it with |

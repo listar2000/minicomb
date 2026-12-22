@@ -23,6 +23,7 @@ from minicomb.engine.context import (
     emit,
     end_text,
     in_thread,
+    keep_session,
     llm_settings,
     plugin,
     remember,
@@ -36,7 +37,17 @@ from minicomb.engine.context import (
 from minicomb.errors import MinicombError, Reject
 from minicomb.pipeline.checks import Checks, check, require_checks, verify
 from minicomb.pipeline.sandbox import open_sandbox
-from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, TurnEvent, Usage
+from minicomb.protocols import (
+    READING,
+    WORKSPACE,
+    CompletionRequest,
+    HarnessChat,
+    KeepsSession,
+    Message,
+    Sandbox,
+    TurnEvent,
+    Usage,
+)
 from minicomb.settings import AgentSettings
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
@@ -268,6 +279,8 @@ class _OpenAgent:
             reply = await retrying(turn)
             self._knows_reading = True
             remember(*_exchange(message, reply.text))
+            if isinstance(self._chat, KeepsSession):
+                keep_session(self, self.name, await self._chat.session())
             # Into a new folder, where no link that the agent left earlier can lead the download astray.
             left = Workspace(new_folder())
             await sandbox.download(WORKSPACE, left.path)
