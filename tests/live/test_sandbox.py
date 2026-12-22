@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import shutil
 import subprocess
 import time
 from collections.abc import AsyncIterator
@@ -12,29 +11,10 @@ import pytest
 
 from minicomb.errors import FileProblem, TransientError
 from minicomb.protocols import Sandbox, SandboxProvider, SandboxSpec
-from minicomb.settings import load_plugin
-from tests.live.needs import MODAL_KEYS, missing
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(600)]
 
 IMAGE = "python:3.12-slim"
-OWN = os.environ.get("MINICOMB_LIVE_SANDBOX")
-
-
-@pytest.fixture(params=["docker", "modal", *([OWN] if OWN else [])])
-def use(request: pytest.FixtureRequest) -> str:
-    if request.param == "docker" and (
-        not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode
-    ):
-        pytest.skip("needs a running Docker")
-    if request.param == "modal" and (reason := missing(*MODAL_KEYS)):
-        pytest.skip(reason)
-    return request.param
-
-
-@pytest.fixture
-def provider(use: str) -> SandboxProvider:
-    return load_plugin("sandbox", use, {})
 
 
 @pytest.fixture
