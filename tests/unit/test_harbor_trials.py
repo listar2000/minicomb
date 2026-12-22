@@ -154,6 +154,47 @@ async def test_a_fault_of_the_platform_is_transient_even_if_the_tests_graded_the
         await run(script)
 
 
+UNBUILT = "Image build for im-Q2q failed.\nView the build logs:\n  modal image logs im-Q2q"
+
+
+async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path, monkeypatch):
+    # Modal has the end of the log only a little later, the last line first. That one repeats the whole command.
+    monkeypatch.setattr("minicomb.plugins.trials.harbor._LATE_S", 0)
+    log = """
+import sys
+from pathlib import Path
+
+print("Unpacked in 3.72s\\n\\n=> Step 1: RUN pip install page==9\\nLooking for it")
+asked = Path(__file__).with_name("asked")
+times = len(asked.read_text()) if asked.exists() else 0
+if times > 1:
+    print("No version 9 in", sys.argv[-1])
+if times > 0:
+    print("Terminating task due to error: failed to run", "pip install page==9 " * 99, "exit status: 1")
+asked.write_text("x" * (times + 1))
+"""
+    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": log})
+
+    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False, origin="modal.exception"))
+
+    for trial in trials:
+        error, _, reason = trial.error.partition("\nThe end of the build log:\n")
+        assert error == f"ImageBuildError: {UNBUILT}"
+        assert reason.startswith(
+            "=> Step 1: RUN pip install page==9\nLooking for it\nNo version 9 in im-Q2q\nTerminating"
+        )
+        assert reason.endswith("exit status: 1")
+        assert len(reason) < 1000
+
+
+async def test_a_trial_whose_build_log_modal_does_not_give_has_only_the_error(run, tmp_path):
+    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": "raise SystemExit('no token')"})
+
+    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False, origin="modal.exception"))
+
+    assert {trial.error for trial in trials} == {f"ImageBuildError: {UNBUILT}"}
+
+
 async def test_a_task_that_harbor_refuses_gives_trials_that_say_why(run):
     trials = await run("accept(); sys.exit('instruction.md is missing')")
 

@@ -47,6 +47,14 @@ _PLATFORM_FAULT = re.compile(
     re.MULTILINE,
 )
 
+_UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
+"""How Modal's error names an image that it could not build."""
+_LOG_END = "Terminating task due to error"
+"""How the last line of the log of such a build begins. It has the reason, or repeats the whole command that failed."""
+_LOG_S = 60
+_LATE_S = 12
+"""How long to wait for the lines before the last one. Modal's log can have the last one first."""
+
 
 class HarborRunner:
     def __init__(self, *, env: Mapping[str, str] | None = None, **job: Any) -> None:
@@ -96,8 +104,13 @@ class HarborRunner:
         (out / "job.json").write_text(json.dumps(job, indent=2))
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
-        variables = {name: value for name, value in os.environ.items() if name in _PASSED_ON}
-        code = await _run_harbor(out, {**variables, **self._env, key_name: key}, on_ended or (lambda _: None))
+        variables = {
+            **{name: value for name, value in os.environ.items() if name in _PASSED_ON},
+            **self._env,
+            # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
+            "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
+        }
+        code = await _run_harbor(out, {**variables, key_name: key}, on_ended or (lambda _: None))
 
         printed = (out / "harbor.log").read_text(errors="replace").strip()[-2000:]
         if code < 0 or (code and _PLATFORM_FAULT.search(printed)):
@@ -114,6 +127,7 @@ class HarborRunner:
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
         trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        trials = await _with_build_logs(trials, variables)
         if solver and _read_result(out)["stats"]["n_retries"]:
             # Harbor deletes a trial that it repeats, so nobody knows what that one spent.
             return [replace(trial, usage=None) for trial in trials]
@@ -168,8 +182,6 @@ async def _run_harbor(folder: Path, variables: Mapping[str, str], on_ended: Call
                 "HARBOR_TELEMETRY": "off",
                 # Harbor and LiteLLM would add the variables of a `.env` file that they find. Needs python-dotenv 1.2.
                 "PYTHON_DOTENV_DISABLED": "1",
-                # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
-                "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
                 # The other kind of traceback can show the values of local variables.
                 "TYPER_STANDARD_TRACEBACK": "1",
             },
@@ -227,6 +239,54 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
         return Trial(None, folder, error, usage)
     return Trial(float(rewards.get("reward", next(iter(rewards.values())))), folder, usage=usage)
+
+
+async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:
+    """The trials, whose errors also say why Modal could not build the task's image.
+
+    Modal's error only names the command that shows the log, and Harbor keeps no more than the error. An agent that
+    has to repair the Dockerfile cannot run that command."""
+    for image in {match[1] for trial in trials if (match := _UNBUILT.match(trial.error or ""))}:
+        if log := await _build_log(image, variables):
+            told = f"\nThe end of the build log:\n{log}"
+            trials = [
+                replace(trial, error=trial.error + told) if trial.error and image in trial.error else trial
+                for trial in trials
+            ]
+    return trials
+
+
+async def _build_log(image: str, variables: Mapping[str, str]) -> str:
+    """Why a build failed: the end of what its last step printed, and of the log's last line. It is empty when Modal
+    does not give the whole log."""
+    with suppress(TimeoutError):
+        async with asyncio.timeout(_LOG_S):
+            ended = False
+            while True:
+                process = await asyncio.create_subprocess_exec(
+                    *(sys.executable, "-P", "-m", "modal", "image", "logs", image),
+                    env=variables,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                try:
+                    printed, _ = await process.communicate()
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
+                if process.returncode:
+                    break
+                log, starts, last = printed.decode(errors="replace").strip().partition(_LOG_END)
+                if starts and ended:
+                    # What comes before the step differs each time, so `patience` would never see the same problem.
+                    step = "".join(log.rpartition("\n=> Step")[1:]).strip()
+                    last = last if len(last) <= 500 else f": [...]{last[-500:]}"
+                    return f"{step[-2000:]}\n{starts}{last}"
+                ended = bool(starts)
+                await asyncio.sleep(_LATE_S if ended else 0.5)
+    return ""
 
 
 def _read_result(folder: Path) -> dict[str, Any]:
