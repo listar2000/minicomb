@@ -91,7 +91,7 @@ model = "your/model"
 pass_env = ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
 ```
 
-Their values come from the same places as the key of an endpoint, and a run does not start while one is missing. Only the sandbox of that agent has them. The sandboxes of other agents, those that a step or check opens, and trials do not. In `[agent.default]`, `pass_env` is an error, because an agent that you add later would get the keys unnoticed.
+Their values come from the same places as the key of an endpoint, and a run does not start while one is missing. Only the sandbox of that agent has them. The sandboxes of other agents, those that a step or check opens, and trials do not. A key can still reach them through what the agent makes: a step gets its replies as they are, and in a chat also its files, in which the key is replaced only when the step ends. In `[agent.default]`, `pass_env` is an error, because an agent that you add later would get the keys unnoticed.
 
 **The agent can read such a key, print it and send it anywhere,** and so can every program that it runs. Pass one that can do little harm: with few rights, a spending limit, and easy to revoke.
 

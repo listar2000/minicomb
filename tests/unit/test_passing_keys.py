@@ -71,6 +71,23 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
     assert "I used [secret]" in "".join(event.data["text"] for event in shown if event.kind == "text")
 
 
+async def test_a_variable_that_changes_during_the_run_does_not_reach_the_agent(world, monkeypatch):
+    seen = []
+
+    @step
+    async def pipeline(ws):
+        monkeypatch.setenv(NAME, "tok-9876543210-fedcba")
+        await Agent("deployer").work(ws, "Deploy it.")
+
+    async def deployer(turn):
+        seen.append((await world.sandboxes[-1].exec(LOOK)).stdout.strip())
+
+    world.agent("deployer", deployer, pass_env=[NAME])
+    await world.run_one(pipeline)
+
+    assert seen == [TOKEN], "the record would not know the new value, so it could not replace it"
+
+
 async def test_a_run_does_not_start_while_a_key_for_an_agent_is_missing(world, monkeypatch):
     @step
     async def pipeline(ws):
