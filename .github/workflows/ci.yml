@@ -53,11 +53,9 @@ jobs:
           enable-cache: true
           # Without its own name, this cache could be the smaller one that `core` saves.
           cache-suffix: extras
-      # The extras let pyright see the types of the packages that built-in plug-ins import.
+      # The extras let ty see the types of the packages that built-in plug-ins import.
       - run: uv sync --locked --all-extras
-      - run: uv run ruff format --check .
-      - run: uv run ruff check .
-      - run: uv run pyright
+      - run: uv run pre-commit run --all-files --show-diff-on-failure
       - name: Unit tests
         run: |
           mkdir -p tests/unit

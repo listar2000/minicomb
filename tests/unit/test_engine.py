@@ -307,7 +307,7 @@ async def test_nothing_that_one_item_does_ends_the_others(world):
         await rest(ws)
         if ws.exists("slip"):
             error = ValueError("no such bird")
-            raise Reject(error, problems=[error])  # pyright: ignore[reportArgumentType]
+            raise Reject(error, problems=[error])
         return {"grains of sand": 10**5000 if ws.exists("beach") else 3}
 
     @step

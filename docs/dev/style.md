@@ -38,3 +38,26 @@ Minicomb stays useful by staying small. Most of the rules below are there for th
 ## Comments
 
 A docstring tells a caller what they can rely on. A comment gives a reason that the code cannot show. If a comment says what the next line does, delete it or rename something.
+
+## Rules that a tool checks
+
+`uv run pre-commit run --all-files` checks the code with Ruff and ty, and CI does the same. Nobody has to remember a rule that a tool checks, so when a bug shows a pattern that could come back, make it a rule. Take the first of these that can express it:
+
+1. **A rule that Ruff has.** Search [its list](https://docs.astral.sh/ruff/rules/), and add the code to `select` in `pyproject.toml`.
+2. **A function or module to stay away from.** Add it to `banned-api` in `pyproject.toml`. The message says what goes wrong and what to use instead. `os.chdir` is there because it once moved the folders of other items.
+3. **A more exact type,** so that ty refuses the mistake: a `Literal` instead of a `str`, or two classes instead of one with optional fields. ty also has [rules](https://docs.astral.sh/ty/reference/rules/) that are off by default.
+4. **A pattern in the text.** Ruff takes no rules of our own, so add a hook to `.pre-commit-config.yaml`. This one would refuse a `TODO` without an issue:
+
+   ```yaml
+   - id: todo-without-issue
+     name: "A TODO names its issue, such as TODO(#12)"
+     entry: 'TODO(?!\(#\d+\))'
+     language: pygrep
+     types: [python]
+   ```
+
+5. **A test that reads the code,** when the pattern depends on its structure. `tests/unit/test_folders.py` checks imports this way.
+
+Watch the rule fail on the bug before you fix it. Then run it on all the code: each other place it finds is either the same bug or a reason to make the rule narrower. A rule that often refuses good code costs more than it saves, so leave that one out.
+
+For a single exception, write `# noqa: CODE` or `# ty: ignore[rule]` on the line, with the reason if the code does not show it.

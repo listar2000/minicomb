@@ -17,7 +17,7 @@ harbor = ["harbor[modal]>=0.31"]
 minicomb = "minicomb.cli:entry"
 
 [dependency-groups]
-dev = ["pyright[nodejs]==1.1.414", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "ruff>=0.8"]
+dev = ["pre-commit>=4.7", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "ruff>=0.17", "ty>=1.5"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -39,11 +39,21 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ANN001", "ANN002", "ANN003", "ASYNC", "TID251"]
+ignore = ["ASYNC240"]  # It refuses every use of the disk, also a quick one. A reviewer has to notice the slow ones.
 
-[tool.pyright]
+[tool.ruff.lint.per-file-ignores]
+"examples/**" = ["ANN"]
+"tests/**" = ["ANN", "ASYNC", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.chdir".msg = "The current folder belongs to the whole process, so this moves every other item. Pass a path."
+"contextlib.chdir".msg = "The current folder belongs to the whole process, so this moves every other item. Pass a path."
+
+[tool.ty.src]
 include = ["src", "scripts"]
-typeCheckingMode = "standard"
-reportMissingParameterType = true
-reportMissingTypeArgument = true
-reportUnnecessaryTypeIgnoreComment = true
+
+[tool.ty.rules]
+missing-type-argument = "error"
+possibly-unresolved-reference = "error"
+deprecated = "ignore"  # It also refuses `-> Iterator[X]` for a context manager, which is how we write them.

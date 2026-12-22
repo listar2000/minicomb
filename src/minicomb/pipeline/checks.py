@@ -169,7 +169,8 @@ def check(function=None, /, *, keeps=()):
     """
 
     def make(function: Callable[..., Any], /) -> Check:
-        return Check(function.__name__, patterns_of(keeps), function, source_of(function))
+        # `def` gives it a name, but a callable need not have one.
+        return Check(function.__name__, patterns_of(keeps), function, source_of(function))  # ty: ignore[missing-attribute]
 
     return make(function) if function else make
 
