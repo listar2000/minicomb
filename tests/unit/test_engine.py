@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import pytest
 
 from minicomb import FileProblem, Reject, TransientError, Workspace, step
-from minicomb._context import Start, emit, plugin, retrying, save_start, saved_call
+from minicomb._context import Start, emit, in_thread, llm_settings, plugin, retrying, save_start, saved_call
 from minicomb.errors import SettingsError
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.record import open_record
@@ -331,3 +331,41 @@ async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_a
         return [drafting.cancelled(), ws.files()]
 
     assert (await world.run_one(pipeline)).value == [True, []]
+
+
+async def test_work_in_a_thread_is_finished_however_often_it_is_cancelled():
+    finished = []
+
+    def work():
+        time.sleep(0.05)
+        finished.append(True)
+
+    task = asyncio.create_task(in_thread(work))
+    for _ in range(2):
+        await asyncio.sleep(0.01)
+        task.cancel()
+    await asyncio.wait([task])
+
+    assert task.cancelled() and finished == [True]
+
+
+async def test_a_loop_that_goes_on_depends_on_the_model_that_it_began_with(world):
+    begun = []
+
+    async def loop(start):
+        begun.append(start and start.attempts)
+        if not start:
+            llm_settings("writer")
+            await save_start(Start(Workspace(world.items / "item"), 1))
+            raise RuntimeError("the service is down")
+
+    @step
+    async def pipeline(ws):
+        await saved_call("writer.work", ws, {}, loop)
+        raise RuntimeError("a bug, so that the item runs every time")
+
+    for model in ["writer/1", "writer/1", "writer/2"]:
+        world.llm("writer", [], model=model)
+        await world.run_one(pipeline)
+
+    assert begun == [None, 1, None]
