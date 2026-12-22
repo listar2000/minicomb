@@ -147,11 +147,12 @@ async def test_a_folder_that_leads_out_of_the_workspace_is_a_problem_with_the_fi
     assert problem.startswith("site: ")
 
 
-async def test_a_loop_returns_what_the_judge_said_last(world):
+@pytest.mark.parametrize("makes", ["page.md", ()], ids=["with makes", "without"])
+async def test_a_loop_returns_what_the_judge_said_last(world, makes):
     @step
     async def pipeline(ws):
         rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, points=5, minimum_total=3)
-        work = await Agent("writer").work(ws, "Improve page.md.", makes="page.md", until=[rubric])
+        work = await Agent("writer").work(ws, "Improve page.md.", makes=makes, until=[rubric])
         return work.report.as_json()["results"][0]["reasons"]
 
     world.agent("writer", lambda turn: "Done.")
