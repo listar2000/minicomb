@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from minicomb._context import plugin, retrying, settings
-from minicomb.errors import FileProblem, SettingsError
+from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.protocols import Sandbox, SandboxSpec
 from minicomb.workspace import Workspace
+
+STOP_LIMIT_S = 60
 
 
 @asynccontextmanager
@@ -56,7 +59,8 @@ async def open_sandbox(
     try:
         yield _RetryingSandbox(sandbox)
     finally:
-        await _stop(sandbox)
+        # Not even a cancellation may cut this short, because a sandbox left running costs money.
+        await retrying(lambda: to_the_end(_stop(sandbox)))
 
 
 class _RetryingSandbox:
@@ -75,10 +79,25 @@ class _RetryingSandbox:
 
 
 async def _stop(sandbox: Sandbox) -> None:
-    """Stop `sandbox`. When this is cancelled meanwhile, finish that first, because one left running costs money."""
-    stopping = asyncio.create_task(retrying(sandbox.stop))
     try:
-        await asyncio.shield(stopping)
-    except asyncio.CancelledError:
-        await stopping
-        raise
+        await asyncio.wait_for(sandbox.stop(), STOP_LIMIT_S)
+    except TimeoutError as error:
+        raise TransientError(f"a sandbox did not stop within {STOP_LIMIT_S} seconds") from error
+
+
+async def to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
+    """Await `work`, and when this is cancelled meanwhile, however often, raise that only once `work` has ended.
+
+    `work` needs a limit of its own, because nothing else stops it.
+    """
+    # The end of a call cancels what runs in it. This task is not known to any call, so it goes on.
+    task = asyncio.create_task(work)
+    cancelled = None
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError as error:
+            cancelled = error
+    if cancelled:
+        raise cancelled from task.exception()
+    return task.result()
