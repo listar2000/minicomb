@@ -6,7 +6,7 @@ import pytest
 
 from minicomb import MinicombError, TransientError
 from minicomb.plugins.endpoint import OpenAIEndpoint
-from minicomb.protocols import CompletionRequest, Message, Tool
+from minicomb.protocols import CompletionRequest, Message
 from tests.live.needs import SERVICES, Service
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(180), pytest.mark.parametrize("service", SERVICES)]
@@ -29,25 +29,6 @@ async def test_a_reply_is_streamed_and_its_use_is_counted(service, endpoint):
     assert completion.usage.input_tokens > 0
     assert completion.usage.output_tokens > 0
     assert (completion.usage.cost_usd is not None) == service.says_cost
-
-
-async def test_a_tool_is_called_and_its_answer_is_used(service, endpoint):
-    parameters = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
-    tools = (Tool("weather", "The weather in a city now.", parameters),)
-    question = Message("user", "Use the tool to look up the weather in Oslo, then tell me what it is.")
-
-    first = await endpoint.complete(CompletionRequest(service.model, (question,), tools))
-    [call] = first.tool_calls
-    assert call.name == "weather"
-    assert "Oslo" in call.arguments["city"]
-
-    answered = (
-        question,
-        Message("assistant", first.text, first.tool_calls),
-        Message("tool", "Light hail, 3 degrees.", tool_call_id=call.id),
-    )
-    second = await endpoint.complete(CompletionRequest(service.model, answered, tools))
-    assert "hail" in second.text.lower()
 
 
 async def test_a_reply_follows_a_json_schema(service, endpoint):

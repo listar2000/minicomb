@@ -27,7 +27,7 @@ from minicomb.engine.codec import decode, encode
 from minicomb.engine.events import Event, RunState, Status, fold
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, Reject, SettingsError
-from minicomb.protocols import Message, ToolCall
+from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copy_folder
 
@@ -470,7 +470,7 @@ def _write_json(path: Path, value: Any) -> None:
 
 
 def _message(told: dict[str, Any]) -> Message:
-    return Message(**{**told, "tool_calls": tuple(ToolCall(**call) for call in told["tool_calls"])})
+    return Message(told["role"], told["text"])  # A record from an earlier version has more fields.
 
 
 def _class_name(value: object) -> str:

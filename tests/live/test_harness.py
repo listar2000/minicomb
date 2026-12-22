@@ -26,7 +26,7 @@ from tests.live.needs import BEDROCK, MODAL_KEYS, SERVICES, Service, needs
 from tests.live.scripted_model import Answer, refuses, runs, says
 from tests.support.world import write_files
 
-pytestmark = [pytest.mark.live, pytest.mark.timeout(600)]
+pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI job has, so that a hang is reported.
 
 OWN = os.environ.get("MINICOMB_LIVE_HARNESS")
 IMAGE = "python:3.12-slim"
@@ -144,6 +144,7 @@ async def test_a_service_that_is_down_may_come_back(agent):
         await agent.turn("Hello.", *[refuses(503)] * 99)
 
 
+@pytest.mark.timeout(600)
 @needs(*MODAL_KEYS)
 @pytest.mark.parametrize("service", SERVICES)
 async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Service, tmp_path):

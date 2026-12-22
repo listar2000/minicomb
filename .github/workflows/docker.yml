@@ -1,6 +1,7 @@
 name: Docker
 
-# The live tests of the Docker sandbox provider. They need no key and cost nothing. A merge does not wait for them.
+# The live tests that need only Docker: those of its sandbox provider, and those that run each harness's real program
+# with a scripted model. They need no key and cost nothing. A merge does not wait for them.
 
 on:
   push:
@@ -8,11 +9,17 @@ on:
     paths: &paths
       - .github/workflows/docker.yml
       - src/minicomb/errors.py
-      - src/minicomb/protocols.py
+      - src/minicomb/pipeline/harness.py
+      - src/minicomb/plugins/endpoint.py
+      - src/minicomb/plugins/harnesses/**
       - src/minicomb/plugins/sandboxes/docker.py
+      - src/minicomb/protocols.py
       - src/minicomb/settings.py
+      - tests/live/conftest.py
       - tests/live/needs.py
+      - tests/live/scripted_model.py
       - tests/live/test_docker.py
+      - tests/live/test_harness.py
       - tests/live/test_sandbox.py
       - uv.lock
   # Not `pull_request_target`, because this runs the code of the pull request.
@@ -33,7 +40,7 @@ env:
 jobs:
   docker-live:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,4 +52,4 @@ jobs:
       - run: uv sync --locked
       # Without a running Docker, the tests would be skipped and the job would pass.
       - run: docker version
-      - run: uv run pytest tests/live/test_sandbox.py tests/live/test_docker.py -k docker -v
+      - run: uv run pytest tests/live/test_sandbox.py tests/live/test_docker.py tests/live/test_harness.py -k docker -v

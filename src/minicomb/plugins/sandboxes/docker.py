@@ -323,7 +323,9 @@ async def _set_up(image: str, script: str, name: str, *, limit_s: float) -> None
     with tempfile.TemporaryDirectory() as folder:
         Path(folder, "minicomb-setup.sh").write_text(script)
         Path(folder, "Dockerfile").write_text(
-            f"FROM {image}\nUSER 0\nCOPY minicomb-setup.sh /\nRUN bash /minicomb-setup.sh && rm /minicomb-setup.sh\n"
+            f"FROM {image}\nUSER 0\nCOPY minicomb-setup.sh /\n"
+            # As one stream. With two, an error can come before what was printed earlier, and not be at the end.
+            "RUN bash /minicomb-setup.sh 2>&1 && rm /minicomb-setup.sh\n"
         )
         built = await _docker("build", "--tag", name, folder, limit_s=limit_s)
     if built.exit_code:
