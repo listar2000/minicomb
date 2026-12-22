@@ -13,7 +13,7 @@ import pytest
 
 from minicomb import MinicombError, TransientError
 from minicomb.plugins.endpoint import OpenAIEndpoint
-from minicomb.protocols import Completion, CompletionRequest, Message, Tool, ToolCall, Usage
+from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 
 KEY = "sk-secret-0123456789"
 DONE = "data: [DONE]"
@@ -117,42 +117,14 @@ async def test_text_arrives_while_the_model_is_still_writing(service):
 
     assert completion.text == "Größe → 3"
     assert "".join(pieces) == "Größe → 3"
-    assert completion.tool_calls == ()
-
-
-async def test_tool_calls_are_put_together_from_their_pieces(service):
-    def piece(index: int, arguments: str, name: str | None = None) -> str:
-        start = {"id": f"call_{index}", "type": "function"} if name else {}
-        function = {"name": name, "arguments": arguments} if name else {"arguments": arguments}
-        return chunk(tool_calls=[{"index": index, **start, "function": function}])
-
-    stream = [
-        chunk(role="assistant", content="Looking."),
-        piece(0, "", "bash"),
-        piece(0, '{"comm'),
-        piece(1, '{"path":', "read"),
-        piece(0, 'and": "ls -la"}'),
-        piece(1, ' "a.md", "lines": 3}'),
-        chunk("tool_calls"),
-        DONE,
-    ]
-    completion = await complete(service, Answer(stream))
-
-    assert completion.text == "Looking."
-    assert completion.tool_calls == (
-        ToolCall("call_0", "bash", {"command": "ls -la"}),
-        ToolCall("call_1", "read", {"path": "a.md", "lines": 3}),
-    )
 
 
 async def test_an_answer_that_was_cut_off_says_so_and_keeps_what_there_is(service):
-    function = {"name": "bash", "arguments": '{"command": "ls'}
-    call = {"index": 0, "id": "call_0", "type": "function", "function": function}
-    cut = await complete(service, Answer([chunk(role="assistant", tool_calls=[call]), chunk("length"), DONE]))
+    cut = await complete(service, Answer([chunk(role="assistant", content="It was"), chunk("length"), DONE]))
     whole = await complete(service, Answer(REPLY))
 
-    assert cut.tool_calls == (ToolCall("call_0", "bash", '{"command": "ls'),), "text that is not a JSON object"
-    assert (cut.cut, whole.cut) == (True, False)
+    assert (cut.text, cut.cut) == ("It was", True)
+    assert (whole.text, whole.cut) == ("Hi.", False)
 
 
 async def test_usage_is_reported_and_has_a_cost_only_when_the_service_gives_one(service):
@@ -165,18 +137,15 @@ async def test_usage_is_reported_and_has_a_cost_only_when_the_service_gives_one(
     assert unpriced.usage == Usage(100, 20, None)
 
 
-async def test_the_chat_and_the_tools_are_sent_in_the_services_format(service):
-    parameters = {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}
+async def test_the_chat_is_sent_in_the_services_format(service):
     await complete(
         service,
         Answer(REPLY),
         messages=(
             Message("system", "You edit files."),
             Message("user", "List them."),
-            Message("assistant", "Looking.", (ToolCall("call_0", "bash", {"command": "ls"}),)),
-            Message("tool", "a.md", tool_call_id="call_0"),
+            Message("assistant", "Which ones?"),
         ),
-        tools=(Tool("bash", "Run a command.", parameters),),
     )
 
     [request] = service.requests
@@ -184,18 +153,10 @@ async def test_the_chat_and_the_tools_are_sent_in_the_services_format(service):
     assert request["headers"]["Authorization"] == f"Bearer {KEY}"
     assert request["body"]["model"] == "some/model"
 
-    system, user, assistant, tool = request["body"]["messages"]
+    system, user, assistant = request["body"]["messages"]
     assert (system["role"], system["content"]) == ("system", "You edit files.")
     assert (user["role"], user["content"]) == ("user", "List them.")
-    assert (assistant["role"], assistant["content"]) == ("assistant", "Looking.")
-    [call] = assistant["tool_calls"]
-    assert (call["id"], call["type"], call["function"]["name"]) == ("call_0", "function", "bash")
-    assert json.loads(call["function"]["arguments"]) == {"command": "ls"}
-    assert (tool["role"], tool["tool_call_id"], tool["content"]) == ("tool", "call_0", "a.md")
-
-    [sent] = request["body"]["tools"]
-    assert sent["type"] == "function"
-    assert sent["function"] == {"name": "bash", "description": "Run a command.", "parameters": parameters}
+    assert (assistant["role"], assistant["content"]) == ("assistant", "Which ones?")
 
 
 async def test_a_json_schema_and_the_options_are_passed_on(service):
