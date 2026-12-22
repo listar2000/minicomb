@@ -2,28 +2,55 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 
-import minicomb.endpoint
 from minicomb import MinicombError, SettingsError, TransientError
-from minicomb.endpoint import OpenAIEndpoint
+from minicomb.endpoint import STALL_S, OpenAIEndpoint
 from minicomb.protocols import Completion, CompletionRequest, Message, ToolCall
 
 KEY = "sk-secret-0123456789"
 JSON = "application/json"
 
 
+class Clock:
+    """The event loop's time, which stands still until a test moves it. So no test depends on the machine's speed."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        loop = asyncio.get_running_loop()
+        self._now = loop.time()
+        self._waiting = asyncio.Event()
+        call_at = loop.call_at
+
+        def noted_call_at(*args: Any, **kwargs: Any) -> asyncio.TimerHandle:
+            self._waiting.set()
+            return call_at(*args, **kwargs)
+
+        monkeypatch.setattr(loop, "time", lambda: self._now)
+        monkeypatch.setattr(loop, "call_at", noted_call_at)
+
+    async def move(self, seconds: float) -> None:
+        """Let time pass, but only once something has begun to wait with a limit, as the endpoint does for each read."""
+        self._waiting.clear()
+        await self._waiting.wait()
+        self._now += seconds
+
+
 @asynccontextmanager
 async def service(
-    body: str, *, status: int = 200, kind: str = "text/event-stream", headers: str = "", then: str | None = None
+    body: str,
+    *,
+    status: int = 200,
+    kind: str = "text/event-stream",
+    headers: str = "",
+    then: Callable[[asyncio.StreamWriter], Awaitable[None]] | None = None,
 ) -> AsyncIterator[tuple[OpenAIEndpoint, list[dict[str, Any]]]]:
     """An endpoint whose service answers with `body`, and the requests it got.
 
-    With `then`, the service keeps the connection open and sends that again and again.
+    With `then`, the service does that before it closes the connection.
     """
     requests: list[dict[str, Any]] = []
 
@@ -33,13 +60,8 @@ async def service(
         requests.append(json.loads(await reader.readexactly(length)))
         writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\n{headers}Connection: close\r\n\r\n".encode())
         writer.write(body.encode())
-        try:
-            while then is not None:
-                writer.write(then.encode())
-                await writer.drain()
-                await asyncio.sleep(0.02)
-        except ConnectionError:
-            pass  # The endpoint gave up, as it should.
+        if then:
+            await then(writer)
         writer.close()
 
     server = await asyncio.start_server(answer, "127.0.0.1", 0)
@@ -70,18 +92,26 @@ def call_chunk(arguments: str, name: str | None = None, **mark: Any) -> dict[str
 
 
 async def test_an_answer_that_stalls_on_an_open_connection_is_given_up(monkeypatch):
-    monkeypatch.setattr(minicomb.endpoint, "STALL_S", 0.2)
+    clock = Clock(monkeypatch)
 
-    async with service(stream(chunk("I will"), done=False), then="") as (stalled, _):
+    async def say_nothing(_: asyncio.StreamWriter) -> None:
+        while True:
+            await clock.move(STALL_S)
+
+    async with service(stream(chunk("I will"), done=False), then=say_nothing) as (stalled, _):
         with pytest.raises(TransientError, match="stalled"):
             await ask(stalled)
 
 
 async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypatch):
-    monkeypatch.setattr(minicomb.endpoint, "STALL_S", 0.2)
-    monkeypatch.setattr(minicomb.endpoint, "ANSWER_S", 0.5)
+    clock = Clock(monkeypatch)
 
-    async with service("", then=": PROCESSING\n\n") as (thinking, _):
+    async def show_signs_of_life(writer: asyncio.StreamWriter) -> None:
+        while True:
+            writer.write(b": PROCESSING\n\n")
+            await clock.move(STALL_S / 2)
+
+    async with service("", then=show_signs_of_life) as (thinking, _):
         with pytest.raises(TransientError, match="not finished"):
             await ask(thinking)
 
