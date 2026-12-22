@@ -12,6 +12,8 @@ A name ending in `/` means everything in that folder, and `ws.files("**/*.md")` 
 
 `ws.at("task")` is the same files, seen from a subfolder. `ws.fork()` is a separate copy, and `ws.adopt(other, "images/")` takes files back from one.
 
+To run a tool on the files, give it the folder, as in `cwd=ws.path`. Do not change the current folder in a step or check, with `os.chdir` or `contextlib.chdir`, because all items of a run share it.
+
 Agents can write anything into a workspace, including links. Minicomb refuses to follow a link that leaves the folder.
 
 ## Steps

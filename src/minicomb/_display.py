@@ -116,7 +116,7 @@ def _print_changes(console: Console, earlier: Iterable[Event]) -> Iterator[Calla
 
 
 def _plain_line(state: RunState, item: ItemState, now: float) -> str:
-    parts = [f"{duration(now - (state.started_at or now)):>7}", clean(item.id), item.status, _step(item)]
+    parts = [f"{duration(state.seconds(now)):>7}", clean(item.id), item.status, _step(item)]
     if item.attempts:
         parts.append(f"attempt {item.attempt}/{item.attempts}")
     if item.retrying:
@@ -208,8 +208,7 @@ def _too_many(count: int, rows: int, room: int) -> int:
 
 def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
     title = Text.assemble((clean(state.pipeline), "bold"), (f"   {many(len(state.items), 'item')}", "dim"))
-    seconds = (state.ended_at or now) - (state.started_at or now)
-    figures = Text(f"{tokens(state.tokens)} tokens{_figures(seconds, state)}")
+    figures = Text(f"{tokens(state.tokens)} tokens{_figures(state.seconds(now), state)}")
     one_line = title.cell_len + 3 + figures.cell_len <= layout.width
 
     counts = []

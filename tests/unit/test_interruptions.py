@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import os
 import sys
+import tempfile
 
 import pytest
 
@@ -75,7 +76,8 @@ def killed(world, moment):
 
 
 @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
-def test_a_run_that_is_killed_at_any_moment_goes_on_from_there(world):
+def test_a_run_that_is_killed_at_any_moment_goes_on_from_there(world, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(world.folder))  # A killed run leaves its private copies there.
     for moment in itertools.count(1):
         world = World(world.folder.parent / f"killed at {moment}")
         world.folder.mkdir()

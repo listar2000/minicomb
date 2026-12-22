@@ -213,7 +213,8 @@ async def existing(use: str) -> set[str]:
     if use == "modal":
         import modal
 
-        return {sandbox.object_id async for sandbox in modal.Sandbox.list.aio()}
+        app = await modal.App.lookup.aio("minicomb", create_if_missing=True)
+        return {sandbox.object_id async for sandbox in modal.Sandbox.list.aio(app_id=app.app_id)}
     pytest.skip(f"this test cannot list the sandboxes of {use}")
 
 

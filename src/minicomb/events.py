@@ -139,6 +139,13 @@ class RunState:
     """The items that `--only` named in the last run, or none. If there are any, the exit code counts just these."""
     started_at: float | None = None
     ended_at: float | None = None
+    _earlier_s: float = 0
+    _last_at: float = field(default=0, repr=False, compare=False)
+    """How long the earlier runs took, and when something last happened, because a run that died has no end."""
+
+    def seconds(self, now: float) -> float:
+        """How long the pipeline has run, over all runs of the record."""
+        return self._earlier_s + (self.ended_at or now) - (self.started_at or now)
 
     def apply(self, event: Event) -> None:
         """Update the state. An event kind it does not know changes nothing, so old readers survive new events.
@@ -148,6 +155,7 @@ class RunState:
         """
         match event.kind:
             case "run_started":
+                self._earlier_s = self.seconds(self._last_at)
                 self.pipeline = event.data["pipeline"]
                 self.only = tuple(event.data["only"])
                 self.started_at = event.at
@@ -158,6 +166,7 @@ class RunState:
                 self._set_waiting(self._running())
             case _ if event.item in self.items:
                 self.items[event.item]._apply(event)
+        self._last_at = event.at
 
     def _running(self) -> list[str]:
         return [id for id, item in self.items.items() if item.status == "running"]
