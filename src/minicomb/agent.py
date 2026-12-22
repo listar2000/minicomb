@@ -6,11 +6,11 @@ import asyncio
 import json
 import re
 import shutil
-from collections.abc import Mapping, Sequence
-from contextlib import AsyncExitStack, aclosing
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from jsonschema.validators import validator_for
 
@@ -32,7 +32,7 @@ from minicomb._context import (
 )
 from minicomb.checks import Checks, check, verify
 from minicomb.errors import MinicombError, Reject
-from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox
+from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, Usage
 from minicomb.sandbox import open_sandbox
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
@@ -247,16 +247,16 @@ class _OpenAgent:
             if self._chat is None:
                 self._chat = await harness.open(sandbox, mine, endpoint)
                 self._open.push_async_callback(self._chat.close)
-            emit("turn_started", agent=self.name)
             limit = asyncio.timeout(mine.turn_timeout_s)
             try:
-                async with limit:
-                    ended = await self._chat.turn(message, on_event=lambda event: emit(event.kind, text=event.text))
+                with _shown(self.name) as shown:
+                    async with limit:
+                        ended = await self._chat.turn(message, on_event=lambda event: shown.add(event.kind, event.text))
+                    shown.usage = ended.usage
             except TimeoutError:
                 if not limit.expired():
                     raise
                 return _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
-            emit("usage", **asdict(ended.usage))
             return _Reply(ended.text)
 
         with changing(self._ws):
@@ -291,13 +291,13 @@ class _OpenLLM:
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
         mine = llm_settings(self.name)
         messages = (*self._messages, Message("user", message))
-        emit("turn_started", agent=self.name)
-        # Not through `retrying`: this endpoint retries by itself.
-        ended = await plugin("endpoint", mine.endpoint).complete(
-            CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
-            on_text=lambda text: emit("text", text=text),
-        )
-        emit("usage", **asdict(ended.usage))
+        with _shown(self.name) as shown:
+            # Not through `retrying`: this endpoint retries by itself.
+            ended = await plugin("endpoint", mine.endpoint).complete(
+                CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
+                on_text=lambda text: shown.add("text", text),
+            )
+            shown.usage = ended.usage
         exchange = _exchange(message, ended.text)
         remember(*exchange)
         self._messages += exchange
@@ -305,6 +305,31 @@ class _OpenLLM:
 
     async def aclose(self) -> None:
         """Nothing is open."""
+
+
+@dataclass
+class _Shown:
+    """What the display has been told about a turn."""
+
+    began: bool = False
+    usage: Usage | None = None
+
+    def add(self, kind: Literal["text", "tool"], text: str) -> None:
+        self.began = True
+        emit(kind, text=text)
+
+
+@contextmanager
+def _shown(name: str) -> Iterator[_Shown]:
+    """Emit the events of one turn of an agent or an LLM: its start, what it writes and does, and what it spent."""
+    emit("turn_started", agent=name)
+    shown = _Shown()
+    try:
+        yield shown
+    finally:
+        if shown.usage or shown.began:
+            # A turn that ends without a result has spent something unknown, so the run's cost must not look exact.
+            emit("usage", **asdict(shown.usage or Usage()))
 
 
 @check

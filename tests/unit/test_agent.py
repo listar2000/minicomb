@@ -2,10 +2,13 @@
 
 import asyncio
 import time
+from contextlib import suppress
 
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step
+from minicomb.protocols import Completion, ToolCall
+from minicomb.record import open_record
 from tests.support.fakes import FakeSandboxProvider
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
@@ -175,6 +178,34 @@ async def test_a_stopped_turn_in_a_chat_goes_back_and_keeps_its_edits(world):
     item = await world.run_one(pipeline)
 
     assert item.value == [{"size": 9}, "9 metres"], item.reason
+
+
+@pytest.mark.parametrize(
+    ("end", "costs"), [("time limit", [None]), ("failure", [None]), ("cancellation", [None]), ("refusal", [])]
+)
+async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(world, end, costs):
+    @step
+    async def pipeline(ws):
+        with suppress(MinicombError, TimeoutError):
+            async with asyncio.timeout(0.3 if end == "cancellation" else 20):
+                await Agent("helper").chat(ws).say("Look around.")
+
+    async def model(request):
+        if end == "refusal":
+            raise TransientError("rate limited")
+        if request.messages[-1].role != "tool":
+            return Completion("", (ToolCall("call-1", "bash", {"command": "ls"}),))
+        if end == "failure":
+            raise TransientError("the connection was lost")
+        await asyncio.Event().wait()
+
+    world.agent("helper", harness="basic", model="model/1", turn_timeout_s=0.3 if end == "time limit" else 20)
+    world.llm("model", model)
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    events = open_record(world.out).events()
+    assert [event.data["cost_usd"] for event in events if event.kind == "usage"] == costs
 
 
 @pytest.mark.parametrize("reply", ['```json\n{"size": 9}\n```', 'I measured it twice.\n\n```\n{"size": 9}\n```\nDone.'])
