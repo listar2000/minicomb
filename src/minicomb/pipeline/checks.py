@@ -28,6 +28,8 @@ class CheckResult:
     problems: tuple[str, ...] = ()
     scores: Mapping[str, int] | None = None
     """A rubric's points for each criterion."""
+    reasons: Mapping[str, str] | None = None
+    """Why its judge gave these points, for each criterion, also when the rubric passed."""
 
 
 @runtime_checkable
@@ -66,7 +68,8 @@ class Report:
         return tuple(problem for result in self.results for problem in result.problems)
 
     def as_json(self) -> dict[str, Any]:
-        """The report as a JSON value: `passed`, and `results` with each check's fields."""
+        """The report as a JSON value: `passed`, and `results` with each check's fields. Only a rubric's result has
+        `reasons`."""
         results = [
             {
                 "name": result.name,
@@ -74,6 +77,7 @@ class Report:
                 "problems": list(result.problems),
                 "scores": None if result.scores is None else dict(result.scores),
             }
+            | ({} if result.reasons is None else {"reasons": dict(result.reasons)})
             for result in self.results
         ]
         return {"passed": self.passed, "results": results}

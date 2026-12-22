@@ -2,7 +2,7 @@
 
 import pytest
 
-from minicomb import LLM, Agent, Rubric, step, verify
+from minicomb import LLM, Agent, Rubric, check, step, verify
 from tests.support.world import score
 
 PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."}
@@ -50,6 +50,28 @@ async def test_a_verdict_that_does_not_fit_the_rubric_goes_back_to_the_judge(wor
     item = await world.run_one(pipeline, PAGE)
 
     assert item.value == [False, {"clear": 2, "true": 0}], item.reason
+
+
+@pytest.mark.parametrize("passes", [True, False])
+async def test_a_rubric_says_why_whether_or_not_it_passes(world, passes):
+    @check
+    def has_page(ws):
+        ws.read("page.md")
+
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
+        rubric = Rubric(LLM("judge"), criteria, points=2, minimum_total=3 if passes else 4)
+        return (await verify(ws, [has_page, rubric])).as_json()
+
+    quote = ("page.md", "Rain")
+    world.llm("judge", [{"clear": score(2, quote, why="Short."), "true": score(1, quote, why="Clouds can be fog.")}])
+    item = await world.run_one(pipeline, PAGE)
+
+    assert item.value["passed"] is passes, item.reason
+    in_code, judged = item.value["results"]
+    assert judged["reasons"] == {"clear": "Short.", "true": "Clouds can be fog."}
+    assert "reasons" not in in_code
 
 
 async def test_an_agent_judge_cannot_write_its_own_evidence(world):
