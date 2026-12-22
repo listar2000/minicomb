@@ -35,7 +35,7 @@ from minicomb.engine.context import (
     variables_for,
 )
 from minicomb.errors import MinicombError, Reject, TransientError
-from minicomb.pipeline.checks import Checks, check, require_checks, verify
+from minicomb.pipeline.checks import Checks, Report, check, require_checks, verify
 from minicomb.pipeline.harness import HarnessChat, setup_of
 from minicomb.pipeline.sandbox import open_agent_sandbox
 from minicomb.protocols import (
@@ -79,6 +79,8 @@ class Work:
     """The agent's turns. It is 0 when `check_first` found nothing to do."""
     text: str
     """The agent's last message. It is empty when the files passed before the agent was asked anything."""
+    report: Report
+    """What the checks in `until` said last, with a rubric's points and reasons."""
 
 
 class Chat:
@@ -192,7 +194,7 @@ class Agent:
                 while not (report and report.passed):
                     used += 1
                     emit("attempt_started", attempt=used, attempts=last, agent=self.name)
-                    reply = await agent.send(message, problems=report.problems if report else None)
+                    reply = await agent.send(message, found=report)
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
                     await save_start(Start(files, used))
@@ -206,7 +208,8 @@ class Agent:
                     message = reply.unfinished
 
             await _replace(ws, files)
-            return Work(used, text)
+            own = report.results[1:] if makes else report.results  # The check of `makes` is not one of the pipeline's.
+            return Work(used, text, Report(own))
 
         with changing(ws):
             arguments = {
@@ -263,10 +266,10 @@ class _OpenAgent:
         self._open = AsyncExitStack()
 
     async def send(
-        self, message: str, schema: Mapping[str, Any] | None = None, *, problems: Sequence[str] | None = None
+        self, message: str, schema: Mapping[str, Any] | None = None, *, found: Report | None = None
     ) -> _Reply:
-        """Take one turn on the workspace as it is now, and leave the agent's edits in it. The message ends with the
-        `problems` that checks found.
+        """Take one turn on the workspace as it is now, and leave the agent's edits in it. The message ends with
+        what checks `found`.
 
         When a service breaks the turn off, the next try goes on with the files that it left. When the sandbox has
         ended, it starts another one, unless that would lose what was said in the chat."""
@@ -279,7 +282,7 @@ class _OpenAgent:
             has_ended = False
             try:
                 await sandbox.upload(files.path, WORKSPACE)
-                told = await self._whole(message, schema, problems, sandbox)
+                told = await self._whole(message, schema, found, sandbox)
             except TransientError as error:
                 failure, has_ended = error, True  # Copying was retried already.
             else:
@@ -310,7 +313,7 @@ class _OpenAgent:
         return reply
 
     async def _whole(
-        self, message: str, schema: Mapping[str, Any] | None, problems: Sequence[str] | None, sandbox: Sandbox
+        self, message: str, schema: Mapping[str, Any] | None, found: Report | None, sandbox: Sandbox
     ) -> str:
         """The message, with all that the agent has to know beside it."""
         parts = [self._opening, message] if self._is_new else [message]
@@ -320,8 +323,8 @@ class _OpenAgent:
         if schema is not None:
             wanted = json.dumps(schema, ensure_ascii=False)
             parts.append(f"Reply with only a JSON value that matches this JSON Schema:\n{wanted}")
-        if problems is not None:
-            parts.append(await _told(problems, sandbox))
+        if found:
+            parts.append(await _told(found, sandbox))
         return "\n\n".join(filter(None, parts))
 
     async def _turn(self, message: str, sandbox: Sandbox, mine: AgentSettings) -> tuple[_Reply, Workspace]:
@@ -458,9 +461,10 @@ def _exchange(message: str, reply: str) -> tuple[Message, ...]:
     return (question, Message("assistant", reply)) if reply.strip() else (question,)
 
 
-async def _told(problems: Sequence[str], sandbox: Sandbox) -> str:
+async def _told(found: Report, sandbox: Sandbox) -> str:
     """What an agent is told after the checks."""
-    told = f"The files have these problems:\n{_listed(problems)}"
+    notes = [result.note for result in found.results if result.note]
+    told = "\n\n".join([f"The files have these problems:\n{_listed(found.problems)}", *notes])
     if len(told) > _LONGEST_LIST:
         folder = Workspace(new_folder())
         folder.write("problems.md", told.encode(errors="replace"))  # A file's name can have bytes that are no text.
