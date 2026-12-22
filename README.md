@@ -43,8 +43,8 @@ The names in the code point to `minicomb.toml`, so changing the model or the san
 
 ```toml
 [endpoint.default]
-url = "https://openrouter.ai/api/v1"
-key_env = "OPENROUTER_API_KEY"
+url = "https://ai-gateway.vercel.sh/v1"
+key_env = "AI_GATEWAY_API_KEY"
 
 [sandbox.default]
 use = "modal"

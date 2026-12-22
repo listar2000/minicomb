@@ -172,7 +172,7 @@ An AI model, by the ID its [endpoint](#endpoint) uses.
 
 ### Endpoint
 
-A service that answers completion requests, such as OpenRouter.
+A service that answers completion requests, such as Vercel AI Gateway.
 
 ### Trial runner
 

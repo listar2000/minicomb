@@ -1,4 +1,4 @@
-"""One tiny pipeline through the command line, on Modal and OpenRouter."""
+"""One tiny pipeline through the command line, on Modal and Vercel AI Gateway."""
 
 import os
 from pathlib import Path
@@ -7,10 +7,10 @@ import pytest
 
 from minicomb.cli import main
 from minicomb.record import open_record
-from tests.live.needs import MODAL_KEYS, MODEL, OPENROUTER_KEY, OPENROUTER_URL, needs
+from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
 from tests.support.world import write_files
 
-pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(OPENROUTER_KEY, MODEL, *MODAL_KEYS)]
+pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(GATEWAY_KEY, MODEL, *MODAL_KEYS)]
 
 PIPELINE = '''
 from minicomb import LLM, Agent, Rubric, check, step
@@ -42,8 +42,8 @@ def test_a_pipeline_runs_and_resumes_from_the_command_line(tmp_path, monkeypatch
             "items/bonn/trip.json": {"stops": ["the river", "the market"]},
             "minicomb.toml": f"""
 [endpoint.default]
-url = "{OPENROUTER_URL}"
-key_env = "{OPENROUTER_KEY}"
+url = "{GATEWAY_URL}"
+key_env = "{GATEWAY_KEY}"
 
 [sandbox.default]
 use = "modal"
@@ -73,6 +73,6 @@ model = "{os.environ[MODEL]}"
     main(["show", "june", "bonn"])
     assert "attempts" in capsys.readouterr().out
 
-    key = os.environ[OPENROUTER_KEY].encode()
+    key = os.environ[GATEWAY_KEY].encode()
     leaks = [path.name for path in Path("june").rglob("*") if path.is_file() and key in path.read_bytes()]
     assert leaks == []

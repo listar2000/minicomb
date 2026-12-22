@@ -17,8 +17,8 @@ rounds = 3
 
 [endpoint.default]
 use = "openai"         # any OpenAI-compatible API
-url = "https://openrouter.ai/api/v1"
-key_env = "OPENROUTER_API_KEY"
+url = "https://ai-gateway.vercel.sh/v1"
+key_env = "AI_GATEWAY_API_KEY"
 
 [sandbox.default]
 use = "modal"          # or "docker"
@@ -48,6 +48,8 @@ options = { environment = "modal" }
 ```
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
+
+`use = "openai"` works with any service that has an OpenAI-compatible chat completions API. For OpenRouter, for example, set `url` to `https://openrouter.ai/api/v1`, and `key_env` to the variable that holds your OpenRouter key.
 
 `options` is passed to the plug-in. For an agent or an LLM, it goes into each request to the model.
 

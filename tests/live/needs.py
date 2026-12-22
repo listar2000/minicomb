@@ -4,12 +4,12 @@ import os
 
 import pytest
 
-OPENROUTER_KEY = "OPENROUTER_API_KEY"
-OPENROUTER_URL = "https://openrouter.ai/api/v1"
+GATEWAY_KEY = "AI_GATEWAY_API_KEY"
+GATEWAY_URL = "https://ai-gateway.vercel.sh/v1"
 MODAL_KEYS = ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
 
 MODEL = "MINICOMB_LIVE_MODEL"
-"""The OpenRouter ID of a cheap model that can use tools and JSON schemas. Claude Code needs it to be a Claude model."""
+"""The gateway's ID of a cheap model that can use tools and JSON schemas. Claude Code needs it to be a Claude model."""
 
 
 def missing(*names: str) -> str | None:
