@@ -220,8 +220,13 @@ def _failure_in(chunk: Mapping[str, Any]) -> Any:
 
 def _status_of(failure: Any) -> int:
     """The HTTP status that a failure would have had. Without one it is the service's fault: it took the request."""
-    code = str(failure.get("code")) if isinstance(failure, dict) else ""
-    return int(code) if code.isdecimal() else 500
+    if not isinstance(failure, dict):
+        return 500
+    code = str(failure.get("code"))
+    if code.isdecimal():
+        return int(code)
+    # Amazon Bedrock starts a stream before it looks at the request, and then refuses it with OpenAI's word for that.
+    return 400 if failure.get("type") == "invalid_request_error" else 500
 
 
 def _reason(failure: Any) -> str:

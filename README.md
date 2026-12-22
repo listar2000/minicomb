@@ -75,7 +75,7 @@ uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb"
 
 Save the two examples above as `trips.py` and `minicomb.toml` in an empty folder. A run also needs:
 
-- **A model.** Put its ID in place of `your/model`, and the key of its service in a file named `.env` in the same folder, as `AI_GATEWAY_API_KEY=...`. The example uses Vercel AI Gateway, but [any OpenAI-compatible API](docs/settings.md) works.
+- **A model.** Put its ID in place of `your/model`, and the key of its service in a file named `.env` in the same folder, as `AI_GATEWAY_API_KEY=...`. The example uses Vercel AI Gateway. [Amazon Bedrock](docs/settings.md#amazon-bedrock) is supported too, and [any OpenAI-compatible API](docs/settings.md#model-services) works.
 - **Pi.** Agents work with [Pi](https://github.com/earendil-works/pi), an open-source agent program that runs on your machine. Install [Node.js](https://nodejs.org) 22.19 or newer, and then Pi with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1`. Minicomb can also use [other harnesses](docs/plugins.md), such as Claude Code.
 - **A place for sandboxes.** For Modal, add the `MODAL_TOKEN_ID=...` and `MODAL_TOKEN_SECRET=...` of your account to `.env`. To use Docker on your machine, write `use = "docker"`. Then you need no account, and can leave out `[modal]` when you install.
 - **An item.** For this pipeline, that is a folder with a `trip.json`:

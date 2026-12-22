@@ -1,25 +1,26 @@
-"""Each built-in harness doing one tiny edit, and a follow-up in the same chat, on Modal and Vercel AI Gateway."""
-
-import os
+"""Each built-in harness doing one tiny edit, and a follow-up in the same chat, on Modal."""
 
 import pytest
 
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import WORKSPACE, SandboxSpec, TurnEvent
 from minicomb.settings import AgentSettings, load_plugin
-from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
+from tests.live.needs import BEDROCK, MODAL_KEYS, SERVICES, Service, needs
 
-pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(GATEWAY_KEY, MODEL, *MODAL_KEYS)]
+pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
 
 
+@pytest.mark.parametrize("service", SERVICES)
 @pytest.mark.parametrize("name", ["claude-code", "pi"])
-async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp_path):
+async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, service: Service, tmp_path):
+    if name == "claude-code" and service is BEDROCK:
+        pytest.skip("on Bedrock, Claude models have an address of their own")
     source, result = tmp_path / "source", tmp_path / "result"
     source.mkdir()
     (source / "note.txt").write_text("The door is red.\n")
-    agent = AgentSettings("writer", harness=name, model=os.environ[MODEL])
+    agent = AgentSettings("writer", harness=name, model=service.model)
     # Every harness gets the address that the guide shows. Claude Code adds `/v1` itself, so its harness has to cope.
-    endpoint = OpenAIEndpoint(url=GATEWAY_URL, key=os.environ[GATEWAY_KEY])
+    endpoint = OpenAIEndpoint(url=service.url, key=service.key)
     events: list[TurnEvent] = []
 
     sandbox = await load_plugin("sandbox", "modal", {}).create(SandboxSpec(image="python:3.12", lifetime_s=900))
