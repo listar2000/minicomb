@@ -322,7 +322,8 @@ class _Shown:
 
 @contextmanager
 def _shown(name: str) -> Iterator[_Shown]:
-    """Emit the events of one turn of an agent or an LLM: its start, what it writes and does, and what it spent."""
+    """Emit the events of one turn of an agent or an LLM: its start, what it writes and does, and what it spent. A turn
+    that is stopped before it showed anything gives no `usage`."""
     emit("turn_started", agent=name)
     shown = _Shown()
     try:

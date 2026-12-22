@@ -259,7 +259,7 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
     state: RunState | None = None
     asked_at: float | None = None
     unread = False
-    still_busy = threading.Timer(2, _say, ["The run has ended, but a check is still running. Ctrl-C ends it."])
+    still_busy = threading.Timer(2, _say, ["The run has ended, but code in a thread is still running. Ctrl-C ends it."])
     still_busy.daemon = True
 
     async def wait() -> None:
@@ -380,5 +380,5 @@ def entry() -> None:
     code = main(sys.argv[1:])
     if any(thread.name.startswith("asyncio_") for thread in threading.enumerate()):
         sys.stdout.flush()
-        os._exit(code)  # A check hangs in a thread. Python cannot stop it, and would wait for it for ever.
+        os._exit(code)  # Code hangs in a thread. Python cannot stop it, and would wait for it for ever.
     sys.exit(code)

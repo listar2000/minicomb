@@ -4,7 +4,7 @@ For anyone running a pipeline. The command line is the only public way to start 
 
 ## `minicomb run PIPELINE [ITEMS] --out RECORD`
 
-Runs a pipeline for each folder in `ITEMS`. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace.
+Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace.
 
 | Option | What it does |
 | --- | --- |
@@ -20,7 +20,7 @@ Running the same command again resumes the run. It then shows all items of the r
 
 Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
-Two things do not stop at the first Ctrl-C. When the pipeline's own code blocks the event loop, press it again after a second to interrupt that code. When a check hangs, minicomb cannot stop it: `run` tells you two seconds after the run has ended, and another Ctrl-C ends it.
+Two things do not stop at the first Ctrl-C. When the pipeline's own code blocks the event loop, press it again after a second to interrupt that code. When code in a thread is still running, such as a check that hangs, minicomb cannot stop it: `run` tells you two seconds after the run has ended, and another Ctrl-C ends it.
 
 The exit code is 0 when every item is done, 1 when one is not, and 2 for a mistake in the command or settings. With `--only`, just the items it names count. A run that you stop gives 1.
 
@@ -70,7 +70,7 @@ field_guide   12 items                                   1.2M tokens     14:05  
 ! wren      failed     KeyError: 'habitat'
 ```
 
-It always shows, for the run, the number of items with each status, the time, the tokens and the cost. For each running item it shows its innermost step, its attempt, its time and its cost. A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. Below that is what it is doing: the end of what the agent is writing, the last tool it used, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
+It always shows the number of items with each status, and the time, the tokens and the cost of all runs of the record so far. For each running item it shows its innermost step, its attempt, its time and its cost. A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. Below that is what it is doing: the end of what the agent is writing, the last tool it used, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
 
 A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
 

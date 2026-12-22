@@ -154,6 +154,17 @@ def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():
     assert not state.items["b"].some_cost_unknown
 
 
+def test_the_time_adds_up_over_all_runs_also_one_that_died():
+    run = {"pipeline": "pipe", "items": ["a"], "only": []}
+    state = fold([Event("run_started", 10, data=run), Event("run_ended", 15), Event("run_started", 100, data=run)])
+    state.apply(Event("item_started", 102, "a"))
+    state.apply(Event("run_started", 200, data=run))
+    assert state.seconds(204) == 5 + 2 + 4
+
+    state.apply(Event("run_ended", 206))
+    assert state.seconds(999) == 5 + 2 + 6
+
+
 def test_the_sum_of_a_step_includes_the_steps_inside_it_and_earlier_runs_and_one_that_was_cut_off_waits():
     def run(start: float, *middle: tuple[str, str, dict]) -> list[Event]:
         steps = [("step_started", "pipe", {}), ("step_started", "pipe/draft", {})]

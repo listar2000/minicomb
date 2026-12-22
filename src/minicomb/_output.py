@@ -85,9 +85,8 @@ def in_columns(*rows: Sequence[str | Text], right: Collection[int] = ()) -> list
             space = " " * (width - cell.cell_len)
             cells.append(Text(space) + cell if number in right else cell + space)
         start = Text("   ").join([*cells[:-1], Text()])
-        last = row[-1] if row else Text()
-        if len(widths) - 1 in right:
-            last = cells[-1]
+        last = cells[-1] if cells else Text()
+        last.rstrip()  # Otherwise a short cell would be cut in the space behind it.
         if below and last:
             lines.append(start)
             start = Text(" " * indent)
