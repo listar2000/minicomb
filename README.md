@@ -37,7 +37,8 @@ good = [valid.at("task"), (oracle_passes.at("task"), noop_fails.at("task")), fai
 
 @step(needs="idea.md", makes="task/")
 async def environment(ws):
-    ask, reading = "Turn idea.md into a Harbor task, in task/.", {}
+    ask = "Turn idea.md into a Harbor task, in task/. Leave its network on, because the solver is installed there."
+    reading = {}
     for _ in range(3):
         await author.work(ws, ask, until=[unchanged(ws, "idea.md"), *good], reading=reading)
         trials = await solve(ws.at("task"), solver, times=4)
@@ -51,12 +52,14 @@ async def environment(ws):
 
 `author.work` is a loop. The author works, then the checks run: the idea is as it was, the task's files are valid, its own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts. Then four solvers try the task, and the author gets to read what they did.
 
+In one of our runs, the idea was a nightly import that loses rows of a CSV file. The judge sent the first version back, because its instruction named the causes. All four solvers passed the second one, so the author made it harder, and then two of four passed. That took 14 minutes and $0.88.
+
 What minicomb brings to such a pipeline:
 
 - **Plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 - **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
 - **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and the machine that started them used a third of one core and 151 MB. To start small, use [Docker](docs/sandboxes/docker.md) on your own machine.
-- **Finished work is kept.** What agents, checks and solvers finished is saved. After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming). After you improved a step, you can repeat it and keep what came before it.
+- **Finished work is kept.** Each finished loop, check and set of trials is saved. After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming). After you improved a step, you can repeat it and keep what came before it.
 - **Nothing is hidden.** You see live what each agent does, and what it costs if the service says so. The [record](docs/record.md) of a run keeps what it thought, each command it ran, and the files it left.
 - **Any model.** The names in the code point to a settings file. There you choose the model, its service, the [harness](docs/harnesses/README.md) and the sandbox, without touching the pipeline.
 
