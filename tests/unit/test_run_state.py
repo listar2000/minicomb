@@ -83,6 +83,32 @@ def test_an_attempt_belongs_to_the_step_whose_loop_it_is():
     assert (item.attempt, item.attempts) == (1, 2), "a loop runs beside the inner step"
 
 
+def test_the_text_of_a_turn_that_is_retried_is_not_shown_twice():
+    state = fold(
+        [
+            *started("a"),
+            event("turn_started", "a", "pipe", agent="writer"),
+            event("text", "a", "pipe", text="The heron "),
+            event("retry_started", "a", "pipe", retry=1, retries=3, wait_s=5, error="cut off"),
+            event("retry_ended", "a", "pipe"),
+            event("text", "a", "pipe", text="The heron stands still."),
+        ]
+    )
+    assert state.items["a"].text == "The heron stands still."
+
+
+def test_a_tool_is_a_line_of_its_own_in_the_text():
+    state = fold(
+        [
+            *started("a"),
+            event("text", "a", "pipe", text="I'll look."),
+            event("tool", "a", "pipe", text="Bash: ls\n  images/"),
+            event("text", "a", "pipe", text="Found it."),
+        ]
+    )
+    assert state.items["a"].text.splitlines() == ["I'll look.", "→ Bash: ls images/", "Found it."]
+
+
 def test_items_that_were_cut_off_wait_to_run_again():
     cancelled = fold([*started("a", "b"), event("item_ended", "a", status="done", reason=None), event("run_ended")])
     assert (cancelled.count("done"), cancelled.count("running"), cancelled.count("waiting")) == (1, 0, 1)

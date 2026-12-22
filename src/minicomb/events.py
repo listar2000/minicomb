@@ -58,7 +58,8 @@ class ItemState:
     retries: int = 0
     """All the retries so far."""
     text: str = ""
-    """The end of what has been written in this turn, at most 2,000 characters."""
+    """The end of what has been written in this turn, at most 2,000 characters. A tool that the agent used is a line of
+    its own, starting with `→ `."""
     problems: tuple[str, ...] = ()
     """What the last checks found."""
     reason: str | None = None
@@ -96,12 +97,14 @@ class ItemState:
             case "turn_started":
                 self._texts.pop(event.step, None)
                 self._texts[event.step] = ""
-            case "text":
-                self._texts[event.step] = (self._texts.get(event.step, "") + data["text"])[-2000:]
+            case "text" | "tool":
+                text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())}\n"
+                self._texts[event.step] = (self._texts.get(event.step, "") + text)[-2000:]
             case "checks_ended":
                 self.problems = tuple(data["problems"])
             case "retry_started":
                 self._retries[event.step] = data["error"], data["retry"]
+                self._texts.pop(event.step, None)  # A turn that is retried writes its text again.
                 self.retries += 1
             case "retry_ended":
                 self._retries.pop(event.step, None)
