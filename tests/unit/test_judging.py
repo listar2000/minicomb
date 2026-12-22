@@ -31,6 +31,27 @@ async def test_a_quote_may_differ_only_in_white_space_and_names_a_file_the_judge
     assert len(world.requests("judge")) == (1 if counts else 4)
 
 
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"clear": score(3, ("page.md", "Rain")), "true": score(0)},
+        {"clear": score(2, ("page.md", "Rain"))},
+    ],
+    ids=["more points than there are", "no word on a criterion"],
+)
+async def test_a_verdict_that_does_not_fit_the_rubric_goes_back_to_the_judge(world, wrong):
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
+        (result,) = (await verify(ws, [Rubric(LLM("judge"), criteria, points=2, minimum_total=3)])).results
+        return [result.passed, result.scores]
+
+    world.llm("judge", [wrong, {"clear": score(2, ("page.md", "Rain")), "true": score(0)}])
+    item = await world.run_one(pipeline, PAGE)
+
+    assert item.value == [False, {"clear": 2, "true": 0}], item.reason
+
+
 async def test_an_agent_judge_cannot_write_its_own_evidence(world):
     @step
     async def pipeline(ws):

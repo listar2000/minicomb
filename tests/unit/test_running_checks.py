@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import threading
 import time
 
 import pytest
@@ -42,6 +43,24 @@ async def test_an_error_in_one_check_of_a_group_stops_the_others(world):
 
     assert (item.status, item.reason) == ("rejected", "there is no such bird")
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
+
+
+async def test_checks_that_run_at_the_same_time_do_not_see_each_others_files(world):
+    both_wrote = threading.Barrier(2)
+
+    @check
+    def builds(ws, page=""):
+        ws.write(f"build/{page}", "")
+        both_wrote.wait(5)
+        return ws.files("build/")
+
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [(builds.bind(page="heron.html"), builds.bind(page="owl.html"))])).problems
+
+    item = await world.run_one(pipeline)
+
+    assert item.value == ["build/heron.html", "build/owl.html"], item.reason
 
 
 async def test_later_entries_see_evidence_but_a_rejection_leaves_none(world):
