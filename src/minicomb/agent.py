@@ -32,7 +32,7 @@ from minicomb._context import (
 from minicomb.checks import Checks, check, verify
 from minicomb.errors import MinicombError, Reject
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox
-from minicomb.sandbox import open_sandbox
+from minicomb.sandbox import open_sandbox, to_the_end
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 type Reading = Mapping[str, Workspace | Path]
@@ -87,9 +87,9 @@ class Chat:
         self._closed = True
         try:
             if self._turn and not self._turn.done():
-                # Wait for it, or a sandbox that is just being created would appear after everything was closed.
+                # Wait for it: it may be creating a sandbox, or changing the workspace.
                 self._turn.cancel()
-                await asyncio.wait([self._turn])
+                await to_the_end(asyncio.wait([self._turn]))
         finally:
             await self._partner.aclose()
 
@@ -319,17 +319,13 @@ def _workspaces(reading: Reading | None) -> dict[str, Workspace]:
 
 
 async def _replace(ws: Workspace, files: Workspace) -> None:
-    """Make `ws` equal `files`, and delete `files`. A thread cannot be stopped, so on cancellation this waits for it."""
+    """Make `ws` equal `files`, and delete `files`."""
 
     def move() -> None:
         ws.adopt(files)
         shutil.rmtree(files.path, ignore_errors=True)  # What cannot be deleted goes when the item ends.
 
-    moving = asyncio.ensure_future(asyncio.to_thread(move))
-    try:
-        await asyncio.shield(moving)
-    finally:
-        await asyncio.wait([moving])
+    await to_the_end(asyncio.to_thread(move))
 
 
 def _exchange(message: str, reply: str) -> tuple[Message, ...]:

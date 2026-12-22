@@ -1,10 +1,11 @@
 """Loops and chats: what the core suite does not reach."""
 
 import asyncio
+import time
 
 import pytest
 
-from minicomb import LLM, Agent, MinicombError, TransientError, check, step
+from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step
 from tests.support.fakes import FakeSandboxProvider
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
@@ -41,6 +42,38 @@ async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_go
     item = await world.run_one(pipeline)
 
     assert item.value == [True], item.reason
+
+
+@pytest.mark.parametrize("cancelled", ["say", "close"])
+async def test_a_chat_never_ends_while_its_workspace_is_still_changing(world, monkeypatch, cancelled):
+    changing = asyncio.Event()
+    events = asyncio.get_running_loop()
+    adopt = Workspace.adopt
+
+    def adopt_slowly(ws, other, *patterns):
+        events.call_soon_threadsafe(changing.set)
+        time.sleep(0.1)
+        adopt(ws, other, *patterns)
+
+    @step
+    async def pipeline(ws):
+        monkeypatch.setattr(Workspace, "adopt", adopt_slowly)  # Not earlier, because the engine adopts files too.
+        chat = Agent("writer").chat(ws)
+        saying = asyncio.create_task(chat.say("Write page.md."))
+        await changing.wait()
+        ending = saying if cancelled == "say" else asyncio.create_task(chat.close())
+        for _ in range(2):  # Once is not enough: the first one may only end the wait for the thread.
+            await asyncio.sleep(0.01)
+            ending.cancel()
+        await asyncio.wait([ending])
+        files = ws.files()
+        await asyncio.wait([saying])
+        return [ending.cancelled(), files]
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Page."))
+    item = await world.run_one(pipeline)
+
+    assert item.value == [True, ["page.md"]], item.reason
 
 
 async def test_a_turn_that_is_sent_again_starts_from_the_same_files(world):
