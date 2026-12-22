@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+import inspect
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from functools import update_wrapper
 from typing import Any, overload
 
-from minicomb.workspace import Workspace
+from minicomb._call import Start, current_call, in_thread, workspaces_in
+from minicomb._codec import source_of
+from minicomb._context import changing
+from minicomb.errors import FileProblem, Reject
+from minicomb.workspace import Workspace, patterns_of
 
 type StepFunction = Callable[..., Awaitable[Any]]
 
@@ -23,7 +29,14 @@ class Step:
     makes: tuple[str, ...]
 
     def __init__(self, function: StepFunction, *, needs: tuple[str, ...], makes: tuple[str, ...]) -> None:
-        raise NotImplementedError
+        if not inspect.iscoroutinefunction(function):
+            raise TypeError(f"a step has to be a function made with `async def`, and {function} is not")
+        update_wrapper(self, function)
+        self.name = function.__name__
+        self.needs = needs
+        self.makes = makes
+        self._function = function
+        self._source = source_of(function)
 
     async def __call__(self, ws: Workspace, *args: Any, **kwargs: Any) -> Any:
         """Run the step and return what the function returns.
@@ -31,7 +44,47 @@ class Step:
         Raise `MinicombError` outside a run, `WorkspaceBusy` when another call is changing `ws`, and `TypeError` for an
         argument or a value of a type that minicomb cannot save. docs/pipelines.md lists those it can.
         """
-        raise NotImplementedError
+        arguments = self._arguments(ws, *args, **kwargs)
+        place = current_call().place_of(ws)
+
+        async def work(_: Start | None) -> Any:
+            copy = await in_thread(ws.fork)
+            if place is not None:
+                call.own = copy.path, place
+            await in_thread(_require, copy, self.needs, f"{self.name} cannot start without")
+            value = await self._function(copy, *args, **kwargs)
+            await call.end_inner()  # From here on, nothing may write to the copy.
+            await in_thread(_require, copy, self.makes, f"{self.name} did not make")
+            workspaces_in(value)  # Raises for a value that cannot be saved, while `ws` is as it was.
+            await in_thread(ws.adopt, copy)
+            return value
+
+        with changing(ws):
+            call = current_call().open(self.name, is_step=True)
+            call.publish("step_started")
+            outcome = "failed"
+            try:
+                value = await call.make(ws, {"source": self._source, "arguments": arguments}, work, lambda _: "always")
+                if place is not None:
+                    await in_thread(call.item.show, ws, place)
+                outcome = "done"
+                return value
+            except Reject:
+                outcome = "rejected"
+                raise
+            finally:
+                call.publish("step_ended", outcome=outcome)
+
+    def _arguments(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
+        """Every argument except the workspace, by name, with the defaults."""
+        bound = inspect.signature(self._function).bind(*args, **kwargs)
+        bound.apply_defaults()
+        return dict(list(bound.arguments.items())[1:])
+
+
+def _require(ws: Workspace, patterns: Sequence[str], message: str) -> None:
+    if missing := [pattern for pattern in patterns if not ws.exists(pattern)]:
+        raise FileProblem(f"{message} {', '.join(missing)}")
 
 
 @overload
@@ -40,4 +93,8 @@ def step(function: StepFunction, /) -> Step: ...
 def step(*, needs: str | Sequence[str] = (), makes: str | Sequence[str] = ()) -> Callable[[StepFunction], Step]: ...
 def step(function=None, /, *, needs=(), makes=()):
     """Turn an async function into a `Step`. `needs` and `makes` are patterns that must match before and after."""
-    raise NotImplementedError
+
+    def make(function: StepFunction) -> Step:
+        return Step(function, needs=patterns_of(needs), makes=patterns_of(makes))
+
+    return make(function) if function else make
