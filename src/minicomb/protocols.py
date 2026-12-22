@@ -138,6 +138,8 @@ class Message:
     text: str
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
+    reasoning: Mapping[str, Any] | None = None
+    """The `reasoning` of the completion that an `assistant` message came from."""
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,9 @@ class Completion:
     usage: Usage = Usage()
     cut: bool = False
     """Whether the model stopped only because it reached its output limit."""
+    reasoning: Mapping[str, Any] | None = None
+    """What the model thought, in a form that only the endpoint knows. Send it back in the message of this completion.
+    A model that uses tools goes on from it, and without it thinks everything through again after each result."""
 
 
 @runtime_checkable

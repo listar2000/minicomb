@@ -124,7 +124,8 @@ class _Chat:
         # Some services refuse a chat with a message that is empty or blank.
         if reply.text.strip() or reply.tool_calls:
             answers = [Message("tool", STOPPED, tool_call_id=call.id) for call in reply.tool_calls]
-            self._messages += [Message("assistant", reply.text, reply.tool_calls), *answers]
+            said = Message("assistant", reply.text, reply.tool_calls, reasoning=reply.reasoning)
+            self._messages += [said, *answers]
         return reply
 
     async def _run(self, reply: Completion, on_event: Callable[[TurnEvent], None]) -> None:

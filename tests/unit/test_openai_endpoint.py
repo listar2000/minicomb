@@ -199,6 +199,42 @@ async def test_tool_calls_are_told_apart_when_a_service_marks_them_loosely(marks
     assert completion.tool_calls == (ToolCall("a", "read", {"lines": 3}), ToolCall("b", "read", {}))
 
 
+@pytest.mark.parametrize(
+    ("deltas", "back"),
+    [
+        ([{"reasoning_content": "Up \ud83d"}, {"reasoning_content": "\ude80"}], {"reasoning_content": "Up \U0001f680"}),
+        (
+            [
+                {"reasoning": "Two ", "reasoning_details": [{"type": "reasoning.text", "text": "Two ", "index": 0}]},
+                {
+                    "reasoning": "steps.",
+                    "reasoning_details": [{"type": "reasoning.text", "text": "steps.", "index": 0}],
+                },
+                {"reasoning_details": [{"type": "reasoning.text", "signature": "abc", "index": 0}]},
+                {"reasoning_details": [{"type": "reasoning.encrypted", "data": "xyz", "index": 1}]},
+            ],
+            {
+                "reasoning_details": [
+                    {"type": "reasoning.text", "text": "Two steps.", "index": 0, "signature": "abc"},
+                    {"type": "reasoning.encrypted", "data": "xyz", "index": 1},
+                ]
+            },
+        ),
+        ([{"reasoning": None, "reasoning_details": []}], {}),
+    ],
+    ids=["text", "parts", "none"],
+)
+async def test_what_a_model_thought_goes_back_in_the_form_it_came(deltas, back):
+    chunks = [{"choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas]
+    escaped = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)  # Only so can it hold half an emoji.
+    async with service(escaped + stream(chunk("Hi.", "stop"))) as (endpoint, requests):
+        first = await ask(endpoint)
+        await ask(endpoint, Message("assistant", first.text, reasoning=first.reasoning))
+
+    assert first.text == "Hi."
+    assert requests[1]["messages"] == [{"role": "assistant", "content": "Hi.", **back}]
+
+
 async def test_a_broken_tool_call_is_sent_back_as_an_object_that_shows_what_the_model_wrote():
     broken = Message("assistant", "\n", (ToolCall("call_0", "bash", '{"command": "ec'),))
     answered = Message("tool", "That was not JSON.", tool_call_id="call_0")

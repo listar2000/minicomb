@@ -81,6 +81,18 @@ async def test_a_call_that_cannot_run_is_answered_with_the_reason(tmp_path, argu
     assert reason in model.requests[1].messages[-1].text
 
 
+async def test_a_model_gets_its_reasoning_back_with_the_result_of_a_command(tmp_path):
+    call = ToolCall("call-1", "bash", {"command": "ls"})
+    model = Model(Completion("", (call,), reasoning={"thought": "First I look around."}), Completion("Done."))
+    chat = await open_chat(tmp_path, model)
+
+    await chat.turn("Go.", on_event=ignore)
+
+    [reply, result] = model.requests[1].messages[-2:]
+    assert reply.reasoning == {"thought": "First I look around."}
+    assert result.role == "tool"
+
+
 async def test_a_reply_that_was_cut_off_is_continued_and_becomes_one_text(tmp_path):
     model = Model(Completion('{"points": ', cut=True), Completion("4}"))
     chat = await open_chat(tmp_path, model)

@@ -122,6 +122,10 @@ class _Answer:
     """A completion whose chunks are still arriving."""
 
     text: str = ""
+    thoughts: dict[str, str] = field(default_factory=dict)
+    """What the model thought, by the name of the field that brought it."""
+    details: list[dict[str, Any]] = field(default_factory=list)
+    """The same as a list of parts, from services that give one. A part may hold a signature or be encrypted."""
     calls: list[_Call] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     finish: str | None = None
@@ -139,6 +143,11 @@ class _Answer:
             self.finish = choice.get("finish_reason") or self.finish
             delta = choice.get("delta") or {}
             text += self.halves.decode((delta.get("content") or "").encode("utf-16-le", "surrogatepass"))
+            for name in ("reasoning_content", "reasoning"):
+                if isinstance(thought := delta.get(name), str):
+                    self.thoughts[name] = self.thoughts.get(name, "") + thought
+            for piece in delta.get("reasoning_details") or ():
+                _add_detail(self.details, piece)
             for piece in delta.get("tool_calls") or ():
                 function = piece.get("function") or {}
                 index, id, name = piece.get("index"), piece.get("id") or "", function.get("name") or ""
@@ -160,13 +169,37 @@ class _Answer:
         if self.finish == "content_filter":
             raise MinicombError("the service's content filter stopped the answer")
         calls = tuple(ToolCall(call.id, call.name, _arguments(call.arguments)) for call in self.calls)
-        return Completion(self.text, calls, self.usage, cut=self.finish == "length")
+        return Completion(self.text, calls, self.usage, cut=self.finish == "length", reasoning=self._reasoning())
+
+    def _reasoning(self) -> Mapping[str, Any] | None:
+        """What the model thought, in one of the forms it came in. Only the list is sure to be complete."""
+        if self.details:
+            whole = [{n: _whole(v) if isinstance(v, str) else v for n, v in part.items()} for part in self.details]
+            return {"reasoning_details": whole}
+        return next(({name: _whole(text)} for name, text in self.thoughts.items() if text), None)
+
+
+def _add_detail(details: list[dict[str, Any]], piece: Mapping[str, Any]) -> None:
+    """Add a piece of the reasoning to the part it belongs to, or start a new part."""
+    last = details[-1] if details else {}
+    if not details or any(last.get(name) != piece.get(name) for name in ("type", "index")):
+        details.append(dict(piece))
+        return
+    for name, value in piece.items():
+        if name in ("text", "summary", "data") and value:
+            last[name] = (last.get(name) or "") + value
+        elif value is not None:
+            last[name] = value
+
+
+def _whole(text: str) -> str:
+    """`text` with the surrogate pairs joined that were split over two pieces."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
 def _arguments(text: str) -> Mapping[str, Any] | str:
     """The object that the model wrote, or its text when that is not one. For a tool without any, some write nothing."""
-    # Join the surrogate pairs that were split over two pieces.
-    text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    text = _whole(text)
     try:
         value = json.loads(text or "{}")
     except ValueError:
@@ -215,7 +248,7 @@ def _body(request: CompletionRequest) -> dict[str, Any]:
 
 
 def _message(message: Message) -> dict[str, Any]:
-    sent: dict[str, Any] = {"role": message.role, "content": message.text}
+    sent: dict[str, Any] = {"role": message.role, "content": message.text, **(message.reasoning or {})}
     if message.tool_calls:
         # Some services refuse a text that is empty or blank.
         sent["content"] = message.text if message.text.strip() else None
