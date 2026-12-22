@@ -40,8 +40,8 @@ class Rubric:
 
     The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes
     when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every
-    criterion needs full points. When it fails, each criterion below full points is a problem. Whether or not it
-    passes, its `CheckResult` has the points and the reasons.
+    criterion needs full points. When it fails, each criterion below full points is a problem. Once the
+    judge has answered, the `CheckResult` has the points and the reasons, also when the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 
