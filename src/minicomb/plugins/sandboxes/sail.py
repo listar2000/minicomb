@@ -4,7 +4,8 @@ It needs the `sail` extra, and a key: in `SAIL_API_KEY`, or from `sail auth logi
 the image names. A command that takes too long is killed with everything it started, except the containers that it
 started, because they belong to the Docker daemon.
 
-If the connection to a running command breaks, Sail takes it up again. A little of the output may then be missing.
+If the connection to a running command breaks, Sail takes it up again, and a part of the output may then be missing. The
+provider notices this when it copies a folder, and when the end of the output is lost. It cannot notice a gap elsewhere.
 """
 
 from __future__ import annotations
@@ -46,10 +47,11 @@ bash -c "$1" bash "$2"
 code=$?
 printf '\\0%s%03d' "$3" $code
 printf '\\0%s%03d' "$3" $code >&2
-exit $code
+exit 0
 """
 """Runs the script $1 with the argument $2, and then prints the mark $3 and the exit code on both outputs. For Sail, a
-command has ended only once nothing holds its output open, so it would wait for a server in the background."""
+command has ended only once nothing holds its output open, so it would wait for a server in the background. The 0 at the
+end says that the mark was printed, also when it does not arrive."""
 
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input. Linux does not take a command of
@@ -57,7 +59,16 @@ more than 128 KiB as an argument."""
 
 UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
 NO_FOLDER = 3
-PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
+PACK = f"""
+cd "$1" || exit {NO_FOLDER}
+exec 3> >(wc -c >&2)
+tar -cf - . | tee /dev/fd/3
+code=${{PIPESTATUS[0]}}
+exec 3>&-
+wait $!
+exit $code
+"""
+"""Prints the folder $1 as a tar file, and then its size on standard error, because a part of it may get lost."""
 
 MARK_SIZE = len("\0") + 32 + len("000")
 """How long the end that RUN prints is, with a mark of 32 characters."""
@@ -200,6 +211,8 @@ class SailSandbox:
             # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
             if exit_code > 1:
                 raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
+            if stderr.split()[-1:] != [b"%d" % archive.tell()]:
+                raise TransientError(f"A part of {source} got lost on its way from the Sail sandbox.")
             await _to_the_end(asyncio.to_thread(unpack, archive, target))
 
     async def stop(self) -> None:
@@ -235,9 +248,11 @@ class SailSandbox:
             if exit_code is not None:
                 process.close()
                 return exit_code
-            # Something killed RUN, perhaps the end of the sandbox.
             exit_code = (await process.wait()).exit_code
             await self._check_running()
+            if exit_code == 0:
+                raise TransientError("The end of a command's output got lost on its way from the Sail sandbox.")
+            # Something killed RUN.
             return exit_code
 
         limit = self._ends_at + 60 - time.monotonic() if timeout_s is None else timeout_s

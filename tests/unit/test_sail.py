@@ -3,7 +3,9 @@
 `tests/live/test_sandbox.py` runs it against Sail."""
 
 import asyncio
+import itertools
 import os
+import signal
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -27,6 +29,7 @@ from sail.errors import (
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.plugins.sandboxes.sail import SailProvider, SailSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
+from tests.support.world import write_files
 
 
 def aio(function: Callable[..., Awaitable[Any]]) -> Any:
@@ -39,22 +42,38 @@ class LocalBox:
 
     sailbox_id = "sb_1"
 
-    def __init__(self, piece: int = 65536) -> None:
+    def __init__(self, piece: int = 65536, lost: Callable[[int], bool] = lambda _: False) -> None:
         self.exec = aio(self._exec)
+        self.run = aio(self._run)
         self._piece = piece
         """How many bytes of output arrive at once."""
+        self._lost = lost
+        """Whether the piece with this number gets lost on its way."""
+        self.keys: list[str] = []
+        """Of the commands so far."""
+        self.killed: list[str] = []
+        """The keys of the commands whose control groups were killed."""
 
-    async def _exec(self, command: list[str], *, cwd: str | None, env: dict[str, str], **_: Any) -> Any:
+    async def _run(self, command: list[str], **_: Any) -> None:
+        self.killed.append(command[-1])
+
+    async def _exec(
+        self, command: list[str], *, cwd: str | None, env: dict[str, str], idempotency_key: str, **_: Any
+    ) -> Any:
+        self.keys.append(idempotency_key)
         pipe = asyncio.subprocess.PIPE
         process = await asyncio.create_subprocess_exec(
-            *command, cwd=cwd, env={**os.environ, **env}, stdin=pipe, stdout=pipe, stderr=pipe
+            *command, cwd=cwd, env={**os.environ, **env}, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 
         async def pieces(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
-            while piece := await stream.read(self._piece):
-                yield piece
+            for number in itertools.count():
+                if not (piece := await stream.read(self._piece)):
+                    return
+                if stream is stderr or not self._lost(number):
+                    yield piece
 
         async def write(data: bytes) -> None:
             stdin.write(data)
@@ -66,11 +85,15 @@ class LocalBox:
         async def wait() -> Any:
             return SimpleNamespace(exit_code=await process.wait())
 
+        async def cancel(*, force: bool) -> None:
+            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGINT)
+
         return SimpleNamespace(
             stdin=SimpleNamespace(write=write, close=close),
             stdout_bytes=pieces(stdout),
             stderr_bytes=pieces(stderr),
             wait=wait,
+            cancel=cancel,
             close=lambda: None,
         )
 
@@ -117,6 +140,46 @@ async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(status)
     status.status, status.reason = "terminated", "lifetime_expired"
     with pytest.raises(TransientError, match="lifetime_expired"):
         await sandbox_on(LocalBox()).exec("kill -KILL $PPID")
+
+
+async def test_a_command_that_takes_too_long_is_killed_and_gives_124(tmp_path):
+    box = LocalBox()
+    result = await sandbox_on(box).exec(f"echo early; sleep 1; touch {tmp_path}/late", timeout_s=0.5)
+    assert (result.exit_code, result.stdout) == (124, "early\n")
+    assert box.killed == box.keys
+    await asyncio.sleep(1)
+    assert not (tmp_path / "late").exists()
+
+
+async def test_a_command_whose_call_is_cancelled_is_killed(tmp_path):
+    box = LocalBox()
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await sandbox_on(box).exec(f"sleep 1; touch {tmp_path}/late")
+    assert box.killed == box.keys
+    await asyncio.sleep(1)
+    assert not (tmp_path / "late").exists()
+
+
+@pytest.mark.parametrize("command", ["seq 1 100000", "seq 1 100000; exit 1"])
+async def test_an_output_whose_end_gets_lost_is_not_taken_for_a_whole_one(command):
+    with pytest.raises(TransientError, match="lost"):
+        await sandbox_on(LocalBox(4096, lost=lambda number: number > 1)).exec(command)
+
+
+async def test_a_folder_arrives_whole_or_not_at_all(tmp_path):
+    source, target = tmp_path / "source", tmp_path / "target"
+    write_files(source, {f"{number}.txt": f"{number}\n" * 999 for number in range(50)})
+    write_files(target, {"before.txt": "still here"})
+    for lost in (lambda number: number == 5, lambda number: number > 5):
+        with pytest.raises(TransientError, match="lost"):
+            await sandbox_on(LocalBox(4096, lost)).download(str(source), target)
+        assert [path.name for path in target.iterdir()] == ["before.txt"]
+
+    await sandbox_on(LocalBox(4096)).download(str(source), target)
+    assert {path.name: path.read_text() for path in target.iterdir()} == {
+        path.name: path.read_text() for path in source.iterdir()
+    }
 
 
 @pytest.mark.parametrize(

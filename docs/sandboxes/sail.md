@@ -14,6 +14,7 @@ It needs the extra `sail`, so write `minicomb[sail]` in the [install command](..
 - **A tag keeps its first version.** Sail remembers which image `me/tools:latest` was when your account first used it. So give a new version of your image a new tag.
 - **`cpus` and `memory_mb` are limits.** You pay for what a sandbox really uses. The system takes up to 1 GB of the memory, and a program that needs more than the rest is killed. Your [plan](https://docs.sailresearch.com/pricing) limits the CPUs of all sandboxes that run at once.
 - **With `network = false`,** an agent's sandbox still reaches the service of its model, on every port and not only over HTTPS, and Sail's own address. It reaches nothing else.
+- **A command's output may have a gap** if the connection to Sail breaks while it runs. If its end is missing, `exec` raises an error that minicomb treats as passing. A gap before that goes unnoticed, so let a long command write what matters to a file. Copying a folder is safe, because minicomb checks that all of it has arrived.
 
 ## Docker inside a sandbox
 
