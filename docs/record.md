@@ -32,7 +32,7 @@ A saved call is reused when everything it depends on is the same:
 
 So if you change a late step, a rerun keeps the earlier calls and continues from there. No other setting counts, so you can raise `turn_timeout_s`, or use another endpoint or sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
-A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last attempt it finished. A new chat starts with those files, which are checked first, and has the attempts that were left, or one if there were none.
+A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. A new chat starts with those files, which are checked first, and has the attempts that were left, or one if there were none.
 
 A rejection is saved too, and raised again on a rerun, so a pipeline that catches one takes the same path.
 
