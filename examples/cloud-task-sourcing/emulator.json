@@ -1,14 +1,14 @@
 {
-  "name": "LocalStack",
-  "documentation": "https://docs.localstack.cloud/aws/services/",
+  "name": "moto server 5.2.7",
+  "documentation": "https://docs.getmoto.org/en/latest/docs/services/",
   "features": {
-    "sqs": {"works": true, "note": "Standard and FIFO queues. Messages outlive their retention period, unless LocalStack was started with SQS_ENABLE_MESSAGE_RETENTION_PERIOD=1."},
-    "sns": {"works": true, "note": "Topics and subscriptions. Filter policies cannot use the cidr operator."},
-    "s3": {"works": true, "note": "Buckets and objects. By default, every caller may do everything."},
-    "dynamodb": {"works": true, "note": "Tables and streams. Of global tables, only version 2019."},
-    "kinesis": {"works": true, "note": "Streams, with the limits for each shard that AWS has."},
-    "eventbridge": {"works": true, "note": "Event buses and rules. Not every operation is there."},
-    "lambda": {"works": true, "note": "Each function runs in a container of its own. An answer cannot be streamed."},
-    "iam-enforcement": {"works": false, "note": "By default, policies are stored and nothing is refused because of them."}
+    "sqs": {"works": true, "note": "Standard and FIFO queues, with delays, visibility timeouts and dead-letter queues. An expired message is not delivered, but it is still counted and can reach the dead-letter queue."},
+    "sns": {"works": true, "note": "Topics that send to SQS. Filter policies cannot use the cidr operator."},
+    "s3": {"works": true, "note": "Buckets, versions, conditional writes, and events to SQS. Every caller with a key may do everything, except what a bucket policy denies, and that is denied to everyone."},
+    "dynamodb": {"works": true, "note": "Tables, conditional writes, transactions and streams. Expired items stay, and there are no global tables."},
+    "kinesis": {"works": true, "note": "Streams that keep the order within a shard. A shard has no limit on how much it takes."},
+    "eventbridge": {"works": true, "note": "Rules that match events and send them to SQS. A rule with a schedule never runs."},
+    "lambda": {"works": false, "note": "A function needs Docker, which the task's container does not have. Run the code as a process instead."},
+    "iam-enforcement": {"works": false, "note": "By default, policies of users and roles are stored and nothing is refused because of them."}
   }
 }
