@@ -1,7 +1,7 @@
 """The `modal` sandbox provider: Modal sandboxes, in an app called `minicomb`.
 
 It needs the `modal` extra, and a token: from `modal token new`, or in `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Modal
-allows a lifetime of up to 24 hours.
+allows a lifetime of up to 24 hours. Commands run as root, whatever user the image names.
 
 A command that takes too long is killed with everything it started. A process escapes only if its environment was
 replaced, as `sudo` does, and no running process above it has the command's environment. It may then live until the
@@ -86,7 +86,8 @@ and every descendant of one. They are stopped first, so that none can start anot
 kills only the first process."""
 
 UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
-PACK = 'cd "$1" || exit 3; tar -cf - .'
+NO_FOLDER = 3
+PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
 
 PIECE = 8 * 1024 * 1024
 LIMIT_S = 30
@@ -208,6 +209,8 @@ class ModalSandbox:
     async def download(self, source: str, target: Path) -> None:
         with tempfile.TemporaryFile() as archive:
             exit_code, stderr = await self._run(PACK, io.BytesIO(), archive.write, argument=source)
+            if exit_code == NO_FOLDER:
+                raise FileProblem(f"The sandbox has no folder {source}.")
             # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
             if exit_code > 1:
                 raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
@@ -299,10 +302,13 @@ class ModalSandbox:
                 raise
 
     async def _check_running(self) -> None:
-        """Raise if the sandbox has ended, which looks as if somebody had killed the command."""
+        """Raise if the sandbox has ended, which looks as if somebody had killed the command.
+
+        What failed may work in a new sandbox.
+        """
         status = await self._sandbox.status.aio()
         if status.state in (SandboxState.TERMINATING, SandboxState.TERMINATED):
-            raise MinicombError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
+            raise TransientError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
 
 
 @contextmanager
@@ -331,12 +337,17 @@ async def _read(stream: StreamReader[bytes], receive: Callable[[bytes], object])
 
 
 async def _to_the_end(work: Coroutine[None, None, None]) -> None:
-    """Wait for `work`, also when the call is cancelled, so that nothing goes on after it."""
+    """Wait for `work`, however often the call is cancelled meanwhile, so that nothing goes on after it."""
     working = asyncio.ensure_future(work)
-    try:
-        await asyncio.shield(working)
-    finally:
-        await asyncio.wait({working})
+    cancelled = None
+    while not working.done():
+        try:
+            await asyncio.wait({working})
+        except asyncio.CancelledError as error:
+            cancelled = error
+    if cancelled:
+        raise cancelled from working.exception()
+    await working
 
 
 def _pack(source: Path, archive: BinaryIO) -> None:

@@ -17,7 +17,7 @@ import modal
 import pytest
 from modal.types import SandboxState
 
-from minicomb.errors import MinicombError, TransientError
+from minicomb.errors import FileProblem, TransientError
 from minicomb.protocols import ExecResult, SandboxSpec
 from minicomb.sandboxes.modal import ModalProvider, ModalSandbox
 
@@ -126,7 +126,7 @@ async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(code):
     local = LocalSandbox()
     assert (await sandbox_on(local).exec(f"exit {code}")).exit_code == code
     local.running = False
-    with pytest.raises(MinicombError, match="its lifetime is over"):
+    with pytest.raises(TransientError, match="its lifetime is over"):
         await sandbox_on(local).exec(f"exit {code}")
 
 
@@ -159,6 +159,11 @@ def member(name: str, kind: bytes = tarfile.REGTYPE, to: str = "") -> tarfile.Ta
     made = tarfile.TarInfo(name)
     made.type, made.linkname = kind, to
     return made
+
+
+async def test_a_download_of_a_folder_that_does_not_exist_is_a_file_problem(tmp_path):
+    with pytest.raises(FileProblem, match="nowhere"):
+        await sandbox_on(LocalSandbox()).download(str(tmp_path / "nowhere"), tmp_path / "target")
 
 
 async def test_a_round_trip_keeps_the_modes_of_folders(tmp_path):
@@ -214,7 +219,8 @@ async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, t
     assert not any(path.is_file() and "secret" in path.read_text() for path in target.iterdir())
 
 
-async def test_a_creation_that_is_cancelled_leaves_no_sandbox(monkeypatch):
+@pytest.mark.parametrize("times", [1, 3])
+async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, monkeypatch):
     local = LocalSandbox()
     asked, answered = asyncio.Event(), asyncio.Event()
 
@@ -232,8 +238,9 @@ async def test_a_creation_that_is_cancelled_leaves_no_sandbox(monkeypatch):
 
     creating = asyncio.create_task(ModalProvider().create(SandboxSpec(image="python:3.12")))
     await asked.wait()
-    creating.cancel()
-    await asyncio.sleep(0)
+    for _ in range(times):
+        creating.cancel()
+        await asyncio.sleep(0.01)
     answered.set()
     with pytest.raises(asyncio.CancelledError):
         await creating
