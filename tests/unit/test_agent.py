@@ -1,6 +1,7 @@
 """Loops and chats: what the core suite does not reach."""
 
 import asyncio
+import re
 import time
 from contextlib import suppress
 
@@ -94,6 +95,28 @@ async def test_a_turn_that_is_sent_again_starts_from_the_same_files(world):
     item = await world.run_one(pipeline, {"log.md": "Sun.\n"})
 
     assert item.files == {"log.md": "Sun.\nRain.\n"}, item.reason
+
+
+async def test_problems_that_would_fill_the_chat_are_in_a_file_that_the_agent_can_read(world):
+    @check
+    def tests_pass(ws):
+        yield "Line of a long log.\n" * 5000 + f"{ws.read('state.txt')} is wrong."
+
+    @step
+    async def pipeline(ws):
+        await Agent("fixer").work(ws, "Fix it.", until=[tests_pass], check_first=True, attempts=2)
+
+    told = []
+
+    def fixer(turn):
+        (place,) = re.findall(r"/\S+\.md", turn.message)
+        told.append((len(turn.message) < 1000, (turn.reading.parent / place[1:]).read_text().splitlines()[-1]))
+        turn.write("state.txt", "Second")
+
+    world.agent("fixer", fixer)
+    item = await world.run_one(pipeline, {"state.txt": "First"})
+
+    assert told == [(True, "First is wrong."), (True, "Second is wrong.")], item.reason
 
 
 async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one_more(world):
