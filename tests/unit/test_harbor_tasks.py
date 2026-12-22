@@ -10,7 +10,7 @@ from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.harbor import solution_fails, solve
 from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
-from tests.support.world import World, read_files
+from tests.support.world import World, read_files, write_files
 
 TASK = {
     "task.toml": 'schema_version = "1.4"\n',
@@ -109,11 +109,14 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
     def trial(run):
         if run.number == 3:
             return None
-        verifier = run.folder / ("steps/build/verifier" if run.number == 2 else "verifier")
-        verifier.mkdir(parents=True)
-        (verifier / "test-stdout.txt").write_text(f"output {run.number}")
+        fault = {"exception_type": "AgentTimeoutError", "exception_message": f"too slow in trial {run.number}"}
         if run.number == 1:
-            (run.folder / "exception.txt").write_text("Traceback:\nAgentTimeoutError: timed out after 60 seconds\n")
+            files = {"verifier/test-stdout.txt": "output 1", "verifier/pytest.log": "log 1"}
+            files["result.json"] = {"exception_info": fault, "step_results": None}
+        else:
+            files = {"steps/build/verifier/test-stdout.txt": "output 2"}
+            files["result.json"] = {"exception_info": None, "step_results": [{"exception_info": fault}]}
+        write_files(run.folder, files)
         return float(run.number == 2)
 
     world.agent("solver")
@@ -124,11 +127,11 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
         trials = await solve(ws, Agent("solver"), times=3, allow_fewer=True)
         return trials.logs.read("summary.md").split("\n## ")
 
-    summary, timed_out, passed, invalid = (await world.run_one(pipeline, TASK)).value
+    summary, failed, passed, invalid = (await world.run_one(pipeline, TASK)).value
 
     assert "1 of 3 trials passed" in summary
-    assert all(text in timed_out for text in ["trial-1", "failed", "timed out after 60 seconds", "output 1"])
-    assert all(text in passed for text in ["trial-2", "passed", "steps/build", "output 2"])
+    assert all(text in failed for text in ["trial-1", "failed", "AgentTimeoutError: too slow", "output 1", "log 1"])
+    assert all(text in passed for text in ["trial-2", "passed", "too slow in trial 2", "steps/build", "output 2"])
     assert all(text in invalid for text in ["trial-3", "no reward", "the trial's sandbox died"])
 
 
@@ -165,6 +168,7 @@ async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_wit
 
     await world.run_one(pipeline, TASK)
     kept = [path.relative_to(world.out).as_posix() for path in world.out.rglob("reward.txt")]
+    world.out = world.out.rename(world.out.with_name("moved"))
     await world.run_one(pipeline, TASK)
 
     assert kept == ["harbor/item-solver-1/fake-1/reward.txt"]

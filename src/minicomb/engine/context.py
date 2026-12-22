@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
@@ -22,7 +22,7 @@ from minicomb.engine.call import Reuse, Start, current_call
 from minicomb.engine.call import in_thread as in_thread
 from minicomb.engine.call import to_the_end as to_the_end
 from minicomb.engine.events import EventKind
-from minicomb.errors import TransientError, WorkspaceBusy
+from minicomb.errors import MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import (
     Completion,
     CompletionRequest,
@@ -139,15 +139,18 @@ async def kept_folder(group: str, name: str) -> AsyncIterator[Path]:
     """A new folder in the record, such as `harbor/<item>-<name>-1`, for what another program writes in this block.
 
     So a person can look at it while the program runs, and also when the call is not saved. Nothing deletes it. Keys
-    in it are replaced at the end of the block, so a crash can leave them there.
+    in it are replaced at the end of the block, so a crash can leave them there. Raise `MinicombError` when that is not
+    allowed, as for files of root, which Docker leaves when the program was killed.
     """
     call = current_call()
     folder = await in_thread(call.item.new_folder, group, name)
     try:
         yield folder
     finally:
-        with suppress(PermissionError):  # Docker leaves files that belong to root when the program was killed.
+        try:
             await in_thread(call.run.record.secrets.clean_files, folder)
+        except OSError as error:
+            raise MinicombError(f"{folder} may still hold a key, because minicomb cannot clean it: {error}") from error
 
 
 @asynccontextmanager

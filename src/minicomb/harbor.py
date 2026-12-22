@@ -289,16 +289,17 @@ async def _try_solution(ws: Workspace, name: str) -> tuple[Trial, str]:
 
 
 def _printed(trial: Trial) -> str:
-    """Why a graded trial ended early, and the end of what the task's own solution and the tests printed."""
+    """Why a graded trial ended early, and the end of what the task's own solution and the tests wrote."""
     files = Workspace(trial.folder)
     printed = ""
-    if trial.valid and files.exists("exception.txt"):
-        # A traceback. The tests graded what the solver had done until then.
-        printed += f"\n\nIt ended early: {files.read('exception.txt').strip().rpartition('\n')[2]}"
-    for who, name in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt")):
-        # A script may put a link there that leads out of the folder, and `files` leaves that out.
-        for path in files.files(name, f"steps/*/{name}"):
+    if trial.valid and files.exists("result.json"):
+        result = files.json("result.json")
+        for part in (result, *(result.get("step_results") or ())):
+            if fault := part.get("exception_info"):
+                printed += f"\n\nIt ended early: {fault['exception_type']}: {_end(fault['exception_message'])}"
+    for who, *names in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt", "verifier/*.log")):
+        # If the task has steps, each has its own files. A link that leads out of the folder is not among them.
+        for path in files.files(*names, *(f"steps/*/{name}" for name in names)):
             text = files.read_bytes(path).decode(errors="replace")
-            step = path.removesuffix(name)
-            printed += f"\n\nThe end of what the {who} printed{step and f' in {step}'}:\n{_end(text)}"
+            printed += f"\n\nThe end of {path}, from the {who}:\n{_end(text)}"
     return printed

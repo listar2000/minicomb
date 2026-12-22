@@ -86,7 +86,7 @@ It lists each time that Harbor ran, under the name of the item and of the solver
 
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 
-Keys in these files are replaced when Harbor has ended. If minicomb itself is killed before that, look for keys before you pass the record on.
+Keys in these files are replaced when Harbor has ended. If minicomb may not change one of them, such as a file that Docker left to root, the item fails and the error names the folder. After that, or if minicomb itself was killed, look for keys before you pass the record on.
 
 ## Cost
 

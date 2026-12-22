@@ -157,7 +157,7 @@ class SavedCall:
 
     def load(self) -> Any:
         """The value it returned, or the `Reject` it raised, with workspaces of its own. Raise `LookupError` when a
-        class or a function in it is not in the code any more, or when someone deleted a folder in it."""
+        class or a function in it is not in the code any more, or when a folder in it is gone or cannot be read."""
         result = decode(self.result, self._fork)
         if self.rejection is None:
             return result
@@ -169,9 +169,11 @@ class SavedCall:
 
     def _fork(self, name: str) -> Workspace:
         folder = self.folder / name
-        if not folder.is_dir():
-            raise LookupError(f"{folder} is gone")
-        return Workspace(folder).fork()
+        try:
+            os.listdir(folder)  # A copy of a folder that is gone would be empty.
+            return Workspace(folder).fork()
+        except OSError as error:
+            raise LookupError(f"{folder} is gone or cannot be read") from error
 
     def as_record(self) -> CallRecord:
         assert self.outcome != "cut off"
