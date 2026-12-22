@@ -91,6 +91,7 @@ class SandboxSettings:
     name: str = DEFAULT
     use: str = "docker"
     image: str | None = "python:3.12"
+    """None in a table that has a `build`."""
     build: Path | None = None
     cpus: float = field(default=2, metadata={"above": 0})
     memory_mb: int = field(default=4096, metadata={"above": 0})
@@ -156,8 +157,9 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     """Read `minicomb.toml`. `path` None gives the defaults.
 
     `overrides` maps a dotted key, such as `agent.writer.model`, to a value, read as TOML when it parses and as a
-    string otherwise. A name that has no table yet starts with a copy of `default`'s, with its overrides. A
-    relative `build` path is read from the settings file's folder.
+    string otherwise. A name that has no table yet starts with a copy of `default`'s, with its overrides. An
+    override of a sandbox's `image` or `build` replaces the other one. A relative `build` path is read from the settings
+    file's folder.
 
     An unknown key, a wrong type, a number outside its field's limit, a sandbox with both `image` and `build`, or bad
     TOML raises `SettingsError` naming the key and the file, or `--set` for an override.
@@ -169,6 +171,12 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     # `default` goes first, because a name without a table starts with a copy of it.
     for key in sorted(overrides, key=lambda key: key.split(".")[1:2] != [DEFAULT]):
         _override(tables, key, overrides[key])
+        # An image and a build replace each other, unless both are overridden, which is a mistake.
+        match key.split("."):
+            case ["sandbox", name, "image"] if f"sandbox.{name}.build" not in overrides:
+                tables["sandbox"][name].pop("build", None)
+            case ["sandbox", name, "build"] if f"sandbox.{name}.image" not in overrides:
+                tables["sandbox"][name].pop("image", None)
         # What came before was fine, so a mistake found here is in this override.
         settings = _to_settings(tables, "--set", folder)
     return settings
@@ -261,11 +269,14 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
 
     sandboxes = each(SandboxSettings, "sandbox")
     for name, table in tables.get("sandbox", {}).items():
-        if "image" in table and "build" in table:
-            raise SettingsError(f"{source}: sandbox.{name}: it has both image and build; choose one")
+        if "build" in table:
+            if "image" in table:
+                raise SettingsError(f"{source}: sandbox.{name}: it has both image and build; choose one")
+            sandboxes[name] = replace(sandboxes[name], image=None)
     endpoints = each(EndpointSettings, "endpoint")
     for name, endpoint in endpoints.items():
-        # Other errors show this name, so make sure that it is not the key itself.
+        # Other errors show this name. A key pasted here by mistake is caught only if it has a character that a name
+        # cannot have, such as a hyphen.
         if endpoint.key_env is not None and not endpoint.key_env.isidentifier():
             raise SettingsError(f"{source}: endpoint.{name}.key_env: expected the name of an environment variable")
     return Settings(

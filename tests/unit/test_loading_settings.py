@@ -74,6 +74,22 @@ def test_overrides_of_the_default_table_count_for_a_name_without_one_in_any_orde
     assert settings.agent("writer").options == {"reasoning": {"effort": "low", "summary": True}}
 
 
+def test_overriding_the_image_or_the_build_replaces_the_other_one(load, tmp_path):
+    image, build = '[sandbox.default]\nimage = "debian:12"', '[sandbox.default]\nbuild = "old"'
+
+    # `tools` has no table, so it starts with what `default` has.
+    for name in ("default", "tools"):
+        built = load(image, {f"sandbox.{name}.build": "new"}).sandbox(name)
+        assert (built.image, built.build) == (None, tmp_path / "new")
+        pulled = load(build, {f"sandbox.{name}.image": "ubuntu:24.04"}).sandbox(name)
+        assert (pulled.image, pulled.build) == ("ubuntu:24.04", None)
+
+
+def test_a_mistake_in_an_override_is_blamed_on_the_override_and_not_on_the_file(load):
+    with pytest.raises(SettingsError, match=r"^--set: sandbox\.default: .*choose one"):
+        load("", {"sandbox.default.image": "debian:12", "sandbox.default.build": "images/tools"})
+
+
 def test_a_misspelt_option_of_a_plugin_gets_a_suggestion(tmp_path, monkeypatch):
     (tmp_path / "suggesting_plugin.py").write_text(
         "class Provider:\n    def __init__(self, region='us'):\n        pass\n"
