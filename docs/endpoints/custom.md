@@ -44,8 +44,8 @@ key_env = "MODELS_KEY"
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file.
 
-It leaves out streaming, so the display shows a reply only when it is whole. It does not say what a request cost, or whether the output limit cut a reply off. It also ignores the tools in a request, which only a harness sends.
+It leaves out streaming, so the display shows a reply only when it is whole. It does not say what a request cost, or whether the output limit cut a reply off.
 
 ## Who uses it
 
-An LLM, such as the judge of a rubric, always goes through `complete`. An agent does only if its harness calls `complete`. The built-in [harnesses](../harnesses/README.md) run programs that send their own requests to `url`, in the API that each program knows. So for a service with an API of its own, agents need [a harness of your own](../harnesses/custom.md) too.
+An LLM, such as the judge of a rubric, goes through `complete`. An agent does not: its [harness](../harnesses/README.md) runs a program that sends its own requests to `url` with `key`, in the API that this program knows. So for a service with an API of its own, agents need [a harness of your own](../harnesses/custom.md) too.
