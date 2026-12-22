@@ -1,11 +1,13 @@
 """How minicomb runs the program that a harness describes."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from minicomb import Agent, MinicombError, open_sandbox, step
 from minicomb.engine.record import open_record
+from minicomb.engine.runner import run_pipeline
 from minicomb.protocols import TurnEvent
 from tests.support.world import KEY
 
@@ -62,8 +64,30 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
     assert (agents.reachable, other.setup, other.reachable) == ("fake.invalid", "", None)
 
 
+@pytest.mark.parametrize(
+    ("url", "status"),
+    [("https://fake.invalid/v1", "done"), ("http://fake.invalid", "failed"), ("https://fake.invalid:8443", "failed")],
+)
+async def test_without_a_network_an_agent_needs_a_model_that_https_reaches(world, url, status):
+    @step
+    async def pipeline(ws):
+        await Agent("helper").chat(ws).say("Look around.")
+
+    world.agent("helper", harness=f"{__name__}:Repeats")
+    settings = replace(
+        world.settings,
+        endpoints={"default": replace(world.settings.endpoints["default"], url=url)},
+        sandboxes={"default": replace(world.settings.sandboxes["default"], network=False)},
+    )
+    await run_pipeline(pipeline, None, world.out, settings)
+
+    item = open_record(world.out).item("item")
+    assert item.status == status
+    assert ("over HTTPS" in (item.reason or "")) == (status == "failed")
+
+
 class Remembers(Program):
-    """It keeps each message. One with "break" fails the first time, and one with "wait" never ends."""
+    """It keeps each message. One with "break" fails the first time, and "wait" and "hang" never end."""
 
     run = """
         note() { echo "{\\"note\\": \\"$1\\"}" >> "$MEMORY/log-1.jsonl"; }
@@ -77,10 +101,10 @@ class Remembers(Program):
                     exit
                 fi
                 ;;
-            wait*)
-                trap 'note interrupted; exit' INT
+            wait | hang)
+                [[ $message == hang ]] || trap 'note interrupted; exit' INT
                 (trap '' INT; echo $BASHPID > ../stubborn; exec sleep 60) &
-                wait
+                sleep 60 & wait
                 ;;
         esac
         echo '{"kind": "reply", "text": "Yes."}'
@@ -88,14 +112,15 @@ class Remembers(Program):
     session = "log-*.jsonl"
 
 
-async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world):
+@pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
+async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, message, noted):
     @step
     async def pipeline(ws):
         chat = Agent("helper").chat(ws)
         await chat.say("start")
         await chat.say("break")
         with pytest.raises(MinicombError, match="took longer"):
-            await chat.say("wait")
+            await chat.say(message)
         left = await world.sandboxes[0].exec("while kill -0 $(cat stubborn); do sleep 0.01; done", timeout_s=5)
         await chat.say("end")
         return left.exit_code
@@ -107,7 +132,7 @@ async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stop
     [call] = open_record(world.out).item("item").calls
     [session] = call.sessions
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
-    assert notes == ["start", "break", "wait", "interrupted", "end"]
+    assert notes == ["start", "break", *noted, "end"]
 
 
 class BreaksOff(Program):

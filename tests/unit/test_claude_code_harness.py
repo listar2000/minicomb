@@ -161,7 +161,9 @@ class Started:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.sandbox = LoudSandbox(SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}"}), folder)
+        self.sandbox = LoudSandbox(
+            SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}", "LANG": "C.UTF-8"}), folder
+        )
         (folder / "bin").mkdir()
         (folder / "bin/claude").write_text(PROGRAM)
         (folder / "bin/claude").chmod(0o755)
@@ -182,7 +184,10 @@ def started(tmp_path: Path) -> Started:
     return Started(tmp_path)
 
 
-@pytest.mark.parametrize("message", ["/clear", "Say \"hé\"\\n\n\tto $HOME,\r\n `ls` '%s' & {}"])
+@pytest.mark.timeout(10)  # Escaping the long one would take bash minutes, if it looked at each character.
+@pytest.mark.parametrize(
+    "message", ["/clear", "Say \"hé\"\\n\n\tto $HOME,\r\n `ls` '%s' & {}", "\n".join(['Größe: "3"'] * 10_000)]
+)
 async def test_a_message_reaches_the_program_as_it_is(started, message):
     await started.turn(message)
 

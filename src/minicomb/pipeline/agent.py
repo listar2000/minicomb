@@ -11,7 +11,6 @@ from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Self
-from urllib.parse import urlsplit
 
 from jsonschema.validators import validator_for
 
@@ -350,7 +349,7 @@ class _OpenAgent:
         opening = open_agent_sandbox(
             mine.sandbox,
             setup=setup_of(plugin("harness", mine.harness)),
-            reachable=urlsplit(plugin("endpoint", mine.endpoint).url).hostname,
+            url=plugin("endpoint", mine.endpoint).url,
             env=variables_for(mine),
         )
         sandbox = await self._open.enter_async_context(opening)

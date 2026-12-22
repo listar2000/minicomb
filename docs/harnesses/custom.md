@@ -17,7 +17,7 @@ class MiniSweAgent:
     run = """
         export OPENAI_BASE_URL=$MODEL_URL OPENAI_API_KEY=$MODEL_KEY MSWEA_CONFIGURED=1 MSWEA_COST_TRACKING=ignore_errors
         { cat; echo; } >> "$MEMORY/messages"  # It cannot go on with a chat, so it gets all messages again.
-        echo "{model: {model_kwargs: {extra_body: $MODEL_OPTIONS}}}" > "$MEMORY/options.yaml"
+        echo "{model: {context_window: 200000, model_kwargs: {extra_body: $MODEL_OPTIONS}}}" > "$MEMORY/options.yaml"
         mini --yolo --exit-immediately --cost-limit 0 --model "openai/$MODEL" --config mini.yaml \
             --config "$MEMORY/options.yaml" --task "$(cat "$MEMORY/messages")" --output "$MEMORY/run.json" >&2
         python3 -m json.tool --no-indent "$MEMORY/run.json" | tee "$MEMORY/session.jsonl"
@@ -50,7 +50,7 @@ model = "your/model"
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. The image of the sandbox needs what your scripts use besides `bash` and `curl`, which is Python here.
 
-It leaves out what a harness needs in the long run. A failure never counts as one that may pass, so an overloaded service fails the item. The chat remembers only the messages, not what the agent did after them. And mini-swe-agent does not save what it did when it is interrupted.
+It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The chat remembers only the messages, not what the agent did after them. And mini-swe-agent does not save what it did when it is interrupted.
 
 ## What minicomb does for you
 

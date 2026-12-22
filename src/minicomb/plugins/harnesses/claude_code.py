@@ -64,9 +64,13 @@ if [[ -e $MEMORY/projects ]]; then
 fi
 
 # As JSON and `client_composed`, the message is only text. Otherwise one that starts with a slash is a command.
-message=$(tr -d '\\000-\\010\\013\\014\\016-\\037')
-message=${{message//\\\\/\\\\\\\\}} message=${{message//\\"/\\\\\\"}}
-message=${{message//$'\\n'/\\\\n}} message=${{message//$'\\r'/\\\\r}} message=${{message//$'\\t'/\\\\t}}
+message=$(
+    LC_ALL=C  # Byte by byte. In UTF-8, bash would take half a minute for a long text that is not only ASCII.
+    message=$(tr -d '\\000-\\010\\013\\014\\016-\\037')
+    message=${{message//\\\\/\\\\\\\\}} message=${{message//\\"/\\\\\\"}}
+    message=${{message//$'\\n'/\\\\n}} message=${{message//$'\\r'/\\\\r}} message=${{message//$'\\t'/\\\\t}}
+    printf %s "$message"
+)
 echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}, "client_composed": true}}' |
     claude "${{options[@]}}" |
     {{

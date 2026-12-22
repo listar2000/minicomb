@@ -103,7 +103,8 @@ class HarnessChat:
         before = f"{MEMORY}.before-{self._remembered}"
         script = f"MEMORY={MEMORY}\nexport -n {' '.join(self._variables)}\necho $$\n{self._harness.run}"
         # `set -m` gives the program a process group of its own, so that all of it can be interrupted. The command of a
-        # turn that is being stopped does not end by itself, because only then what it started is killed with it.
+        # turn that is being stopped does not end by itself, because only then what it started is killed with it. So the
+        # program runs in the background: bash itself would end with one that an interrupt has killed.
         return f"""\
 rm -f {STOPPING}
 if [[ -e {before} ]]; then  # The same turn failed earlier.
@@ -111,8 +112,10 @@ if [[ -e {before} ]]; then  # The same turn failed earlier.
 else
     mkdir -p {MEMORY} && rm -rf {MEMORY}.* && cp -a {MEMORY} {MEMORY}.copy && mv {MEMORY}.copy {before}
 fi || exit
+program={shlex.quote(script)}
 set -m
-bash -c {shlex.quote(script)}
+bash -c "$program" <&0 &
+wait $!
 code=$?
 [[ ! -e {STOPPING} ]] || sleep {STOP_LIMIT_S * 2}
 exit $code"""
