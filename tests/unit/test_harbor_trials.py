@@ -35,7 +35,8 @@ def accept():
 
 def write_trials(result, retries=0):
     accept()
-    (folder / "result.json").write_text(json.dumps({"stats": {"n_retries": retries}}))
+    stats = {"n_retries": retries, "n_completed_trials": job["n_samples"]}
+    (folder / "result.json").write_text(json.dumps({"stats": stats}))
     for n in range(job["n_samples"]):
         trial = folder / f"task__{n}"
         trial.mkdir()
@@ -258,17 +259,25 @@ async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, ag
         assert trial.usage == usage
 
 
-async def test_a_person_can_follow_how_many_trials_have_ended(run, monkeypatch):
+async def test_a_person_can_follow_how_many_trials_have_ended(run, monkeypatch, tmp_path):
     monkeypatch.setattr("minicomb.plugins.trials.harbor._LOOK_AGAIN_S", 0.05)
-    told = []
-    script = """
-for text in ['{"sta', '{"stats": {"n_completed_trials": 0}}', '{"stats": {"n_completed_trials": 1}}']:
-    (folder / "result.json").write_text(text)
-    time.sleep(0.3)
-"""
-    await run(script + result({"reward": 1}), on_ended=told.append)
+    heard, told = tmp_path / "heard", []
 
-    assert told == [1]
+    def on_ended(ended: int) -> None:
+        told.append(ended)
+        heard.touch()
+
+    script = f"""
+for text in ['{{"sta', '{{"stats": {{"n_completed_trials": 0}}}}', '{{"stats": {{"n_completed_trials": 1}}}}']:
+    (folder / "result.json").write_text(text)
+    time.sleep(0.2)
+give_up = time.time() + 20
+while not Path({str(heard)!r}).exists() and time.time() < give_up:
+    time.sleep(0.01)
+"""
+    await run(script + result({"reward": 1}), on_ended=on_ended)
+
+    assert told in ([1], [1, 2]), "both trials can end just before Harbor does"
 
 
 async def test_what_repeated_trials_spent_is_unknown(run):

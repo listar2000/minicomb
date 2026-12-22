@@ -76,4 +76,4 @@ A narrow terminal leaves out the cost of each item. When not everything fits on 
 
 Control characters in what an agent writes are left out, so it cannot change your terminal.
 
-When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, and for each retry. The same summary follows at the end.
+When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. The same summary follows at the end.

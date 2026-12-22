@@ -297,7 +297,7 @@ class TrialRunner(Protocol):
         so a solver must not find it.
 
         Call `on_ended` with the number of trials that have ended, each time it changes, so that a person sees how far
-        they are. A runner that does not know the number may leave this argument out.
+        they are. A runner that does not know the number need not call it.
 
         Give no reward to a trial that the solver's service spoiled, even if the tests graded it. Raise
         `TransientError` when the platform failed; minicomb then runs all the trials again.

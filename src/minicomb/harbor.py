@@ -130,7 +130,7 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
         def on_ended(ended: int) -> None:
             emit("trials_ended", ended=before + ended, trials=before + count)
 
-        # A single trial has no progress to show, and not every trial runner knows how far it is.
+        # A single trial has no progress to show, and a trial runner may be older than this argument.
         followed = times > 1 and "on_ended" in signature(runner.run).parameters
         spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
         try:

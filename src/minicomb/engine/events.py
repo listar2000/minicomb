@@ -103,6 +103,7 @@ class ItemState:
                 _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
             case "turn_started":
                 _set_last(self._texts, event.step, "")
+                self._trials.pop(event.step, None)  # They may have stopped with an error that the step has caught.
             case "text" | "tool":
                 text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())}\n"
                 self._texts[event.step] = (self._texts.get(event.step, "") + text)[-2000:]
@@ -115,6 +116,7 @@ class ItemState:
             case "retry_started":
                 _set_last(self._retries, event.step, (data["error"], data["retry"]))
                 self._texts.pop(event.step, None)  # A turn that is retried writes its text again.
+                self._trials.pop(event.step, None)
                 self.retries += 1
             case "retry_ended":
                 self._retries.pop(event.step, None)

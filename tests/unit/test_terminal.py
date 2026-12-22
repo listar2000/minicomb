@@ -147,17 +147,28 @@ def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
 
 
 def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
-    lines = _lines(console(), RunState("pipe", {"a": running("a", trials=4, trials_ended=2)}), 0, 80)
-    assert any("2 of 4 trials ended" in line.plain for line in lines)
+    again = running("a", trials=4, trials_ended=2, retry=1, retrying="Modal is down")
+    for item in (running("a", trials=4, trials_ended=2), again):
+        lines = _lines(console(), RunState("pipe", {"a": item}), 0, 80)
+        assert any("2 of 4 trials ended" in line.plain for line in lines)
 
+    retry = {"retry": 1, "retries": 2, "wait_s": 5, "error": "Modal is down"}
     with display() as show:
         show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
         show(Event("item_started", 100, "a"))
-        for ended in range(3):
-            show(Event("trials_ended", 101, "a", "pipe", {"ended": ended, "trials": 2}))
+        show(Event("trials_ended", 101, "a", "pipe", {"ended": 0, "trials": 2}))
+        show(Event("trials_ended", 102, "a", "pipe", {"ended": 1, "trials": 2}))
+        show(Event("retry_started", 103, "a", "pipe", retry))
+        show(Event("trials_ended", 108, "a", "pipe", {"ended": 0, "trials": 2}))
         lines = capsys.readouterr().out.splitlines()
 
-    assert [line.split("running")[1].strip() for line in lines] == ["", "0 of 2 trials ended", "1 of 2 trials ended"]
+    assert [line.split("running")[1].strip() for line in lines] == [
+        "",
+        "0 of 2 trials ended",
+        "1 of 2 trials ended",
+        "retry 1: Modal is down",
+        "0 of 2 trials ended  retry 1: Modal is down",
+    ]
 
 
 def test_a_run_that_never_started_leaves_nothing():

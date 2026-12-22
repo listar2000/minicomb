@@ -2,6 +2,8 @@
 
 from typing import Any
 
+import pytest
+
 from minicomb.engine.events import Event, fold, sum_steps
 
 
@@ -111,6 +113,22 @@ def test_an_item_shows_the_trials_that_still_run():
         shown.append((item.trials_ended, item.trials))
 
     assert shown == [(0, 2), (1, 2), (0, 0), (2, 3), (0, 0)], "one trial had no reward, so another replaces it"
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        event("retry_started", "a", "pipe", retry=1, retries=2, wait_s=5, error="the service is down"),
+        event("turn_started", "a", "pipe"),
+        event("step_ended", "a", "pipe"),
+    ],
+)
+def test_trials_that_stopped_with_an_error_are_not_shown_any_more(then):
+    trials = event("trials_ended", "a", "pipe", ended=1, trials=2)
+
+    item = fold([*started("a"), event("step_started", "a", "pipe"), trials, then]).items["a"]
+
+    assert (item.trials_ended, item.trials) == (0, 0)
 
 
 def test_the_text_of_a_turn_that_is_retried_is_not_shown_twice():
