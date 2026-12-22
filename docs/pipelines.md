@@ -60,7 +60,7 @@ except Reject as rejection:
     ws.adopt(rejection.workspace, "draft.md")
 ```
 
-`patience=2` gives up after two attempts in a row with the same problems. It cannot help with a rubric, whose judge words a problem anew each time. `check_first=True` skips the agent if the files already pass. `reading={"trials": logs}` puts more folders beside the workspace, at `/reading/trials`, and nothing written there is kept.
+`patience=2` gives up after two attempts in a row with the same problems. It cannot help with a rubric, whose judge words a problem anew each time. `check_first=True` skips the agent if the files already pass. `reading={"trials": logs}` puts more folders beside the workspace, at `/reading/trials`. The agent's first message names them, and nothing written there is kept.
 
 For anything else, use Python. This judges at most four times and revises in between:
 

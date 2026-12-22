@@ -2,16 +2,41 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from contextlib import AsyncExitStack, aclosing
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Self
 
-from minicomb.checks import Checks
-from minicomb.workspace import Workspace
+from jsonschema.validators import validator_for
+
+from minicomb._codec import fingerprint
+from minicomb._context import (
+    Start,
+    agent_settings,
+    at_end,
+    changing,
+    emit,
+    llm_settings,
+    plugin,
+    remember,
+    retrying,
+    save_start,
+    saved_call,
+    settings,
+)
+from minicomb.checks import Checks, check, verify
+from minicomb.errors import MinicombError, Reject
+from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox
+from minicomb.sandbox import open_sandbox
+from minicomb.workspace import Workspace, new_folder, patterns_of
 
 type Reading = Mapping[str, Workspace | Path]
-"""Folders an agent may read beside its workspace, by name. It finds each at `/reading/<name>`."""
+"""Folders an agent may read beside its workspace, by name. It finds each at `/reading/<name>`, and its first message
+says so."""
 
 
 @dataclass(frozen=True)
@@ -21,11 +46,17 @@ class Work:
     attempts: int
     """The agent's turns. It is 0 when `check_first` found nothing to do."""
     text: str
-    """The agent's last message."""
+    """The agent's last message. It is empty when the files passed before the agent was asked anything."""
 
 
 class Chat:
     """A conversation you drive yourself. The end of the step or check closes it, and so does `async with`."""
+
+    def __init__(self, partner: _OpenAgent | _OpenLLM) -> None:
+        self._partner = partner
+        self._turn: asyncio.Task[_Reply] | None = None
+        self._closed = False
+        at_end(self.close)
 
     async def say(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
         """Send a message and return the reply's text.
@@ -36,16 +67,43 @@ class Chat:
         Raise `MinicombError` for an agent's turn that took longer than `turn_timeout_s`, and for an LLM's reply that
         its output limit cut off. With `schema`, such a reply goes back like one that does not match.
         """
-        raise NotImplementedError
+        if schema is None:
+            reply = await self._send(message, None)
+            if reply.unfinished:
+                raise MinicombError(f"{self._partner.name}: {reply.unfinished}")
+            return reply.text
+        faults: list[str] = []
+        for _ in range(4):  # The message, and three corrections.
+            reply = await self._send(message, schema)
+            value, faults = (None, [reply.unfinished]) if reply.unfinished else _json_in(reply.text, schema)
+            if not faults:
+                return value
+            message = f"Your reply does not fit:\n{_listed(faults)}\n\nReply again, with only the JSON value."
+        raise MinicombError(f"{self._partner.name} did not give a reply that matches the schema: {'; '.join(faults)}")
 
     async def close(self) -> None:
-        raise NotImplementedError
+        self._closed = True
+        try:
+            if self._turn and not self._turn.done():
+                # Wait for it, or a sandbox that is just being created would appear after everything was closed.
+                self._turn.cancel()
+                await asyncio.wait([self._turn])
+        finally:
+            await self._partner.aclose()
+
+    async def _send(self, message: str, schema: Mapping[str, Any] | None) -> _Reply:
+        if self._closed:
+            raise MinicombError(f"this chat with {self._partner.name} is closed; open one in the step that uses it")
+        if self._turn and not self._turn.done():
+            raise MinicombError(f"{self._partner.name} is still replying; wait for that, or open another chat")
+        self._turn = asyncio.create_task(self._partner.send(message, schema))
+        return await self._turn
 
     async def __aenter__(self) -> Self:
-        raise NotImplementedError
+        return self
 
     async def __aexit__(self, *error: object) -> None:
-        raise NotImplementedError
+        await self.close()
 
 
 @dataclass(frozen=True)
@@ -77,12 +135,54 @@ class Agent:
         with the same problems. With `check_first`, the checks run before the first turn, which is skipped if they
         pass and otherwise carries their problems.
         """
-        raise NotImplementedError
+        checks = [_made.bind(patterns=patterns_of(makes)), *until] if makes else until
+        folders = _workspaces(reading)
+
+        async def loop(start: Start | None) -> Work:
+            files = await asyncio.to_thread((start.files if start else ws).fork)
+            used = start.attempts if start else 0
+            last = max(used + 1, settings().run.attempts if attempts is None else attempts)
+            message, text = prompt, ""
+            found: list[tuple[str, ...]] = []
+
+            async with aclosing(_OpenAgent(self.name, files, folders)) as agent:
+                report = await verify(files, checks) if start or check_first else None
+                if report:
+                    message = f"{prompt}\n\n{_told(report.problems)}"
+
+                while not (report and report.passed):
+                    used += 1
+                    emit("attempt_started", attempt=used, attempts=last, agent=self.name)
+                    reply = await agent.send(message)
+                    text = reply.text or text
+                    save_start(Start(files, used))  # Before the checks, so that a judge that is down costs no turn.
+
+                    report = await verify(files, checks)
+                    found.append(report.problems)
+                    stuck = patience and found[-patience:] == [report.problems] * patience
+                    if not report.passed and (used == last or stuck):
+                        reason = f"{self.name} left problems after attempt {used} of {last}: "
+                        raise Reject(reason + "".join(report.problems[:1]), problems=report.problems, workspace=files)
+                    message = _told(report.problems, reply.unfinished)
+
+            await _replace(ws, files)
+            return Work(used, text)
+
+        with changing(ws):
+            arguments = {
+                "prompt": prompt,
+                "checks": checks,
+                "reading": await asyncio.to_thread(lambda: {name: fingerprint(folders[name]) for name in folders}),
+                "attempts": attempts,
+                "patience": patience,
+                "check_first": check_first,
+            }
+            return await saved_call(f"{self.name}.work", ws, arguments, loop)
 
     def chat(self, ws: Workspace, *, reading: Reading | None = None) -> Chat:
         """Open a conversation. The agent gets `ws` as it is at each message, and after each reply `ws` holds its
-        edits."""
-        raise NotImplementedError
+        edits. A turn that was stopped leaves its edits there too, because the agent remembers making them."""
+        return Chat(_OpenAgent(self.name, ws, _workspaces(reading)))
 
 
 @dataclass(frozen=True)
@@ -93,7 +193,150 @@ class LLM:
 
     async def ask(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
         """One message and its reply, as `Chat.say` gives it."""
-        raise NotImplementedError
+        return await self.chat().say(message, schema=schema)
 
     def chat(self) -> Chat:
-        raise NotImplementedError
+        return Chat(_OpenLLM(self.name))
+
+
+@dataclass(frozen=True)
+class _Reply:
+    text: str
+    unfinished: str = ""
+    """Why this is not a whole reply, in a sentence that suits the pipeline's author and the model."""
+
+
+class _OpenAgent:
+    """An agent in its sandbox, for one loop or one chat. The sandbox starts with the first message."""
+
+    def __init__(self, name: str, ws: Workspace, reading: Mapping[str, Workspace]) -> None:
+        self.name = name
+        self._ws = ws
+        self._reading = reading
+        self._sandbox: Sandbox | None = None
+        self._chat: HarnessChat | None = None
+        self._open = AsyncExitStack()
+        self._knows_reading = not reading
+
+    async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
+        """Take one turn on the workspace as it is now, and leave the agent's edits in it."""
+        mine = agent_settings(self.name)
+        harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
+        if not self._knows_reading:
+            folders = _listed([f"{READING}/{name}" for name in self._reading])
+            message += f"\n\nYou can also read these folders:\n{folders}"
+        if schema is not None:
+            wanted = json.dumps(schema, ensure_ascii=False)
+            message += f"\n\nReply with only a JSON value that matches this JSON Schema:\n{wanted}"
+
+        async def turn() -> _Reply:
+            # A retry starts from the same files too, because the chat has forgotten the turn that failed.
+            await sandbox.upload(self._ws.path, WORKSPACE)
+            if self._chat is None:
+                self._chat = await harness.open(sandbox, mine, endpoint)
+                self._open.push_async_callback(self._chat.close)
+            emit("turn_started", agent=self.name)
+            limit = asyncio.timeout(mine.turn_timeout_s)
+            try:
+                async with limit:
+                    ended = await self._chat.turn(message, on_event=lambda event: emit(event.kind, text=event.text))
+            except TimeoutError:
+                if not limit.expired():
+                    raise
+                return _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
+            emit("usage", **asdict(ended.usage))
+            return _Reply(ended.text)
+
+        with changing(self._ws):
+            sandbox = self._sandbox or await self._start_sandbox(mine.sandbox)
+            reply = await retrying(turn)
+            self._knows_reading = True
+            remember(*_exchange(message, reply.text))
+            # Into a new folder, where no link that the agent left earlier can lead the download astray.
+            left = Workspace(new_folder())
+            await sandbox.download(WORKSPACE, left.path)
+            await _replace(self._ws, left)
+        return reply
+
+    async def _start_sandbox(self, name: str) -> Sandbox:
+        sandbox = await self._open.enter_async_context(open_sandbox(name))
+        for folder, files in self._reading.items():
+            await sandbox.upload(files.path, f"{READING}/{folder}")
+        self._sandbox = sandbox
+        return sandbox
+
+    async def aclose(self) -> None:
+        await self._open.aclose()
+
+
+class _OpenLLM:
+    """An LLM in a chat, with the messages so far."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._messages: tuple[Message, ...] = ()
+
+    async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
+        mine = llm_settings(self.name)
+        messages = (*self._messages, Message("user", message))
+        emit("turn_started", agent=self.name)
+        # Not through `retrying`: this endpoint retries by itself.
+        ended = await plugin("endpoint", mine.endpoint).complete(
+            CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
+            on_text=lambda text: emit("text", text=text),
+        )
+        emit("usage", **asdict(ended.usage))
+        exchange = _exchange(message, ended.text)
+        remember(*exchange)
+        self._messages += exchange
+        return _Reply(ended.text, "The reply reached the output limit, so it was cut off." if ended.cut else "")
+
+    async def aclose(self) -> None:
+        """Nothing is open."""
+
+
+@check
+def _made(ws: Workspace, patterns: Sequence[str] = ()):
+    for pattern in patterns:
+        if not ws.exists(pattern):
+            yield f"no file matches {pattern}"
+
+
+def _workspaces(reading: Reading | None) -> dict[str, Workspace]:
+    folders = (reading or {}).items()
+    return {name: folder if isinstance(folder, Workspace) else Workspace(folder) for name, folder in folders}
+
+
+async def _replace(ws: Workspace, files: Workspace) -> None:
+    """Make `ws` equal `files`. A thread cannot be stopped, so on cancellation this waits until it has finished."""
+    copying = asyncio.ensure_future(asyncio.to_thread(ws.adopt, files))
+    try:
+        await asyncio.shield(copying)
+    finally:
+        await asyncio.wait([copying])
+
+
+def _exchange(message: str, reply: str) -> tuple[Message, ...]:
+    """A turn's messages. Some services refuse a message that is empty or blank, so such a reply is left out."""
+    question = Message("user", message)
+    return (question, Message("assistant", reply)) if reply.strip() else (question,)
+
+
+def _told(problems: Sequence[str], unfinished: str = "") -> str:
+    """What an agent is told after the checks."""
+    return "\n\n".join(filter(None, [unfinished, f"The files have these problems:\n{_listed(problems)}"]))
+
+
+def _listed(lines: Sequence[str]) -> str:
+    return "\n".join(f"- {line}" for line in lines)
+
+
+def _json_in(reply: str, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
+    """The JSON value in a reply, which may be in a code block, and why it does not match."""
+    blocks = re.findall(r"^```\w*\n(.*?)^```", reply, re.DOTALL | re.MULTILINE)
+    try:
+        value = json.loads(blocks[-1] if blocks else reply)
+    except ValueError as error:
+        return None, [f"it is not JSON: {error}"]
+    errors = validator_for(schema)(schema).iter_errors(value)
+    return value, [f"{error.json_path}: {error.message}" for error in errors]
