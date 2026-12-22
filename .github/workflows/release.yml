@@ -1,0 +1,59 @@
+name: Release
+
+# Pushing a version tag, such as v0.1.0, runs all tests that need no key, builds the package, and publishes both files as
+# a release on GitHub. To make one:
+#
+# 1. In a pull request, set the version with `uv version 0.1.0`, name it in the README's install command, and write the
+#    release notes in docs/releases/v0.1.0.md.
+# 2. Follow the README from an empty folder, with a real model. This workflow has no key, so it cannot do that. The tag
+#    does not exist yet, so put the branch in its place in the install command.
+# 3. Merge, and wait until CI and Docker have passed on main. Then tag that commit:
+#    `git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: 0.13.6
+  UV_PYTHON: "3.12"
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  docker:
+    uses: ./.github/workflows/docker.yml
+
+  release:
+    needs: [ci, docker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: The tag is on main, and the package and the README have its version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_REF_NAME" --jq .status | grep -xE "identical|behind"
+          [ "v$(uv version --short)" = "$GITHUB_REF_NAME" ]
+          grep -F "listar2000/minicomb@$GITHUB_REF_NAME\"" README.md
+      - run: uv build
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.whl dist/*.tar.gz --verify-tag --notes-file "docs/releases/$GITHUB_REF_NAME.md"

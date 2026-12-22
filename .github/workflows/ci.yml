@@ -6,6 +6,8 @@ on:
   pull_request:
     # `edited` because the title and the approval line are checked too.
     types: [opened, synchronize, reopened, edited]
+  # For release.yml.
+  workflow_call:
 
 permissions:
   contents: read
