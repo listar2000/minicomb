@@ -53,14 +53,26 @@ def test_a_file_that_a_pattern_names_is_adopted_with_its_content(tmp_path):
     assert {name: ws.read(name) for name in ws.files()} == {"draft.md": "Best.", "drafts/v2.md": "Best."}
 
 
-def test_adopt_changes_nothing_when_a_link_would_mix_up_two_files(tmp_path):
-    write_files(tmp_path, {"other/all/v1.md": "One.", "other/drafts/v1.md": "Two.", "ws/drafts/v0.md": "Zero."})
+@pytest.mark.parametrize("target", ["drafts/v1.md", "drafts", "nowhere", "../outside", "notes"])
+def test_a_link_gives_way_to_a_folder_that_is_adopted(tmp_path, target):
+    write_files(tmp_path, {"outside/one.md": "Outside.", "ws/drafts/v1.md": "Draft.", "other/notes/one.md": "New."})
     ws = Workspace(tmp_path / "ws")
-    (ws.path / "all").symlink_to("drafts")
+    (ws.path / "notes").symlink_to(target)
+
+    ws.adopt(Workspace(tmp_path / "other"), "notes/")
+
+    assert {name: ws.read(name) for name in ws.files()} == {"drafts/v1.md": "Draft.", "notes/one.md": "New."}
+    assert read_files(tmp_path / "outside") == {"one.md": "Outside."}
+
+
+def test_adopt_refuses_two_files_that_links_make_one(tmp_path):
+    write_files(tmp_path, {"ws/pics/one.png": "1", "other/pics/one.png": "2", "other/photos/one.png": "3"})
+    ws, other = Workspace(tmp_path / "ws"), Workspace(tmp_path / "other")
+    (ws.path / "images").symlink_to("pics")
+    (other.path / "images").symlink_to("photos")
 
     with pytest.raises(FileProblem):
-        ws.adopt(Workspace(tmp_path / "other"), "**")
-    assert {name: ws.read(name) for name in ws.files()} == {"drafts/v0.md": "Zero."}
+        ws.adopt(other, "images/one.png", "pics/one.png")
 
 
 def test_the_executable_bit_and_empty_folders_are_copied(tmp_path):
@@ -144,6 +156,7 @@ def test_only_stars_are_special_in_a_pattern(tmp_path):
         lambda ws: ws.write("pipe", "x"),
         lambda ws: ws.copy("pipe", "copied"),
         lambda ws: ws.write("loop", "x"),
+        lambda ws: ws.write("loop/more/x", "x"),
         lambda ws: ws.read("notes"),
         lambda ws: ws.write("notes", "x"),
         lambda ws: ws.write("page.md/more.md", "x"),

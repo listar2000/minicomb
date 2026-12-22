@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import errno
 import functools
 import hashlib
 import json
@@ -46,6 +47,20 @@ def patterns_of(patterns: str | Sequence[str]) -> tuple[str, ...]:
 def files_and_links(folder: Path) -> list[str]:
     """The names of all files and links below `folder`, whatever the links point to. No link is followed."""
     return [name for name, entry in _walk(folder) if entry.is_symlink() or entry.is_file()]
+
+
+def copy_folder(source: Path, target: Path) -> None:
+    """Copy what is in the folder `source` to the folder `target`, which is new or empty.
+
+    Files keep their executable bit and their times. Links stay links, wherever they lead. Empty folders are copied
+    too. Pipes, sockets and devices are left out.
+    """
+    target.mkdir(exist_ok=True)
+    for name, entry in _walk(source):
+        if entry.is_symlink() or entry.is_file():
+            shutil.copy2(entry, target / name, follow_symlinks=False)
+        elif entry.is_dir():
+            (target / name).mkdir()
 
 
 class Workspace:
@@ -127,7 +142,7 @@ class Workspace:
         origin = self._locate(source) if isinstance(source, str) else source.resolve(strict=True)
         copy = new_folder() / "copy"
         if os.path.isdir(origin):
-            _copy_folder(origin, copy)
+            copy_folder(origin, copy)
         elif os.path.isfile(origin):
             shutil.copy2(origin, copy)
         else:
@@ -146,7 +161,7 @@ class Workspace:
     def fork(self) -> Workspace:
         """A separate copy. Changes to either do not reach the other."""
         folder = new_folder()
-        _copy_folder(self.path, folder)
+        copy_folder(self.path, folder)
         return Workspace(folder)
 
     def adopt(self, other: Workspace, *patterns: str) -> None:
@@ -154,7 +169,7 @@ class Workspace:
         a matching file that `other` lacks is removed here.
 
         With `patterns`, a link that counts as a file arrives as a file with that content, because what it leads to
-        may not match. Other links are left alone.
+        may not match. A link here gives way where `other` has a folder. Other links are left alone.
         """
         if not patterns:
             self._replace(".", other.fork().path)
@@ -162,14 +177,16 @@ class Workspace:
         if self.path.is_relative_to(other.path) or other.path.is_relative_to(self.path):
             other = other.fork()  # Otherwise a file could be removed here before it is copied.
         theirs = other._contents(patterns)
+        self._remove({self._locate(name, follow=False) for name in self.files(*patterns) if name not in theirs})
+        for folder in sorted({str(folder) for name in theirs for folder in Path(name).parents}):
+            path = self._locate(folder, follow=False)
+            if path.is_symlink() and not (other.path / folder).is_symlink():
+                path.unlink()
         sources: dict[Path, Path] = {}
         for name, source in theirs.items():
             path = self._locate(name, follow=False)
             if sources.setdefault(path, source) != source:
                 raise FileProblem(f"{name} cannot be written, because a link makes it the same file as another one")
-        gone = {self._locate(name, follow=False) for name in self.files(*patterns) if name not in theirs}
-        self._remove(gone - sources.keys())
-        for path, source in sources.items():
             if _is_file_or_link(path):
                 path.unlink()
             shutil.copy2(source, self._make_room(path))
@@ -190,7 +207,9 @@ class Workspace:
         """Make the folders for a file at `path`, and return `path`."""
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-        except (FileExistsError, NotADirectoryError) as error:
+        except OSError as error:
+            if error.errno not in (errno.EEXIST, errno.ENOTDIR, errno.ELOOP):
+                raise
             name = path.relative_to(self._path)
             raise FileProblem(f"{name} cannot be written, because a part of its path is not a folder") from error
         if os.path.lexists(path) and not os.path.isfile(path):
@@ -267,12 +286,3 @@ def _walk(folder: Path) -> list[tuple[str, os.DirEntry[str]]]:
                 if entry.is_dir(follow_symlinks=False):
                     waiting.append(f"{top}{entry.name}/")
     return found
-
-
-def _copy_folder(source: Path, target: Path) -> None:
-    target.mkdir(exist_ok=True)
-    for name, entry in _walk(source):
-        if entry.is_symlink() or entry.is_file():
-            shutil.copy2(entry, target / name, follow_symlinks=False)
-        elif entry.is_dir():
-            (target / name).mkdir()
