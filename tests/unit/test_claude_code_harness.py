@@ -22,6 +22,7 @@ KEY = "sk-fake-123"
 
 PROGRAM = """#!/bin/bash
 # Keeps each session in a file, as Claude Code does, and then does what the test says.
+if [ "$1" = --version ]; then cat "$HOME/version"; exit; fi
 printf '%s\n' "$@" > "$HOME/command-line"
 env > "$HOME/environment"
 while [ $# -gt 0 ]; do
@@ -44,7 +45,11 @@ class Program:
         path = folder / "bin" / "claude"
         path.write_text(PROGRAM)
         path.chmod(0o755)
+        self.has_version("2.1.321 (Claude Code)")
         self.sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{path.parent}:{os.environ['PATH']}"}), folder)
+
+    def has_version(self, version: str) -> None:
+        (self.folder / "version").write_text(version + "\n")
 
     def will(self, script: str) -> None:
         """Say in bash what it does in the next turn."""
@@ -97,15 +102,29 @@ def tool(name: str, **arguments: Any) -> dict[str, Any]:
     return {"type": "tool_use", "id": "toolu_1", "name": name, "input": arguments}
 
 
-def result(text: str = "Done.", *, usage: tuple[int, int, int, int] = (0, 0, 0, 0), **fields: Any) -> dict[str, Any]:
+def result(
+    text: str = "Done.",
+    *,
+    usage: tuple[int, int, int, int] = (0, 0, 0, 0),
+    in_session: int | None = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """The last line of a turn. `in_session` is the output tokens of all requests since the session began."""
     names = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
     tokens = dict(zip(names, usage, strict=True))
-    return {"type": "result", "subtype": "success", "is_error": False, "result": text, "usage": tokens, **fields}
+    models = {"some/model": {"outputTokens": usage[3] if in_session is None else in_session}}
+    end = {"type": "result", "subtype": "success", "is_error": False, "result": text}
+    return end | {"usage": tokens, "modelUsage": models} | fields
 
 
-def failure(status: int | None, error: str, text: str = "API Error") -> list[dict[str, Any]]:
+def costly(id: str, cost: float) -> list[dict[str, Any]]:
+    """A request that took 20 output tokens."""
+    return [event("message_start", message={"id": id}), costing(cost)]
+
+
+def failure(status: int | None, error: str, text: str = "API Error", **fields: Any) -> list[dict[str, Any]]:
     message = answer("made-up", {"type": "text", "text": text}, error=error)
-    return [message, result(text, is_error=True, api_error_status=status)]
+    return [message, result(text, is_error=True, api_error_status=status, **fields)]
 
 
 @pytest.fixture
@@ -136,7 +155,7 @@ async def test_a_turn_reports_text_tools_and_usage_as_they_arrive(program):
         event("message_start", message={"id": "msg_4"}),
         text(f"The key is {KEY}."),
         event("message_delta", usage={"output_tokens": 30, "cost": 0.5}),
-        result(f"The key is {KEY}.", usage=(155, 5, 90, 50)),
+        result(f"The key is {KEY}.", usage=(155, 5, 90, 50), in_session=80),
     )
     (program.folder / "output").write_text(output)
     cut = output.index("at the birds")
@@ -162,21 +181,88 @@ async def test_a_turn_reports_text_tools_and_usage_as_they_arrive(program):
         TurnEvent("text", "The key is [secret]."),
     ]
     assert turn.text == "The key is [secret]."
-    assert turn.usage == Usage(250, 50, 0.75)
+    assert turn.usage == Usage(250, 50, None), "nothing says what the subagent's requests cost"
 
 
-async def test_the_cost_is_read_where_vercel_ai_gateway_puts_it(program):
+def costing(cost: float) -> dict[str, Any]:
+    return event("message_delta", usage={"output_tokens": 20, "cost": cost})
+
+
+def costing_on_vercel(cost: float) -> dict[str, Any]:
+    return event("message_delta", usage={"output_tokens": 20}, provider_metadata={"gateway": {"cost": str(cost)}})
+
+
+@pytest.mark.parametrize("form", [costing, costing_on_vercel])
+async def test_the_cost_is_what_the_endpoint_says_of_all_requests(program, form):
     program.will_print(
-        event("message_start", message={"id": "gen_1"}),
-        event("message_delta", usage={"output_tokens": 20}, provider_metadata={"gateway": {"cost": "0.25"}}),
-        event("message_start", message={"id": "gen_2"}),
-        event("message_delta", usage={"output_tokens": 30}, provider_metadata={"gateway": {"cost": "0.5"}}),
-        result(usage=(200, 0, 0, 50)),
+        event("message_start", message={"id": "msg_1"}),
+        answer("msg_1", tool("Bash", command="ls birds")),
+        form(0.25),
+        event("message_start", message={"id": "msg_2"}),
+        answer("msg_2", {"type": "text", "text": "Two herons."}),
+        form(0.5),
+        result(usage=(200, 0, 0, 40)),
     )
 
     turn = await (await open_chat(program)).turn("Look.", on_event=ignore)
 
-    assert turn.usage == Usage(200, 50, 0.75)
+    assert turn.usage == Usage(200, 40, 0.75)
+
+
+@pytest.mark.parametrize(
+    "request_without_cost",
+    [
+        [event("message_start", message={"id": "msg_2"}), event("message_delta", usage={"output_tokens": 20})],
+        [event("message_start", message={"id": "msg_2"}), text("The her")],
+        [answer("msg_2", {"type": "text", "text": "An answer that did not come as a stream."})],
+    ],
+    ids=["no cost", "broken off", "whole"],
+)
+async def test_the_cost_is_unknown_when_one_request_does_not_say_it(program, request_without_cost):
+    program.will_print(event("message_start", message={"id": "msg_1"}), costing(0.25), *request_without_cost, result())
+
+    turn = await (await open_chat(program)).turn("Look.", on_event=ignore)
+
+    assert turn.usage.cost_usd is None
+
+
+async def test_the_cost_is_unknown_when_a_request_is_not_shown(program):
+    program.will_print(*costly("msg_1", 0.25), result(usage=(100, 0, 0, 20), in_session=50))
+
+    turn = await (await open_chat(program)).turn("Search for herons.", on_event=ignore)
+
+    assert turn.usage == Usage(100, 20, None)
+
+
+async def test_earlier_turns_do_not_make_the_cost_unknown(program):
+    chat = await open_chat(program)
+    program.will_print(*costly("msg_1", 0.25), result(usage=(100, 0, 0, 20), in_session=20))
+    assert (await chat.turn("One.", on_event=ignore)).usage.cost_usd == 0.25
+
+    # A turn that failed is not in the session that the next one continues.
+    program.will_print(*failure(529, "server_error", in_session=30))
+    with pytest.raises(TransientError):
+        await chat.turn("Two.", on_event=ignore)
+    program.will_print(*costly("msg_2", 0.5), result(usage=(100, 0, 0, 20), in_session=40))
+    assert (await chat.turn("Two.", on_event=ignore)).usage.cost_usd == 0.5
+
+    # One that was stopped is.
+    stopped = lines(result(usage=(100, 0, 0, 5), in_session=45))
+    program.will("""
+        trap 'kill $!; cat "$HOME/stopped"; exit' INT
+        sleep 20 &
+        touch "$HOME/started"
+        wait
+    """)
+    (program.folder / "stopped").write_text(stopped)
+    turn = asyncio.create_task(chat.turn("Three.", on_event=ignore))
+    while not (program.folder / "started").exists():
+        await asyncio.sleep(0.01)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    program.will_print(*costly("msg_3", 1.0), result(usage=(100, 0, 0, 20), in_session=65))
+    assert (await chat.turn("Four.", on_event=ignore)).usage.cost_usd == 1.0
 
 
 async def test_an_answer_that_comes_whole_after_its_stream_broke_off_is_reported(program):
@@ -327,6 +413,22 @@ async def test_the_program_finds_the_endpoint_and_the_options_in_its_environment
     assert json.loads(environment["CLAUDE_CODE_EXTRA_BODY"]) == {"temperature": 0}
     assert environment["CLAUDE_CODE_MAX_RETRIES"] == "3", "its own default is 10"
     assert KEY not in program.read("command-line")
+
+
+@pytest.mark.parametrize("version", ["2.1.320 (Claude Code)", "2.1.99 (Claude Code)", "1.9.400 (Claude Code)", ""])
+async def test_a_program_that_is_too_old_is_refused(program, version):
+    program.has_version(version)
+
+    with pytest.raises(MinicombError, match=r"2\.1\.321 or newer") as raised:
+        await open_chat(program)
+    assert not isinstance(raised.value, TransientError)
+
+
+@pytest.mark.parametrize("version", ["2.1.321 (Claude Code)", "2.1.1000 (Claude Code)", "2.10.0", "3.0.0-beta.1"])
+async def test_a_program_that_is_new_enough_is_used(program, version):
+    program.has_version(version)
+
+    await open_chat(program)
 
 
 async def test_an_install_that_fails_is_transient(tmp_path):

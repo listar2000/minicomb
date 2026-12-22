@@ -3,22 +3,21 @@
 Claude Code calls the model itself, so the endpoint's key is in the sandbox for as long as the agent works. The endpoint
 has to answer Anthropic's Messages API at the same address, as Vercel AI Gateway, OpenRouter and Anthropic do.
 
-An image that has `claude` on its `PATH` keeps its version. That has to be 2.1.321 or newer: an older one runs a program
-that the workspace's Git configuration names, and that program sees the key. Before 2.1.268, the agent may not use its
-tools either. Otherwise the newest one is installed, which takes `curl` or `wget`, or a package manager that can add
-`curl`.
+An image that has `claude` on its `PATH` keeps its version, if that is not too old. Otherwise the newest one is
+installed, which takes `curl` or `wget`, or a package manager that can add `curl`.
 
-A turn's usage leaves out the requests of subagents. Its cost is what the endpoint said while it streamed the answers,
-so an answer that did not come as a stream is missing from it.
+A turn's tokens leave out requests that Claude Code does not show, such as those of a subagent. Its cost is None when
+there was such a request, or when any other does not say what it cost.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shlex
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from minicomb.errors import MinicombError, TransientError
@@ -40,7 +39,11 @@ if ! command -v claude; then
     } >&2
     command -v claude
 fi
+claude --version
 """
+_OLDEST = (2, 1, 321)
+"""An older one runs a program that the workspace's Git configuration names, and that program sees the key. Before
+2.1.268, the agent may not use its tools either."""
 _INSTALL_LIMIT_S = 600
 _STOP_LIMIT_S = 10
 _TELLING = ("command", "file_path", "notebook_path", "pattern", "url", "query", "skill", "description")
@@ -68,7 +71,14 @@ class ClaudeCodeHarness:
         installed = await sandbox.exec(_INSTALL, timeout_s=_INSTALL_LIMIT_S)
         if installed.exit_code != 0:
             raise TransientError(f"Claude Code could not be installed: {_ending(endpoint.key, installed)}")
-        return _Chat(sandbox, installed.stdout.strip(), agent, endpoint)
+        program, _, version = installed.stdout.strip().partition("\n")
+        if tuple(map(int, re.findall(r"\d+", version)[:3])) < _OLDEST:
+            raise MinicombError(
+                f"The Claude Code in the image is too old: {version or 'it does not say its version'}. It has to be "
+                f"{'.'.join(map(str, _OLDEST))} or newer, because files in the workspace can make an older one give "
+                "the key away. Update it in the image, or remove it, and the newest one is installed."
+            )
+        return _Chat(sandbox, program, agent, endpoint)
 
 
 class _Chat:
@@ -84,6 +94,8 @@ class _Chat:
         self._key = endpoint.key
         self._env = _environment(agent, endpoint)
         self._session: str | None = None
+        self._tokens = 0
+        """The output tokens of all requests in the session."""
 
     async def turn(self, message: str, *, on_event: Callable[[TurnEvent], None]) -> Turn:
         session = str(uuid.uuid4())
@@ -99,6 +111,7 @@ class _Chat:
             await self._stop(running, output.process)
             if output.session_saved:
                 self._session = session
+                self._tokens = output.session_tokens or self._tokens
             raise
         output.add("\n")
 
@@ -111,7 +124,11 @@ class _Chat:
             passes = _may_pass(output.result.get("api_error_status"), output.error)
             raise (TransientError if passes else MinicombError)(f"Claude Code stopped: {reason}")
         self._session = session
-        return Turn(output.result["result"], _usage(output.result["usage"], output.costs))
+        before, self._tokens = self._tokens, output.session_tokens
+        usage = output.result["usage"]
+        # It does not show every request, for example not those of a subagent or of a web search. They only add tokens.
+        all_shown = self._tokens - before == usage["output_tokens"]
+        return Turn(output.result["result"], _usage(usage, output.cost if all_shown else None))
 
     async def close(self) -> None:
         """Nothing runs between turns."""
@@ -154,6 +171,8 @@ class _Output:
         self._answer = ""
         self._streamed: dict[str, float | None] = {}
         """The answers that came as a stream, by ID, and what the endpoint says each of them cost."""
+        self._whole = False
+        """Whether an answer came in one piece. Claude Code does not pass on what that cost."""
 
     def add(self, piece: str) -> None:
         *lines, self._line = (self._line + piece).split("\n")
@@ -161,8 +180,15 @@ class _Output:
             self._read(_hide(self._key, line))
 
     @property
-    def costs(self) -> list[float]:
-        return [cost for cost in self._streamed.values() if cost is not None]
+    def cost(self) -> float | None:
+        """What the requests that it shows cost together, or None if that is not known of each."""
+        costs = [cost for cost in self._streamed.values() if cost is not None]
+        return sum(costs) if len(costs) == len(self._streamed) and not self._whole else None
+
+    @property
+    def session_tokens(self) -> int:
+        """The output tokens of all requests since the session began, or 0 if the program did not get to say it."""
+        return sum(model["outputTokens"] for model in self.result["modelUsage"].values()) if self.result else 0
 
     def _read(self, line: str) -> None:
         try:
@@ -180,6 +206,7 @@ class _Output:
                 self.error = message.get("error")
                 # When a stream breaks off, Claude Code may ask for the answer in one piece.
                 whole = parent is None and answer not in self._streamed and not self.error
+                self._whole = self._whole or whole
                 for block in blocks:
                     if block["type"] == "tool_use":
                         self._on_event(TurnEvent("tool", _describe(block["name"], block["input"])))
@@ -235,11 +262,11 @@ def _may_pass(status: int | None, error: str | None) -> bool:
     return status in (408, 429) or status >= 500
 
 
-def _usage(tokens: Mapping[str, int], costs: Sequence[float]) -> Usage:
+def _usage(tokens: Mapping[str, int], cost: float | None) -> Usage:
     return Usage(
         input_tokens=tokens["input_tokens"] + tokens["cache_creation_input_tokens"] + tokens["cache_read_input_tokens"],
         output_tokens=tokens["output_tokens"],
-        cost_usd=sum(costs) if costs else None,
+        cost_usd=cost,
     )
 
 
