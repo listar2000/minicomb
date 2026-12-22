@@ -33,7 +33,8 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 | `sandbox.py` | Sandboxes for a pipeline's own code. |
 | `runner.py` | Runs a pipeline over items. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
-| `cli.py` | Commands. |
+| `cli.py` | The command line and its commands. |
+| `_output.py` | What the commands print, apart from the display. |
 | `_display.py` | Draws the run state. |
 | `endpoint.py`, `harnesses/`, `sandboxes/`, `trials/` | The built-in plug-ins. |
 

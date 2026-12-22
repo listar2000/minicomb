@@ -192,3 +192,54 @@ def fold(events: Iterable[Event]) -> RunState:
     for event in events:
         state.apply(event)
     return state
+
+
+@dataclass
+class StepSum:
+    """What a step of an item came to, with the steps inside it, over all runs."""
+
+    status: Status = "running"
+    started_at: float = 0
+    seconds: float = 0
+    attempts: int = 0
+    tokens: int = 0
+    cost_usd: float = 0
+    some_cost_unknown: bool = False
+
+
+def sum_steps(events: Iterable[Event], id: str) -> dict[str, StepSum]:
+    """The steps that an item called when it last ran, by their path, in the order they started."""
+    steps: dict[str, StepSum] = {}
+    called: list[str] = []
+    ended = True
+    for event in events:
+        path = event.step or ""
+        around = [step for outer, step in steps.items() if f"{path}/".startswith(f"{outer}/")]
+        if event.kind == "run_ended" and not ended:
+            for step in (steps[path] for path in called):
+                if step.status == "running":
+                    step.seconds += event.at - step.started_at
+                if step.status in ("running", "failed"):  # A step that is cut off ends as failed, if it can end at all.
+                    step.status = "waiting"
+        elif event.item != id:
+            continue
+        elif event.kind == "item_started":
+            called, ended = [], False
+        elif event.kind == "item_ended":
+            ended = True
+        elif event.kind == "step_started":
+            called.append(path)
+            step = steps.setdefault(path, StepSum())
+            step.status, step.started_at = "running", event.at
+        elif event.kind == "step_ended":
+            steps[path].status = event.data["outcome"]
+            steps[path].seconds += event.at - steps[path].started_at
+        elif event.kind == "attempt_started":
+            for step in around:
+                step.attempts += 1
+        elif event.kind == "usage":
+            for step in around:
+                step.tokens += event.data["input_tokens"] + event.data["output_tokens"]
+                step.cost_usd += event.data["cost_usd"] or 0
+                step.some_cost_unknown |= event.data["cost_usd"] is None
+    return {path: steps[path] for path in called}

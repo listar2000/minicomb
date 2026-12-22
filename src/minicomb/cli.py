@@ -4,36 +4,40 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import dataclasses
 import difflib
 import functools
-import io
-import json
 import os
 import re
-import shlex
 import signal
 import sys
 import threading
 import time
-import traceback
-from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
 
 from dotenv import load_dotenv
-from rich.console import Console, Group, RenderableType
-from rich.table import Table
 from rich.text import Text
 
-from minicomb._display import MARKS, WIDEST, clean, cost, display, duration, flow, many, render, tokens
+from minicomb._display import display, render
+from minicomb._output import (
+    Phase,
+    describe_done,
+    describe_item,
+    describe_next,
+    describe_plan,
+    in_columns,
+    print_all,
+    print_bug,
+    print_error,
+    typed,
+)
 from minicomb.errors import MinicombError, SettingsError
-from minicomb.events import Event, ItemState, RunState, Status, fold
-from minicomb.record import ItemRecord, Record, open_record
+from minicomb.events import Event, RunState, fold, sum_steps
+from minicomb.record import Record, open_record
 from minicomb.runner import check_run, load_pipeline, run_pipeline
-from minicomb.settings import Settings, load_settings
+from minicomb.settings import load_settings
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,9 @@ class _Command:
     arguments: dict[str, str]
     """What each one is, in their order. The first one is needed."""
     options: dict[str, str] = field(default_factory=dict)
-    """What each one does, by its flag and the name of its value. A `*` at the end says that it can be repeated."""
+    """What each one does, by its flag and the name of its value, if it takes one."""
+    repeated: tuple[str, ...] = ()
+    """The flags that can be given more than once."""
     examples: tuple[str, ...] = ()
 
 
@@ -64,13 +70,14 @@ _COMMANDS = {
         options={
             "--out RECORD": "the folder that keeps everything the run does",
             "--settings FILE": "read these settings instead of minicomb.toml",
-            "--set KEY=VALUE": "override a setting, such as run.attempts=5 *",
+            "--set KEY=VALUE": "override a setting, such as run.attempts=5",
             "--at-once N": "run this many items at the same time",
-            "--only ID": "run only this item *",
+            "--only ID": "run only this item",
             "--again rejected": "also run rejected items; failed ones always run again",
-            "--redo STEP": "make this step again, in every item that called it *",
-            "--dry": "check everything, print it, and start nothing",
+            "--redo STEP": "make this step again, in every item that called it",
+            "--dry": "check and print the settings and items, start nothing",
         },
+        repeated=("--set", "--only", "--redo"),
         examples=(
             "run trips.py:day_plan items/ --dry",
             "run trips.py:day_plan items/ --out runs/june",
@@ -98,17 +105,20 @@ def main(arguments: Sequence[str]) -> int:
     name, *rest = arguments or [""]
     try:
         if name in ("", "--help", "-h"):
-            _print(_overview())
+            print_all(*_overview())
             return 0 if name else 2
         if name not in _COMMANDS:
             raise SettingsError(f"there is no command {name}{_meant(name, _COMMANDS)}")
         if "--help" in rest or "-h" in rest:
-            _print(_help(_COMMANDS[name]))
+            print_all(*_help(_COMMANDS[name]))
             return 0
         options = _parse(name, _COMMANDS[name], rest)
         return {"run": _run, "watch": _watch, "show": _show}[name](options)
-    except (MinicombError, OSError) as error:
-        _print_error(error)
+    except MinicombError as error:
+        print_error(str(error))
+        return 2
+    except OSError as error:
+        print_error(f"{error.filename}: {error.strerror}" if error.filename else str(error))
         return 2
     except KeyboardInterrupt:
         return 1
@@ -122,11 +132,11 @@ def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.N
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
     for argument in command.arguments:
         parser.add_argument(argument.lower(), nargs="?")
-    for option, meaning in command.options.items():
-        flag, _, value = option.partition(" ")
+    flags = {flag: value for flag, _, value in (option.partition(" ") for option in command.options)}
+    for flag, value in flags.items():
         if not value:
             parser.add_argument(flag, action="store_true")
-        elif meaning.endswith("*"):
+        elif flag in command.repeated:
             parser.add_argument(flag, action="append", default=[])
         else:
             parser.add_argument(flag)
@@ -135,10 +145,10 @@ def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.N
     try:
         options, unknown = parser.parse_known_intermixed_args(arguments)
     except argparse.ArgumentError as error:
-        raise SettingsError(f"{error.argument_name} needs a value{usage}") from None
+        problem = "needs a value" if flags.get(error.argument_name or "") else "takes no value"
+        raise SettingsError(f"{error.argument_name} {problem}{usage}") from None
     if unknown:
         word = unknown[0].partition("=")[0]
-        flags = [option.split()[0] for option in command.options]
         if word.startswith("-"):
             raise SettingsError(f"there is no option {word}{_meant(word, flags)}{usage}")
         raise SettingsError(f"{word or repr(word)} is one argument too many{usage}")
@@ -153,37 +163,30 @@ def _meant(word: str, known: Collection[str]) -> str:
     return f"; did you mean {close[0]}?" if close else ""
 
 
-def _overview() -> RenderableType:
-    commands = _grid()
-    for command in _COMMANDS.values():
-        commands.add_row(_usage(f"  minicomb {command.usage}"), command.summary)
-    return Group(
-        "Minicomb runs pipelines in which agents edit a folder until your checks pass.\n",
-        commands,
-        "\nAdd --help to a command to see what it takes.",
-    )
+def _overview() -> list[Text]:
+    commands = in_columns(*((typed(f"  minicomb {command.usage}"), command.summary) for command in _COMMANDS.values()))
+    return [
+        Text("Minicomb runs pipelines in which agents edit a folder until your checks pass.\n"),
+        *commands,
+        Text("\nAdd --help to a command to see what it takes."),
+    ]
 
 
-def _help(command: _Command) -> RenderableType:
-    names = _grid()
-    for name, meaning in command.arguments.items():
-        names.add_row(_usage(f"  {name}"), meaning)
+def _help(command: _Command) -> list[Text]:
+    rows: list[tuple[str | Text, ...]] = [(f"  {name}", meaning) for name, meaning in command.arguments.items()]
     if command.options:
-        names.add_row()
-    for name, meaning in command.options.items():
-        names.add_row(_usage(f"  {name}"), meaning)
-    if command.options:
-        names.add_row()
-        names.add_row("", "* can be repeated")
-    examples = _usage("\n".join(f"  minicomb {example}" for example in command.examples))
-    return Group(_usage(f"minicomb {command.usage}"), f"\n{command.about}\n", names, "\nFor example:\n", examples)
-
-
-def _usage(text: str) -> Text:
-    """Colour what is typed as it stands. The rest stands for something else."""
-    usage = Text(text)
-    usage.highlight_regex(r"\bminicomb [a-z]+|--[a-z-]+( rejected)?", "bold cyan")
-    return usage
+        rows.append(())
+    for option, meaning in command.options.items():
+        rows.append((typed(f"  {option}"), f"{meaning} *" if option.split()[0] in command.repeated else meaning))
+    if command.repeated:
+        rows += [(), ("", "* can be repeated")]
+    return [
+        typed(f"minicomb {command.usage}"),
+        *in_columns((), (command.about,), ()),
+        *in_columns(*rows),
+        Text("\nFor example:\n"),
+        *(typed(f"  minicomb {example}") for example in command.examples),
+    ]
 
 
 # The commands
@@ -192,7 +195,7 @@ def _usage(text: str) -> Text:
 def _run(options: argparse.Namespace) -> int:
     if not options.out and not options.dry:
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
-    if options.again not in (None, "rejected", "failed"):
+    if options.again not in (None, "rejected"):
         raise SettingsError(
             f"--again {options.again}: only rejected works here. Failed items always run again, and --redo STEP makes "
             "a step again in items that are done."
@@ -211,29 +214,30 @@ def _run(options: argparse.Namespace) -> int:
     except SettingsError:
         raise
     except Exception as error:
-        _print_bug(error)
+        print_bug(error)
         return 2
 
     if options.dry:
         ids = check_run(pipeline, items, settings, only=options.only)
-        _print(_plan(pipeline.name, ids, settings))
-        start = "leave out --dry" if options.out else "put --out RECORD in place of --dry"
-        _print(_usage(f"\nReady to run. Nothing was started.\nTo start it, {start}."))
+        print_all(*describe_plan(pipeline.name, ids, settings), Text("\nReady to run. Nothing was started."))
+        if options.redo or (options.out and Path(options.out).exists()):
+            print_all(Text("The record was not checked."))
+        print_all(typed(f"To start it, {'leave out --dry' if options.out else 'put --out RECORD in place of --dry'}."))
         return 0
-    record = Path(options.out)
+    record = Record(Path(options.out))
     run = functools.partial(
         run_pipeline,
         pipeline,
         items,
-        record,
+        record.path,
         settings,
         only=options.only,
-        again=("failed", options.again) if options.again else ("failed",),
+        again=("failed", "rejected") if options.again else ("failed",),
         redo=options.redo,
     )
-    with display() as show:
-        _follow(run, show)
-    return _finish(record, "ended", open_record(record).state())
+    with display(record.events()) as show:
+        state = _follow(run, show)
+    return _finish(record.path, "ended", state)
 
 
 def _override(text: str) -> tuple[str, str]:
@@ -243,19 +247,28 @@ def _override(text: str) -> tuple[str, str]:
     return key, value
 
 
-def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> None:
-    """Call `run` and give its events to `show` until it ends. Raise `KeyboardInterrupt` when it was stopped before.
+def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> RunState:
+    """Call `run`, give its events to `show`, and return its state. Raise `KeyboardInterrupt` when it was stopped before
+    its end.
 
     Ctrl-C, `kill`, a closed terminal, and a closed pipe such as `| head` stop it. It is cancelled only once, however
-    often Ctrl-C is pressed, because a second time would cut short the stopping of its sandboxes.
+    many signals come, because a second time would cut short the stopping of its sandboxes. Only when a pipeline blocks
+    the event loop for a second does the next signal interrupt it where it is.
     """
     task: asyncio.Task[None] | None = None
-    asked = unread = False
+    state: RunState | None = None
+    asked_at: float | None = None
+    unread = False
+    still_busy = threading.Timer(2, _say, ["The run has ended, but a check is still running. Ctrl-C ends it."])
+    still_busy.daemon = True
 
     async def wait() -> None:
-        nonlocal task
+        nonlocal task, state
         task = asyncio.current_task()
-        await run(on_event=on_event)
+        try:
+            state = await run(on_event=on_event)
+        finally:
+            still_busy.start()  # `asyncio.run` waits for every thread, and nothing can stop one.
 
     def on_event(event: Event) -> None:
         nonlocal unread
@@ -268,19 +281,23 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
 
     def stop() -> None:
         assert task
-        text = "Still stopping. A sandbox that is left behind costs money."
-        if not task.cancelling():
+        if task.cancelling():
+            _say("Still stopping. A sandbox that is left behind costs money.")
+        else:
             task.cancel()
-            text = "Stopping the sandboxes. The record is kept."
-        with suppress(OSError):  # There may be nobody left to tell.
-            print(text, file=sys.stderr)
+            _say("Stopping the sandboxes. The record is kept.")
 
     def on_signal(*_: object) -> None:
-        nonlocal asked
-        if task is None or task.done() or (asked and not task.cancelling()):
-            raise KeyboardInterrupt  # There is nothing to stop, or the pipeline's own code blocks the event loop.
-        asked = True
-        task.get_loop().call_soon_threadsafe(stop)
+        nonlocal asked_at
+        if task is None or task.done():
+            raise KeyboardInterrupt  # There is nothing to stop.
+        now = time.monotonic()
+        if asked_at is None or task.cancelling():
+            asked_at = now
+            task.get_loop().call_soon_threadsafe(stop)
+        elif now - asked_at >= 1:  # The pipeline's own code blocks the event loop, so `stop` has not run.
+            asked_at = now
+            raise KeyboardInterrupt
 
     signals = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
     # `nohup` makes Python ignore one of them, and then it stays so.
@@ -289,28 +306,39 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
         for number in before:
             signal.signal(number, on_signal)
         asyncio.run(wait())
-    except asyncio.CancelledError:
-        raise KeyboardInterrupt from None
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        if state is None:
+            raise KeyboardInterrupt from None
     finally:
+        still_busy.cancel()
         for number, handler in before.items():
             signal.signal(number, handler)
+    assert state
+    return state
+
+
+def _say(text: str) -> None:
+    with suppress(OSError):  # There may be nobody left to tell.
+        print(text, file=sys.stderr)
 
 
 def _watch(options: argparse.Namespace) -> int:
     record = open_record(Path(options.record))
-    phase, events, seen = "live", [], 0
-    try:
-        with display() as show:
-            while phase == "live":
-                started = time.monotonic()
-                phase, events = _read(record)
-                for event in events[seen:]:
-                    show(event)
-                seen = len(events)
-                if phase == "live":  # Reading a long record takes a while, so rest longer after one.
-                    time.sleep(max(0.2, 4 * (time.monotonic() - started)))
-    except KeyboardInterrupt:
-        pass
+    phase, events = _read(record)
+    # What happened in earlier runs is no news.
+    seen = max((number for number, event in enumerate(events) if event.kind == "run_started"), default=0)
+    reading_s = 0.0
+    with suppress(KeyboardInterrupt), display(events[:seen]) as show:
+        while True:
+            for event in events[seen:]:
+                show(event)
+            seen = len(events)
+            if phase != "live":
+                break
+            time.sleep(max(0.2, 4 * reading_s))  # Reading a long record takes a while, so rest longer after one.
+            started = time.monotonic()
+            phase, events = _read(record)
+            reading_s = time.monotonic() - started
     return _finish(record.path, phase, fold(events))
 
 
@@ -319,19 +347,17 @@ def _show(options: argparse.Namespace) -> int:
     phase, events = _read(record)
     state = fold(events)
     if options.item:
-        _print(_item(record.item(options.item), state.items[options.item], events))
+        item = record.item(options.item, state)
+        print_all(*describe_item(item, state.items[item.id], sum_steps(events, item.id)))
         return 0
-    _print(render(state, now=time.time()))
-    if state.count("done"):
-        _print(Group("", _returned(record, state)))
-    _print(_next(record.path, phase, state, listed=True))
+    print_all(render(state, now=time.time()))
+    if done := describe_done(record, state):
+        print_all(Text(), *done)
+    print_all(*describe_next(record.path, phase, state))
     return 0
 
 
-type _Phase = Literal["live", "ended", "died"]
-
-
-def _read(record: Record) -> tuple[_Phase, list[Event]]:
+def _read(record: Record) -> tuple[Phase, list[Event]]:
     """How the run stands, and its events. One that died gets the end that it could not write, so that its clock stands
     still and none of its items seems to be running."""
     live = record.live  # Asked first. Otherwise a run that ends now could end unseen.
@@ -343,230 +369,11 @@ def _read(record: Record) -> tuple[_Phase, list[Event]]:
     return "died", [*events, Event("run_ended", at=events[-1].at if events else 0)]
 
 
-def _finish(record: Path, phase: _Phase, state: RunState) -> int:
+def _finish(record: Path, phase: Phase, state: RunState) -> int:
     """Say what to do next, and return the exit code of the run."""
-    _print(_next(record, phase, state, listed=False))
+    print_all(*describe_next(record, phase, state))
     ids = state.only or tuple(state.items)
     return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
-
-
-# What the commands print
-
-
-def _console(*, stderr: bool = False) -> Console:
-    return Console(stderr=stderr, highlight=False, markup=False, emoji=False)
-
-
-def _print(what: RenderableType) -> None:
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
-    _console().print(what)
-
-
-def _print_error(error: Exception) -> None:
-    text = f"{error.filename}: {error.strerror}" if isinstance(error, OSError) and error.filename else str(error)
-    console = _console(stderr=True)
-    console.print(Text.assemble(("error: ", "bold red"), _usage(text)), soft_wrap=not console.is_terminal)
-
-
-def _print_bug(error: Exception) -> None:
-    """Show where the pipeline's own code broke while it was imported."""
-    around = ("importlib", str(Path(__file__).parent))
-    trace = error.__traceback__
-    while trace and any(part in trace.tb_frame.f_code.co_filename for part in around):
-        trace = trace.tb_next
-    _print_error(MinicombError("the pipeline cannot be imported\n"))
-    print("".join(traceback.format_exception(type(error), error, trace)), end="", file=sys.stderr)
-
-
-def _name_of(path: Path) -> str:
-    """A path as one would type it here."""
-    path = path.absolute()
-    return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
-
-
-def _grid(*columns: Literal["left", "right"], style: str = "") -> Table:
-    """Columns that line up, and a last one that wraps. `style` is that of the first."""
-    grid = Table.grid(padding=(0, 3, 0, 0))
-    for justify in columns or ("left",):
-        grid.add_column(justify=justify, style=style, no_wrap=True)
-        style = ""
-    grid.add_column()
-    return grid
-
-
-def _next(record: Path, phase: _Phase, state: RunState, *, listed: bool) -> RenderableType:
-    """What one can do after a run. `listed` says that what each item returned has been shown."""
-    show = f"minicomb show {_name_of(record)}"
-    stopped = [item.id for item in state.items.values() if item.status in ("rejected", "failed")]
-    lines = _grid()
-    if phase == "live":
-        lines.add_row(_usage(f"minicomb watch {_name_of(record)}"), "follow the run, which goes on")
-    if stopped:
-        lines.add_row(_usage(f"{show} {shlex.quote(stopped[0])}"), f"what stopped {clean(stopped[0])}")
-    elif state.count("done"):
-        item = next(item.id for item in state.items.values() if item.status == "done")
-        lines.add_row(
-            *(_usage(show), "what each item returned")
-            if not listed
-            else (_usage(f"{show} {shlex.quote(item)}"), "its steps and files")
-        )
-    if state.count("rejected") and phase != "live":
-        lines.add_row(_usage("minicomb run ... --again rejected"), "run the rejected items again")
-    died = ["", "This run died before it could end. What it had saved is kept."] if phase == "died" else []
-    return Group(*died, *(["", lines] if lines.row_count else []))
-
-
-def _plan(name: str, ids: Sequence[str], settings: Settings) -> RenderableType:
-    """What a run would do. The settings are named as `--set` names them, without those that keep their default."""
-    tables: dict[str, list[str]] = {}
-    if settings.pipeline:
-        tables["pipeline"] = [_pair(key, value) for key, value in settings.pipeline.items()]
-    tables["run"] = _given(settings.run, always=("at_once", "attempts", "retries"))
-    for kind, named, always in (
-        ("agent", settings.agents, ("harness", "model")),
-        ("llm", settings.llms, ("model",)),
-        ("sandbox", settings.sandboxes, ("use",)),
-        ("endpoint", settings.endpoints, ("use",)),
-    ):
-        for key, table in named.items():
-            tables[f"{kind}.{key}"] = _given(table, always=always)
-    if trials := _given(settings.trials):
-        tables["trials"] = trials
-
-    width = min(_console().width, WIDEST)
-    left = max(map(len, tables)) + 3
-    lines = [Text.assemble((name, "bold"), (f"   {many(len(ids), 'item')}", "dim")), Text()]
-    lines += flow(
-        [Text(clean(id)) for id in ids[:20]] + ([Text(f"and {len(ids) - 20} more")] if ids[20:] else []), width
-    )
-    lines.append(Text())
-    for key, given in tables.items():
-        for line in flow([Text(pair) for pair in given], width - left):
-            lines.append(Text.assemble((f"{key:<{left}}", "cyan"), line))
-            key = ""
-    return Group(*lines)
-
-
-def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
-    """The values of a settings table that are not the built-in ones, and those that `always` names."""
-    pairs = []
-    for part in dataclasses.fields(table):
-        value = getattr(table, part.name)
-        default = part.default_factory() if callable(part.default_factory) else part.default
-        if part.name in always or (value != default and part.name != "name"):
-            pairs.append(_pair(part.name, value))
-    return pairs
-
-
-def _pair(key: str, value: Any) -> str:
-    return f"{key} = {_json(value)}"
-
-
-def _returned(record: Record, state: RunState) -> RenderableType:
-    """The items that are done, and what the pipeline returned for each."""
-    mark, style = MARKS["done"]
-    rows = _grid("left", "right", "right")
-    for item in state.items.values():
-        if item.status == "done":
-            seconds = (item.ended_at or 0) - (item.started_at or 0)
-            value = record.item(item.id).value
-            rows.add_row(
-                Text.assemble((mark, style), " ", (clean(item.id), "bold")),
-                duration(seconds),
-                cost(item.cost_usd),
-                "" if value is None else Text(_json(value), overflow="ellipsis", no_wrap=True),
-            )
-    return rows
-
-
-def _json(value: Any, *, indent: int | None = None) -> str:
-    """A value as JSON. An agent may have written the text in it, so nothing in it can change the terminal."""
-    text = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
-    return "".join(c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1] for c in text)
-
-
-@dataclass
-class _Step:
-    """What a step of an item came to, with the steps inside it, over all runs."""
-
-    status: Status = "running"
-    started_at: float = 0
-    seconds: float = 0
-    attempts: int = 0
-    tokens: int = 0
-    cost_usd: float = 0
-
-
-def _steps(events: Iterable[Event], id: str) -> dict[str, _Step]:
-    """The steps that an item called when it last ran, by their path, in the order they started."""
-    steps: dict[str, _Step] = {}
-    called: list[str] = []
-
-    def end(step: _Step, status: Status, at: float) -> None:
-        step.status = status
-        step.seconds += at - step.started_at
-
-    for event in events:
-        path = event.step or ""
-        around = [step for outer, step in steps.items() if f"{path}/".startswith(f"{outer}/")]
-        if event.kind == "run_ended":
-            for step in steps.values():
-                if step.status == "running":  # It was cut off.
-                    end(step, "waiting", event.at)
-        elif event.item != id:
-            continue
-        elif event.kind == "item_started":
-            called = []
-        elif event.kind == "step_started":
-            called.append(path)
-            step = steps.setdefault(path, _Step())
-            step.status, step.started_at = "running", event.at
-        elif event.kind == "step_ended":
-            end(steps[path], event.data["outcome"], event.at)
-        elif event.kind == "attempt_started":
-            for step in around:
-                step.attempts += 1
-        elif event.kind == "usage":
-            for step in around:
-                step.tokens += event.data["input_tokens"] + event.data["output_tokens"]
-                step.cost_usd += event.data["cost_usd"] or 0
-    return {path: steps[path] for path in called}
-
-
-def _item(item: ItemRecord, state: ItemState, events: Iterable[Event]) -> RenderableType:
-    """How an item ended, its steps, its problems, what it returned and where its files are."""
-    mark, style = MARKS[state.status]
-    title = _grid("left", "left")
-    title.add_row(
-        Text.assemble((mark, style), " ", (clean(item.id), "bold")),
-        Text(state.status, style),
-        clean(state.reason or ""),
-    )
-    steps = _grid("left", "right", "right", "right")
-    steps.add_row(*(Text(name, "dim") for name in ("  step", "time", "attempts", "tokens", "cost")))
-    for path, step in _steps(events, item.id).items():
-        *outer, name = path.split("/")
-        now = time.time() - step.started_at if step.status == "running" else 0
-        steps.add_row(
-            Text.assemble(MARKS[step.status], " ", "  " * len(outer), clean(name)),
-            duration(step.seconds + now),
-            str(step.attempts or ""),
-            tokens(step.tokens) if step.tokens else "",
-            cost(step.cost_usd) if step.tokens else "",
-        )
-    facts = _grid(style="cyan")
-    told = len(item.problems) == 1 and (state.reason or "").endswith(item.problems)  # As the reason of a loop does.
-    for problem in () if told else item.problems:
-        facts.add_row("problem", clean(problem))
-    if item.value is not None:
-        value = _json(item.value)
-        facts.add_row("returned", value if len(value) <= 60 else _json(item.value, indent=2))
-    facts.add_row("files", f"{_name_of(item.workspace.path)}/")
-    last = item.calls[-1] if item.calls else None
-    if state.status == "rejected" and last and last.outcome == "rejected" and last.name.endswith(".work"):
-        facts.add_row("last attempt", f"{_name_of(last.files.path)}/")
-    return Group(title, "", steps, "", facts)
 
 
 def entry() -> None:

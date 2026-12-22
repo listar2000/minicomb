@@ -12,11 +12,15 @@ Runs a pipeline for each folder in `ITEMS`. `PIPELINE` is `file.py:name` or `pac
 | `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
 | `--only ID` | Run only this item. It can be repeated. |
-| `--again STATUS` | Also run items that ended `rejected`. `failed` items always run again. |
+| `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. It can be repeated. |
-| `--dry` | Check the pipeline, settings, items and keys, print them, and start nothing. It needs no `--out`. |
+| `--dry` | Check the pipeline, settings, items and keys, print them, and start nothing. It needs no `--out`, and does not look into the record, so it does not check `--redo`. |
 
-Running the same command again resumes the run. Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
+Running the same command again resumes the run. It then shows all items of the record, also those that had ended before.
+
+Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
+
+Two things do not stop at the first Ctrl-C. When the pipeline's own code blocks the event loop, press it again after a second to interrupt that code. When a check hangs, minicomb cannot stop it: `run` tells you two seconds after the run has ended, and another Ctrl-C ends it.
 
 The exit code is 0 when every item is done, 1 when one is not, and 2 for a mistake in the command or settings. With `--only`, just the items it names count. A run that you stop gives 1.
 
@@ -43,6 +47,8 @@ Shows how a run went, and what the pipeline returned for each item that is done.
 files          runs/june/items/otter/workspace/
 last attempt   runs/june/items/otter/calls/0002-writer.work/files/
 ```
+
+It cuts no path, ID or command, so you can copy them. Without an item, a long value is cut at the end of its line, and a reason after four lines.
 
 A step's figures include the steps inside it, and what earlier runs of the same record spent on it. `files` are those after the last step that finished. When a loop was rejected, `last attempt` holds the files that its checks turned down.
 

@@ -22,7 +22,7 @@ Each piece owns some files and turns some core tests green. It is one pull reque
 | **agent** | `agent.py` | `test_loops`, `test_chats` | engine, checks |
 | **harbor** | `harbor.py` | `test_harbor` | engine, checks |
 | **rubric** | `rubric.py` | `test_rubrics` | engine, checks, agent |
-| **commands** | `cli.py` | `test_cli` | engine, display |
+| **commands** | `cli.py`, `_output.py` | `test_cli` | engine, display |
 
 `test_pipelines` passes when all of them are in. Then the live `test_pipeline` runs a whole pipeline with real services.
 

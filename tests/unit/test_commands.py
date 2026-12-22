@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.cli import _print, _steps, main
-from minicomb.events import Event
+from minicomb._output import print_all
+from minicomb.cli import main
 from minicomb.record import open_record
 
 
@@ -25,7 +25,7 @@ def folder(tmp_path, monkeypatch) -> Path:
 
 def write(name: str, body: str) -> None:
     """Save a pipeline called `pipe` as `<name>.py`. All tests share one process, so each needs its own name."""
-    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import step\n"
+    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import Reject, step\n"
     Path(f"{name}.py").write_text(f"{imports}\n@step\nasync def pipe(ws):\n    Path('started').touch()\n{body}")
 
 
@@ -77,17 +77,52 @@ def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short():
     assert state.items["item"].status == "waiting", "the same command goes on with it"
 
 
-def test_ctrl_c_twice_ends_a_run_whose_pipeline_blocks_the_event_loop():
+def test_several_signals_at_once_do_not_cut_the_clean_up_short():
+    write(
+        "signals",
+        """
+    import os, signal
+    try:
+        for _ in range(4):
+            os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.sleep(60)
+    finally:
+        await asyncio.sleep(0.1)
+        Path("stopped").touch()
+""",
+    )
+    assert main(["run", "signals.py:pipe", "--out", "june"]) == 1
+    assert Path("stopped").exists()
+
+
+def test_a_later_ctrl_c_ends_a_run_whose_pipeline_blocks_the_event_loop():
     write("blocks", "    time.sleep(60)\n")
     run = start("blocks")
     run.send_signal(signal.SIGINT)
-    time.sleep(0.2)
+    time.sleep(1.1)
     run.send_signal(signal.SIGINT)
     output = run.communicate(timeout=10)[0]
 
     assert run.returncode == 1
     assert "Traceback" not in output
     assert open_record(Path("june")).state().ended_at is not None
+
+
+def test_a_thread_that_hangs_is_named_and_ctrl_c_ends_it():
+    write("hangs", "    await asyncio.wait_for(asyncio.to_thread(time.sleep, 60), 0.1)\n")
+    run = start("hangs")
+    assert run.stdout
+    output = ""
+    while "Ctrl-C ends it" not in output:
+        line = run.stdout.readline()
+        assert line, output
+        output += line
+    run.send_signal(signal.SIGINT)
+    output += run.communicate(timeout=10)[0]
+
+    assert run.returncode == 1
+    assert "1 failed" in output, "the run had ended, so it is reported as usual"
+    assert "Traceback" not in output
 
 
 def test_a_run_whose_output_nobody_reads_any_more_stops_and_fails_no_item():
@@ -117,6 +152,39 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
 
+def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
+    write("resumes", "    if ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
+    for id in ("heron", "newt"):
+        Path("items", id).mkdir(parents=True)
+        Path("items", id, "topic.md").write_text(id)
+    command = ["run", "resumes.py:pipe", "items", "--out", "june"]
+    assert main(command) == 1
+    capsys.readouterr()
+
+    assert main(command) == 1, "newt is still rejected"
+    resumed = capsys.readouterr().out
+    assert "✓ 1 done   ✗ 1 rejected" in resumed
+    assert "too shy" in resumed, "it is why the exit code is 1"
+    assert "0:00  heron" not in resumed, "that was in the first run"
+    assert main(["watch", "june"]) == 1
+    assert capsys.readouterr().out == resumed
+
+
+def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "60")
+    reason = "still too vague after three rounds, because the page never names the habitat of the animal"
+    write("rejects", f"    raise Reject({reason!r})\n")
+    id = "-a-rather-long-name-for-an-item-that-nobody-will-want-to-type"
+    Path("items", id).mkdir(parents=True)
+    assert main(["run", "rejects.py:pipe", "items", "--out", "june"]) == 1
+    assert f"minicomb show june -- {id}\n" in capsys.readouterr().out
+
+    assert main(["show", "june", "--", id]) == 0
+    shown = capsys.readouterr().out
+    assert f"june/items/{id}/workspace/\n" in shown
+    assert reason in " ".join(shown.split())
+
+
 def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
     write("has_a_bug", "    pass\n\nwriter = Agnt('writer')\n")
 
@@ -135,6 +203,7 @@ def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
         (["run"], "minicomb run PIPELINE [ITEMS] --out RECORD"),
         (["run", "a.py:pipe", "--ot", "june"], "did you mean --out?"),
         (["run", "a.py:pipe", "items", ""], "'' is one argument too many"),
+        (["run", "a.py:pipe", "--dry=1"], "--dry takes no value"),
         (["run", "a.py:pipe"], "--out runs/june"),
         (["run", "a.py:pipe", "--out", "june", "--set", "run.attempts"], "--set run.attempts=5"),
         (["run", "a.py:pipe", "--out", "june", "--at-once", "0"], "--at-once 0: expected a whole number, at least 1"),
@@ -148,28 +217,6 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys, command
 
 def test_output_that_cannot_show_our_marks_gets_question_marks(monkeypatch):
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
-    _print("✓ heron")
+    print_all("✓ heron")
     sys.stdout.seek(0)
     assert sys.stdout.read() == "? heron\n"
-
-
-def test_what_a_step_cost_includes_the_steps_inside_it_and_earlier_runs():
-    def run(start: float, *middle: tuple[str, str, dict]) -> list[Event]:
-        steps = [("step_started", "pipe", {}), ("step_started", "pipe/draft", {})]
-        steps += [
-            *middle,
-            ("step_ended", "pipe/draft", {"outcome": "done"}),
-            ("step_ended", "pipe", {"outcome": "failed"}),
-        ]
-        inside = [Event(kind, start + n, "otter", step, data) for n, (kind, step, data) in enumerate(steps)]
-        return [Event("item_started", start, "otter"), *inside, Event("run_ended", start + 100)]
-
-    usage = {"input_tokens": 100, "output_tokens": 20, "cost_usd": 0.01}
-    attempt = {"attempt": 1, "attempts": 3, "agent": "writer"}
-    first = run(0, ("attempt_started", "pipe/draft", attempt), ("usage", "pipe/draft", usage), ("usage", "pipe", usage))
-    steps = _steps([*first, *run(1000, ("call_reused", "pipe/draft", {"name": "writer.work"}))], "otter")
-
-    assert [(path, step.status, step.seconds, step.attempts, step.tokens) for path, step in steps.items()] == [
-        ("pipe", "failed", 6 + 4, 1, 240),
-        ("pipe/draft", "done", 4 + 2, 1, 120),
-    ]

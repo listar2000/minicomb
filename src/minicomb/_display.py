@@ -7,7 +7,7 @@ import re
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from threading import Lock
@@ -17,7 +17,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.live import Live
 from rich.text import Text
 
-from minicomb.events import Event, ItemState, RunState, Status
+from minicomb.events import Event, ItemState, RunState, Status, fold
 
 MARKS: dict[Status, tuple[str, str]] = {
     "done": ("✓", "green"),
@@ -40,23 +40,24 @@ def render(state: RunState, *, now: float) -> RenderableType:
     return _Drawing(state, now)
 
 
-def display() -> AbstractContextManager[Callable[[Event], None]]:
+def display(earlier: Iterable[Event] = ()) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run: `with display() as show`, and then `show(event)` for each event, from one thread.
 
     In a terminal it keeps drawing the state. Elsewhere it prints a line for each change. Either way it leaves a
-    summary when the block ends, unless nothing had started.
+    summary when the block ends, unless nothing was shown. What happened `earlier` in the same record counts in the
+    state, but no line is printed for it.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console) if in_terminal else _print_changes(console)
+    return _draw(console, earlier) if in_terminal else _print_changes(console, earlier)
 
 
 @contextmanager
-def _draw(console: Console) -> Iterator[Callable[[Event], None]]:
-    state = RunState()
+def _draw(console: Console, earlier: Iterable[Event] = ()) -> Iterator[Callable[[Event], None]]:
+    state = fold(earlier)
     lock = Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
     following = True
     last_width = console.width
@@ -88,11 +89,14 @@ def _draw(console: Console) -> Iterator[Callable[[Event], None]]:
 
 
 @contextmanager
-def _print_changes(console: Console) -> Iterator[Callable[[Event], None]]:
-    state = RunState()
+def _print_changes(console: Console, earlier: Iterable[Event]) -> Iterator[Callable[[Event], None]]:
+    state = fold(earlier)
+    started = False
     printed: dict[str, tuple[object, ...]] = {}
 
     def show(event: Event) -> None:
+        nonlocal started
+        started = True
         state.apply(event)
         item = state.items.get(event.item or "")
         if item is None:
@@ -107,7 +111,7 @@ def _print_changes(console: Console) -> Iterator[Callable[[Event], None]]:
     try:
         yield show
     finally:
-        if state.started_at is not None:
+        if started:
             console.print(Text(), render(state, now=time.time()), sep="\n")
 
 
