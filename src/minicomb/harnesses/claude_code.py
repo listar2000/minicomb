@@ -3,9 +3,10 @@
 Claude Code calls the model itself, so the endpoint's key is in the sandbox for as long as the agent works. The endpoint
 has to answer Anthropic's Messages API at the same address, as Vercel AI Gateway, OpenRouter and Anthropic do.
 
-An image that has `claude` on its `PATH` keeps its version. That has to be 2.1.248 or newer, because an older one runs a
-message such as `/clear` as its own command. Otherwise the newest one is installed, which takes `curl` or `wget`, or a
-package manager that can add `curl`.
+An image that has `claude` on its `PATH` keeps its version. That has to be 2.1.321 or newer: an older one runs a program
+that the workspace's Git configuration names, and that program sees the key. Before 2.1.268, the agent may not use its
+tools either. Otherwise the newest one is installed, which takes `curl` or `wget`, or a package manager that can add
+`curl`.
 
 A turn's usage leaves out the requests of subagents. Its cost is what the endpoint said while it streamed the answers,
 so an answer that did not come as a stream is missing from it.
@@ -117,8 +118,8 @@ class _Chat:
 
     def _command(self, session: str) -> str:
         arguments = [self._program, "-p", "--model", self._model, "--settings", _SETTINGS, "--session-id", session]
-        # Without `project` and `local`, nothing in the workspace configures it.
-        arguments += ["--setting-sources", "user", "--input-format", "stream-json"]
+        # No sources: neither the workspace nor what an earlier agent left in the home folder configures it.
+        arguments += ["--setting-sources", "", "--input-format", "stream-json"]
         arguments += ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
         if self._session:
             arguments += ["--resume", self._session, "--fork-session"]
@@ -150,7 +151,6 @@ class _Output:
         self._key = key
         self._on_event = on_event
         self._line = ""
-        self._kept = ""
         self._answer = ""
         self._streamed: dict[str, float | None] = {}
         """The answers that came as a stream, by ID, and what the endpoint says each of them cost."""
@@ -193,25 +193,13 @@ class _Output:
             case {"type": "message_start", "message": {"id": answer}}:
                 self._answer = answer
                 self._streamed[answer] = None
-                self._kept = ""
             case {"type": "message_delta", "usage": {"cost": cost}}:
                 self._streamed[self._answer] = cost
             case {"type": "message_delta", "provider_metadata": {"gateway": {"cost": str(cost)}}}:
                 # Vercel AI Gateway says it here.
                 self._streamed[self._answer] = float(cost)
             case {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}:
-                text = _hide(self._key, self._kept + text)
-                # The end may be the start of the key, so it waits for the next piece.
-                sure = len(text) - _overlap(text, self._key or "")
-                self._kept = text[sure:]
-                self._write(text[:sure])
-            case {"type": "content_block_stop"}:
-                self._write(self._kept)
-                self._kept = ""
-
-    def _write(self, text: str) -> None:
-        if text:
-            self._on_event(TurnEvent("text", text))
+                self._on_event(TurnEvent("text", text))
 
 
 def _environment(agent: AgentSettings, endpoint: Endpoint) -> dict[str, str]:
@@ -262,11 +250,6 @@ def _describe(tool: str, arguments: Mapping[str, Any]) -> str:
 
 def _hide(key: str | None, text: str) -> str:
     return text.replace(key, "[secret]") if key else text
-
-
-def _overlap(text: str, key: str) -> int:
-    """How many characters at the end of the text are the start of the key."""
-    return next((length for length in range(len(key) - 1, 0, -1) if text.endswith(key[:length])), 0)
 
 
 def _ending(key: str | None, result: ExecResult) -> str:

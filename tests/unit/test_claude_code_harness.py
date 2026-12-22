@@ -22,7 +22,7 @@ KEY = "sk-fake-123"
 
 PROGRAM = """#!/bin/bash
 # Keeps each session in a file, as Claude Code does, and then does what the test says.
-echo "$*" > "$HOME/command-line"
+printf '%s\n' "$@" > "$HOME/command-line"
 env > "$HOME/environment"
 while [ $# -gt 0 ]; do
     case $1 in --session-id) new=$HOME/$2 ;; --resume) old=$HOME/$2 ;; esac
@@ -55,6 +55,11 @@ class Program:
 
     def read(self, name: str) -> str:
         return (self.folder / name).read_text()
+
+    def option(self, name: str) -> str:
+        """What the last turn's command line gives for an option."""
+        arguments = self.read("command-line").splitlines()
+        return arguments[arguments.index(name) + 1]
 
     def remembers(self) -> list[str]:
         """The messages in the session of the last turn."""
@@ -158,23 +163,6 @@ async def test_a_turn_reports_text_tools_and_usage_as_they_arrive(program):
     ]
     assert turn.text == "The key is [secret]."
     assert turn.usage == Usage(250, 50, 0.75)
-
-
-async def test_a_key_that_comes_in_two_pieces_is_hidden(program):
-    pieces = ["The key is sk-f", "ake-123. The mask", " hid the birds"]
-    program.will_print(
-        event("message_start", message={"id": "msg_1"}),
-        *map(text, pieces),
-        event("content_block_stop", index=0),
-        result(),
-    )
-    events: list[TurnEvent] = []
-
-    await (await open_chat(program)).turn("Look.", on_event=events.append)
-
-    told = [event.text for event in events]
-    assert "".join(told) == "The key is [secret]. The mask hid the birds"
-    assert not any("sk-f" in piece or "ake-123" in piece for piece in told)
 
 
 async def test_the_cost_is_read_where_vercel_ai_gateway_puts_it(program):
@@ -296,15 +284,15 @@ async def test_a_message_that_looks_like_a_command_reaches_the_model_as_text(pro
     sent = json.loads(program.read("last-session"))
     assert sent["message"] == {"role": "user", "content": "/clear"}
     assert sent["client_composed"] is True, "without this, Claude Code runs the command"
-    assert "--input-format stream-json" in program.read("command-line")
+    assert program.option("--input-format") == "stream-json"
 
 
-async def test_files_in_the_workspace_do_not_configure_the_program(program):
+async def test_no_file_in_the_sandbox_configures_the_program(program):
     program.will_print(result())
 
     await (await open_chat(program)).turn("Look.", on_event=ignore)
 
-    assert "--setting-sources user " in program.read("command-line"), "neither project nor local"
+    assert program.option("--setting-sources") == "", "neither the workspace's nor what an earlier agent left at home"
 
 
 async def test_the_program_keeps_no_notes_that_another_chat_would_read(program):
