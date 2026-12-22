@@ -14,7 +14,7 @@ Minicomb is a Python framework for pipelines in which AI agents do the work and 
 
 ## What a pipeline looks like
 
-This one turns an idea into a task that a model can solve, but not every time:
+This one tries to turn an idea into a task that a model solves only sometimes:
 
 ```python
 from minicomb import Agent, Reject, Rubric, step, unchanged
@@ -47,10 +47,10 @@ async def environment(ws):
         wish = "harder" if trials.passes else "fairer"
         ask = f"{trials.passes} of 4 solvers passed. Look at how, in /reading/trials, and make the task {wish}."
         reading = {"trials": trials.logs}
-    raise Reject("the task stayed too easy or too hard")
+    raise Reject(f"{trials.passes} of 4 solvers still passed after three rounds")
 ```
 
-`author.work` is a loop. The author works, then the checks run: the idea is as it was, the task's files are valid, its own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts. Then four solvers try the task, and the author gets to read what they did.
+`author.work` is a loop. The author works, then the checks run: the idea is as it was, the task's files are valid, its own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts unless the settings say otherwise. `.at("task")` points a check at that folder. Then four solvers try the task, and the author gets to read what they did.
 
 In one of our runs, the idea was a nightly import that loses rows of a CSV file. The judge sent the first version back, because its instruction named the causes. All four solvers passed the second one, so the author made it harder, and then two of four passed. That took 14 minutes and $0.88.
 
@@ -58,9 +58,9 @@ What minicomb brings to such a pipeline:
 
 - **Plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 - **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
-- **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and the machine that started them used a third of one core and 151 MB. To start small, use [Docker](docs/sandboxes/docker.md) on your own machine.
-- **Finished work is kept.** Each finished loop, check and set of trials is saved. After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming). After you improved a step, you can repeat it and keep what came before it.
-- **Nothing is hidden.** You see live what each agent does, and what it costs if the service says so. The [record](docs/record.md) of a run keeps what it thought, each command it ran, and the files it left.
+- **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and the machine that started them used a third of one core and 151 MB. [Docker](docs/sandboxes/docker.md) on your own machine works too.
+- **Finished work is kept.** Each finished loop, check and set of trials is saved. After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming). If you change a step, you can repeat it for every input, and what came before it is used again.
+- **Nothing is hidden.** You see live what each agent does, and what it costs as far as the model's service tells. The [record](docs/record.md) of a run keeps what it thought, each command it ran, and the files it left.
 - **Any model.** The names in the code point to a settings file. There you choose the model, its service, the [harness](docs/harnesses/README.md) and the sandbox, without touching the pipeline.
 
 ## A first run
@@ -152,7 +152,7 @@ minicomb show runs/june lisbon
 
 Run it again after you added more folders, and it does only what is new. To follow a long run from another terminal, use `minicomb watch runs/june`.
 
-For a pipeline that makes tasks, such as the one at the top, [Harbor](docs/harbor.md) says what to install and which settings it needs.
+For a pipeline that makes tasks, such as the one at the top, [Harbor](docs/harbor.md) says what to install, and shows all the settings.
 
 ## Documentation
 

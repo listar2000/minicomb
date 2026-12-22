@@ -5,19 +5,31 @@ The trial runner `harbor` runs and grades Harbor tasks with [Harbor](https://www
 Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. All between the two is Harbor's work. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support.
 
 ```toml
+[endpoint.default]
+url = "https://ai-gateway.vercel.sh/v1"
+key_env = "AI_GATEWAY_API_KEY"
+
+[sandbox.default]
+use = "modal"
+
+[agent.default]
+model = "your/model"
+
+[agent.solver]
+harness = "terminus-2"
+model = "your/model"
+
 [trials]
 use = "harbor"
 
 [trials.options]
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
-
-[agent.solver]
-harness = "terminus-2"
-model = "your/model"
 ```
 
-It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder. [Other services](#keys) need a key.
+These are all the settings that [the first example in the README](../README.md#what-a-pipeline-looks-like) needs. Its author and judge use `[agent.default]`.
+
+It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). That includes what Modal needs. For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder. [Other services](#keys) need a key.
 
 ## Options
 
@@ -55,7 +67,7 @@ Minicomb [replaces the values](settings.md#keys-for-an-agent) of these variables
 
 A solver runs in an agent of Harbor, not in one of minicomb's [harnesses](harnesses/README.md), so it needs a table of its own that names one. [Settings](settings.md#solvers) says what each key means there.
 
-`terminus-2` runs on your machine and works in the task's sandbox from there. Most other Harbor agents, such as `claude-code`, are installed in that sandbox and need the key there, so the solver could read it. With `docker`, the key is then also in the list of processes of your machine while a command of the agent runs.
+`terminus-2` runs on your machine and works in the task's sandbox from there, for which Harbor installs `tmux` in it. Most other Harbor agents, such as `claude-code`, are installed in that sandbox and need the key there, so the solver could read it. With `docker`, the key is then also in the list of processes of your machine while a command of the agent runs.
 
 Harbor passes the endpoint's address to its agent, and some agents want it in a form of their own. `claude-code` adds `/v1` itself, so give it an endpoint without that part:
 
@@ -72,7 +84,7 @@ endpoint = "claude"
 
 Harbor's `pi`, which is not minicomb's harness of that name, has to know the kind of API: `options = { model_api = "openai-completions" }`.
 
-If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, it could not install one.
+If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, or with the older `allow_internet = false` there, Harbor can install neither an agent nor `tmux`, so no trial gets a reward. Agents that write tasks like to switch the network off, so tell yours to leave it on.
 
 ## Looking into trials
 
