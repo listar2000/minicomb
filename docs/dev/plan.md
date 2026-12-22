@@ -10,7 +10,7 @@ Each piece owns some files and turns some core tests green. It is one pull reque
 | --- | --- | --- | --- |
 | **workspace** | `workspace.py` | `test_workspace` | |
 | **settings** | `settings.py` | `test_settings` | |
-| **display** | `events.py`, and the display in `cli.py` | `test_events`, `test_display` | |
+| **display** | `events.py`, `_display.py` | `test_events`, `test_display` | |
 | **models** | `endpoint.py`, `harnesses/basic.py` | `test_endpoint`, `test_basic_harness`; live `test_endpoint`, `test_harness` | settings and modal, but only for live `test_harness` |
 | **modal** | `sandboxes/modal.py` | live `test_sandbox` | settings |
 | **docker** | `sandboxes/docker.py` | live `test_sandbox` | settings |
@@ -22,7 +22,7 @@ Each piece owns some files and turns some core tests green. It is one pull reque
 | **agent** | `agent.py` | `test_loops`, `test_chats` | engine, checks |
 | **harbor** | `harbor.py` | `test_harbor` | engine, checks |
 | **rubric** | `rubric.py` | `test_rubrics` | engine, checks, agent |
-| **commands** | the commands in `cli.py` | `test_cli` | engine, display |
+| **commands** | `cli.py` | `test_cli` | engine, display |
 
 `test_pipelines` passes when all of them are in. Then the live `test_pipeline` runs a whole pipeline with real services.
 
@@ -56,7 +56,7 @@ Some core tests also use a piece that merges later. A piece merges without them,
 | agent | 1 of 18, which uses the `basic` harness | models |
 | commands | 3 of 11 | checks, agent or both |
 
-**display** and **commands** both write in `cli.py`. **display** merges first, and each stays in its own functions.
+**commands** imports the display from `_display.py`, so **display** merges first.
 
 ## Easy to get wrong
 

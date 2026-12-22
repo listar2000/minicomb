@@ -31,17 +31,25 @@ Shows how a run went. With an item, shows its steps, the problems that stopped i
 ## The display
 
 ```text
-field_guide                       12 items   0:14:05   1.2M tokens   $3.41
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸━━━━━━━━━━━━━━━━  7 / 12
-5 done   1 rejected   1 failed   3 running   2 waiting
+field_guide   12 items                                   1.2M tokens     14:05     $3.41
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────────────  7 / 12
+✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting            ↻ 1 retrying
 
-⠹ heron     field_guide/draft    attempt 2/3   4:10   $0.31
-    I'll rewrite the opening so that it names the habitat…
-⠹ kestrel   field_guide/revise   attempt 1/3   9:42   $0.88
-    retry 1: endpoint overloaded
+⠹ heron     draft                                        attempt 2/3      4:10     $0.31
+  I'll rewrite the opening so that it names the habitat
+⠹ kestrel   photos                                       attempt 1/3      2:37     $0.12
+  → Bash: ls images/
+↻ osprey    revise                                       attempt 1/3      9:42     $0.88
+  retry 1: endpoint overloaded
+
 ✗ otter     rejected   still too vague after three rounds
+! wren      failed     KeyError: 'habitat'
 ```
 
-It always shows, for the run, the number of items with each status, the time, the tokens and the cost. For each running item it shows its step, attempt and time, and either the last line the agent wrote or the error being retried. It lists why each item was rejected or failed. Control characters in what an agent writes are left out, so it cannot change your terminal.
+It always shows, for the run, the number of items with each status, the time, the tokens and the cost. For each running item it shows its innermost step, its attempt, its time and its cost. Below that is what it is doing: the end of what the agent is writing, the last tool it used, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
 
-When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, and for each retry.
+A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
+
+Control characters in what an agent writes are left out, so it cannot change your terminal.
+
+When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, and for each retry. The same summary follows at the end.
