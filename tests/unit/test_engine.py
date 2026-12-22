@@ -153,6 +153,53 @@ async def test_the_record_follows_a_step_on_a_folder_of_the_items_files(world):
     assert item.files == {"page.md": "The heron.", "de/page.md": "Der Reiher."}
 
 
+async def test_results_hold_only_what_the_pipeline_makes_and_only_for_items_that_are_done(world):
+    enough = 1
+
+    @step
+    async def count(ws):
+        if len(ws.read("birds.md").split()) < enough:
+            raise Reject("too few birds")
+        ws.write("draft/notes.md", "Look again.")
+        ws.write("maps/pond.svg", "<svg/>")
+        ws.write("page.md", ws.read("birds.md"))
+
+    @step(needs="birds.md", makes=["page.md", "maps/"])
+    async def pipeline(ws):
+        await count(ws)
+
+    items = {"pond": {"birds.md": "heron"}, "lake": {"birds.md": "swan grebe"}, "desert": {"birds.md": ""}}
+    await world.run(pipeline, items)
+    made = {"maps/pond.svg": "<svg/>", "page.md": "heron"}
+    assert read_files(world.out / "results") == {
+        **{f"pond/{name}": text for name, text in made.items()},
+        **{f"lake/{name}": text for name, text in (made | {"page.md": "swan grebe"}).items()},
+    }
+
+    enough = 2
+    await world.run(pipeline, items, redo=["count"])
+    assert [path.name for path in (world.out / "results").iterdir()] == ["lake"]
+    assert open_record(world.out).item("pond").results is None
+
+
+async def test_without_makes_results_hold_every_file_but_nothing_from_outside(world, tmp_path):
+    (tmp_path / "secret.md").write_text("not for the results")
+
+    @step
+    async def pipeline(ws):
+        ws.write("page.md", "heron")
+        ws.write(".index/birds", "1")
+        (ws.path / "out.md").symlink_to(tmp_path / "secret.md")
+
+    await world.run_one(pipeline)
+    [results] = (world.out / "results").iterdir()
+    assert sorted(path.relative_to(results).as_posix() for path in results.rglob("*")) == [
+        ".index",
+        ".index/birds",
+        "page.md",
+    ]
+
+
 async def test_a_call_can_be_saved_when_its_workspace_holds_a_pipe(world):
     async def nothing(start):
         return None

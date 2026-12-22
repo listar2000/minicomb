@@ -57,6 +57,8 @@ class ItemRecord:
     """What the pipeline returned."""
     workspace: Workspace
     """The item's files after the last step that finished."""
+    results: Workspace | None
+    """The files that the pipeline `makes`, for an item that is done."""
     calls: Sequence[CallRecord]
     """In the order they finished."""
 
@@ -95,7 +97,7 @@ class Record:
             raise MinicombError(f'{self.path} has no item "{id}"; it has {", ".join(items) or "none"}')
         folder = self.path / "items" / id
         ended = _outcome(folder) or {"problems": [], "value": None}
-        workspace, new = folder / "workspace", folder / _NEXT
+        workspace, new, results = folder / "workspace", folder / _NEXT, self.path / "results" / id
         return ItemRecord(
             id=id,
             status=items[id].status,
@@ -104,6 +106,7 @@ class Record:
             value=ended["value"],
             # A crash while `workspace` was being replaced leaves only the new one.
             workspace=Workspace(new if new.exists() and not workspace.exists() else workspace),
+            results=Workspace(results) if results.exists() else None,
             calls=[call.as_record() for call in _saved_calls(folder) if call.outcome != "cut off"],
         )
 
@@ -186,6 +189,7 @@ class ItemWriter:
     def __init__(self, folder: Path, secrets: Secrets) -> None:
         self.id = folder.name
         self._folder = folder
+        self._results = folder.parents[1] / "results" / self.id
         self._secrets = secrets
         self._unused: list[SavedCall] = []
         """The calls of earlier runs that this one has not come to."""
@@ -207,8 +211,10 @@ class ItemWriter:
             elif forgiven:
                 call = replace(call, outcome="cut off", until_again=False, problems=(), rejection=None, result=None)
                 _write_json(call.folder / "call.json", _as_json(call))
-        # Last, so that an item that was not made ready still counts as ended.
+        # Not before the rest, so that an item that was not made ready still counts as ended.
         (self._folder / "outcome.json").unlink(missing_ok=True)
+        # And these after it, so that no item counts as done without them.
+        shutil.rmtree(self._results, ignore_errors=True)
 
     def start(self, files: Workspace, copies: Path) -> None:
         """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`."""
@@ -278,8 +284,21 @@ class ItemWriter:
             new.rename(workspace)
             shutil.rmtree(old, ignore_errors=True)
 
+    def prepare_results(self, patterns: Sequence[str]) -> None:
+        """Copy the files in `workspace/` that match `patterns`, or all of them without any, for `end` to deliver."""
+        new = self._folder / _NEW_RESULTS
+        shutil.rmtree(new, ignore_errors=True)
+        new.mkdir()
+        # With a pattern, no link arrives that leads out of the workspace.
+        Workspace(new).adopt(Workspace(self._folder / "workspace"), *(patterns or ["**"]))
+
     def end(self, status: Status, reason: str | None, problems: Sequence[str], value: Any) -> None:
-        """`value` is what `readable` gives."""
+        """`value` is what `readable` gives. An item that is done needs `prepare_results` first."""
+        new = self._folder / _NEW_RESULTS
+        if status == "done":
+            self._results.parent.mkdir(exist_ok=True)
+            new.rename(self._results)
+        shutil.rmtree(new, ignore_errors=True)
         ended = {"status": status, "reason": reason, "problems": problems, "value": value}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
 
@@ -367,6 +386,7 @@ def steps_in(path: str) -> set[str]:
 
 
 _NEXT = ".new-workspace"
+_NEW_RESULTS = ".new-results"
 
 
 def _lock(file: BinaryIO, kind: int) -> bool:

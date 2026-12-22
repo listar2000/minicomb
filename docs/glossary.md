@@ -120,6 +120,10 @@ Said of an [item](#item) that was given up because its content was not good enou
 
 The results of a list of [checks](#check), from `verify`.
 
+## Results
+
+The files that the [pipeline](#pipeline) makes, for each [item](#item) that is done, in one folder of the [record](#record).
+
 ## Retry
 
 Doing an operation again after a [transient error](#transient-error). It uses up no [attempt](#attempt).

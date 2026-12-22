@@ -143,6 +143,7 @@ async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> N
             async with limit:
                 value = await _call_pipeline(Call(run, item), pipeline, source, folder)
                 end = _End("done", value=await in_thread(readable, value))
+                await in_thread(item.prepare_results, pipeline.makes)
         except (Exception, asyncio.CancelledError) as error:
             if run.stopping:
                 raise asyncio.CancelledError from error

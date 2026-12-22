@@ -212,6 +212,9 @@ def test_only_a_value_that_is_too_long_for_its_line_is_cut(capsys, monkeypatch):
     assert newt.endswith("$0.00")
     assert wren.endswith("…")
 
+    assert main(["show", "june", "heron"]) == 0
+    assert "june/results/heron/\n" in capsys.readouterr().out
+
 
 def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
     write("has_a_bug", "    pass\n\nwriter = Agnt('writer')\n")
