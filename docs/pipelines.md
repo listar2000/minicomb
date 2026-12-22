@@ -150,6 +150,6 @@ ws.write_json("difficulty.json", {"pass_rate": trials.pass_rate})
 
 A trial with no reward says nothing about the task, so it never counts as a failure of the solver. `replacements` allows more trials in its place.
 
-A task cannot read your environment variables, because they may hold keys. Harbor only gets the few that it needs itself, such as `PATH` and `DOCKER_HOST`, so write the values that a task needs into its files. A task with a link that leads out of its folder gets no reward. When trials run in `docker`, a `docker-compose.yaml` can still reach your machine in other ways, such as by mounting a folder, so look at it first or use `modal`.
+A task cannot read your environment variables, because they may hold keys. Harbor only gets the few that it needs itself, such as `PATH` and `DOCKER_HOST`, and those that you [name for it](harbor.md#keys). So write the values that a task needs into its files. A task with a link that leads out of its folder gets no reward. When trials run in `docker`, a `docker-compose.yaml` can still reach your machine in other ways, such as by mounting a folder, so look at it first or use `modal`.
 
 `trials.logs` holds what Harbor wrote about each trial, in `trial-1/`, `trial-2/` and so on: `result.json`, `agent/` with what the solver did, and `verifier/` with what the tests printed. Pass it as `reading` to an agent that should see it.

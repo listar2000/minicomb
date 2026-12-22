@@ -70,9 +70,9 @@ async def run_pipeline(
 
     Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of an endpoint or
-    a variable in an agent's `pass_env` is not set, when the program of a built-in harness is missing or too old, or
-    when `out` holds the record of another pipeline or belongs to a live run. On cancellation, stop every sandbox and
-    end the record.
+    a variable in a `pass_env` is not set, when the program of a built-in harness is missing or too old, or when `out`
+    holds the record of another pipeline or belongs to a live run. On cancellation, stop every sandbox and end the
+    record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only)
     redone = await in_thread(_items_that_called, redo, out)

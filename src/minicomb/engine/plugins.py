@@ -27,7 +27,10 @@ class Plugins:
                 use, options = endpoint.use, {**endpoint.options, "url": endpoint.url, "key": key_of(endpoint)}
                 name = name if name in self._settings.endpoints else DEFAULT
             case "trials":
-                use, options = self._settings.trials.use, self._settings.trials.options
+                trials = self._settings.trials
+                use, options = trials.use, trials.options
+                if trials.pass_env:
+                    options = {**options, "env": {name: _key_in(name, "trials") for name in trials.pass_env}}
         if (kind, name) not in self._made:
             self._made[kind, name] = load_plugin(kind, use, options)
         return self._made[kind, name]
@@ -39,8 +42,11 @@ def key_of(endpoint: EndpointSettings) -> str | None:
 
 
 def keys_to_pass(settings: Settings) -> dict[str, str]:
-    """The variables that the agents' `pass_env` names. Raise `SettingsError` when the environment lacks one."""
-    return {name: _key_in(name, f"agent.{agent.name}") for agent in settings.agents.values() for name in agent.pass_env}
+    """The variables that `pass_env` names, for agents and for trials. Raise `SettingsError` when the environment lacks
+    one."""
+    tables = {f"agent.{agent.name}": agent.pass_env for agent in settings.agents.values()}
+    tables["trials"] = settings.trials.pass_env
+    return {name: _key_in(name, table) for table, names in tables.items() for name in names}
 
 
 def _key_in(variable: str, table: str) -> str:

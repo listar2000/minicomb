@@ -53,7 +53,8 @@ async def solve(
     """
     if solver and agent_settings(solver.name).pass_env:
         raise SettingsError(
-            f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; leave it out"
+            f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; name what Harbor "
+            "needs in `pass_env` in [trials]"
         )
 
     async def body(start: Start | None) -> Trials:
