@@ -108,6 +108,10 @@ One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wron
 
 A Python `Protocol` class that a [plug-in](#plug-in) implements. The public classes and functions of `minicomb` are its **interface**.
 
+## Quiet
+
+Said of an [item](#item) that is running, but in which nothing has happened for two minutes ([the display](cli.md#the-display)). **Not** a [status](#status), and not always a sign that something is wrong.
+
 ## Record
 
 The folder that holds everything a [run](#run) did ([record](record.md)).

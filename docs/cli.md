@@ -72,7 +72,11 @@ field_guide   12 items                                   1.2M tokens     14:05  
 
 It always shows the number of items with each status, and the time, the tokens and the cost of all runs of the record so far. For each running item it shows its innermost step, its attempt, its time and its cost. A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends. Below that is what it is doing: the end of what the agent is writing, the last tool it used, how many trials of a `solve` have ended, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
 
-A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
+A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. If some running items are left out, those that may need a look come first and keep their text: the ones being retried, and the [quiet](glossary.md#quiet) ones.
+
+An item is quiet when nothing has happened in it for two minutes. `◷ 2 quiet` counts them, and each says for how long. Its agent may wait for a command that never ends or think for a long time, or a check or a single trial may be slow, so look at what it did last. An item that waits for several trials of a `solve` is not called quiet, because trials take long.
+
+When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
 
 Control characters in what an agent writes are left out, so it cannot change your terminal.
 

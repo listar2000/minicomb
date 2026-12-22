@@ -14,6 +14,17 @@ def started(*ids: str) -> list[Event]:
     return [run, *(event("item_started", id) for id in ids)]
 
 
+def test_an_item_knows_when_something_last_happened_in_it():
+    state = fold(
+        [
+            *started("a", "b"),
+            Event("tool", 7, "a", "pipe", {"text": "bash: ls"}),
+            Event("text", 9, "b", "pipe", {"text": "Yes"}),
+        ]
+    )
+    assert [item.last_at for item in state.items.values()] == [7, 9]
+
+
 def test_steps_that_write_at_once_do_not_mix_their_text():
     state = fold(
         [
