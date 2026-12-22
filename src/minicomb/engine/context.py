@@ -49,7 +49,7 @@ def agent_settings(name: str) -> AgentSettings:
 
 def variables_for(agent: AgentSettings) -> dict[str, str]:
     """The variables that `pass_env` names, for the agent's own sandbox."""
-    passed = current_call().run.passed
+    passed = current_call().run.plugins.passed
     return {name: passed[name] for name in agent.pass_env}
 
 

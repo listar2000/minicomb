@@ -44,7 +44,9 @@ model = "your/model"
 
 [trials]
 use = "harbor"
-options = { environment = "modal" }
+
+[trials.options]
+environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 ```
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
@@ -65,13 +67,13 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `turn_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
-| `pass_env` | An error when `solve` is called, because Harbor makes the sandbox and would not set the variables. |
+| `pass_env` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
-[Harbor](harbor.md) says which of its agents to choose, where trials run, and how to see what a solver costs.
+[Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
 
 ## Keys
 
-`key_env` names an environment variable. Minicomb also reads a `.env` file beside `minicomb.toml`, and variables that are already set win. A run does not start while the key of an endpoint in the settings is missing.
+`key_env` names an environment variable. Minicomb also reads a `.env` file beside `minicomb.toml`, and variables that are already set win. A run does not start while the key of an endpoint in the settings is missing. An agent has the key of its endpoint in [its sandbox](harnesses/README.md#the-key).
 
 The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. When it saves a workspace, it replaces them in the workspace's own files too, so your pipeline sees the files that a resumed run would see. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
 
@@ -90,3 +92,5 @@ Their values come from the same places as the key of an endpoint, and a run does
 **The agent can read such a key, print it and send it anywhere,** and so can every program that it runs. Pass one that can do little harm: with few rights, a spending limit, and easy to revoke.
 
 Minicomb replaces these values with `[secret]` as it does with other keys. It finds only a whole value of at least eight characters, exactly as it is in the variable or as JSON writes it. It does not find a part of one, or one that the agent encoded, compressed or spelled out with spaces. Name only keys here, because any other value, such as the name of a region, would be replaced in all files too.
+
+An agent never sees a variable called `MODEL`, `MODEL_URL`, `MODEL_KEY` or `MODEL_OPTIONS`, because minicomb gives its harness [variables of these names](harnesses/custom.md).

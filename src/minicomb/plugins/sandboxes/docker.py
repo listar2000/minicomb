@@ -1,6 +1,7 @@
 """The `docker` sandbox provider: containers on this machine, through the `docker` command.
 
-The image needs bash. A Dockerfile is built with a network, also when the sandbox has none.
+The image needs bash. A Dockerfile is built with a network, also when the sandbox has none. What `setup` did stays in
+the cache of BuildKit, although its image is removed with the sandbox. Docker's old builder does not keep it.
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ PROCESSES = 4096
 
 LOG_END = 4000
 """How many characters of a build log to show."""
+
+SET_UP = "-set-up"
+"""What the name of the image with the result of `setup` ends with."""
 
 PASSING = (
     "cannot connect to the docker daemon",
@@ -137,6 +141,11 @@ for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}
 
 class DockerProvider:
     async def create(self, spec: SandboxSpec) -> Sandbox:
+        if spec.reachable and not spec.network:
+            raise SettingsError(
+                f"docker cannot open a closed network for {spec.reachable} alone; set `network = true`, or use another "
+                "sandbox provider, such as `modal`"
+            )
         name = f"minicomb-{uuid4().hex}"
         image = name if spec.build else spec.image
         if not image:
@@ -147,6 +156,9 @@ class DockerProvider:
                 await _build(spec.build, name, limit_s=spec.lifetime_s)
             elif (await _docker("image", "inspect", image)).exit_code:
                 await _checked("pull", "--quiet", image, limit_s=spec.lifetime_s)
+            if spec.setup:
+                await _set_up(image, spec.setup, name + SET_UP, limit_s=spec.lifetime_s)
+                image = name + SET_UP
             # This ends even when it is cancelled, so that `stop` finds the container.
             await _to_the_end(_start(image, name, spec))
             shell = await _docker("exec", name, *SHELL, ":")
@@ -161,7 +173,7 @@ class DockerProvider:
 
 
 class DockerSandbox:
-    """One container. An image that was built for it has the same name."""
+    """One container. The images that were built for it have the same name, and that name with SET_UP."""
 
     def __init__(self, name: str, spec: SandboxSpec) -> None:
         self._name = name
@@ -231,8 +243,12 @@ class DockerSandbox:
         said = removed.stderr.lower()
         if removed.exit_code and "no such container" not in said and "already in progress" not in said:
             raise _error(_said(removed))
-        if self._spec.build:
-            await _docker("image", "rm", self._name)
+        # Only the names go while another sandbox has the same image, because that has a name of its own for it.
+        built = [self._name] if self._spec.build else []
+        if self._spec.setup:
+            built.append(self._name + SET_UP)
+        if built:
+            await _docker("image", "rm", *built)
 
     async def _kill(self, mark: str, running: asyncio.Task[ExecResult]) -> None:
         """Kill a command and everything it started, and wait for `running`, which is its `docker exec`."""
@@ -298,10 +314,20 @@ async def _build(folder: Path, name: str, *, limit_s: float) -> None:
     error = _error(built.stderr.rpartition("ERROR: ")[2])
     if isinstance(error, TransientError) and not any(sign in str(error) for sign in STEP_FAILED):
         raise error
-    log = _said(built)
-    if len(log) > LOG_END:
-        log = "...\n" + log[-LOG_END:].partition("\n")[2]
-    raise FileProblem(f"the Dockerfile does not build:\n{log}")
+    raise FileProblem(f"the Dockerfile does not build:\n{_end_of_log(built)}")
+
+
+async def _set_up(image: str, script: str, name: str, *, limit_s: float) -> None:
+    """Build an image called `name`: `image`, with what `script` does to it."""
+    # In a file, because the log repeats each command, and a long script would push out why it failed.
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, "minicomb-setup.sh").write_text(script)
+        Path(folder, "Dockerfile").write_text(
+            f"FROM {image}\nUSER 0\nCOPY minicomb-setup.sh /\nRUN bash /minicomb-setup.sh && rm /minicomb-setup.sh\n"
+        )
+        built = await _docker("build", "--tag", name, folder, limit_s=limit_s)
+    if built.exit_code:
+        raise TransientError(f"the setup of the sandbox failed:\n{_end_of_log(built)}")
 
 
 def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
@@ -434,6 +460,11 @@ async def _checked(*arguments: str, limit_s: float = LIMIT_S) -> None:
     result = await _docker(*arguments, limit_s=limit_s)
     if result.exit_code:
         raise _error(_said(result))
+
+
+def _end_of_log(built: ExecResult) -> str:
+    log = _said(built)
+    return log if len(log) <= LOG_END else "...\n" + log[-LOG_END:].partition("\n")[2]
 
 
 def _said(result: ExecResult) -> str:

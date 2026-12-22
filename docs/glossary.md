@@ -58,7 +58,7 @@ A separate copy of a [workspace](#workspace) that a pipeline makes with `fork`, 
 
 ## Harness
 
-The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code ([harnesses](harnesses/README.md)).
+The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code ([harnesses](harnesses/README.md)). It is installed and runs in that sandbox.
 
 ## Item
 

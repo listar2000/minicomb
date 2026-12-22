@@ -2,39 +2,20 @@
 
 import asyncio
 import os
-import shutil
 import subprocess
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.protocols import Sandbox, SandboxProvider, SandboxSpec
-from minicomb.settings import load_plugin
-from tests.live.needs import MODAL_KEYS, missing
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(600)]
 
 IMAGE = "python:3.12-slim"
-OWN = os.environ.get("MINICOMB_LIVE_SANDBOX")
-
-
-@pytest.fixture(params=["docker", "modal", *([OWN] if OWN else [])])
-def use(request: pytest.FixtureRequest) -> str:
-    if request.param == "docker" and (
-        not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode
-    ):
-        pytest.skip("needs a running Docker")
-    if request.param == "modal" and (reason := missing(*MODAL_KEYS)):
-        pytest.skip(reason)
-    return request.param
-
-
-@pytest.fixture
-def provider(use: str) -> SandboxProvider:
-    return load_plugin("sandbox", use, {})
 
 
 @pytest.fixture
@@ -191,6 +172,59 @@ async def test_the_network_can_be_turned_off(provider):
             assert (reached.exit_code == 0) is network
         finally:
             await sandbox.stop()
+
+
+CONNECT = """
+import socket, ssl, sys
+host = sys.argv[1]
+ssl.create_default_context().wrap_socket(socket.create_connection((host, 443), 10), server_hostname=host)
+"""
+
+
+@pytest.mark.parametrize("network", [True, False])
+async def test_one_host_can_be_reached_also_without_a_network(provider, network):
+    try:
+        sandbox = await provider.create(SandboxSpec(image=IMAGE, network=network, reachable="pypi.org", lifetime_s=300))
+    except SettingsError as error:
+        assert not network
+        pytest.skip(f"this provider cannot do that: {error}")
+    try:
+        for host, reached in {"pypi.org": True, "example.com": network, "1.1.1.1": network}.items():
+            result = await sandbox.exec(f"python - {host}", stdin=CONNECT)
+            assert (result.exit_code == 0) is reached, f"{host}: {result.stderr}"
+    finally:
+        await sandbox.stop()
+
+
+async def test_a_setup_runs_once_for_all_sandboxes_with_the_same_image(provider, tmp_path):
+    (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nRUN echo wren > /bird\nUSER nobody\n")
+    setup = f"""
+        # {uuid4()}, so that no earlier run of this test has left a result.
+        set -e
+        words=(it\\'s "$(id -u)" "[$COLOUR]")
+        timeout 10 bash -c '</dev/tcp/1.1.1.1/443'
+        echo "$(cat /bird) ${{words[*]}} Größe" > /srv/result.txt
+        date +%s%N > /srv/time.txt
+    """
+    spec = SandboxSpec(build=tmp_path, setup=setup, network=False, env={"COLOUR": "red"}, lifetime_s=300)
+
+    async def result() -> list[str]:
+        sandbox = await provider.create(spec)
+        try:
+            return (await sandbox.exec("cat /srv/result.txt /srv/time.txt")).stdout.splitlines()
+        finally:
+            await sandbox.stop()
+
+    both = await asyncio.gather(result(), result())
+    later = await result()
+    assert {line for line, _ in (*both, later)} == {"wren it's 0 [] Größe"}
+    assert later in both
+
+
+async def test_a_setup_that_fails_is_a_transient_error_with_the_end_of_its_log(provider):
+    setup = f": {'x' * 10_000}\nseq 2000\necho no such bird: dodo >&2\nexit 3\n"
+    with pytest.raises(TransientError, match="no such bird: dodo"):
+        await provider.create(SandboxSpec(image=IMAGE, setup=setup, lifetime_s=300))
 
 
 async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.errors import FileProblem, MinicombError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import SandboxSpec
 
@@ -109,6 +109,48 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     with pytest.raises(MinicombError) as caught:
         await DockerProvider().create(SandboxSpec(build=tmp_path))
     assert type(caught.value) is expected
+
+
+async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp_path):
+    images = tmp_path / "images"
+    images.mkdir()
+    docker(f"""
+        cd '{images}'
+        case "$1 $2" in
+            "build --tag") [[ ! -e $4/minicomb-setup.sh ]] || {{ bash $4/minicomb-setup.sh; exit 1; }}; touch "$3" ;;
+            "image rm") rm "${{@:3}}" ;;
+        esac
+    """)
+    with pytest.raises(TransientError, match="no such bird: dodo"):
+        await DockerProvider().create(SandboxSpec(build=tmp_path, setup="echo no such bird: dodo\n"))
+    assert not list(images.iterdir())
+
+
+async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker, tmp_path):
+    images = tmp_path / "images"
+    images.mkdir()
+    docker(f"""
+        cd '{images}'
+        case "$1 $2" in
+            "build --tag") touch "$3" ;;
+            "image rm") rm "${{@:3}}" ;;
+        esac
+    """)
+    spec = SandboxSpec(image="nest", setup="echo wren > /bird")
+    first, second = await asyncio.gather(*(DockerProvider().create(spec) for _ in range(2)))
+    assert len(list(images.iterdir())) == 2
+    await first.stop()
+    assert len(list(images.iterdir())) == 1
+    await second.stop()
+    assert not list(images.iterdir())
+
+
+async def test_a_closed_network_with_one_open_host_is_refused_before_anything_is_made(docker, tmp_path):
+    docker(f"touch '{tmp_path}/called'")
+    with pytest.raises(SettingsError, match="network = true"):
+        await DockerProvider().create(SandboxSpec(image="nest", network=False, reachable="models.example"))
+    assert not (tmp_path / "called").exists()
+    await DockerProvider().create(SandboxSpec(image="nest", network=True, reachable="models.example"))
 
 
 RUN_HERE = """
