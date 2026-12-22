@@ -170,6 +170,17 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
     assert capsys.readouterr().out == resumed
 
 
+def test_only_visible_folders_are_items():
+    write("counts", "    pass\n")
+    for name in ("heron/page.md", "owl/page.md", "README.md", ".git/HEAD"):
+        path = Path("items", name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    assert main(["run", "counts.py:pipe", "items", "--out", "june"]) == 0
+    assert list(open_record(Path("june")).state().items) == ["heron", "owl"]
+
+
 def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "60")
     reason = "still too vague after three rounds, because the page never names the habitat of the animal"
