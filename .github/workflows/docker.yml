@@ -10,6 +10,7 @@ on:
       - .github/workflows/docker.yml
       - src/minicomb/errors.py
       - src/minicomb/pipeline/harness.py
+      - src/minicomb/plugins/endpoint.py
       - src/minicomb/plugins/harnesses/**
       - src/minicomb/plugins/sandboxes/docker.py
       - src/minicomb/protocols.py
