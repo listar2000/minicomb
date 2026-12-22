@@ -80,6 +80,8 @@ async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIt
         (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())
         await sandbox.upload(tmp_path, "/model")
         await sandbox.exec(f"mkdir {WORKSPACE}; python3 /model/scripted_model.py /model > /model/log 2>&1 &")
+        ready = f"until (< /dev/tcp/127.0.0.1/{scripted_model.PORT}) 2> /dev/null; do sleep 0.1; done"
+        assert not (await sandbox.exec(ready, timeout_s=30)).exit_code
         yield Scripted(name, sandbox)
     finally:
         await sandbox.stop()
@@ -141,7 +143,7 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
 
 async def test_a_service_that_is_down_may_come_back(agent):
     with pytest.raises(TransientError, match="503"):
-        await agent.turn("Hello.", *[refuses(503)] * 99)
+        await agent.turn("Hello.", *[refuses(503)] * 9)
 
 
 @pytest.mark.timeout(600)
