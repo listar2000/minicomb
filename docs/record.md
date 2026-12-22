@@ -19,7 +19,7 @@ You can rely on `results/<id>/`, `items/<id>/workspace/`, `items/<id>/outcome.js
 
 `workspace/` follows every step on the item's own files, inner ones too, but not steps on forks. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
-No key that an endpoint's `key_env` names is ever written to the record. Minicomb does not know other secrets, such as `MODAL_TOKEN_SECRET`, so keep them out of files and messages.
+No key that `key_env` or `pass_env` names in the settings is written to the record, except in a form that minicomb [does not find](settings.md#keys-for-an-agent), such as a part of it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no agent gets, so keep them out of files and messages.
 
 ## Resuming
 

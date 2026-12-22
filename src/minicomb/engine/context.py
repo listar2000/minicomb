@@ -47,6 +47,12 @@ def agent_settings(name: str) -> AgentSettings:
     return settings().agent(name)
 
 
+def variables_for(agent: AgentSettings) -> dict[str, str]:
+    """The variables that `pass_env` names, for the agent's own sandbox."""
+    passed = current_call().run.passed
+    return {name: passed[name] for name in agent.pass_env}
+
+
 def llm_settings(name: str) -> LLMSettings:
     """What `Settings.llm` gives. The current call and those around it then depend on its model and options."""
     current_call().uses.add(f"llm.{name}")

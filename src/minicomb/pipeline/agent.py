@@ -31,11 +31,13 @@ from minicomb.engine.context import (
     saved_call,
     settings,
     to_the_end,
+    variables_for,
 )
 from minicomb.errors import MinicombError, Reject
 from minicomb.pipeline.checks import Checks, check, require_checks, verify
 from minicomb.pipeline.sandbox import open_sandbox
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, TurnEvent, Usage
+from minicomb.settings import AgentSettings
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 type Reading = Mapping[str, Workspace | Path]
@@ -262,7 +264,7 @@ class _OpenAgent:
             return _Reply(ended.text)
 
         with changing(self._ws):
-            sandbox = self._sandbox or await self._start_sandbox(mine.sandbox)
+            sandbox = self._sandbox or await self._start_sandbox(mine)
             reply = await retrying(turn)
             self._knows_reading = True
             remember(*_exchange(message, reply.text))
@@ -272,8 +274,9 @@ class _OpenAgent:
             await _replace(self._ws, left)
         return reply
 
-    async def _start_sandbox(self, name: str) -> Sandbox:
-        sandbox = await self._open.enter_async_context(open_sandbox(name))
+    async def _start_sandbox(self, mine: AgentSettings) -> Sandbox:
+        opening = open_sandbox(mine.sandbox, env=variables_for(mine))
+        sandbox = await self._open.enter_async_context(opening)
         for folder, files in self._reading.items():
             await sandbox.upload(files.path, f"{READING}/{folder}")
         self._sandbox = sandbox
