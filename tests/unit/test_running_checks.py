@@ -5,7 +5,19 @@ import functools
 
 import pytest
 
-from minicomb import CheckResult, Reject, Workspace, check, open_sandbox, step, verify
+from minicomb import (
+    CheckResult,
+    Reject,
+    TransientError,
+    Workspace,
+    WorkspaceBusy,
+    check,
+    open_sandbox,
+    step,
+    unchanged,
+    verify,
+)
+from tests.support.world import write_files
 
 
 async def test_an_error_in_one_check_of_a_group_stops_the_others(world):
@@ -78,6 +90,79 @@ async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
 
     assert item.value == ["guide: list: there are too few birds", "guide: Two birds."], item.reason
     assert list(item.files) == ["guide/list/birds.md"]
+
+
+async def test_a_step_cannot_change_a_workspace_that_is_being_checked(world):
+    @check
+    async def slow(ws):
+        await asyncio.Event().wait()
+
+    @step
+    async def draft(ws):
+        ws.write("draft.md", "Lost?")
+
+    @step
+    async def pipeline(ws):
+        with pytest.raises(WorkspaceBusy):
+            await asyncio.gather(verify(ws, [slow]), draft(ws))
+
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+
+
+async def test_the_copies_of_checks_do_not_pile_up(world):
+    copies = []
+
+    @check(keeps="logs/")
+    def counted(ws):
+        copies.append(ws.path)
+        copies.append(ws.fork().path)
+        ws.write("logs/count.log", "Three birds.")
+        if len(copies) == 2:
+            raise TransientError("the connection was lost")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [counted])
+        return [path.exists() for path in copies]
+
+    item = await world.run_one(pipeline)
+
+    assert item.value == [False] * 4, item.reason
+    assert item.files == {"logs/count.log": "Three birds."}
+
+
+async def test_a_rejection_can_carry_the_files_of_a_check(world):
+    @check
+    def possible(ws):
+        ws.write("sketch.md", "A bird?")
+        raise Reject("there is no such bird", workspace=ws)
+
+    @step
+    async def pipeline(ws):
+        try:
+            await verify(ws, [possible])
+        except Reject as rejection:
+            return rejection.workspace.read("sketch.md")
+
+    assert (await world.run_one(pipeline)).value == "A bird?"
+
+
+async def test_unchanged_notices_links_and_the_executable_bit(tmp_path):
+    write_files(tmp_path, {"run.sh": "", "wren.md": "Small.", "robin.md": "Small.", "june.md": "Rain."})
+    (tmp_path / "latest.md").symlink_to("june.md")
+    ws = Workspace(tmp_path)
+    pinned = unchanged(ws, "run.sh", "wren.md", "latest.md")
+    assert (await pinned.judge(ws)).passed
+
+    (tmp_path / "run.sh").chmod(0o755)
+    (tmp_path / "wren.md").unlink()
+    (tmp_path / "wren.md").symlink_to("robin.md")
+    ws.write("june.md", "Sun.")
+
+    told = (await pinned.judge(ws)).problems
+    assert [problem.split()[0] for problem in told] == ["latest.md", "run.sh", "wren.md"]
 
 
 class Titled:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import shutil
 from collections.abc import AsyncIterable, Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -12,10 +13,11 @@ from typing import Any, Protocol, overload, runtime_checkable
 
 from jsonschema.validators import validator_for
 
-from minicomb._codec import source_of
+from minicomb._codec import fingerprint, source_of
 from minicomb._context import changing, emit, inside_check, retrying, saved_call
 from minicomb.errors import FileProblem, Reject
-from minicomb.workspace import Workspace, patterns_of
+from minicomb.sandbox import to_the_end
+from minicomb.workspace import Workspace, copies, new_folder, patterns_of
 
 
 @dataclass(frozen=True)
@@ -175,6 +177,26 @@ type _Evidence = tuple[Workspace, set[str]]
 
 
 async def _run(ws: Workspace, checks: Checks) -> Report:
+    # The private copies of the checks go in one folder, and so does what a check forks itself. After an error it stays
+    # until the item ends, because a `Reject` may point to a copy in it.
+    folder = new_folder()
+    outer = copies.set(folder)
+    try:
+        report, evidence = await _run_groups(ws, checks)
+    finally:
+        copies.reset(outer)
+    emit("checks_ended", passed=report.passed, problems=list(report.problems))
+
+    def bring_back() -> None:
+        _add(evidence, ws)
+        shutil.rmtree(folder, ignore_errors=True)
+
+    # A thread cannot be stopped, so it must not go on changing `ws` after this call has ended.
+    await to_the_end(asyncio.to_thread(bring_back))
+    return report
+
+
+async def _run_groups(ws: Workspace, checks: Checks) -> tuple[Report, Sequence[_Evidence]]:
     report = Report(())
     evidence: list[_Evidence] = []
     for entry in checks:
@@ -186,10 +208,7 @@ async def _run(ws: Workspace, checks: Checks) -> Report:
         else:
             results = [CheckResult(checker.name, None) for checker in group]
         report = Report((*report.results, *results))
-    emit("checks_ended", passed=report.passed, problems=list(report.problems))
-    # Not in a thread, which would go on changing `ws` after this call was cancelled.
-    _add(evidence, ws)
-    return report
+    return report, evidence
 
 
 async def _judge(checker: Checker, ws: Workspace, evidence: Sequence[_Evidence]) -> tuple[CheckResult, _Evidence]:
@@ -237,19 +256,26 @@ async def _together[T](coroutines: Iterable[Coroutine[Any, Any, T]]) -> list[T]:
 
 def unchanged(ws: Workspace, *patterns: str) -> Check:
     """A check that the matching files are still as they are in `ws` now: none changed, added or removed."""
-    return replace(_unchanged.bind(patterns=patterns, hashes=ws.hashes(*patterns)), name="unchanged")
+    return replace(_unchanged.bind(patterns=patterns, before=_state(ws, patterns)), name="unchanged")
 
 
 @check
-def _unchanged(ws: Workspace, patterns: Sequence[str], hashes: Mapping[str, str]) -> Iterable[str]:
-    now = ws.hashes(*patterns)
-    for name in sorted(hashes.keys() | now.keys()):
+def _unchanged(ws: Workspace, patterns: Sequence[str], before: Mapping[str, Sequence[str]]) -> Iterable[str]:
+    now = _state(ws, patterns)
+    for name in sorted(before.keys() | now.keys()):
         if name not in now:
             yield f"{name} was removed, but it has to stay as it was"
-        elif name not in hashes:
+        elif name not in before:
             yield f"{name} was added, but nothing may be added there"
-        elif now[name] != hashes[name]:
-            yield f"{name} was changed, but it has to stay as it was"
+        elif now[name] != before[name]:
+            yield f"{name} was changed, but its content and its mode have to stay as they were"
+
+
+def _state(ws: Workspace, patterns: Sequence[str]) -> dict[str, Sequence[str]]:
+    """All that can change about each file that matches. The fingerprint of a link says where it leads, not what is
+    there, and a file in a folder behind a link has none."""
+    fingerprints = fingerprint(ws)
+    return {name: [digest, fingerprints.get(name, "")] for name, digest in ws.hashes(*patterns).items()}
 
 
 def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
