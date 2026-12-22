@@ -28,11 +28,12 @@ from minicomb._context import (
     save_start,
     saved_call,
     settings,
+    to_the_end,
 )
 from minicomb.checks import Checks, check, verify
 from minicomb.errors import MinicombError, Reject
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox
-from minicomb.sandbox import open_sandbox, to_the_end
+from minicomb.sandbox import open_sandbox
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 type Reading = Mapping[str, Workspace | Path]
