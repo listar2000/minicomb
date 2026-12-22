@@ -24,6 +24,8 @@ const { url, model, options, system, workspace } = JSON.parse(process.env.MINICO
 // Pi puts this in place of a `~` in a path. In a sandbox, commands run as root.
 process.env.HOME = "/root";
 
+const LONGEST_FILE = 10_000_000;
+
 export default function (pi: ExtensionAPI) {
     let ui: ExtensionUIContext;
     pi.on("session_start", (_event, context) => {
@@ -51,8 +53,13 @@ export default function (pi: ExtensionAPI) {
             // After this code, Pi also looks for the name in other spellings.
             if (exit_code !== 0) throw Object.assign(new Error(`there is no ${path}`), { code: "ENOENT" });
         },
-        // As base64, so that the bytes stay what they are.
-        readFile: async (path: string) => Buffer.from(await succeed(`base64 < ${quoted(path)}`), "base64"),
+        async readFile(path: string) {
+            // As base64, so that the bytes stay what they are.
+            const start = await succeed(`set -o pipefail; head -c ${LONGEST_FILE + 1} < ${quoted(path)} | base64`);
+            const bytes = Buffer.from(start, "base64");
+            if (bytes.length <= LONGEST_FILE) return bytes;
+            throw new Error(`${path} is longer than ${LONGEST_FILE} bytes. Use bash to look at it or change it.`);
+        },
         async writeFile(path: string, content: string) {
             await succeed(`cat > ${quoted(path)}`, content.toWellFormed());
         },
@@ -75,6 +82,8 @@ export default function (pi: ExtensionAPI) {
     function register<P extends TSchema, D, S>(tool: ToolDefinition<P, D, S>) {
         pi.registerTool({
             ...tool,
+            // A command may be there to look at the edit before it.
+            executionMode: "sequential",
             // Without the context, because its working folder is one on this machine.
             execute: (id, input, signal, update) => tool.execute(id, input, signal, update, undefined!),
         });
@@ -84,6 +93,8 @@ export default function (pi: ExtensionAPI) {
     register(createEditToolDefinition(workspace, { operations: files }));
     register(createWriteToolDefinition(workspace, { operations: files }));
     const bash = createBashToolDefinition(workspace, { operations: commands, exposeSessionEnvironment: false });
+    // Pi's own text says that there is no default. The system prompt says what it is.
+    Object.assign(bash.parameters.properties.timeout, { description: "Timeout in seconds (optional)" });
     register({
         ...bash,
         async execute(...call) {
@@ -127,6 +138,8 @@ export default function (pi: ExtensionAPI) {
         // Every request goes through here, also one for a summary.
         streamSimple(used, context, given) {
             let usage: object | undefined;
+            let status = 0;
+            let comeBack = false;
             const answer = openAICompletionsApi().streamSimple(used as Model<"openai-completions">, context, {
                 ...given,
                 onPayload(payload) {
@@ -134,13 +147,25 @@ export default function (pi: ExtensionAPI) {
                     const { model, messages, tools, stream, stream_options } = payload as Record<string, unknown>;
                     return { model, messages, tools, stream, stream_options, ...options };
                 },
+                onResponse(response) {
+                    status = response.status;
+                    comeBack = "retry-after" in response.headers;
+                    if (status < 400 && response.headers["content-type"]?.startsWith("text/html")) {
+                        throw new Error("the service answered with a web page; is the url right?");
+                    }
+                },
                 onProviderStreamEvent(chunk) {
                     usage = (chunk as { usage?: object }).usage ?? usage ?? {};
                 },
             });
             // Without `usage`, the service refused the request. Without anything in it, the answer broke off.
             void answer.result().then((message) => {
-                ui.setStatus("request", JSON.stringify({ usage, may_pass: isRetryableAssistantError(message) }));
+                // Without a status, only the words of the error can tell.
+                const may_pass =
+                    status < 400
+                        ? isRetryableAssistantError(message)
+                        : comeBack || [408, 409, 429].includes(status) || status >= 500;
+                ui.setStatus("request", JSON.stringify({ usage, may_pass }));
             });
             return answer;
         },
