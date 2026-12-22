@@ -46,9 +46,9 @@ field_guide   12 items                                   1.2M tokens     14:05  
 ! wren      failed     KeyError: 'habitat'
 ```
 
-It always shows, for the run, the number of items with each status, the time, the tokens and the cost. For each running item it shows its innermost step, its attempt, its time and its cost. Below that is what it is doing: the end of what the agent is writing, the last tool it used, a problem it has been asked to fix, or the error being retried. It lists why each item was rejected or failed.
+It always shows, for the run, the number of items with each status, the time, the tokens and the cost. For each running item it shows its innermost step, its attempt, its time and its cost. Below that is what it is doing: the end of what the agent is writing, the last tool it used, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
 
-A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. When the run ends or you stop it, a summary with every rejected and failed item stays.
+A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
 
 Control characters in what an agent writes are left out, so it cannot change your terminal.
 

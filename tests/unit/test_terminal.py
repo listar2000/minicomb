@@ -2,6 +2,7 @@
 
 import io
 import re
+import sys
 import unicodedata
 from typing import Any
 
@@ -77,11 +78,45 @@ def test_a_summary_stays_in_the_terminal_with_every_item_that_failed():
     assert left.endswith("\x1b[?25h"), "the cursor is visible again"
 
 
+@pytest.mark.parametrize("width", [40, 80])
+def test_the_summary_has_the_whole_id_of_every_item_that_ended_badly(width):
+    ids = ["otter", *(f"convert-the-old-field-notes-of-the-river-to-{format}" for format in ("csv", "json"))]
+    state = RunState("pipe", {id: ItemState(id, "failed", reason="KeyError: 'habitat'") for id in ids})
+    screen = console(width)
+
+    screen.print(render(state, now=0))
+
+    shown = "".join(line.strip() for line in screen.file.getvalue().splitlines())
+    assert [id for id in ids if id in shown] == ids
+    assert shown.count("KeyError: 'habitat'") == 3
+
+
+def test_errors_that_go_to_a_file_get_there_while_the_display_draws(capsys):
+    with _draw(console(terminal=True)) as show:
+        show(Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}))
+        print("a warning", file=sys.stderr)
+    assert capsys.readouterr().err == "a warning\n"
+
+
+def test_an_output_that_cannot_hold_every_character_gets_the_others(monkeypatch):
+    file = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(file, encoding="cp1252"))
+    with _display() as show:
+        show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["蒼鷺", "a"], "only": []}))
+        show(Event("item_started", 101, "蒼鷺"))
+        show(Event("item_ended", 102, "a", data={"status": "failed", "reason": "KeyError"}))
+    sys.stdout.flush()
+    assert b"?? running" in b" ".join(file.getvalue().split())
+    assert b"1 failed" in file.getvalue()
+
+
 def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
     monkeypatch.setenv("FORCE_COLOR", "1")
     with _display() as show:
         show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
         show(Event("item_started", 101, "a"))
+        for word in ("I'll ", "read ", "the notes."):
+            show(Event("text", 101, "a", "pipe", {"text": word}))
         lines = capsys.readouterr().out.splitlines()
         show(Event("run_ended", 102))
 

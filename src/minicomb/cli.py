@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 import sys
 import time
@@ -57,6 +58,8 @@ def _display() -> AbstractContextManager[Callable[[Event], None]]:
     In a terminal it keeps drawing the state. Elsewhere it prints a line for each change. Either way it leaves a
     summary when the block ends, unless nothing had started.
     """
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
@@ -80,7 +83,9 @@ def _draw(console: Console) -> Iterator[Callable[[Event], None]]:
             lines = _lines(console, state, time.time(), width, height - 1 if following else None)
         return Group(Text(), *lines)
 
-    live = Live(get_renderable=drawing, console=console, refresh_per_second=10)
+    # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
+    in_terminal = sys.stderr.isatty()
+    live = Live(get_renderable=drawing, console=console, refresh_per_second=10, redirect_stderr=in_terminal)
 
     def show(event: Event) -> None:
         with lock:
@@ -146,6 +151,8 @@ class _Layout:
     """The width of the column of item IDs."""
     steps: int
     """The width of the column of steps, and of the status of an item that ended."""
+    stacked: bool
+    """Whether the ID of an item that ended stands above its status and reason, and not beside them."""
 
     @property
     def narrow(self) -> bool:
@@ -161,11 +168,17 @@ def _lines(console: Console, state: RunState, now: float, width: int, height: in
     ended.sort(key=lambda item: item.ended_at or 0)
     names = max((cell_len(_clean(item.id)) for item in running + ended), default=0)
     steps = max((cell_len(_step(item)) for item in running), default=0)
-    layout = _Layout(console, width, min(names, width // 3), max(min(steps, width // 4), len("rejected")))
+    layout = _Layout(
+        console,
+        width,
+        names=min(names, width // 3),
+        steps=max(min(steps, width // 4), len("rejected")),
+        stacked=width < _NARROW or (height is None and names > width // 3),
+    )
 
     head = _head(layout, state, now)
     text_rows = 2 if layout.narrow else 1
-    ended_rows = 2 if layout.narrow else 1
+    ended_rows = 2 if layout.stacked else 1
     more_running = more_ended = 0
     if height is not None:
         room = height - len(head) - 2  # An empty line comes before each of the two lists.
@@ -187,7 +200,7 @@ def _lines(console: Console, state: RunState, now: float, width: int, height: in
         if more_ended:
             lines.append(Text(f"… {more_ended} more rejected or failed", "dim"))
         for item in ended[more_ended:]:
-            lines += _ended(layout, item, reason_rows=4 if height is None else 1)
+            lines += _ended(layout, item, whole=height is None)
     if state.ended_at is not None and state.count("waiting"):
         left = _many(state.count("waiting"), "item")
         lines += [Text(), Text(f"{left} left. Run the same command again to go on.", "dim")]
@@ -265,7 +278,7 @@ def _doing(layout: _Layout, item: ItemState, width: int, rows: int) -> list[Text
     elif written:
         text, streams = written, not written.startswith("→ ")
     elif item.problems:
-        text = f"to fix: {_clean(item.problems[0])}"
+        text = f"checks found: {_clean(item.problems[0])}"
     lines = _wrap(layout, text, width - 1)
     if streams and len(lines) > rows:
         lines = lines[-rows:]  # The end, because that is where the agent is writing.
@@ -273,15 +286,22 @@ def _doing(layout: _Layout, item: ItemState, width: int, rows: int) -> list[Text
     return [Text(line, style) for line in [*_first(lines, rows), *[""] * (rows - len(lines))]]
 
 
-def _ended(layout: _Layout, item: ItemState, reason_rows: int) -> list[Text]:
-    """An item that was rejected or failed, and why."""
+def _ended(layout: _Layout, item: ItemState, *, whole: bool) -> list[Text]:
+    """An item that was rejected or failed, and why. When `whole`, its ID is never cut, since `--only` needs all of it,
+    and the reason gets four rows. Otherwise each gets one."""
     mark = _MARKS[item.status]
-    start = _start(layout, mark, item, item.status, mark[1]).append("   ")
-    indent = 2 if layout.narrow else start.cell_len
-    reason = _first(_wrap(layout, _clean(item.reason or ""), layout.width - indent - 1), reason_rows) or [""]
-    if not layout.narrow:
-        start.append(reason.pop(0))
-    return [start, *(Text(" " * indent + line) for line in reason)]
+    above = []
+    if layout.stacked:
+        name = _clean(item.id)
+        names = _wrap(layout, name, layout.width - 2) if whole else [name]
+        above = [Text.assemble(mark, " ", (names[0], "bold")), *(Text(f"  {row}", "bold") for row in names[1:])]
+        start = Text.assemble("  ", (f"{item.status:<8}", mark[1]), "   ")
+    else:
+        start = _start(layout, mark, item, item.status, mark[1]).append("   ")
+    indent = " " * start.cell_len
+    wrapped = _wrap(layout, _clean(item.reason or ""), layout.width - start.cell_len - 1)
+    reason = _first(wrapped, 4 if whole else 1)
+    return [*above, start.append(reason[0]), *(Text(indent + row) for row in reason[1:])]
 
 
 def _first(lines: list[str], count: int) -> list[str]:
@@ -324,7 +344,8 @@ def _flow(parts: list[Text], width: int) -> list[Text]:
 
 
 def _wrap(layout: _Layout, text: str, width: int) -> list[str]:
-    return [line.plain.rstrip() for line in Text(text).wrap(layout.console, max(width, 1))] if text else []
+    """`text` in lines of at most `width`. There is always one, even if it is empty."""
+    return [line.plain.rstrip() for line in Text(text).wrap(layout.console, max(width, 1))]
 
 
 def _clean(text: str) -> str:
