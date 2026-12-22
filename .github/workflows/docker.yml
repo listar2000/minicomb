@@ -25,6 +25,8 @@ on:
   # Not `pull_request_target`, because this runs the code of the pull request.
   pull_request:
     paths: *paths
+  # For release.yml, whichever files changed.
+  workflow_call:
 
 permissions:
   contents: read
