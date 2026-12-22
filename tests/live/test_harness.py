@@ -12,13 +12,13 @@ from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(GATEWAY_KEY, MODEL, *MODAL_KEYS)]
 
 
-@pytest.mark.parametrize("name", ["basic", "claude-code"])
+@pytest.mark.parametrize("name", ["basic", "claude-code", "pi"])
 async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp_path):
     source, result = tmp_path / "source", tmp_path / "result"
     source.mkdir()
     (source / "note.txt").write_text("The door is red.\n")
     agent = AgentSettings("writer", harness=name, model=os.environ[MODEL])
-    # Both harnesses get the address that the guide shows. Claude Code adds `/v1` itself, so its harness has to cope.
+    # Every harness gets the address that the guide shows. Claude Code adds `/v1` itself, so its harness has to cope.
     endpoint = OpenAIEndpoint(url=GATEWAY_URL, key=os.environ[GATEWAY_KEY])
     events: list[TurnEvent] = []
 
