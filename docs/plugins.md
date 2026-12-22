@@ -20,7 +20,7 @@ A plug-in is a class with the methods of its protocol in [`protocols.py`](../src
 | Harness | `harness` in `[agent.<name>]` | Nothing. Its `open` gets the agent's settings, and passes their `options` on to the model. |
 | Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because a harness may need them. |
 | Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
-| Trial runner | `use` in `[trials]` | The table's `options`. |
+| Trial runner | `use` in `[trials]` | The table's `options`. If its `pass_env` names variables, also `env`, with their values. |
 
 For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` becomes `Machines(size="small")`, once in each run. Without a `url` in the settings, an endpoint gets an empty one, and without a `key_env`, its `key` is None.
 

@@ -1,17 +1,20 @@
-"""Keys that an agent gets in its sandbox, with `pass_env`."""
+"""Keys that an agent gets in its sandbox, or the trial runner gets, with `pass_env`."""
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
 from minicomb.engine.record import open_record
-from minicomb.engine.runner import check_run
+from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.errors import SettingsError
 from minicomb.harbor import solve
+from minicomb.protocols import Trial
+from minicomb.settings import TrialSettings
 from tests.support.fakes import FakeHarness
-from tests.support.world import score
+from tests.support.world import KEY, score, write_files
 
 NAME = "MINICOMB_TEST_TOKEN"
 TOKEN = "tok-0123456789-abcdef"
@@ -154,18 +157,22 @@ async def test_a_variable_that_changes_during_the_run_does_not_reach_the_agent(w
     assert seen == [TOKEN], "the record would not know the new value, so it could not replace it"
 
 
-async def test_a_run_does_not_start_while_a_key_for_an_agent_is_missing(world, monkeypatch):
+@pytest.mark.parametrize("table", ["agent.deployer", "trials"])
+async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, table):
     @step
     async def pipeline(ws):
         pass
 
-    world.agent("deployer", pass_env=[NAME])
+    settings = replace(world.settings, trials=TrialSettings(pass_env=[NAME]))
+    if table != "trials":
+        world.agent("deployer", pass_env=[NAME])
+        settings = world.settings
     monkeypatch.delenv(NAME)
 
-    with pytest.raises(SettingsError, match=rf"agent\.deployer: .*{NAME}"):
-        check_run(pipeline, None, world.settings)
-    with pytest.raises(SettingsError, match=rf"agent\.deployer: .*{NAME}"):
-        await world.run_one(pipeline)
+    with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
+        check_run(pipeline, None, settings)
+    with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
+        await run_pipeline(pipeline, None, world.out, settings)
     assert not world.out.exists()
 
 
@@ -180,3 +187,36 @@ async def test_a_solver_with_a_key_is_an_error_before_any_trial(world):
     assert item.status == "failed"
     assert "agent.solver: a solver cannot have `pass_env`" in item.reason
     assert world.trial_runs == []
+
+
+class TellingTrials:
+    """A trial runner whose trials write down every key that it has."""
+
+    def __init__(self, *, env):
+        self._env = env
+
+    async def run(self, task, solver, endpoint, *, times, out):
+        told = f"{self._env[NAME]} and {endpoint.key}"
+        write_files(out / "trial", {"agent.log": told})
+        return [Trial(None, out / "trial", told)] * times
+
+
+async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, monkeypatch):
+    later = "tok-9876543210-fedcba"
+
+    @step
+    async def pipeline(ws):
+        monkeypatch.setenv(NAME, later)  # The record would not know this one.
+        trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
+        ws.write("told.txt", trials.trials[0].error)
+        return trials.logs.read("trial-1/agent.log")
+
+    world.agent("solver")
+    settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))
+    await run_pipeline(pipeline, None, world.out, settings)
+
+    [item] = world.outcomes().values()
+    assert item.value == "[secret] and [secret]", item.reason
+    assert item.files == {"told.txt": "[secret] and [secret]"}
+    written = [path for path in world.out.rglob("*") if path.is_file()]
+    assert not [path for path in written if any(key in path.read_text() for key in (TOKEN, KEY, later))]
