@@ -68,8 +68,8 @@ class Report:
         return tuple(problem for result in self.results for problem in result.problems)
 
     def as_json(self) -> dict[str, Any]:
-        """The report as a JSON value: `passed`, and `results` with each check's fields. Only the result of a rubric whose
-        judge has answered has `reasons`."""
+        """The report as a JSON value: `passed`, and `results` with each check's fields. A result has `reasons` only if
+        a judge gave some."""
         results = [
             {
                 "name": result.name,
