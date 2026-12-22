@@ -2,24 +2,51 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
-from pathlib import Path
-from typing import Literal
+import asyncio
+import importlib
+import inspect
+import shutil
+import sys
+import sysconfig
+import tempfile
+import traceback
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal
 
-from minicomb.events import Event, RunState
+from minicomb._call import Call, Run, in_thread, unwrapped
+from minicomb._plugins import Plugins, key_of
+from minicomb._secrets import Secrets
+from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.events import Event, RunState, Status
+from minicomb.record import Record, RecordWriter
 from minicomb.settings import Settings
 from minicomb.step import Step
+from minicomb.workspace import Workspace, copies, new_folder
 
 
 def load_pipeline(reference: str) -> Step:
-    """Import the step that `file.py:name` or `package.module:name` names. Raise `SettingsError` if it is not one."""
-    raise NotImplementedError
+    """Import the step that `file.py:name` or `package.module:name` names. Raise `SettingsError` if it is not one.
+
+    An error in the pipeline's own code comes through as it is.
+    """
+    source, colon, name = reference.rpartition(":")
+    if not colon:
+        raise SettingsError(f"{reference}: name the pipeline as file.py:name or package.module:name")
+    module = _import_file(Path(source)) if source.endswith(".py") else _import_module(source)
+    found = getattr(module, name, None)
+    if not isinstance(found, Step):
+        steps = [known for known, value in vars(module).items() if isinstance(value, Step)]
+        raise SettingsError(f"{source} has no step called {name}; it has {', '.join(steps) or 'none'}")
+    return found
 
 
 def check_run(pipeline: Step, items: Path | None, settings: Settings, *, only: Collection[str] = ()) -> list[str]:
     """The IDs of the items that `run_pipeline` would run in a new record. Start nothing, and raise `SettingsError` for
     what it would."""
-    raise NotImplementedError
+    folders, _ = _prepare(pipeline, items, settings, only)
+    return list(folders)
 
 
 async def run_pipeline(
@@ -45,4 +72,184 @@ async def run_pipeline(
     set, or when `out` holds the record of another pipeline or belongs to a live run. On cancellation, stop every
     sandbox and end the record.
     """
-    raise NotImplementedError
+    folders, plugins = _prepare(pipeline, items, settings, only)
+    redone = await in_thread(_items_that_called, redo, out)
+    keys = [key_of(endpoint) for endpoint in settings.endpoints.values()]
+    record = RecordWriter(out, Secrets(key for key in keys if key))
+    run = Run(settings, plugins, record, on_event)
+    at_once = asyncio.Semaphore(settings.run.at_once)
+
+    def make_ready() -> list[str]:
+        """The items to run, after forgetting what they should not reuse."""
+        chosen = []
+        for id in folders:
+            item = record.item(id)
+            status = item.status()
+            if status is None or status in again or id in redone:
+                item.restart(forgive=status == "rejected" and status in again, redo=redo)
+                chosen.append(id)
+        return chosen
+
+    async def run_item(id: str) -> None:
+        async with at_once:
+            await _run_item(run, id, pipeline, folders[id])
+
+    async def run_items(chosen: Sequence[str]) -> None:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(run_item(id)) for id in chosen]
+            try:
+                if tasks:
+                    await asyncio.wait(tasks)
+            except asyncio.CancelledError:
+                run.stopping = True  # Before the group cancels the items, so that they can tell.
+                raise
+
+    try:
+        await in_thread(record.open, pipeline.name)
+        await in_thread(record.describe, pipeline.name, settings, folders)
+        chosen = await in_thread(make_ready)
+        run.publish("run_started", pipeline=pipeline.name, items=chosen, only=list(only))
+        try:
+            await run_items(chosen)
+        except ExceptionGroup as group:
+            raise unwrapped(group) from group
+        finally:
+            run.publish("run_ended")
+    finally:
+        record.close()
+    return record.state
+
+
+@dataclass(frozen=True)
+class _End:
+    """How an item ended."""
+
+    status: Status
+    reason: str | None = None
+    problems: tuple[str, ...] = ()
+    value: Any = None
+
+
+async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> None:
+    item = run.record.item(id)
+    folder = Path(await in_thread(tempfile.mkdtemp, prefix="minicomb-"))
+    copies.set(folder)
+    try:
+        run.publish("item_started", id)
+        limit_s = run.settings.run.item_timeout_s
+        limit = asyncio.timeout(limit_s)
+        try:
+            async with limit:
+                end = _End("done", value=await _call_pipeline(Call(run, item), pipeline, source))
+        except (Exception, asyncio.CancelledError) as error:
+            if run.stopping:
+                raise asyncio.CancelledError from error
+            end = _end_after(error) if not limit.expired() else _End("failed", f"it took longer than {limit_s:g} s")
+        # The event first: if a crash separates them, the item runs again, and until then nothing says that it ended.
+        run.publish("item_ended", id, status=end.status, reason=end.reason)
+        await in_thread(item.end, end.status, end.reason, end.problems, end.value)
+    finally:
+        await in_thread(shutil.rmtree, folder, ignore_errors=True)
+
+
+async def _call_pipeline(item: Call, pipeline: Step, source: Path | None) -> Any:
+    ws = await in_thread(lambda: Workspace(source).fork() if source else Workspace(new_folder()))
+    await in_thread(item.item.start, ws)
+    item.own = ws.path, PurePosixPath()
+    async with item.running():
+        return await pipeline(ws, **item.run.settings.pipeline)
+
+
+def _end_after(error: BaseException) -> _End:
+    """How an item ends that raised `error`."""
+    if isinstance(error, Reject):
+        return _End("rejected", error.reason, error.problems)
+    if isinstance(error, asyncio.CancelledError):
+        return _End("failed", f"a task that the pipeline waited for was cancelled{_place_in_pipeline(error)}")
+    told = str(error) if isinstance(error, MinicombError) else f"{type(error).__name__}: {error}"
+    return _End("failed", told + _place_in_pipeline(error))
+
+
+_LIBRARIES = (str(Path(__file__).parent), *(sysconfig.get_path(name) for name in ("stdlib", "purelib", "platlib")))
+
+
+def _place_in_pipeline(error: BaseException) -> str:
+    """Where the pipeline's own code raised `error` or called what did, such as ` (trips.py:31, in draft)`."""
+    frames = traceback.extract_tb(error.__traceback__)
+    own = [frame for frame in frames if Path(frame.filename).is_file() and not frame.filename.startswith(_LIBRARIES)]
+    return f" ({Path(own[-1].filename).name}:{own[-1].lineno}, in {own[-1].name})" if own else ""
+
+
+def _prepare(
+    pipeline: Step, items: Path | None, settings: Settings, only: Collection[str]
+) -> tuple[Mapping[str, Path | None], Plugins]:
+    """The folder of each item to run, and the plug-ins. Raise `SettingsError` for every mistake that shows without a
+    record."""
+    folders = _item_folders(items)
+    if unknown := [id for id in only if id not in folders]:
+        raise SettingsError(f"no such item: {', '.join(unknown)}; there are {', '.join(folders)}")
+    if settings.run.at_once < 1:
+        raise SettingsError(f"at_once has to be at least 1, not {settings.run.at_once}")
+    try:
+        inspect.signature(pipeline).bind(None, **settings.pipeline)
+    except TypeError as error:
+        raise SettingsError(f"the settings' [pipeline] does not fit {pipeline.name}: {error}") from error
+    for endpoint in settings.endpoints.values():
+        key_of(endpoint)
+    plugins = Plugins(settings)
+    for name in settings.sandboxes:
+        plugins.get("sandbox", name)
+    return {id: folder for id, folder in folders.items() if not only or id in only}, plugins
+
+
+def _item_folders(items: Path | None) -> dict[str, Path | None]:
+    if items is None:
+        return {"item": None}
+    if not items.is_dir():
+        raise SettingsError(f"{items} is not a folder of items")
+    folders = sorted(path for path in items.iterdir() if path.is_dir() and not path.name.startswith("."))
+    if not folders:
+        raise SettingsError(f"{items} has no folders, and each item is one")
+    return {folder.name: folder for folder in folders}
+
+
+def _items_that_called(steps: Collection[str], out: Path) -> set[str]:
+    """The items in the record that called one of `steps`. Raise `SettingsError` for a step that none called."""
+    if not steps:
+        return set()
+    called: dict[str, set[str]] = {}
+    for event in Record(out).events():
+        if event.kind == "step_started" and event.step and event.item:
+            name = event.step.rpartition("/")[2].partition("#")[0]
+            called.setdefault(name, set()).add(event.item)
+    if unknown := [name for name in steps if name not in called]:
+        raise SettingsError(
+            f"no item in {out} has called {', '.join(unknown)}; they called {', '.join(called) or 'none'}"
+        )
+    return set().union(*(called[name] for name in steps))
+
+
+def _import_file(path: Path) -> Any:
+    if not path.is_file():
+        raise SettingsError(f"{path}: there is no such file")
+    module = _import_from(path.resolve().parent, path.stem)
+    if Path(module.__file__ or "").resolve() != path.resolve():
+        raise SettingsError(f"{path}: Python has another module called {path.stem}; rename the file")
+    return module
+
+
+def _import_module(name: str) -> Any:
+    try:
+        return _import_from(Path.cwd(), name)
+    except ModuleNotFoundError as error:
+        if error.name and f"{name}.".startswith(f"{error.name}."):
+            raise SettingsError(f"{name}: there is no such module") from error
+        raise
+
+
+def _import_from(folder: Path, name: str) -> Any:
+    """Import a module that may be in `folder`, and let it import what lies beside it."""
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+    importlib.invalidate_caches()  # The file may be newer than the last look into its folder.
+    return importlib.import_module(name)
