@@ -2,8 +2,6 @@
 
 Minicomb runs pipelines in which AI agents edit a folder until your checks pass. You write ordinary async Python. Minicomb handles the sandboxes, copying, retrying and saving.
 
-> Minicomb is being built. The interfaces and the core tests exist, and most of the code behind them does not. `uv run python scripts/progress.py` shows how far it is.
-
 This is a whole pipeline, with one agent, one check in code, one rubric and one step:
 
 ```python
@@ -67,6 +65,28 @@ minicomb show runs/june
 ```
 
 Running the first command again resumes the run and repeats only what had not finished.
+
+## A first run
+
+Minicomb is on GitHub only. Install the `minicomb` command from there with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb"
+```
+
+Save the two examples above as `trips.py` and `minicomb.toml` in an empty folder. A run also needs:
+
+- **A model.** Put its ID in place of `your/model`, and the key of its service in a file named `.env` in the same folder, as `AI_GATEWAY_API_KEY=...`. The example uses Vercel AI Gateway, but [any OpenAI-compatible API](docs/settings.md) works.
+- **A place for sandboxes.** For Modal, add the `MODAL_TOKEN_ID=...` and `MODAL_TOKEN_SECRET=...` of your account to `.env`. To use Docker on your machine, write `use = "docker"`. Then you need no account, and can leave out `[modal]` when you install.
+- **An item.** For this pipeline, that is a folder with a `trip.json`:
+
+```sh
+mkdir -p items/lisbon
+echo '{"days": 2, "stops": ["Castle", "Aquarium"]}' > items/lisbon/trip.json
+minicomb run trips.py:day_plan items/ --dry
+```
+
+`--dry` checks the pipeline, the settings, the items and the model's key, and starts nothing. Without it, and with `--out runs/june`, the run starts. It costs what the model and Modal charge.
 
 ## Documentation
 
