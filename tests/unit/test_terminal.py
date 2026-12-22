@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from rich.console import Console
 
-from minicomb.cli import _display, _draw, _lines, render
+from minicomb._display import _draw, _lines, display, render
 from minicomb.events import Event, ItemState, RunState
 
 
@@ -101,7 +101,7 @@ def test_errors_that_go_to_a_file_get_there_while_the_display_draws(capsys):
 def test_an_output_that_cannot_hold_every_character_gets_the_others(monkeypatch):
     file = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(file, encoding="cp1252"))
-    with _display() as show:
+    with display() as show:
         show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["蒼鷺", "a"], "only": []}))
         show(Event("item_started", 101, "蒼鷺"))
         show(Event("item_ended", 102, "a", data={"status": "failed", "reason": "KeyError"}))
@@ -112,7 +112,7 @@ def test_an_output_that_cannot_hold_every_character_gets_the_others(monkeypatch)
 
 def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
     monkeypatch.setenv("FORCE_COLOR", "1")
-    with _display() as show:
+    with display() as show:
         show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
         show(Event("item_started", 101, "a"))
         for word in ("I'll ", "read ", "the notes."):

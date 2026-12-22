@@ -30,7 +30,8 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 | `sandbox.py` | Sandboxes for a pipeline's own code. |
 | `runner.py` | Runs a pipeline over items. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
-| `cli.py` | Commands and the display. |
+| `cli.py` | Commands. |
+| `_display.py` | Draws the run state. |
 | `endpoint.py`, `harnesses/`, `sandboxes/`, `trials/` | The built-in plug-ins. |
 
 ## Boundaries
@@ -39,7 +40,7 @@ These keep the parts replaceable. The reviewer checks them.
 
 - **A plug-in imports only `protocols`, `errors`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
 - **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli.py` draws only the run state.** It never looks into the engine, so `watch` shows what `run` shows.
+- **`_display.py` draws only the run state.** It never looks into the engine, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
 - **Only `record.py` reads or writes inside a record.** Its layout has one owner.
 - **Harbor stays in `harbor.py` and `trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
