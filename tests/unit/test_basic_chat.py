@@ -54,12 +54,43 @@ async def test_a_command_that_takes_too_long_is_stopped_and_the_model_gets_what_
     assert "out of time" in answer
 
 
-async def test_a_reply_that_was_continued_is_one_message(tmp_path):
-    chat = await open_chat(tmp_path, Model(Completion('{"points": ', cut=True), Completion("4}")))
+@pytest.mark.parametrize(
+    ("arguments", "cut", "reason"),
+    [
+        ({"command": "echo one\0two"}, False, "NUL"),
+        ({"command": "echo \ud800"}, False, "surrogate"),
+        ({}, True, "length limit"),  # The limit came before the first argument.
+    ],
+)
+async def test_a_call_that_cannot_run_is_answered_with_the_reason(tmp_path, arguments, cut, reason):
+    call = ToolCall("call-1", "bash", arguments)
+    model = Model(Completion("", (call,), cut=cut), Completion("Done."))
+    chat = await open_chat(tmp_path, model)
+
+    await chat.turn("Go.", on_event=ignore)
+
+    assert reason in model.requests[1].messages[-1].text
+
+
+async def test_a_reply_that_was_cut_off_is_continued_and_becomes_one_text(tmp_path):
+    model = Model(Completion('{"points": ', cut=True), Completion("4}"))
+    chat = await open_chat(tmp_path, model)
 
     turn = await chat.turn("Score it.", on_event=ignore)
 
     assert turn.text == '{"points": 4}'
+    asked = model.requests[1].messages
+    assert [message.role for message in asked] == ["system", "user", "assistant", "user"]
+
+
+async def test_a_blank_reply_is_not_sent_back_because_some_services_refuse_one(tmp_path):
+    model = Model(Completion("\n"), Completion("Done."))
+    chat = await open_chat(tmp_path, model)
+
+    await chat.turn("Go.", on_event=ignore)
+    await chat.turn("Go on.", on_event=ignore)
+
+    assert [message.text for message in model.requests[1].messages[1:]] == ["Go.", "Go on."]
 
 
 async def test_a_reply_that_reached_its_limit_with_nothing_written_is_not_asked_for_again(tmp_path):

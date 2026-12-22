@@ -7,6 +7,7 @@ cut out, and a reply that its output limit cut off is continued.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 
@@ -40,8 +41,8 @@ BASH = Tool(
     "bash",
     f"Run a command in a new bash shell in {WORKSPACE}, and get its output and exit code. Files stay for the next "
     "command, but `cd` and variables do not. There is no keyboard, so a command cannot ask for input. It is stopped "
-    f"after {COMMAND_S // 60} minutes: start anything longer in the background, with its output in a file. Very long "
-    "output comes with its middle cut out.",
+    f"after {COMMAND_S // 60} minutes. Start anything longer with `command > log 2>&1 &` and look at the log later. "
+    "Without both redirections the call waits for it. Very long output comes with its middle cut out.",
     {
         "type": "object",
         "properties": {"command": {"type": "string", "description": "The command, or a script of several lines."}},
@@ -50,6 +51,8 @@ BASH = Tool(
 )
 
 CONTINUE = "Your reply reached its length limit. Continue exactly where it stopped, and repeat nothing."
+NOT_TEXT = re.compile("[\0\ud800-\udfff]")
+"""What JSON can carry and bash cannot get: a NUL character, and half of a surrogate pair."""
 STOPPED = "You were stopped before this command finished, so it may have done a part of its work, or nothing."
 
 
@@ -95,7 +98,7 @@ class _Chat:
             else:
                 # Asking again would reach the limit again, at the same price.
                 raise MinicombError(
-                    f"{self._agent.model} reached its output limit before it wrote anything; "
+                    f"{self._agent.model} reached its output limit without writing anything more; "
                     "raise the limit in the agent's options, or let it think less"
                 )
 
@@ -127,7 +130,7 @@ class _Chat:
         first = len(self._messages) - len(reply.tool_calls)
         for place, call in enumerate(reply.tool_calls, first):
             match call:
-                case ToolCall(name=BASH.name, arguments={"command": str(command)}):
+                case ToolCall(name=BASH.name, arguments={"command": str(command)}) if not NOT_TEXT.search(command):
                     on_event(TurnEvent("tool", command))
                     result = await self._result(command)
                 case _:
@@ -147,9 +150,12 @@ def _mistake(call: ToolCall, *, cut: bool) -> str:
     """What the model is told about a call that cannot run."""
     if call.name != BASH.name:
         return f'Nothing was run. There is no tool "{call.name}", only "{BASH.name}".'
-    if cut and isinstance(call.arguments, str):
+    if cut:
         return "Nothing was run. Your reply reached its length limit within this call. Write less in each command."
-    return 'Nothing was run. The arguments have to be a JSON object such as {"command": "ls -la"}.'
+    return (
+        'Nothing was run. The arguments have to be a JSON object such as {"command": "ls -la"}, and the command cannot '
+        "hold a NUL character or half of a surrogate pair."
+    )
 
 
 def _shorten(output: str) -> str:
