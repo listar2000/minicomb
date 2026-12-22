@@ -30,6 +30,9 @@ class CheckResult:
     """A rubric's points for each criterion."""
     reasons: Mapping[str, str] | None = None
     """Why its judge gave these points, for each criterion, also when the rubric passed."""
+    note: str = ""
+    """What an agent should know besides the problems. A loop puts it after them in its next message. A rubric that
+    failed says how many points it gives and needs, and what is good already."""
 
 
 @runtime_checkable
@@ -69,7 +72,7 @@ class Report:
 
     def as_json(self) -> dict[str, Any]:
         """The report as a JSON value: `passed`, and `results` with each check's fields. A result has `reasons` only if
-        a judge gave some."""
+        a judge gave some, and `note` only if it is not empty."""
         results = [
             {
                 "name": result.name,
@@ -78,6 +81,7 @@ class Report:
                 "scores": None if result.scores is None else dict(result.scores),
             }
             | ({} if result.reasons is None else {"reasons": dict(result.reasons)})
+            | ({"note": result.note} if result.note else {})
             for result in self.results
         ]
         return {"passed": self.passed, "results": results}

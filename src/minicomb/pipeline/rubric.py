@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import secrets
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -41,8 +42,8 @@ class Rubric:
     The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes
     when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every
     criterion needs full points. When it fails, each criterion below full points is a problem, with the judge's
-    reason and the passages it quoted. Once the judge has answered, the `CheckResult` has the points and the reasons,
-    also when the rubric passes.
+    reason and the passages it quoted, and the `note` has the points in all, what is needed, and the reasons of the
+    others. Once the judge has answered, the `CheckResult` has the points and the reasons, also when the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 
@@ -108,7 +109,8 @@ class Rubric:
         reasons = {criterion: verdict[criterion]["why"] for criterion in self._criteria}
         if min(scores.values()) >= self._minimum_each and sum(scores.values()) >= self._minimum_total:
             return CheckResult(self.name, True, scores=scores, reasons=reasons)
-        return self._failed(await in_thread(self._problems, verdict, given), scores, reasons)
+        failed = self._failed(await in_thread(self._problems, verdict, given), scores, reasons)
+        return replace(failed, note=self._note(scores, reasons))
 
     def at(self, folder: str) -> Rubric:
         moved = copy.copy(self)
@@ -136,6 +138,16 @@ class Rubric:
                 # Without them, the agent has to guess which places the judge means.
                 problems.append(f"{problem} The judge quotes {'; '.join(quotes)}" if quotes else problem)
         return problems
+
+    def _note(self, scores: Mapping[str, int], reasons: Mapping[str, str]) -> str:
+        needed = [f"{self._minimum_total} in all"] if self._minimum_total else []
+        needed += [f"at least {self._minimum_each} for each criterion"] if self._minimum_each else []
+        note = (
+            f"{self.name} gives {sum(scores.values())} of {self._points * len(scores)} points. "
+            f"It needs {' and '.join(needed)}."
+        )
+        full = [f"- {criterion}: {reasons[criterion]}" for criterion in scores if scores[criterion] == self._points]
+        return "\n".join([f"{note} What is good already:", *full]) if full else note
 
     def _gather(self, ws: Workspace) -> tuple[Workspace, list[str]]:
         """The files that the judge gets, and a problem for each pattern in `reading` that matches nothing."""

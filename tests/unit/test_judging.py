@@ -68,6 +68,25 @@ async def test_a_rubric_says_why_whether_or_not_it_passes(world, passes):
     assert item.value["results"][0]["reasons"] == {"clear": "Short.", "true": "Clouds can be fog."}
 
 
+async def test_an_agent_hears_what_a_rubric_still_needs_and_what_is_good_already(world):
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
+        await Agent("writer").work(
+            ws, "Improve page.md.", until=[Rubric(LLM("judge"), criteria, points=5, minimum_total=9)]
+        )
+
+    quote = ("page.md", "Rain")
+    world.agent("writer", lambda turn: "Done.")
+    world.llm("judge", [{"clear": score(5, quote, why="Short words."), "true": score(n, quote)} for n in (2, 4)])
+    item = await world.run_one(pipeline, PAGE)
+
+    assert item.status == "done", item.reason
+    message = world.turns("writer")[1].message
+    assert "7 of 10" in message and "needs 9" in message
+    assert "Short words." in message
+
+
 async def test_a_problem_shows_the_passages_that_the_judge_means(world):
     @step
     async def pipeline(ws):
