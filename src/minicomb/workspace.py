@@ -170,6 +170,9 @@ class Workspace:
 
         With `patterns`, a link that counts as a file arrives as a file with that content, because what it leads to
         may not match. A link here gives way where `other` has a folder. Other links are left alone.
+
+        With `patterns`, a file in the way or two files that links make one raise `FileProblem`, and some files may
+        have changed by then. To be able to go back, adopt into a fork.
         """
         if not patterns:
             self._replace(".", other.fork().path)
