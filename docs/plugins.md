@@ -25,6 +25,8 @@ The rule is about an operation that minicomb repeats itself. A turn of `claude-c
 
 A harness decides where the key goes. `basic` runs its loop on your machine, so the sandbox never holds a key. It cuts the middle out of a command's output when that is very long. `claude-code` runs in the sandbox and needs the key there, so its agent could read it.
 
-`claude-code` needs an endpoint that also answers Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. It uses the `claude` that the image has on its `PATH`, so an image can fix the version, and otherwise installs the newest one.
+`claude-code` needs an endpoint that also answers Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. It uses the `claude` that the image has on its `PATH`, so an image can fix the version, which has to be 2.1.248 or newer. Otherwise it installs the newest one.
+
+To `claude-code`, the files in the workspace are only files, as they are to `basic`. It uses no settings, hooks, MCP servers, skills or `CLAUDE.md` from there, because a workspace may come from anywhere, and those could send the key away. Put what the agent should know in the pipeline's prompt. Settings in the home folder of your image still count. If the workspace is a Git repository, Claude Code also tells the model its status and its latest commits.
 
 `tests/live/test_sandbox.py` checks any sandbox provider against the protocol. Run it on yours first.

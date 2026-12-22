@@ -58,7 +58,7 @@ class Program:
 
     def remembers(self) -> list[str]:
         """The messages in the session of the last turn."""
-        return self.read("last-session").splitlines()
+        return [json.loads(line)["message"]["content"] for line in self.read("last-session").splitlines() if line]
 
 
 class Service:
@@ -158,6 +158,23 @@ async def test_a_turn_reports_text_tools_and_usage_as_they_arrive(program):
     ]
     assert turn.text == "The key is [secret]."
     assert turn.usage == Usage(250, 50, 0.75)
+
+
+async def test_a_key_that_comes_in_two_pieces_is_hidden(program):
+    pieces = ["The key is sk-f", "ake-123. The mask", " hid the birds"]
+    program.will_print(
+        event("message_start", message={"id": "msg_1"}),
+        *map(text, pieces),
+        event("content_block_stop", index=0),
+        result(),
+    )
+    events: list[TurnEvent] = []
+
+    await (await open_chat(program)).turn("Look.", on_event=events.append)
+
+    told = [event.text for event in events]
+    assert "".join(told) == "The key is [secret]. The mask hid the birds"
+    assert not any("sk-f" in piece or "ake-123" in piece for piece in told)
 
 
 async def test_the_cost_is_read_where_vercel_ai_gateway_puts_it(program):
@@ -268,6 +285,36 @@ async def test_a_turn_that_is_stopped_before_it_starts_leaves_the_chat_usable(pr
     await chat.turn("Only the waders.", on_event=ignore)
 
     assert program.remembers() == ["Remember the heron.", "Only the waders."]
+
+
+async def test_a_message_that_looks_like_a_command_reaches_the_model_as_text(program):
+    chat = await open_chat(program)
+    program.will_print(result())
+
+    await chat.turn("/clear", on_event=ignore)
+
+    sent = json.loads(program.read("last-session"))
+    assert sent["message"] == {"role": "user", "content": "/clear"}
+    assert sent["client_composed"] is True, "without this, Claude Code runs the command"
+    assert "--input-format stream-json" in program.read("command-line")
+
+
+async def test_files_in_the_workspace_do_not_configure_the_program(program):
+    program.will_print(result())
+
+    await (await open_chat(program)).turn("Look.", on_event=ignore)
+
+    assert "--setting-sources user " in program.read("command-line"), "neither project nor local"
+
+
+async def test_an_error_never_shows_a_part_of_the_key(program):
+    after = "y" * 995
+    program.will(f"echo '{KEY}{after}' >&2; exit 1")
+
+    with pytest.raises(MinicombError, match="yyy") as raised:
+        await (await open_chat(program)).turn("Look.", on_event=ignore)
+
+    assert "123" not in str(raised.value), "the key was cut before it was hidden"
 
 
 @pytest.mark.parametrize(
