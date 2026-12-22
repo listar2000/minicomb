@@ -7,7 +7,7 @@ gets no arguments, because an agent's `options` are for its model.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
@@ -20,6 +20,9 @@ WORKSPACE = "/workspace"
 
 READING = "/reading"
 """Where an agent's sandbox holds the folders passed as `reading`, one folder for each name."""
+
+MEMORY = "/memory"
+"""Where an agent's sandbox holds what the harness has to know in the next turn of the chat."""
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,13 @@ class SandboxSpec:
     cpus: float = 2
     memory_mb: int = 4096
     network: bool = True
+    reachable: str | None = None
+    """The one host that can be reached even when `network` is False, over HTTPS. An agent's sandbox needs its model's
+    service. A provider that cannot do this raises `SettingsError`, rather than open or close the whole network."""
     env: Mapping[str, str] = field(default_factory=dict)
+    setup: str = ""
+    """A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the
+    next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`."""
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
 
@@ -113,8 +122,9 @@ class SandboxProvider(Protocol):
     async def create(self, spec: SandboxSpec) -> Sandbox:
         """Start a sandbox.
 
-        Raise `TransientError` when the platform may accept the same request later, and `FileProblem` with the end of
-        the build log when the Dockerfile does not build.
+        Raise `TransientError` when the platform may accept the same request later, or with the end of the log when
+        `setup` fails, because it downloads things. Raise `FileProblem` with the end of the log when the Dockerfile does
+        not build.
         """
         ...
 
@@ -196,66 +206,71 @@ class Endpoint(Protocol):
 
 @dataclass(frozen=True)
 class TurnEvent:
-    """What an agent is doing within a turn.
+    """What happened in an agent's turn.
 
-    For `text`, the next piece of what it writes, as it arrives. For `tool`, a whole description of the tool it uses.
-    For `usage`, what one request to the model spent, so that a long turn shows its cost as it grows. A harness that
-    sends these sends one for every request, and one that does not know every request sends none. When there are any,
-    they count for the turn, and `Turn.usage` does not.
+    - `text`: the agent wrote `text`. A whole message at a time is enough. Word by word, the output of a few hundred
+      agents keeps a processor busy.
+    - `tool`: the agent uses a tool, and `text` describes it.
+    - `usage`: what was spent since the last such event. A turn without any counts as one whose cost is unknown.
+    - `reply`: the turn is over, and `text` is the agent's last message.
+    - `failed`: the turn is over without a reply, and `text` says why. `may_pass` says whether the same turn may work if
+      it is sent again.
+
+    If a program goes on after a `reply` or a `failed`, the last one counts.
     """
 
-    kind: Literal["text", "tool", "usage"]
+    kind: Literal["text", "tool", "usage", "reply", "failed"]
     text: str = ""
     usage: Usage = Usage()
-
-
-@dataclass(frozen=True)
-class Turn:
-    """How a turn ended. `text` is the agent's last message."""
-
-    text: str
-    usage: Usage = Usage()
-    """What this turn spent, without the turns before it."""
-
-
-@runtime_checkable
-class HarnessChat(Protocol):
-    """One conversation of an agent. It remembers its earlier turns."""
-
-    async def turn(self, message: str, *, on_event: Callable[[TurnEvent], None]) -> Turn:
-        """Send a message and wait until the agent stops.
-
-        Raise `TransientError` when the turn may work if sent again; the chat then forgets it. When the turn is
-        cancelled, stop the agent in the sandbox; the chat then remembers the turn as far as it got. The chat must
-        still be usable after both.
-        """
-        ...
-
-    async def close(self) -> None: ...
-
-
-@runtime_checkable
-class KeepsSession(Protocol):
-    """What a `HarnessChat` can do besides, so that the record shows how its agent worked."""
-
-    async def read_session(self) -> Sequence[Mapping[str, Any]]:
-        """Everything in the chat so far: what the agent thought, each tool call and what came back.
-
-        Each entry is a JSON value in the harness's own form. Minicomb asks after each turn, also one that was stopped,
-        and replaces each key in the texts before it saves them. It finds only a whole key, so leave out what the
-        harness itself made of a text, such as a diff, where each line of a key has a sign in front.
-        """
-        ...
+    may_pass: bool = False
 
 
 @runtime_checkable
 class Harness(Protocol):
-    """A program that lets a model work inside a sandbox, such as Claude Code."""
+    """A program that lets a model work inside a sandbox, such as Claude Code.
 
-    async def open(self, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> HarnessChat:
-        """Start a conversation whose working folder is `WORKSPACE`, installing the program if needed.
+    A harness only describes its program: how to install it, how to run it for one turn, and how to read what it prints.
+    Minicomb does everything else, and in the same way for each: it starts and stops the program, copies the workspace,
+    sends a turn again, keeps the session and replaces keys.
 
-        Pass `agent.options` on with every request to the model.
+    All chats of a run use the same object, so it must not remember anything about one of them.
+    """
+
+    install: str
+    """A bash script that installs the program in the image. It runs as root, with a network and `curl`, and ends at the
+    first command that fails. It has to install a fixed version, because its result is kept."""
+
+    run: str
+    """A bash script for one turn. It gets the message as its standard input, and starts in `WORKSPACE`. It has these
+    variables:
+
+    - `MODEL`, the ID of the model
+    - `MODEL_URL`, the endpoint's address
+    - `MODEL_KEY`, the endpoint's key, or nothing when it has none
+    - `MODEL_OPTIONS`, a JSON object with the agent's `options`, to be passed on with every request to the model
+    - `MEMORY`, a folder that is empty before the first turn and stays until the end of the chat
+
+    They are not exported, so the program and the agent's commands see only what the script passes on.
+
+    The chat has to go on where the last turn ended, so whatever that takes belongs in `$MEMORY`. A turn that fails is
+    forgotten: minicomb puts the folder back as it was before. To stop a turn, minicomb interrupts the program as Ctrl-C
+    does. The program has ten seconds to save what it did, because the chat remembers such a turn. Then everything that
+    the turn started is killed.
+    """
+
+    session: str | None
+    """Which file in `$MEMORY` tells how the agent worked: what it thought, each tool call and what came back. The path
+    may contain `*`. Each line of the file is a JSON object, in the program's own form. None when there is no such file.
+
+    Minicomb saves it after each turn, also after one that was stopped, and replaces the keys in it. It finds only a
+    whole key, so the file should not repeat a text in another form."""
+
+    def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+        """Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives,
+        without its end.
+
+        When neither a `reply` nor a `failed` comes of it, the turn has failed, and the error shows the end of what the
+        program printed as standard error.
         """
         ...
 

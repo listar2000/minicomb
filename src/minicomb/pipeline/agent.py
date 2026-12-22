@@ -11,6 +11,7 @@ from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import urlsplit
 
 from jsonschema.validators import validator_for
 
@@ -36,13 +37,12 @@ from minicomb.engine.context import (
 )
 from minicomb.errors import MinicombError, Reject, TransientError
 from minicomb.pipeline.checks import Checks, check, require_checks, verify
-from minicomb.pipeline.sandbox import open_sandbox
+from minicomb.pipeline.harness import HarnessChat, setup_of
+from minicomb.pipeline.sandbox import open_agent_sandbox
 from minicomb.protocols import (
     READING,
     WORKSPACE,
     CompletionRequest,
-    HarnessChat,
-    KeepsSession,
     Message,
     Sandbox,
     TurnEvent,
@@ -329,26 +329,30 @@ class _OpenAgent:
         """The agent's reply, and the files as it leaves them."""
         if self._chat is None:
             harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
-            self._chat = await harness.open(sandbox, mine, endpoint)
-            self._open.push_async_callback(self._chat.close)
+            self._chat = HarnessChat(harness, sandbox, mine, endpoint)
         limit = asyncio.timeout(mine.turn_timeout_s)
         try:
             with _shown(self.name) as shown:
                 async with limit:
-                    ended = await self._chat.turn(message, on_event=shown.add)
-                shown.usage = ended.usage
-            reply = _Reply(ended.text)
+                    text = await self._chat.turn(message, on_event=shown.add)
+                shown.ended = True
+            reply = _Reply(text)
         except TimeoutError:
             if not limit.expired():
                 raise
             reply = _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
         remember(*_exchange(message, reply.text))
-        if isinstance(self._chat, KeepsSession):
-            keep_session(self._chat, self.name, await self._chat.read_session())
+        if session := await retrying(self._chat.session):
+            keep_session(self._chat, self.name, session)
         return reply, await _download(sandbox)
 
     async def _start_sandbox(self, mine: AgentSettings) -> Sandbox:
-        opening = open_sandbox(mine.sandbox, env=variables_for(mine))
+        opening = open_agent_sandbox(
+            mine.sandbox,
+            setup=setup_of(plugin("harness", mine.harness)),
+            reachable=urlsplit(plugin("endpoint", mine.endpoint).url).hostname,
+            env=variables_for(mine),
+        )
         sandbox = await self._open.enter_async_context(opening)
         for folder, files in self._reading.items():
             await sandbox.upload(files.path, f"{READING}/{folder}")
@@ -375,7 +379,8 @@ class _OpenLLM:
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
                 on_text=lambda text: shown.add(TurnEvent("text", text)),
             )
-            shown.usage = ended.usage
+            shown.add(TurnEvent("usage", usage=ended.usage))
+            shown.ended = True
         exchange = _exchange(message, ended.text)
         remember(*exchange)
         self._messages += exchange
@@ -391,16 +396,16 @@ class _Shown:
 
     began: bool = False
     counted: bool = False
-    """Whether the harness reports what each request spent."""
-    usage: Usage | None = None
-    """What the whole turn spent, once it has ended with a result."""
+    """Whether anything said what the turn spent."""
+    ended: bool = False
+    """Whether the turn ended with a reply."""
 
     def add(self, event: TurnEvent) -> None:
         self.began = True
         if event.kind == "usage":
             self.counted = True
             emit("usage", **asdict(event.usage))
-        else:
+        elif event.kind in ("text", "tool"):
             emit(event.kind, text=event.text)
 
 
@@ -414,11 +419,9 @@ def _shown(name: str) -> Iterator[_Shown]:
         yield shown
     finally:
         end_text()
-        if shown.usage is None and shown.began:
+        if (shown.ended and not shown.counted) or (shown.began and not shown.ended):
             # It may have spent more than it reported, so the run's cost must not look exact.
             emit("usage", **asdict(Usage()))
-        elif shown.usage and not shown.counted:
-            emit("usage", **asdict(shown.usage))
 
 
 @check

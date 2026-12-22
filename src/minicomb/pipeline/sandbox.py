@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from minicomb.engine.context import plugin, retrying, settings, to_the_end
 from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.protocols import Sandbox, SandboxSpec
+from minicomb.settings import SandboxSettings
 from minicomb.workspace import Workspace
 
 STOP_LIMIT_S = 60
@@ -35,20 +37,47 @@ async def open_sandbox(
     Creating it is retried, and so are its `upload` and `download`. Its `exec` is not.
     """
     table = settings().sandbox(name)
-    provider = plugin("sandbox", name)
     if build is not None:
         build.read("Dockerfile")  # A provider may take a missing one for a bug, but the agent has to add it.
     from_settings = build is None and image is None
-    folder = table.build if from_settings else build and build.path
-    spec = SandboxSpec(
-        image=None if folder else image or table.image,
-        build=folder,
+    spec = _spec(table)
+    if not from_settings:
+        spec = replace(spec, image=None if build else image, build=build and build.path)
+    spec = replace(
+        spec,
         cpus=table.cpus if cpus is None else cpus,
         memory_mb=table.memory_mb if memory_mb is None else memory_mb,
         network=table.network if network is None else network,
         env=env or {},
+    )
+    async with _opened(name, spec, from_settings=from_settings) as sandbox:
+        yield sandbox
+
+
+@asynccontextmanager
+async def open_agent_sandbox(
+    name: str, *, setup: str, reachable: str | None, env: Mapping[str, str]
+) -> AsyncIterator[Sandbox]:
+    """As `open_sandbox`, for an agent. `setup` installs its harness, and `reachable` is the host of its model."""
+    spec = replace(_spec(settings().sandbox(name)), setup=setup, reachable=reachable, env=env)
+    async with _opened(name, spec, from_settings=True) as sandbox:
+        yield sandbox
+
+
+def _spec(table: SandboxSettings) -> SandboxSpec:
+    return SandboxSpec(
+        image=None if table.build else table.image,
+        build=table.build,
+        cpus=table.cpus,
+        memory_mb=table.memory_mb,
+        network=table.network,
         lifetime_s=table.lifetime_s,
     )
+
+
+@asynccontextmanager
+async def _opened(name: str, spec: SandboxSpec, *, from_settings: bool) -> AsyncIterator[Sandbox]:
+    provider = plugin("sandbox", name)
     try:
         sandbox = await retrying(lambda: provider.create(spec))
     except FileProblem as problem:
