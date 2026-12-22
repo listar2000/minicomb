@@ -140,7 +140,7 @@ trials = await solve(ws.at("task"), solver, times=4)
 ws.write_json("difficulty.json", {"pass_rate": trials.pass_rate})
 ```
 
-[Settings](settings.md#solvers) says how to describe a solver. With `None` in its place, `solve` runs the task's own solution.
+[Settings](settings.md#solvers) says how to describe a solver. With `None` in its place, `solve` runs the task's own solution. What a solver spends counts in the run's tokens and cost.
 
 A trial with no reward says nothing about the task, so it never counts as a failure of the solver. `replacements` allows more trials in its place.
 

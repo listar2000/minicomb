@@ -1,9 +1,13 @@
 """What the core suite leaves out about checks and trials for Harbor tasks."""
 
+from dataclasses import replace
+
 import pytest
 
 from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.harbor import solution_fails, solve
+from minicomb.protocols import Usage
+from tests.support.fakes import FakeTrialRunner
 from tests.support.world import World
 
 TASK = {
@@ -49,6 +53,19 @@ async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     assert good == []
     assert told in " ".join(bad)
     assert bad == again, "`patience` has to see that a problem repeats"
+
+
+async def test_valid_finds_a_link_that_leads_out_of_the_task(world):
+    @step
+    async def pipeline(ws):
+        (ws.path / "environment" / "birds").symlink_to("/workspace/birds")
+        (ws.path / "tests" / "answer.txt").symlink_to("../solution/heron.txt")
+        return list((await verify(ws, [harbor.valid])).problems)
+
+    item = await world.run_one(pipeline, TASK)
+
+    [problem] = item.value
+    assert "environment/birds" in problem
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):
@@ -120,3 +137,48 @@ async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_wa
     item = await world.run_one(pipeline, TASK)
 
     assert item.value == [None, 1.0], item.reason
+
+
+def let_trials_spend(monkeypatch, *usages: Usage | None) -> None:
+    """Say what each trial spent, in order."""
+    left, run = list(usages), FakeTrialRunner.run
+
+    async def run_and_spend(self, *arguments, **named):
+        return [replace(trial, usage=left.pop(0)) for trial in await run(self, *arguments, **named)]
+
+    monkeypatch.setattr(FakeTrialRunner, "run", run_and_spend)
+
+
+async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeypatch):
+    let_trials_spend(monkeypatch, None, Usage(100, 10, 0.5), Usage(200, 20, 0.25), Usage(300, 30, 0.25))
+    world.agent("solver")
+    world.trials([1.0, 1.0, None, 0.0])
+    runs = []
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, None, times=1)
+        await solve(ws, Agent("solver"), times=2, replacements=1)
+        runs.append(1)
+        assert len(runs) == 2, "the first run stops here"
+
+    for status in ("failed", "done"):
+        assert (await world.run_one(pipeline, TASK)).status == status
+        assert (world.state.tokens, world.state.cost_usd) == (660, 1.0)
+        assert not world.state.some_cost_unknown, "the task's own solution costs nothing"
+
+
+@pytest.mark.parametrize("usage", [None, Usage(100, 10, None)], ids=["nothing known", "cost unknown"])
+async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete(world, monkeypatch, usage):
+    let_trials_spend(monkeypatch, usage, Usage(100, 10, 0.5))
+    world.agent("solver")
+    world.trials([1.0, 1.0])
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, Agent("solver"), times=2)
+
+    await world.run_one(pipeline, TASK)
+
+    assert world.state.cost_usd == 0.5
+    assert world.state.some_cost_unknown

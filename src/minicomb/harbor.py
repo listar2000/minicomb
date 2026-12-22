@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
+import os
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from importlib.metadata import distributions
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from minicomb._context import Start, agent_settings, plugin, retrying, saved_call
+from minicomb._context import Start, agent_settings, emit, in_thread, plugin, retrying, saved_call
 from minicomb.agent import Agent
 from minicomb.checks import Check, check
 from minicomb.errors import FileProblem, MinicombError
-from minicomb.protocols import Trial
+from minicomb.protocols import Trial, Usage
 from minicomb.workspace import Workspace, new_folder
 
 
@@ -82,21 +82,25 @@ async def _run_trials(ws: Workspace, solver: Agent | None, times: int, replaceme
     settings = agent_settings(solver.name) if solver else None
     endpoint = plugin("endpoint", settings.endpoint) if settings else None
     runner = plugin("trials")
-    task = await asyncio.to_thread(ws.fork)
+    task = await in_thread(ws.fork)
     if solver:
         task.remove("solution/")
 
     async def run(count: int) -> Sequence[Trial]:
         # The runner may write into the task, so each run gets its own copy.
-        copy = await asyncio.to_thread(task.fork)
-        return await runner.run(copy.path, settings, endpoint, times=count, out=new_folder())
+        copy = await in_thread(task.fork)
+        ran = await runner.run(copy.path, settings, endpoint, times=count, out=new_folder())
+        if solver:  # The task's own solution uses no model.
+            for trial in ran:
+                emit("usage", **asdict(trial.usage or Usage(cost_usd=None)))
+        return ran
 
     trials: list[Trial] = []
     while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):
         trials += await retrying(partial(run, count))
     logs = Workspace(new_folder())
     for n, trial in enumerate(trials, 1):
-        await asyncio.to_thread(logs.copy, trial.folder, _folder(n))
+        await in_thread(logs.copy, trial.folder, _folder(n))
     return Trials(tuple(trials), logs)
 
 
@@ -118,10 +122,12 @@ _FILES = ("task.toml", "instruction.md", "environment/Dockerfile", "solution/sol
 
 @check
 def valid(ws: Workspace) -> Iterator[str]:
-    """The files of a task are there, and `task.toml` parses. With the `harbor` extra, Harbor also has to accept the
-    task and know every key in `task.toml`."""
+    """The files of a task are there, no link leads out of it, and `task.toml` parses. With the `harbor` extra, Harbor
+    also has to accept the task and know every key in `task.toml`."""
     missing = [name for name in _FILES if not ws.exists(name)]
     yield from (f"{name} is missing" for name in missing)
+    links = _links_out(ws.path)
+    yield from (f"{name} is a link that leads out of the task, so put what it leads to in its place" for name in links)
     if "instruction.md" not in missing and not ws.read("instruction.md").strip():
         yield "instruction.md is empty"
     if "task.toml" in missing:
@@ -135,8 +141,16 @@ def valid(ws: Workspace) -> Iterator[str]:
     if any(distributions(name="harbor")):
         wrong = _wrong_settings(config)
         yield from wrong
-        if not missing and not wrong:
+        if not (missing or links or wrong):
             yield from _refused(ws)
+
+
+def _links_out(task: Path) -> list[str]:
+    root = os.path.realpath(task)
+    links = (path for path in task.rglob("*") if path.is_symlink())
+    return sorted(
+        path.relative_to(task).as_posix() for path in links if not Path(os.path.realpath(path)).is_relative_to(root)
+    )
 
 
 def _wrong_settings(config: Mapping[str, Any]) -> list[str]:
@@ -187,7 +201,7 @@ async def noop_fails(ws: Workspace) -> str | None:
 def solution_fails(name: str, *, task: str = ".") -> Check:
     """As `noop_fails`, for a wrong solution you wrote. `name` is a file to use as `solve.sh`, or a folder to use as
     `solution/`, and `task` is the task's folder. Both are relative to the workspace."""
-    return _solution_fails.bind(name=name, task=task)
+    return replace(_solution_fails.bind(name=name, task=task), name="solution_fails")
 
 
 @check
