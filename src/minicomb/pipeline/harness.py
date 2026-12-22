@@ -17,8 +17,6 @@ STOP_LIMIT_S = 10
 REASON_LENGTH = 1000
 """How much of an explanation goes into an error. Some services answer with a whole web page."""
 
-BEFORE = f"{MEMORY}.before"
-"""What the chat remembered before the last turn."""
 STOPPING = f"{MEMORY}.stopping"
 """A file that is there while a turn is being stopped."""
 
@@ -60,8 +58,8 @@ class HarnessChat:
             "MODEL_KEY": endpoint.key or "",
             "MODEL_OPTIONS": json.dumps(dict(agent.options)),
         }
-        self._forgets = False
-        """Whether the last turn failed, so that the next one starts from what the chat remembered before it."""
+        self._remembered = 0
+        """How many turns the chat remembers."""
 
     async def turn(self, message: str, *, on_event: Callable[[TurnEvent], None]) -> str:
         """Send a message, wait until the agent stops, and return its last message.
@@ -82,19 +80,16 @@ class HarnessChat:
             reply = self._reply(running.result().exit_code, running.result().stderr, reading.result())
         except asyncio.CancelledError:
             if output.process is not None:
-                self._forgets = False
+                self._remembered += 1
                 if not running.done():
                     await self._interrupt(output.process)
-            raise
-        except Exception:
-            self._forgets = self._forgets or output.process is not None
             raise
         finally:
             # This also kills what the turn has left, because a call that is stopped here has not ended by itself.
             running.cancel()
             reading.cancel()
             await asyncio.gather(running, reading, return_exceptions=True)
-        self._forgets = False
+        self._remembered += 1
         return reply
 
     async def session(self) -> list[Mapping[str, Any]]:
@@ -108,20 +103,23 @@ class HarnessChat:
         return [entry for entry in entries if isinstance(entry, dict)]
 
     def _command(self) -> str:
-        """The command for a turn. Its first line of output is the ID of the program's process.
-
-        `set -m` puts the program into a process group of its own, so that all of it can be interrupted. While a turn is
-        being stopped, the command does not end by itself, because only what it started is killed with it.
-        """
-        if self._forgets:
-            prepare = f"rm -rf {MEMORY} && cp -a {BEFORE} {MEMORY}"
-        else:
-            prepare = f"rm -rf {BEFORE} && mkdir -p {MEMORY} && cp -a {MEMORY} {BEFORE}"
+        """The command for a turn. Its first line of output is the ID of the program's process."""
+        before = f"{MEMORY}.before-{self._remembered}"
         script = f"MEMORY={MEMORY}\nexport -n {' '.join(self._variables)}\necho $$\n{self._harness.run}"
-        return (
-            f"rm -f {STOPPING} && {prepare} || exit; set -m; bash -c {shlex.quote(script)}; code=$?; "
-            f"[[ ! -e {STOPPING} ]] || sleep {STOP_LIMIT_S * 2}; exit $code"
-        )
+        # `set -m` gives the program a process group of its own, so that all of it can be interrupted. The command of a
+        # turn that is being stopped does not end by itself, because only then what it started is killed with it.
+        return f"""\
+rm -f {STOPPING}
+if [[ -e {before} ]]; then  # The same turn failed earlier.
+    rm -rf {MEMORY} && cp -a {before} {MEMORY}
+else
+    mkdir -p {MEMORY} && rm -rf {MEMORY}.* && cp -a {MEMORY} {MEMORY}.copy && mv {MEMORY}.copy {before}
+fi || exit
+set -m
+bash -c {shlex.quote(script)}
+code=$?
+[[ ! -e {STOPPING} ]] || sleep {STOP_LIMIT_S * 2}
+exit $code"""
 
     async def _read(self, output: _Output, on_event: Callable[[TurnEvent], None]) -> TurnEvent | None:
         """Pass the events of a turn on, and return how it ended."""

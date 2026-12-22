@@ -1,7 +1,6 @@
 """Keys that an agent gets in its sandbox, with `pass_env`."""
 
 import json
-from typing import Any
 
 import pytest
 
@@ -81,20 +80,19 @@ def as_json(text):
     return [json.dumps(text, ensure_ascii=False), json.dumps(json.dumps(text))]
 
 
+TELL = """
+import json, sys
+model, printed = sys.argv[1:]
+once = json.dumps(printed, ensure_ascii=False), json.dumps(json.dumps(printed))
+print(json.dumps({"model": model, "printed": [printed, *once], printed: None}))
+"""
+
+
 class SessionHarness(FakeHarness):
     """Its agents have a session: what the variable was in the sandbox at each turn."""
 
-    async def open(self, sandbox, agent, endpoint):
-        chat: Any = await super().open(sandbox, agent, endpoint)
-        entries = []
-
-        async def read_session():
-            printed = (await sandbox.exec(LOOK)).stdout
-            entries.append({"agent": agent.name, "printed": [printed, *as_json(printed)], printed: None})
-            return entries
-
-        chat.read_session = read_session
-        return chat
+    run = f"""python3 -c '{TELL}' "$MODEL" "$({LOOK})" >> "$MEMORY/session.jsonl"\n{FakeHarness.run}"""
+    session = "*.jsonl"
 
 
 async def test_the_record_has_the_session_of_each_agent_without_keys(world, monkeypatch):
@@ -115,9 +113,9 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     (call,) = open_record(world.out).item("item").calls
     assert [path.name for path in call.sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
     deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in call.sessions]
-    hidden, none = "[secret]\n", "none\n"
-    assert deployer == [{"agent": "deployer", "printed": [hidden, *as_json(hidden)], hidden: None}] * 2
-    assert judge == [{"agent": "judge", "printed": [none, *as_json(none)], none: None}]
+    hidden, none = "[secret]", "none"
+    assert deployer == [{"model": "deployer/1", "printed": [hidden, *as_json(hidden)], hidden: None}] * 2
+    assert judge == [{"model": "judge/1", "printed": [none, *as_json(none)], none: None}]
 
 
 async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):

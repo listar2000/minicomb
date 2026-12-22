@@ -1,0 +1,144 @@
+"""How minicomb runs the program that a harness describes."""
+
+import json
+
+import pytest
+
+from minicomb import Agent, MinicombError, open_sandbox, step
+from minicomb.engine.record import open_record
+from minicomb.protocols import TurnEvent
+from tests.support.world import KEY
+
+
+class Program:
+    """A harness for a small script. Each line it prints is an event."""
+
+    install = "echo installed"
+    run = ""
+    session: str | None = None
+
+    async def read(self, output):
+        async for line in output:
+            yield TurnEvent(**json.loads(line))
+
+
+class Repeats(Program):
+    """It replies with all that it was given."""
+
+    run = """
+        given=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \\
+            "$MODEL" "$MODEL_URL" "$MODEL_KEY" "$MODEL_OPTIONS" "$(ls -A "$MEMORY")" "$(cat)" "$(pwd)" "$(env)")
+        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$given"
+    """
+
+
+async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
+    @step
+    async def pipeline(ws):
+        return json.loads(await Agent("helper").chat(ws).say("Look\naround."))
+
+    world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"})
+    item = await world.run_one(pipeline)
+
+    *given, folder, exported = item.value
+    assert given == ["helper/1", "http://fake.invalid", "[secret]", '{"effort": "low"}', "", "Look\naround."]
+    assert folder.endswith("/workspace")
+    assert "PATH=" in exported
+    assert not {"MODEL", "MEMORY"} & {line.split("=")[0].split("_")[0] for line in exported.splitlines()}
+
+
+async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
+    @step
+    async def pipeline(ws):
+        await Agent("helper").chat(ws).say("Look around.")
+        async with open_sandbox():
+            pass
+
+    world.agent("helper", harness=f"{__name__}:Repeats")
+    await world.run_one(pipeline)
+
+    agents, other = (sandbox.spec for sandbox in world.sandboxes)
+    assert agents.setup.endswith("echo installed")
+    assert (agents.reachable, other.setup, other.reachable) == ("fake.invalid", "", None)
+
+
+class Remembers(Program):
+    """It keeps each message. One with "break" fails the first time, and one with "wait" never ends."""
+
+    run = """
+        note() { echo "{\\"note\\": \\"$1\\"}" >> "$MEMORY/log-1.jsonl"; }
+        message=$(cat)
+        note "$message"
+        case $message in
+            break*)
+                if [[ ! -e ../broken ]]; then
+                    touch ../broken
+                    echo '{"kind": "failed", "text": "the service is busy", "may_pass": true}'
+                    exit
+                fi
+                ;;
+            wait*)
+                trap 'note interrupted; exit' INT
+                (trap '' INT; echo $BASHPID > ../stubborn; exec sleep 60) &
+                wait
+                ;;
+        esac
+        echo '{"kind": "reply", "text": "Yes."}'
+    """
+    session = "log-*.jsonl"
+
+
+async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world):
+    @step
+    async def pipeline(ws):
+        chat = Agent("helper").chat(ws)
+        await chat.say("start")
+        await chat.say("break")
+        with pytest.raises(MinicombError, match="took longer"):
+            await chat.say("wait")
+        left = await world.sandboxes[0].exec("while kill -0 $(cat stubborn); do sleep 0.01; done", timeout_s=5)
+        await chat.say("end")
+        return left.exit_code
+
+    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=0.5)
+    item = await world.run_one(pipeline)
+
+    assert item.value == 0, f"what a stopped turn started is killed: {item.reason}"
+    [call] = open_record(world.out).item("item").calls
+    [session] = call.sessions
+    notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
+    assert notes == ["start", "break", "wait", "interrupted", "end"]
+
+
+class BreaksOff(Program):
+    """It ends without a word, as its message says."""
+
+    run = """
+        message=$(cat)
+        printf "%s$MODEL_KEY%0990d" 'bad key ' 0 >&2
+        [[ -e ../broken ]] || { touch ../broken; eval "$message"; }
+        echo '{"kind": "reply", "text": "Yes."}'
+    """
+
+
+async def test_a_program_that_breaks_off_is_an_error_that_tells_what_it_printed(world):
+    @step
+    async def pipeline(ws):
+        await Agent("helper").chat(ws).say("exit 3")
+
+    world.agent("helper", harness=f"{__name__}:BreaksOff")
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed"
+    assert "exit code 3" in item.reason
+    assert item.reason.count("0") > 900
+    assert not any(KEY[-length:] in item.reason for length in range(4, len(KEY)))
+
+
+async def test_a_program_that_was_killed_gets_its_turn_again(world):
+    @step
+    async def pipeline(ws):
+        return await Agent("helper").chat(ws).say("kill -KILL $$")
+
+    world.agent("helper", harness=f"{__name__}:BreaksOff")
+    assert (await world.run_one(pipeline)).value == "Yes."

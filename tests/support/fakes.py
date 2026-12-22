@@ -12,15 +12,16 @@ import json
 import os
 import re
 import shutil
-import signal
+import subprocess
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from minicomb.errors import FileProblem, TransientError
 from minicomb.protocols import (
+    MEMORY,
     READING,
     WORKSPACE,
     Completion,
@@ -30,7 +31,6 @@ from minicomb.protocols import (
     Sandbox,
     SandboxSpec,
     Trial,
-    Turn,
     TurnEvent,
     Usage,
 )
@@ -131,7 +131,7 @@ class FakeSandbox:
         self._check_running()
         if current and current.command_errors:
             raise current.command_errors.pop(0)
-        folders = {WORKSPACE[1:], READING[1:], *(path.name for path in self._root.iterdir())}
+        folders = {WORKSPACE[1:], READING[1:], MEMORY[1:], *(path.name for path in self._root.iterdir())}
         names = "|".join(re.escape(name) for name in folders)
         process = await asyncio.create_subprocess_exec(
             "bash",
@@ -154,7 +154,8 @@ class FakeSandbox:
             exit_code = 124
         finally:
             if process.returncode is None:
-                os.killpg(process.pid, signal.SIGKILL)
+                # Not only its process group, because a command may put what it starts into another one.
+                subprocess.run(["pkill", "-KILL", "--session", str(process.pid)], check=False)
         stdout, stderr = await output
         await process.wait()
         return ExecResult(exit_code, stdout, stderr)
@@ -225,44 +226,38 @@ class FakeSandboxProvider:
 
 
 class FakeHarness:
-    """Opens chats in which the agent named in the settings follows its script."""
+    """Runs a program that repeats its message, and then follows the script of the agent that the model is named after.
+
+    It counts the turns in `$MEMORY`, so an agent's script sees whether minicomb takes care of that folder.
+    """
+
+    install = "true"
+    run = f"""\
+mkdir -p {READING}
+echo "$MODEL"; echo "$MEMORY"; pwd; cd {READING}; pwd
+cat; echo ."""
+    session: str | None = None
 
     def __init__(self) -> None:
         self._world = current
 
-    async def open(self, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> FakeHarnessChat:
-        await asyncio.sleep(0)
-        return FakeHarnessChat(self._world, sandbox, agent.name)
-
-
-class FakeHarnessChat:
-    def __init__(self, world: World, sandbox: Sandbox, agent: str) -> None:
-        self._world = world
-        self._sandbox = sandbox
-        self._agent = agent
-        self._chat = world.count_chat(agent)
-        self._finished_turns = 0
-        self._closed = False
-
-    async def turn(self, message: str, *, on_event: Callable[[TurnEvent], None]) -> Turn:
-        if self._closed:
-            raise RuntimeError("this chat was closed")
-        # The folders are found through the protocol, so minicomb is free to wrap the sandbox it passes.
-        folders = await self._sandbox.exec(f"mkdir -p {WORKSPACE} {READING}; cd {WORKSPACE}; pwd; cd {READING}; pwd")
-        folder, reading = map(Path, folders.stdout.splitlines())
-        turn = AgentTurn(self._agent, self._chat, self._finished_turns + 1, message, folder, reading)
+    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+        model, *folders = [await anext(output) for _ in range(4)]
+        memory, workspace, reading = map(Path, folders)
+        message = "\n".join([line async for line in output]).removesuffix("\n.").removesuffix(".")
+        agent = model.split("/")[0]
+        number = len(list(memory.glob("turn-*"))) + 1
+        (memory / f"turn-{number}").touch()
+        turn = AgentTurn(agent, self._world.count_chat(agent, memory), number, message, workspace, reading)
         try:
             text = as_text(await self._world.take_turn(turn) or "Done.")
-        except asyncio.CancelledError:
-            self._finished_turns += 1
-            raise
+        except TransientError as error:
+            yield TurnEvent("failed", str(error), may_pass=True)
+            return
         for part in halves(text):
-            on_event(TurnEvent("text", part))
-        self._finished_turns += 1
-        return Turn(text, Usage(input_tokens=100, output_tokens=20, cost_usd=0.01))
-
-    async def close(self) -> None:
-        self._closed = True
+            yield TurnEvent("text", part)
+        yield TurnEvent("usage", usage=Usage(input_tokens=100, output_tokens=20, cost_usd=0.01))
+        yield TurnEvent("reply", text)
 
 
 class FakeEndpoint:
