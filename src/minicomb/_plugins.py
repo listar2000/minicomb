@@ -39,4 +39,7 @@ def key_of(endpoint: EndpointSettings) -> str | None:
         return None
     if key := os.environ.get(endpoint.key_env, "").strip():
         return key
-    raise SettingsError(f"endpoint.{endpoint.name}: the environment variable {endpoint.key_env} is not set")
+    raise SettingsError(
+        f"endpoint.{endpoint.name}: the environment variable {endpoint.key_env} is not set; set it, or put it in a "
+        ".env file beside the settings"
+    )
