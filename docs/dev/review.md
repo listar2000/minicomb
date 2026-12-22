@@ -54,6 +54,8 @@ When a check fails, find out why. Do not rerun it hoping for a pass. A test that
 
 The author merges, with a squash, as soon as all four statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
 
+When merging, leave links and comments that only concern the author's tools out of the commit message (`gh pr merge --squash --body-file FILE`), but keep an approval line, because CI on `main` reads it.
+
 These need the maintainer's approval first:
 
 - a change to an existing core test or fake;

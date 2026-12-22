@@ -25,8 +25,9 @@ env:
   # The `<` keeps an unfilled `<name>` from counting.
   APPROVAL: "^Core suite change approved by: *[^[:space:]<]"
 
-# On a pull request, HEAD is the branch merged into main. Its first parent, HEAD^1, is main without the branch, so
-# comparing the two shows what the branch does, even when main has moved on since the branch began.
+# On a pull request, HEAD is the branch merged into main. On a push to main, it is the new commit. Either way, its first
+# parent, HEAD^1, is main without the change, so comparing the two shows what the change does, even when main has moved on
+# since the branch began. The push needs this too: two changes that pass alone can break a test together.
 
 jobs:
   checks:
@@ -82,10 +83,10 @@ jobs:
       - run: uv sync --locked
       - name: Progress
         env:
-          BODY: ${{ github.event.pull_request.body }}
+          # The text of a pull request becomes the message of its commit on main, with the approval line in it.
+          BODY: ${{ github.event.pull_request.body || github.event.head_commit.message }}
         run: |
-          options=(--markdown)
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then options+=(--against HEAD^1); fi
+          options=(--markdown --against HEAD^1)
           if grep -qE "$APPROVAL" <<< "$BODY"; then options+=(--approved); fi
           uv run python scripts/progress.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
