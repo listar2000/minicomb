@@ -48,7 +48,8 @@ class ItemState:
     steps: list[str] = field(default_factory=list)
     """All the steps running now, outer ones too, in the order they started."""
     attempt: int = 0
-    """The attempt of the loop that started last, and how many it has. Both are 0 before a step's first loop."""
+    """The attempt that started last in a step that still runs, and how many its loop has. Both are 0 before a step's
+    first loop."""
     attempts: int = 0
     retrying: str | None = None
     """The error being retried, while minicomb waits or tries again."""
@@ -71,7 +72,8 @@ class ItemState:
     _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
     _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
-    """The same for each running step, because steps can run at once. The item shows the last entry of each."""
+    """The attempt, the text and the retry of each running step, because steps can run at once. The item shows the last
+    entry of each."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -89,9 +91,10 @@ class ItemState:
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
+                self._attempts.pop(event.step, None)  # So that it goes to the end.
                 self._attempts[event.step] = data["attempt"], data["attempts"]
             case "turn_started":
-                self._texts.pop(event.step, None)  # So that it goes to the end.
+                self._texts.pop(event.step, None)
                 self._texts[event.step] = ""
             case "text":
                 self._texts[event.step] = (self._texts.get(event.step, "") + data["text"])[-2000:]

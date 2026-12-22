@@ -67,6 +67,22 @@ def test_an_item_shows_the_attempt_and_the_retry_of_a_step_that_still_runs():
     assert (item.attempt, item.attempts) == (0, 0), "the outer step has had no loop yet"
 
 
+def test_an_attempt_belongs_to_the_step_whose_loop_it_is():
+    state = fold(
+        [
+            *started("a"),
+            event("step_started", "a", "pipe"),
+            event("attempt_started", "a", "pipe", attempt=3, attempts=3, agent="writer"),
+            event("step_started", "a", "pipe/photos"),
+        ]
+    )
+    item = state.items["a"]
+    assert (item.attempt, item.attempts) == (0, 0), "the inner step has had no loop yet"
+
+    state.apply(event("attempt_started", "a", "pipe", attempt=1, attempts=2, agent="reviewer"))
+    assert (item.attempt, item.attempts) == (1, 2), "a loop runs beside the inner step"
+
+
 def test_items_that_were_cut_off_wait_to_run_again():
     cancelled = fold([*started("a", "b"), event("item_ended", "a", status="done", reason=None), event("run_ended")])
     assert (cancelled.count("done"), cancelled.count("running"), cancelled.count("waiting")) == (1, 0, 1)
