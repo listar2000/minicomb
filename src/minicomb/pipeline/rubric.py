@@ -40,7 +40,8 @@ class Rubric:
 
     The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes
     when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every
-    criterion needs full points. When it fails, each criterion below full points is a problem.
+    criterion needs full points. When it fails, each criterion below full points is a problem. Once the
+    judge has answered, the `CheckResult` has the points and the reasons, also when the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 
@@ -103,24 +104,29 @@ class Rubric:
 
         verdict = await self._verdict(given)
         scores = {criterion: int(verdict[criterion]["points"]) for criterion in self._criteria}
+        reasons = {criterion: verdict[criterion]["why"] for criterion in self._criteria}
         if min(scores.values()) >= self._minimum_each and sum(scores.values()) >= self._minimum_total:
-            return CheckResult(self.name, True, scores=scores)
+            return CheckResult(self.name, True, scores=scores, reasons=reasons)
         problems = [
-            f'{criterion}: {points} of {self._points} points for "{self._criteria[criterion]}" '
-            + verdict[criterion]["why"]
+            f'{criterion}: {points} of {self._points} points for "{self._criteria[criterion]}" ' + reasons[criterion]
             for criterion, points in scores.items()
             if points < self._points
         ]
-        return self._failed(problems, scores)
+        return self._failed(problems, scores, reasons)
 
     def at(self, folder: str) -> Rubric:
         moved = copy.copy(self)
         moved._folder = str(PurePosixPath(folder, self._folder))
         return moved
 
-    def _failed(self, problems: Sequence[str], scores: Mapping[str, int] | None = None) -> CheckResult:
+    def _failed(
+        self,
+        problems: Sequence[str],
+        scores: Mapping[str, int] | None = None,
+        reasons: Mapping[str, str] | None = None,
+    ) -> CheckResult:
         place = "" if self._folder == "." else f"{self._folder}: "
-        return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores)
+        return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores, reasons)
 
     def _gather(self, ws: Workspace) -> tuple[Workspace, list[str]]:
         """The files that the judge gets, and a problem for each pattern in `reading` that matches nothing."""

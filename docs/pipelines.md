@@ -123,6 +123,8 @@ quality = Rubric(
 
 A rubric is a check that a model decides. The judge must quote the files, and minicomb confirms that each quote is really there before it counts the points. Use an `LLM` as judge for a few text files, and an `Agent` when it has to explore or run something.
 
+A rubric that passes has no problems, but its judge may still have found something to improve. After `report = await verify(ws, [quality])`, `report.results[0].scores` and `.reasons` hold the points and the reason for each criterion, and `report.as_json()` includes both. When the judge was not asked, because a check before the rubric failed or a pattern in `reading` matched nothing, both are None, and the JSON has no `reasons`.
+
 ## Chats
 
 `agent.chat(ws)` and `llm.chat()` open a conversation that you drive with `await chat.say(...)`. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.

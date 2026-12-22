@@ -52,6 +52,22 @@ async def test_a_verdict_that_does_not_fit_the_rubric_goes_back_to_the_judge(wor
     assert item.value == [False, {"clear": 2, "true": 0}], item.reason
 
 
+@pytest.mark.parametrize("passes", [True, False])
+async def test_a_rubric_says_why_whether_or_not_it_passes(world, passes):
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
+        rubric = Rubric(LLM("judge"), criteria, points=2, minimum_total=3 if passes else 4)
+        return (await verify(ws, [rubric])).as_json()
+
+    quote = ("page.md", "Rain")
+    world.llm("judge", [{"clear": score(2, quote, why="Short."), "true": score(1, quote, why="Clouds can be fog.")}])
+    item = await world.run_one(pipeline, PAGE)
+
+    assert item.value["passed"] is passes, item.reason
+    assert item.value["results"][0]["reasons"] == {"clear": "Short.", "true": "Clouds can be fog."}
+
+
 async def test_an_agent_judge_cannot_write_its_own_evidence(world):
     @step
     async def pipeline(ws):
