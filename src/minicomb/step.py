@@ -94,7 +94,7 @@ def step(*, needs: str | Sequence[str] = (), makes: str | Sequence[str] = ()) ->
 def step(function=None, /, *, needs=(), makes=()):
     """Turn an async function into a `Step`. `needs` and `makes` are patterns that must match before and after."""
 
-    def make(function: StepFunction) -> Step:
+    def make(function: StepFunction, /) -> Step:
         return Step(function, needs=patterns_of(needs), makes=patterns_of(makes))
 
     return make(function) if function else make

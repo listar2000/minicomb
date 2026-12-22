@@ -157,7 +157,7 @@ def check(function=None, /, *, keeps=()):
     removed are changed in the workspace too, whether or not it passed. The agent and later checks then see them.
     """
 
-    def make(function: Callable[..., Any]) -> Check:
+    def make(function: Callable[..., Any], /) -> Check:
         return Check(function.__name__, patterns_of(keeps), function, source_of(function))
 
     return make(function) if function else make
