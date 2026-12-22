@@ -2,13 +2,13 @@
   "name": "Floci 2.2.0",
   "documentation": "https://github.com/floci-io/floci/tree/2.2.0/docs/services",
   "features": {
-    "sqs": {"works": true, "note": "Standard and FIFO queues, with delays, visibility timeouts and dead-letter queues. A receipt handle that is out of date still deletes its message."},
+    "sqs": {"works": true, "note": "Standard and FIFO queues, with delays, visibility timeouts and dead-letter queues. On a standard queue, a receipt handle that is out of date still deletes its message. A FIFO queue refuses it."},
     "sns": {"works": true, "note": "Topics that send to SQS, with filter policies."},
     "s3": {"works": true, "note": "Buckets, versions, conditional writes, and events to SQS. After a conditional write that was refused, the next request on the same connection fails too, so continue with a new client."},
-    "dynamodb": {"works": true, "note": "Tables, conditional writes, transactions and streams. An item is gone as soon as it expires. There are no global tables."},
+    "dynamodb": {"works": true, "note": "Tables, conditional writes, transactions and streams. Reads leave an item out as soon as it expires, but conditional writes still see it until it is deleted, up to a minute later. A table gets no replica in another region, although the request for one is accepted."},
     "kinesis": {"works": true, "note": "Streams that keep the order within a shard, and shards that split and merge. A shard has no limit on how much it takes."},
-    "eventbridge": {"works": true, "note": "Rules and schedules that send to SQS. A rule that compares numbers never matches."},
-    "stepfunctions": {"works": true, "note": "Workflows that retry a step or wait for a task token. A second answer with the same token is accepted."},
+    "eventbridge": {"works": true, "note": "Rules and schedules that send to SQS. A rule can match exact values, `prefix`, `suffix`, `exists`, `$or`, and `anything-but` with a value. With `numeric`, `wildcard` or `cidr`, or on a field that holds a list, it never matches."},
+    "stepfunctions": {"works": true, "note": "Workflows that retry a step or wait for a task token. A second answer with the same token is ignored without an error."},
     "lambda": {"works": true, "note": "Functions that are called directly or get messages from SQS. Floci runs each one in a container, so the task needs a Docker daemon beside it, out of the solver's reach."},
     "iam-enforcement": {"works": false, "note": "By default, policies of users, roles and buckets are stored and nothing is refused because of them."}
   }
