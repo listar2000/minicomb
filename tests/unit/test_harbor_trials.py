@@ -3,7 +3,7 @@
 import asyncio
 import itertools
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import pytest
@@ -35,7 +35,8 @@ def accept():
 
 def write_trials(result, retries=0):
     accept()
-    (folder / "result.json").write_text(json.dumps({"stats": {"n_retries": retries}}))
+    stats = {"n_retries": retries, "n_completed_trials": job["n_samples"]}
+    (folder / "result.json").write_text(json.dumps({"stats": stats}))
     for n in range(job["n_samples"]):
         trial = folder / f"task__{n}"
         trial.mkdir()
@@ -49,7 +50,12 @@ def run(tmp_path, monkeypatch):
 
     numbers = itertools.count()
 
-    async def run(script: str, files: Mapping[str, str] = {"task.toml": ""}, **options: Any) -> list[Trial]:
+    async def run(
+        script: str,
+        files: Mapping[str, str] = {"task.toml": ""},
+        on_ended: Callable[[int], None] | None = None,
+        **options: Any,
+    ) -> list[Trial]:
         package = {"harbor/__init__.py": "", "harbor/cli/__init__.py": "", "harbor/cli/main.py": START + script}
         write_files(tmp_path / "stand-in", package)
         monkeypatch.syspath_prepend(tmp_path / "stand-in")
@@ -57,7 +63,8 @@ def run(tmp_path, monkeypatch):
         write_files(task, files)
         endpoint = OpenAIEndpoint("https://models.example/v1", KEY)
         out = tmp_path / "out" / str(next(numbers))
-        return list(await HarborRunner(**options).run(task, SOLVER, endpoint, times=2, out=out))
+        runner = HarborRunner(**options)
+        return list(await runner.run(task, SOLVER, endpoint, times=2, out=out, on_ended=on_ended))
 
     return run
 
@@ -291,6 +298,27 @@ async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path)
 async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, agent, steps, usage):
     for trial in await run(result({"reward": 1}, agent=agent, steps=steps)):
         assert trial.usage == usage
+
+
+async def test_a_person_can_follow_how_many_trials_have_ended(run, monkeypatch, tmp_path):
+    monkeypatch.setattr("minicomb.plugins.trials.harbor._LOOK_AGAIN_S", 0.05)
+    heard, told = tmp_path / "heard", []
+
+    def on_ended(ended: int) -> None:
+        told.append(ended)
+        heard.touch()
+
+    script = f"""
+for text in ['{{"sta', '{{"stats": {{"n_completed_trials": 0}}}}', '{{"stats": {{"n_completed_trials": 1}}}}']:
+    (folder / "result.json").write_text(text)
+    time.sleep(0.2)
+give_up = time.time() + 20
+while not Path({str(heard)!r}).exists() and time.time() < give_up:
+    time.sleep(0.01)
+"""
+    await run(script + result({"reward": 1}), on_ended=on_ended)
+
+    assert told in ([1], [1, 2]), "both trials can end just before Harbor does"
 
 
 async def test_what_repeated_trials_spent_is_unknown(run):

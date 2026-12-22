@@ -281,13 +281,23 @@ class TrialRunner(Protocol):
     """Runs Harbor tasks: a solver works in the task's environment, then the task's tests grade it."""
 
     async def run(
-        self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, *, times: int, out: Path
+        self,
+        task: Path,
+        solver: AgentSettings | None,
+        endpoint: Endpoint | None,
+        *,
+        times: int,
+        out: Path,
+        on_ended: Callable[[int], None] | None = None,
     ) -> Sequence[Trial]:
         """Run `times` trials at once and return one `Trial` for each, with their folders under `out`.
 
         `solver` is the agent that tries the task, and `endpoint` the service it uses. docs/settings.md says what each
         of its settings means here. Both are None to run the task's own `solution/solve.sh`. `tests/` is for grading,
         so a solver must not find it.
+
+        Call `on_ended` with the number of trials that have ended, each time it changes, so that a person sees how far
+        they are. A runner that does not know the number need not call it.
 
         Give no reward to a trial that the solver's service spoiled, even if the tests graded it. Raise
         `TransientError` when the platform failed; minicomb then runs all the trials again.

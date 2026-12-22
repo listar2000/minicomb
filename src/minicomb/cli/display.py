@@ -104,7 +104,7 @@ def _print_changes(console: Console, earlier: Iterable[Event]) -> Iterator[Calla
         if event.kind == "step_ended" and not item.steps:
             return  # That was the pipeline itself, so the item ends too, and its line says more.
         change = (item.status, _step(item), item.attempt, item.retries)
-        if printed.get(item.id) != change:
+        if printed.get(item.id) != change or (event.kind == "trials_ended" and item.trials):
             printed[item.id] = change
             print(_plain_line(state, item, event.at), flush=True)
 
@@ -119,8 +119,8 @@ def _plain_line(state: RunState, item: ItemState, now: float) -> str:
     parts = [f"{duration(state.seconds(now)):>7}", clean(item.id), item.status, _step(item)]
     if item.attempts:
         parts.append(f"attempt {item.attempt}/{item.attempts}")
-    if item.retrying:
-        parts.append(_retry(item))
+    if item.retrying or item.trials:
+        parts.append(_retry_or_trials(item))
     if item.reason:
         parts.append(clean(item.reason))
     return "  ".join(part for part in parts if part)
@@ -264,8 +264,8 @@ def _doing(layout: _Layout, item: ItemState, width: int, rows: int) -> list[Text
     """What a running item is doing, always in `rows` rows, so that the items below it stay where they are."""
     text, style, streams = "…", "dim", False
     written = next((line for line in map(clean, reversed(item.text.splitlines())) if line), None)
-    if item.retrying:
-        text, style = _retry(item), _RETRY[1]
+    if item.retrying or item.trials:
+        text, style = _retry_or_trials(item), _RETRY[1] if item.retrying else style
     elif written:
         text, streams = written, not written.startswith("→ ")
     elif item.problems:
@@ -313,8 +313,11 @@ def _step(item: ItemState) -> str:
     return ", ".join(clean(step.removeprefix(f"{item.steps[0]}/")) for step in innermost)
 
 
-def _retry(item: ItemState) -> str:
-    return f"retry {item.retry}: {clean(item.retrying or '')}"
+def _retry_or_trials(item: ItemState) -> str:
+    """Both, when the trials themselves are a retry."""
+    trials = f"{item.trials_ended} of {item.trials} trials ended" if item.trials else ""
+    retry = f"retry {item.retry}: {clean(item.retrying)}" if item.retrying else ""
+    return "  ".join(part for part in (trials, retry) if part)
 
 
 def _spread(left: Text, right: Text, width: int) -> Text:

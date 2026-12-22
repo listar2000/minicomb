@@ -300,14 +300,19 @@ async def test_what_did_not_build_decides_whether_to_try_again(failing, error, e
     async def fail(_: Any) -> Any:
         raise ImageBuildError(error, "im-1")
 
+    # Modal has the end of the log only a little later, and the last line may come first.
+    last = "Terminating task due to error: exit status 3"
+    logs = ["Unpacked\n", last, f"no such bird: dodo\n{last}"]
+
     async def log() -> AsyncIterator[Any]:
-        yield SimpleNamespace(message="no such bird: dodo\nTerminating task due to error: exit status 3")
+        yield SimpleNamespace(message=logs.pop(0))
 
     async def nothing(*_: Any, **__: Any) -> None: ...
 
     broken = SimpleNamespace(build=aio(fail), logs=SimpleNamespace(tail=aio(log)))
     first = SimpleNamespace(build=aio(build)) if failing == "setup" else broken
     image = SimpleNamespace(entrypoint=lambda _: first)
+    monkeypatch.setattr("minicomb.plugins.sandboxes.modal.LATE_S", 0)
     monkeypatch.setattr(modal.App, "lookup", aio(nothing))
     monkeypatch.setattr(modal.Image, "from_registry", lambda _: image)
     monkeypatch.setattr(modal.Image, "from_dockerfile", lambda *_, **__: image)
