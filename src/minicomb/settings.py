@@ -200,7 +200,9 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
     except Exception as error:
         problem = str(error) if isinstance(error, SettingsError) else f"{type(error).__name__}: {error}"
         if isinstance(error, ImportError) and use in _EXTRAS:
-            problem += f'; it needs an extra: pip install "minicomb[{use}]"'
+            # Not the name alone: minicomb is not on PyPI, where that name could be anybody's package.
+            source = "git+https://github.com/listar2000/minicomb"
+            problem += f'; it needs the extra "{use}": install "minicomb[{use}] @ {source}"'
         key = str(options.get("key") or "").strip()
         if key:
             problem = problem.replace(key, "[secret]")
