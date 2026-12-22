@@ -8,8 +8,9 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
 from minicomb.engine.record import open_record
-from minicomb.protocols import Completion, ToolCall, Usage
-from tests.support.fakes import FakeSandboxProvider
+from minicomb.protocols import Completion, ToolCall, Turn, TurnEvent, Usage
+from tests.support.fakes import FakeHarnessChat, FakeSandboxProvider
+from tests.support.world import KEY
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
 
@@ -225,6 +226,25 @@ async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes_and_counts_
 
     events = [event for event in open_record(world.out).events() if event.kind in ("usage", "tool")]
     assert [event.data.get("cost_usd", "ls") for event in events] == [0.25, "ls", 0.5]
+
+
+async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world, monkeypatch):
+    @step
+    async def pipeline(ws):
+        await Agent("helper").chat(ws).say("Look around.")
+
+    async def turn(self, message, *, on_event):
+        on_event(TurnEvent("text", f"The key is {KEY[:12]}"))
+        on_event(TurnEvent("usage", usage=Usage(100, 20, 0.25)))
+        on_event(TurnEvent("text", f"{KEY[12:]}."))
+        return Turn("Done.")
+
+    monkeypatch.setattr(FakeHarnessChat, "turn", turn)
+    world.agent("helper")
+    await world.run_one(pipeline)
+
+    events = open_record(world.out).events()
+    assert "".join(event.data["text"] for event in events if event.kind == "text") == "The key is [secret]."
 
 
 @pytest.mark.parametrize("reply", ['```json\n{"size": 9}\n```', 'I measured it twice.\n\n```\n{"size": 9}\n```\nDone.'])

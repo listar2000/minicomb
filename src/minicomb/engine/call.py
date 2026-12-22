@@ -302,7 +302,8 @@ class Call:
             if ready:
                 self.publish("text", text=ready)
             return
-        self._write_rest(text)
+        if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
+            self._write_rest(text)
         if kind == "turn_started":
             _text.set(self._new_text())
         self.publish(kind, **data)
