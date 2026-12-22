@@ -4,11 +4,11 @@
 
 Training and testing AI takes thousands of good tasks. Each one needs a real problem behind it, an environment that builds, a solution that works, and tests that wrong work cannot pass. People cannot write them fast enough. Agents can, but an agent that says it is done is often wrong.
 
-Minicomb is a Python framework for pipelines in which AI agents do the work and your checks decide what is good enough. You describe the whole production line once: find sources, pick ideas, build the environment, prove that it works, measure how hard it is, and improve it until it is right. Then you run it on hundreds of inputs, and only what passed comes out.
+Minicomb is a Python framework for pipelines in which AI agents do the work and your checks decide what is good enough. You write the whole production line once, step by step: find sources, pick ideas, build the environment, prove that it works, measure how hard it is, and improve it until it is right. Then you run it on hundreds of inputs, and only what passed comes out.
 
 ## What you can build
 
-- **RL environments and benchmarks.** Agents write tasks for [Harbor](https://www.harborframework.com). Minicomb proves that a task's solution passes and that doing nothing fails, has a model try the task several times, and shows the agent how that went, so that it can make the task harder or fairer.
+- **RL environments and benchmarks.** Agents write tasks for [Harbor](https://www.harborframework.com), which runs other agents at them and grades the work. Minicomb has Harbor prove that a task's own solution passes and an empty one does not, and let a model try the task several times. It shows your agent how that went, so that it can make the task harder or fairer.
 - **Sources and ideas.** Agents research a question, and checks compare each quote with its source. [This example](examples/cloud-task-sourcing/README.md) turns questions about how real systems fail into ideas for tasks.
 - **Anything else that is files and can be checked,** such as datasets, documentation, websites, reports or ported code.
 
@@ -37,29 +37,30 @@ good = [valid.at("task"), (oracle_passes.at("task"), noop_fails.at("task")), fai
 
 @step(needs="idea.md", makes="task/")
 async def environment(ws):
-    await author.work(ws, "Turn idea.md into a Harbor task, in task/.", until=good)
+    ask, reading = "Turn idea.md into a Harbor task, in task/.", {}
     for _ in range(3):
+        await author.work(ws, ask, until=good, reading=reading)
         trials = await solve(ws.at("task"), solver, times=4)
         if 0 < trials.pass_rate < 1:
             return {"pass_rate": trials.pass_rate}
-        ask = f"{trials.passes} of 4 solvers passed. See how in /reading/trials, and make the task "
-        ask += "harder." if trials.passes else "fairer."
-        await author.work(ws, ask, until=good, reading={"trials": trials.logs})
+        wish = "harder" if trials.passes else "fairer"
+        ask = f"{trials.passes} of 4 solvers passed. Look at how, in /reading/trials, and make the task {wish}."
+        reading = {"trials": trials.logs}
     raise Reject("the task stayed too easy or too hard")
 ```
 
-The author works until the files are valid, the solution passes, doing nothing fails, and the judge is content. Whatever they find goes back to the author as its next message. Then four solvers try the task, and what they did goes back too.
+`author.work` is a loop. The author works, then the checks in `good` run: the files are valid, the task's own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts. Then four solvers try the task, and the author gets to read what they did.
 
 - **Plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
-- **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that never passes is given up, with the reason.
+- **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
 - **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md), or in [Docker](docs/sandboxes/docker.md). A run with 100 agents at once took a third of one core and 151 MB on the machine that started it.
-- **No work is lost.** Each finished call is saved. After a crash, or after you changed a late step, the same command goes on from there.
-- **Nothing is hidden.** You see live what each agent does and what it costs. Afterwards you can read all that it thought, ran and changed.
+- **No work is lost.** Each finished call is saved. After a crash or Ctrl-C, the same command goes on from there. After you improved a step, you can repeat just that one.
+- **Nothing is hidden.** You see live what each agent does and what it costs. The [record](docs/record.md) of a run keeps all that it thought, ran and changed.
 - **Any model.** The names in the code point to a settings file. There you choose the model, its service, the [harness](docs/harnesses/README.md) and the sandbox, without touching the pipeline.
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 15 seconds and less than a cent. You need Linux or macOS, and [uv](https://docs.astral.sh/uv/).
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 15 seconds and less than a cent. You need Linux or macOS, [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
@@ -70,7 +71,7 @@ uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb"
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:
 
 ```python
-from minicomb import LLM, Agent, Rubric, check, step
+from minicomb import LLM, Agent, Rubric, check, step, unchanged
 
 writer = Agent("writer")
 
@@ -97,7 +98,7 @@ async def day_plan(ws):
     await writer.work(
         ws,
         "Plan the trip in trip.json day by day, in plan.md.",
-        until=[visits_every_stop, pleasant],
+        until=[unchanged(ws, "trip.json"), visits_every_stop, pleasant],
     )
 ```
 
@@ -137,7 +138,7 @@ minicomb run trips.py:day_plan items/ --dry
 minicomb run trips.py:day_plan items/ --out runs/june
 ```
 
-`--dry` checks the pipeline, the settings, the items and the model's key, and starts nothing. The second command does the work. Then look at what came out:
+`--dry` loads the pipeline, checks the settings, the items and the model's key, and starts nothing. It does not try Modal's token. The second command does the work. Then look at what came out:
 
 ```sh
 cat runs/june/results/lisbon/plan.md

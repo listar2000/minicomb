@@ -96,7 +96,7 @@ A check gets its own copy, so it can build and run things without harm. To leave
 
 An error in a check means the check is broken. The item fails, and the agent is not told to fix files that may be fine. `Reject` raised in a check rejects the item at once.
 
-`unchanged(ws, "outline.json")` holds files as they are now, and `json_matches("outline.json", schema)` checks a JSON Schema. To run commands, use `open_sandbox`:
+An agent can edit every file in the workspace, also one that your checks compare with. `unchanged(ws, "outline.json")` holds files as they are now, and `json_matches("outline.json", schema)` checks a JSON Schema. To run commands, use `open_sandbox`:
 
 ```python
 @check(keeps="logs/")
@@ -125,7 +125,7 @@ quality = Rubric(
 )
 ```
 
-A rubric is a check that a model decides. The judge must quote the files, and minicomb confirms that each quote is really there before it counts the points. When a rubric fails, each criterion below full points becomes a problem, with the points, the judge's reason and its quotes. In a loop, the agent also hears how many points there are in all, how many the rubric needs, and what the judge says about the other criteria. That text is the result's `note`. With `minimum_each={"complete": 5}`, only that criterion has a minimum. Use an `LLM` as judge for a few text files, and an `Agent` when it has to explore or run something.
+A rubric is a check that a model decides. Without a minimum, each criterion needs all its points, and without `points`, that is one. The judge gets the files that `reading` names, or all of them, and judges all that it gets. So if a file is only there to compare with, say in the criterion which file it is about. The judge must quote the files, and minicomb confirms that each quote is really there before it counts the points. When a rubric fails, each criterion below full points becomes a problem, with the points, the judge's reason and its quotes. In a loop, the agent also hears how many points there are in all, how many the rubric needs, and what the judge says about the other criteria. That text is the result's `note`. With `minimum_each={"complete": 5}`, only that criterion has a minimum. Use an `LLM` as judge for a few text files, and an `Agent` when it has to explore or run something.
 
 A rubric that passes has no problems, but its judge may still have found something to improve. After `work = await writer.work(ws, prompt, until=[quality])`, `work.report` is what the checks said last, as `await verify(ws, [quality])` returns it. Its `results[0].scores` and `.reasons` hold the points and the reason for each criterion, and `as_json()` includes both. When the judge was not asked, because a check before the rubric failed or a pattern in `reading` matched nothing, both are None, and the JSON has no `reasons`.
 
