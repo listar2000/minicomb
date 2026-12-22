@@ -61,7 +61,7 @@ class PiHarness:
     """Needs the `pi` command on this machine.
 
     Pi may send a failed request up to three more times. Minicomb can only repeat a whole turn, which is many requests,
-    so one overload would cost all the work before it.
+    and the agent then forgets all that it learned in the turn.
     """
 
     def __init__(self) -> None:

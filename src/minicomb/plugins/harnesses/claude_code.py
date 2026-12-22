@@ -63,8 +63,8 @@ class ClaudeCodeHarness:
     the pipeline's prompt.
 
     Claude Code may send a request to the model up to three more times when it fails. Minicomb can only repeat a whole
-    turn, which is many requests, so one overload would cost all the work before it. When a service stays down, a
-    request is sent 4 times in a turn, and 16 times with minicomb's own default retries.
+    turn, which is many requests, and the agent then forgets all that it learned in the turn. When a service stays
+    down, a request is sent 4 times in each try of a turn.
     """
 
     async def open(self, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> HarnessChat:

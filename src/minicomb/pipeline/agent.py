@@ -34,7 +34,7 @@ from minicomb.engine.context import (
     to_the_end,
     variables_for,
 )
-from minicomb.errors import MinicombError, Reject
+from minicomb.errors import MinicombError, Reject, TransientError
 from minicomb.pipeline.checks import Checks, check, require_checks, verify
 from minicomb.pipeline.sandbox import open_sandbox
 from minicomb.protocols import (
@@ -56,6 +56,10 @@ Your working folder is {WORKSPACE}. Everything in it is kept when you stop, so p
 in a folder outside it, such as /tmp/scratch: downloads, caches, build output, and files you make only to try \
 something. When you have finished, stop."""
 """What a loop adds to its prompt."""
+
+_BROKE_OFF = """\
+Your last turn broke off because a service failed, and you do not remember it. The files are as it left them, so look \
+at them first, and go on from there. It was the answer to this message:"""
 
 _PROBLEMS = "/problems"
 """Where an agent's sandbox holds the problems that are too long for a message."""
@@ -168,9 +172,10 @@ class Agent:
 
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
         problems and the last attempt's files. A turn that takes longer than `turn_timeout_s` is stopped, and the
-        checks run on what is there. `patience` ends the loop early after that many attempts in a row
-        with the same problems. With `check_first`, the checks run before the first turn, which is skipped if they
-        pass and otherwise carries their problems.
+        checks run on what is there. A turn that a service broke off is retried with the files that it left, and
+        when the sandbox has ended, in a new one with a new chat. `patience` ends the loop early after that many
+        attempts in a row with the same problems. With `check_first`, the checks run before the first turn, which is
+        skipped if they pass and otherwise carries their problems.
         """
         checks = [_made.bind(patterns=patterns_of(makes)), *until] if makes else until
         require_checks(checks)  # Here too, because the first turn costs money and comes before `verify`.
@@ -180,10 +185,10 @@ class Agent:
             files = await in_thread((start.files if start else ws).fork)
             used = start.attempts if start else 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
-            message, text = f"{prompt}\n\n{_KEPT}", ""
+            message = text = ""
             found: list[tuple[str, ...]] = []
 
-            async with aclosing(_OpenAgent(self.name, files, folders)) as agent:
+            async with aclosing(_OpenAgent(self.name, files, folders, f"{prompt}\n\n{_KEPT}")) as agent:
                 report = await verify(files, checks) if start or check_first else None
                 while not (report and report.passed):
                     used += 1
@@ -218,7 +223,8 @@ class Agent:
     def chat(self, ws: Workspace, *, reading: Reading | None = None) -> Chat:
         """Open a conversation. The agent gets `ws` as it is at each message, and after each reply `ws` holds its
         edits. So it does after a turn that `turn_timeout_s` stopped, because the agent remembers making them. If you
-        cancel `say` yourself, the edits of that turn are lost."""
+        cancel `say` yourself, the edits of that turn are lost. A chat ends with its sandbox, so `lifetime_s` has to
+        allow for the longest one."""
         return Chat(_OpenAgent(self.name, ws, _workspaces(reading)))
 
 
@@ -246,63 +252,100 @@ class _Reply:
 class _OpenAgent:
     """An agent in its sandbox, for one loop or one chat. The sandbox starts with the first message."""
 
-    def __init__(self, name: str, ws: Workspace, reading: Mapping[str, Workspace]) -> None:
+    def __init__(self, name: str, ws: Workspace, reading: Mapping[str, Workspace], opening: str = "") -> None:
+        """`opening` begins the first message. With it, a new chat can stand in for one whose sandbox has ended."""
         self.name = name
         self._ws = ws
         self._reading = reading
+        self._opening = opening
         self._sandbox: Sandbox | None = None
         self._chat: HarnessChat | None = None
+        self._is_new = True
         self._open = AsyncExitStack()
-        self._knows_reading = not reading
 
     async def send(
         self, message: str, schema: Mapping[str, Any] | None = None, *, problems: Sequence[str] | None = None
     ) -> _Reply:
         """Take one turn on the workspace as it is now, and leave the agent's edits in it. The message ends with the
-        `problems` that checks found."""
+        `problems` that checks found.
+
+        When a service breaks the turn off, the next try goes on with the files that it left. When the sandbox has
+        ended, it starts another one, unless that would lose what was said in the chat."""
         mine = agent_settings(self.name)
-        harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
-        parts = [message] if message else []
-        if not self._knows_reading:
+        files, broke_off = self._ws, False
+
+        async def turn() -> tuple[_Reply, Workspace]:
+            nonlocal files, broke_off
+            sandbox = self._sandbox or await self._start_sandbox(mine)
+            has_ended = False
+            try:
+                await sandbox.upload(files.path, WORKSPACE)
+                told = await self._whole(message, schema, problems, sandbox)
+            except TransientError as error:
+                failure, has_ended = error, True  # Copying was retried already.
+            else:
+                try:
+                    return await self._turn(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, sandbox, mine)
+                except TransientError as error:
+                    failure = error
+                try:
+                    left = await _download(sandbox)
+                except TransientError:
+                    has_ended = True
+                except MinicombError:
+                    pass  # There is nothing to go on from, so the next try starts from the same files.
+                else:
+                    if await in_thread(lambda: left.hashes() != files.hashes()):
+                        files, broke_off = left, True
+            if has_ended and (self._opening or self._is_new):
+                await self._open.aclose()
+                self._sandbox, self._chat, self._is_new = None, None, True
+                # A new error, because `retrying` does not try again after one that it has given up on.
+                raise TransientError(str(failure))
+            raise failure
+
+        with changing(self._ws):
+            reply, left = await retrying(turn)
+            self._is_new = False
+            await _replace(self._ws, left)
+        return reply
+
+    async def _whole(
+        self, message: str, schema: Mapping[str, Any] | None, problems: Sequence[str] | None, sandbox: Sandbox
+    ) -> str:
+        """The message, with all that the agent has to know beside it."""
+        parts = [self._opening, message] if self._is_new else [message]
+        if self._is_new and self._reading:
             folders = _listed([f"{READING}/{name}" for name in self._reading])
             parts.append(f"You can also read these folders:\n{folders}")
         if schema is not None:
             wanted = json.dumps(schema, ensure_ascii=False)
             parts.append(f"Reply with only a JSON value that matches this JSON Schema:\n{wanted}")
+        if problems is not None:
+            parts.append(await _told(problems, sandbox))
+        return "\n\n".join(filter(None, parts))
 
-        async def turn() -> _Reply:
-            # A retry starts from the same files too, because the chat has forgotten the turn that failed.
-            await sandbox.upload(self._ws.path, WORKSPACE)
-            if self._chat is None:
-                self._chat = await harness.open(sandbox, mine, endpoint)
-                self._open.push_async_callback(self._chat.close)
-            limit = asyncio.timeout(mine.turn_timeout_s)
-            try:
-                with _shown(self.name) as shown:
-                    async with limit:
-                        ended = await self._chat.turn(message, on_event=shown.add)
-                    shown.usage = ended.usage
-            except TimeoutError:
-                if not limit.expired():
-                    raise
-                return _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
-            return _Reply(ended.text)
-
-        with changing(self._ws):
-            sandbox = self._sandbox or await self._start_sandbox(mine)
-            if problems is not None:
-                parts.append(await _told(problems, sandbox))
-            message = "\n\n".join(parts)
-            reply = await retrying(turn)
-            self._knows_reading = True
-            remember(*_exchange(message, reply.text))
-            if isinstance(self._chat, KeepsSession):
-                keep_session(self, self.name, await self._chat.read_session())
-            # Into a new folder, where no link that the agent left earlier can lead the download astray.
-            left = Workspace(new_folder())
-            await sandbox.download(WORKSPACE, left.path)
-            await _replace(self._ws, left)
-        return reply
+    async def _turn(self, message: str, sandbox: Sandbox, mine: AgentSettings) -> tuple[_Reply, Workspace]:
+        """The agent's reply, and the files as it leaves them."""
+        if self._chat is None:
+            harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
+            self._chat = await harness.open(sandbox, mine, endpoint)
+            self._open.push_async_callback(self._chat.close)
+        limit = asyncio.timeout(mine.turn_timeout_s)
+        try:
+            with _shown(self.name) as shown:
+                async with limit:
+                    ended = await self._chat.turn(message, on_event=shown.add)
+                shown.usage = ended.usage
+            reply = _Reply(ended.text)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            reply = _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
+        remember(*_exchange(message, reply.text))
+        if isinstance(self._chat, KeepsSession):
+            keep_session(self._chat, self.name, await self._chat.read_session())
+        return reply, await _download(sandbox)
 
     async def _start_sandbox(self, mine: AgentSettings) -> Sandbox:
         opening = open_sandbox(mine.sandbox, env=variables_for(mine))
@@ -388,6 +431,13 @@ def _made(ws: Workspace, patterns: Sequence[str] = ()):
 def _workspaces(reading: Reading | None) -> dict[str, Workspace]:
     folders = (reading or {}).items()
     return {name: folder if isinstance(folder, Workspace) else Workspace(folder) for name, folder in folders}
+
+
+async def _download(sandbox: Sandbox) -> Workspace:
+    # Into a new folder, where no link that the agent left earlier can lead the download astray.
+    files = Workspace(new_folder())
+    await sandbox.download(WORKSPACE, files.path)
+    return files
 
 
 async def _replace(ws: Workspace, files: Workspace) -> None:

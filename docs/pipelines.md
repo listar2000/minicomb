@@ -55,6 +55,8 @@ The agent takes a turn, then the checks run. If they find problems, the problems
 
 Your prompt only has to say what to make. Minicomb adds that everything in the working folder is kept, that scratch files belong outside it, and that the agent should stop when it has finished. More than 20,000 characters of problems go into `/problems/problems.md` in the agent's sandbox, and the message says so.
 
+A turn that breaks off because a service failed uses up no attempt. The agent hears of it and goes on with the files that the turn left. If the sandbox itself has ended, for example after its `lifetime_s`, the loop goes on in a new one, with the files from the end of the turn before. The agent then starts a new chat, with your prompt and the latest problems.
+
 If the last attempt still has problems, the call raises `Reject`. The rejection carries the last attempt's files, so a pipeline can keep part of them:
 
 ```python
