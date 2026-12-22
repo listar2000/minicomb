@@ -74,7 +74,7 @@ class Rubric:
         reading: str | Sequence[str] = (),
     ) -> None:
         """Raise `ValueError` for no criteria, for less than one point, for a minimum that is negative or cannot be
-        reached, or for the minimum of a criterion that there is not."""
+        reached, or when `minimum_each` names something that is not in `criteria`."""
         if not criteria or points < 1:
             raise ValueError("a rubric needs at least one criterion and at least one point")
         if minimum_each is None:
