@@ -60,7 +60,7 @@ async def environment(ws):
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 15 seconds and less than a cent. You need Linux or macOS, [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 20 seconds and less than a cent. You need Linux or macOS, [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
@@ -138,7 +138,7 @@ minicomb run trips.py:day_plan items/ --dry
 minicomb run trips.py:day_plan items/ --out runs/june
 ```
 
-`--dry` loads the pipeline, checks the settings, the items and the model's key, and starts nothing. It does not try Modal's token. The second command does the work. Then look at what came out:
+`--dry` loads the pipeline, checks the settings, the items and the model's key, and starts nothing. It does not try Modal's token. The second command does the work. You may see a second attempt: this model likes to edit `trip.json` too, the first check tells it to put the file back, and it does. Then look at what came out:
 
 ```sh
 cat runs/june/results/lisbon/plan.md
