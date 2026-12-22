@@ -127,6 +127,7 @@ async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypa
         ({"body": "data: null\n\n"}, True, "null"),
         ({"body": stream({"error": {"code": "server_error", "message": "Lost it"}})}, True, "Lost it"),
         ({"body": stream({"error": {"code": 400, "message": "Too long"}, "choices": []})}, False, "Too long"),
+        ({"body": stream({"error": {"code": "x", "message": "No", "type": "invalid_request_error"}})}, False, "No"),
         ({"body": stream(chunk("Half", "content_filter"))}, False, "content filter"),
         ({"body": '{"error": {"code": 429, "message": "Slow down"}}', "kind": JSON}, True, "Slow down"),
         ({"body": '{"error": {"code": 403, "message": "Flagged"}}', "kind": JSON}, False, "Flagged"),

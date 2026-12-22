@@ -1,16 +1,16 @@
-"""One tiny pipeline through the command line, on Modal and Vercel AI Gateway."""
+"""One tiny pipeline through the command line, on Modal."""
 
-import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from minicomb.cli import main
 from minicomb.engine.record import open_record
-from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
+from tests.live.needs import MODAL_KEYS, SERVICES, Service, needs
 from tests.support.world import write_files
 
-pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(GATEWAY_KEY, MODEL, *MODAL_KEYS)]
+pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
 
 PIPELINE = '''
 from minicomb import LLM, Agent, Rubric, check, step
@@ -33,8 +33,10 @@ async def day_plan(ws):
 '''
 
 
-def test_a_pipeline_runs_and_resumes_from_the_command_line(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("service", SERVICES)
+def test_a_pipeline_runs_and_resumes_from_the_command_line(service: Service, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delitem(sys.modules, "trips", raising=False)  # Each service gets its own file of that name.
     write_files(
         tmp_path,
         {
@@ -42,18 +44,18 @@ def test_a_pipeline_runs_and_resumes_from_the_command_line(tmp_path, monkeypatch
             "items/bonn/trip.json": {"stops": ["the river", "the market"]},
             "minicomb.toml": f"""
 [endpoint.default]
-url = "{GATEWAY_URL}"
-key_env = "{GATEWAY_KEY}"
+url = "{service.url}"
+key_env = "{service.key_env}"
 
 [sandbox.default]
 use = "modal"
 image = "python:3.12-slim"
 
 [agent.writer]
-model = "{os.environ[MODEL]}"
+model = "{service.model}"
 
 [llm.editor]
-model = "{os.environ[MODEL]}"
+model = "{service.model}"
 """,
         },
     )
@@ -64,15 +66,16 @@ model = "{os.environ[MODEL]}"
     item = record.item("bonn")
     assert "river" in item.workspace.read("plan.md").lower()
     assert item.value["attempts"] >= 2
-    spent = record.state().cost_usd
-    assert spent > 0
+    spent = record.state()
+    assert spent.tokens > 0
+    assert (spent.cost_usd > 0) == service.says_cost
 
     assert main(command) == 0
-    assert open_record(Path("june")).state().cost_usd == spent, "nothing is done again"
+    assert open_record(Path("june")).state().tokens == spent.tokens, "nothing is done again"
 
     main(["show", "june", "bonn"])
     assert "attempts" in capsys.readouterr().out
 
-    key = os.environ[GATEWAY_KEY].encode()
+    key = service.key.encode()
     leaks = [path.name for path in Path("june").rglob("*") if path.is_file() and key in path.read_bytes()]
     assert leaks == []

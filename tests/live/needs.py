@@ -1,15 +1,41 @@
 """What a live test needs from the environment."""
 
 import os
+from dataclasses import dataclass
 
 import pytest
 
-GATEWAY_KEY = "AI_GATEWAY_API_KEY"
-GATEWAY_URL = "https://ai-gateway.vercel.sh/v1"
 MODAL_KEYS = ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
 
-MODEL = "MINICOMB_LIVE_MODEL"
-"""The gateway's ID of a cheap model that can use tools and JSON schemas. Claude Code needs it to be a Claude model."""
+
+@dataclass(frozen=True)
+class Service:
+    """A model service that minicomb supports."""
+
+    url: str
+    key_env: str
+    model_env: str
+    """The variable with the service's ID of a cheap model that can use tools and JSON schemas."""
+    says_cost: bool
+
+    @property
+    def key(self) -> str:
+        return os.environ[self.key_env]
+
+    @property
+    def model(self) -> str:
+        return os.environ[self.model_env]
+
+
+GATEWAY = Service("https://ai-gateway.vercel.sh/v1", "AI_GATEWAY_API_KEY", "MINICOMB_LIVE_MODEL", says_cost=True)
+"""Vercel AI Gateway. Claude Code needs its model to be a Claude model."""
+
+BEDROCK = Service(
+    "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "MINICOMB_LIVE_BEDROCK_MODEL",
+    says_cost=False,
+)
 
 
 def missing(*names: str) -> str | None:
@@ -22,3 +48,9 @@ def needs(*names: str) -> pytest.MarkDecorator:
     """Skip a module's tests unless these variables are set."""
     reason = missing(*names)
     return pytest.mark.skipif(reason is not None, reason=reason or "")
+
+
+SERVICES = [
+    pytest.param(service, id=name, marks=needs(service.key_env, service.model_env))
+    for name, service in {"gateway": GATEWAY, "bedrock": BEDROCK}.items()
+]

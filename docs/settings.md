@@ -49,13 +49,56 @@ options = { environment = "modal" }
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
 
-`use = "openai"` works with any service that has an OpenAI-compatible chat completions API. For OpenRouter, for example, set `url` to `https://openrouter.ai/api/v1`, and `key_env` to the variable that holds your OpenRouter key.
-
 `options` is passed to the plug-in. For an agent or an LLM, it goes into each request to the model.
 
 `--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`. In a sandbox table, overriding `image` or `build` replaces the other one.
 
 An unknown key is an error, so a spelling mistake cannot be ignored. So is a number that cannot work, such as `at_once = 0`, and a sandbox table with both `image` and `build`.
+
+## Model services
+
+An endpoint is a service that runs models. Minicomb supports two, and its live tests run against both:
+
+| Service | `url` | `key_env` |
+| --- | --- | --- |
+| [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | `https://ai-gateway.vercel.sh/v1` | `AI_GATEWAY_API_KEY` |
+| [Amazon Bedrock](#amazon-bedrock) | `https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1` | `AWS_BEARER_TOKEN_BEDROCK` |
+
+`use = "openai"`, which is the default, works with any other service that has an OpenAI-compatible chat completions API too. For OpenRouter, for example, `url` is `https://openrouter.ai/api/v1`. The name in `key_env` is up to you. For a service with another API, write [a plug-in](plugins.md).
+
+### Amazon Bedrock
+
+```toml
+[endpoint.default]
+url = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
+key_env = "AWS_BEARER_TOKEN_BEDROCK"
+
+[agent.default]
+harness = "pi"
+model = "us.moonshotai.kimi-k3"
+
+[llm.default]
+model = "us.moonshotai.kimi-k3"
+```
+
+The key is an [Amazon Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html). An AWS access key does not work. Your AWS account also has to be allowed to use the model.
+
+The address names the region, and it depends on the model. The page of each model in [AWS's list](https://docs.aws.amazon.com/bedrock/latest/userguide/model-cards.html) shows its ID and its endpoint under "Programmatic Access":
+
+| Models | `url` |
+| --- | --- |
+| New ones, such as Kimi K3, GLM 5.4 and GPT | `https://bedrock-runtime.<region>.amazonaws.com/openai/v1` |
+| Older open ones, such as DeepSeek V3.2, GLM 5 and MiniMax M2.5 | `https://bedrock-mantle.<region>.api.aws/v1` |
+| A few, such as Gemma 4 and Grok 4.3 | `https://bedrock-mantle.<region>.api.aws/openai/v1` |
+
+The older open models also answer at the first address. Do not use it for them: what they think is then part of their reply, so an LLM's reply is not the JSON that a rubric needs. To use models with different addresses in one run, give each address its own endpoint table, such as `[endpoint.older]`, and write `endpoint = "older"` for the agent or LLM.
+
+Some things are different on Bedrock:
+
+- **Cost.** Bedrock does not say what a request cost, so minicomb shows `$ ?`. It does count the tokens.
+- **Long replies.** Many of the older models stop after 8,192 output tokens unless a request asks for more, for example with `options = { max_tokens = 32000 }`.
+- **gpt-oss.** These models often write a few words before the JSON that they are asked for. Choose another model for an LLM that judges.
+- **Claude.** On Bedrock, Claude models have only Anthropic's Messages API. So an LLM, `basic` and `pi` cannot use them there. For `claude-code`, the address is `https://bedrock-runtime.<region>.amazonaws.com/anthropic/v1`. We have not been able to try it with a real Claude model yet.
 
 ## Solvers
 
