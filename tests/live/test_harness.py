@@ -1,10 +1,12 @@
-"""The real program of each built-in harness, in a real sandbox.
+"""The real program of each harness, in a real sandbox.
 
-Most of these tests use a scripted model, so on Docker they need no key and cost nothing.
+Most of these tests use a scripted model, so on Docker they need no key and cost nothing. To check a harness of your
+own, set `MINICOMB_LIVE_HARNESS=my_package.module:Harness`.
 """
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI job has, so that a hang is reported.
 
+OWN = os.environ.get("MINICOMB_LIVE_HARNESS")
 IMAGE = "python:3.12-slim"
 KEY = "sk-fake-0123456789"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
@@ -44,7 +47,7 @@ CONFIGURING = {
 """Files with which a workspace would configure one of the programs."""
 
 
-@pytest.fixture(params=["pi", "claude-code"])
+@pytest.fixture(params=["pi", "claude-code", *([OWN] if OWN else [])])
 def name(request: pytest.FixtureRequest) -> str:
     return request.param
 
@@ -77,6 +80,8 @@ async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIt
         (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())
         await sandbox.upload(tmp_path, "/model")
         await sandbox.exec(f"mkdir {WORKSPACE}; python3 /model/scripted_model.py /model > /model/log 2>&1 &")
+        ready = f"until (< /dev/tcp/127.0.0.1/{scripted_model.PORT}) 2> /dev/null; do sleep 0.1; done"
+        assert not (await sandbox.exec(ready, timeout_s=30)).exit_code
         yield Scripted(name, sandbox)
     finally:
         await sandbox.stop()
