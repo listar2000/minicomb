@@ -70,7 +70,7 @@ Start with something small: an agent plans a trip, code checks that no stop is m
 **1. Install the `minicomb` command.** It is on GitHub only.
 
 ```sh
-uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb"
+uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb@v0.1.0"
 ```
 
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:

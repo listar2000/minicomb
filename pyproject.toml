@@ -1,6 +1,6 @@
 [project]
 name = "minicomb"
-version = "0.0.0"
+version = "0.1.0"
 description = "Turn ideas into RL environments, benchmarks and datasets, with AI agents and your own checks."
 readme = "README.md"
 license = "Apache-2.0"
