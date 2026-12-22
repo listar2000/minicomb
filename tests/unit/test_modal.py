@@ -5,6 +5,7 @@
 import asyncio
 import io
 import os
+import signal
 import tarfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -14,9 +15,10 @@ from typing import Any
 
 import modal
 import pytest
+from modal.types import SandboxState
 
-from minicomb.errors import TransientError
-from minicomb.protocols import SandboxSpec
+from minicomb.errors import MinicombError, TransientError
+from minicomb.protocols import ExecResult, SandboxSpec
 from minicomb.sandboxes.modal import ModalProvider, ModalSandbox
 
 pytestmark = pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs the /proc of Linux")
@@ -33,6 +35,7 @@ class LocalSandbox:
     def __init__(self, path: str = "", lost: bool = False) -> None:
         self.exec = aio(self._exec)
         self.terminate = aio(self._terminate)
+        self.status = aio(self._status)
         self.running = True
         self._path = path
         """A folder whose programs hide the machine's own."""
@@ -48,31 +51,37 @@ class LocalSandbox:
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 
-        async def output() -> AsyncIterator[bytes]:
-            while piece := await stdout.read(1):
+        async def pieces(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
+            while piece := await stream.read(1):
                 yield piece
                 if self._lost:
                     raise modal.exception.ServiceError("the connection was lost")
 
         return SimpleNamespace(
             stdin=SimpleNamespace(write=stdin.write, write_eof=stdin.write_eof, drain=aio(stdin.drain)),
-            stdout=output(),
-            stderr=SimpleNamespace(read=aio(stderr.read)),
+            stdout=pieces(stdout),
+            stderr=pieces(stderr),
             wait=aio(process.wait),
         )
 
     async def _terminate(self) -> None:
         self.running = False
 
+    async def _status(self) -> Any:
+        state = SandboxState.READY if self.running else SandboxState.TERMINATED
+        return SimpleNamespace(state=state, message="its lifetime is over")
+
 
 def sandbox_on(local: Any) -> ModalSandbox:
     return ModalSandbox(local, ends_at=time.monotonic() + 60)
 
 
+# `setsid` takes the loop out of the command's process group, as a server that goes into the background does. `env -i`
+# gives it an empty environment, as `sudo` nearly does.
+@pytest.mark.parametrize("start", ["setsid", "env -i"])
 @pytest.mark.parametrize("ending", ["timeout", "cancelled", "lost connection"])
-async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
-    # `setsid` takes the loop out of the command's process group, as a server that goes into the background does.
-    command = "setsid bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
+async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp_path):
+    command = f"{start} bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
     command += "echo x; sleep 60"
     started = asyncio.Event()
     sandbox = sandbox_on(LocalSandbox(lost=ending == "lost connection"))
@@ -98,6 +107,27 @@ async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
     ticks = (tmp_path / "ticks").stat().st_size
     await asyncio.sleep(0.2)
     assert (tmp_path / "ticks").stat().st_size == ticks
+
+
+async def test_a_timeout_does_not_wait_for_a_process_that_escaped_the_kill(tmp_path):
+    # This `sleep` has lost its parent and its environment, and keeps the output open.
+    command = "echo early; echo broken >&2; (env -i sleep 60 & echo $! > escaped); sleep 60"
+    started = time.monotonic()
+    result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=0.5)
+    assert result == ExecResult(124, "early\n", "broken\n")
+    assert time.monotonic() - started < 10
+
+    os.kill(int((tmp_path / "escaped").read_text()), signal.SIGKILL)
+    await asyncio.sleep(0.1)
+
+
+@pytest.mark.parametrize("code", [128, 137])
+async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(code):
+    local = LocalSandbox()
+    assert (await sandbox_on(local).exec(f"exit {code}")).exit_code == code
+    local.running = False
+    with pytest.raises(MinicombError, match="its lifetime is over"):
+        await sandbox_on(local).exec(f"exit {code}")
 
 
 async def test_a_command_with_a_nul_is_refused_and_not_run_in_part(tmp_path):
@@ -129,6 +159,23 @@ def member(name: str, kind: bytes = tarfile.REGTYPE, to: str = "") -> tarfile.Ta
     made = tarfile.TarInfo(name)
     made.type, made.linkname = kind, to
     return made
+
+
+async def test_a_round_trip_keeps_the_modes_of_folders(tmp_path):
+    source, inside, target = tmp_path / "source", tmp_path / "inside", tmp_path / "target"
+    modes = {"private": 0o700, "shared": 0o777, "shared/read only": 0o755}
+    for name, mode in modes.items():
+        (source / name).mkdir(parents=True)
+        (source / name).chmod(mode)
+        (source / name / "notes.txt").write_text("robin")
+
+    sandbox = sandbox_on(LocalSandbox())
+    await sandbox.upload(source, str(inside))
+    # The owner must be able to read and remove what a download brings, such as the read-only folders that Go makes.
+    (inside / "shared/read only").chmod(0o555)
+    await sandbox.download(str(inside), target)
+
+    assert {name: (target / name).stat().st_mode & 0o777 for name in modes} == modes
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,10 @@
 
 It needs the `modal` extra, and a token: from `modal token new`, or in `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Modal
 allows a lifetime of up to 24 hours.
+
+A command that takes too long is killed with everything it started. A process escapes only if its environment was
+replaced, as `sudo` does, and no running process above it has the command's environment. It may then live until the
+sandbox stops, but no call waits for it.
 """
 
 from __future__ import annotations
@@ -16,8 +20,8 @@ import tarfile
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
@@ -34,6 +38,7 @@ from modal.exception import (
     ResourceExhaustedError,
     ServiceError,
 )
+from modal.io_streams import StreamReader
 from modal.types import SandboxState
 
 from minicomb.errors import FileProblem, MinicombError, TransientError
@@ -59,10 +64,26 @@ RUN = 'IFS= read -rd "" command; eval "$command"'
 of more than 64 KiB as an argument."""
 
 KILL = """
-while pids=$(grep -ls "$1" /proc/[0-9]*/environ | tr -dc '0-9\\n'); [ "$pids" ]; do kill -9 $pids; done 2>/dev/null
+exec 2> /dev/null
+find_processes() {
+    found=($(grep -l "$1" /proc/[0-9]*/environ | tr -dc '0-9\\n'))
+    children=()
+    while read -r process parent; do
+        children[parent]+=" $process"
+    done < <(grep ^PPid: /proc/[0-9]*/status | tr -cs '0-9\\n' ' ')
+    for ((i = 0; i < ${#found[@]}; i++)); do found+=(${children[found[i]]}); done
+}
+for pass in {1..20}; do
+    find_processes "$1"
+    [[ ${found[*]} == "$stopped" ]] && break
+    kill -STOP "${found[@]}"
+    stopped=${found[*]}
+done
+kill -KILL "${found[@]}"
 """
-"""Kills every process that has the mark in its environment, which a process passes on to all that it starts. Modal's
-own timeout kills only the first one."""
+"""Kills every process that has the mark in its environment, which a process normally passes on to all that it starts,
+and every descendant of one. They are stopped first, so that none can start another one meanwhile. Modal's own timeout
+kills only the first process."""
 
 UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
 PACK = 'cd "$1" || exit 3; tar -cf - .'
@@ -97,7 +118,7 @@ class ModalProvider:
                 sandbox = await asyncio.shield(creating)
                 await sandbox.wait_until_ready.aio()
             except BaseException:
-                await asyncio.shield(_discard(creating))
+                await _to_the_end(_discard(creating))
                 raise
         return ModalSandbox(sandbox, ends_at=time.monotonic() + spec.lifetime_s)
 
@@ -179,7 +200,7 @@ class ModalSandbox:
 
     async def upload(self, source: Path, target: str) -> None:
         with tempfile.TemporaryFile() as archive:
-            await _in_thread(lambda: _pack(source, archive))
+            await _to_the_end(asyncio.to_thread(_pack, source, archive))
             exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
         if exit_code:
             raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
@@ -190,7 +211,7 @@ class ModalSandbox:
             # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
             if exit_code > 1:
                 raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
-            await _in_thread(lambda: _unpack(archive, target))
+            await _to_the_end(asyncio.to_thread(_unpack, archive, target))
 
     async def stop(self) -> None:
         with _modal_errors():
@@ -209,56 +230,73 @@ class ModalSandbox:
     ) -> tuple[int, bytes]:
         """Run `script` in bash with the input `given`, and return its exit code and standard error."""
         mark = uuid.uuid4().hex
+        errors = bytearray()
 
-        async def follow() -> tuple[int, bytes]:
-            process = await self._sandbox.exec.aio(
-                "bash", "-c", script, "bash", argument, workdir=cwd, env={**(env or {}), MARK: mark}, text=False
-            )
+        async def follow() -> int:
+            process = await starting
             try:
                 async with asyncio.TaskGroup() as group:
                     feeding = group.create_task(_feed(process, given))
-                    errors = group.create_task(process.stderr.read.aio())
-                    async for piece in process.stdout:
-                        receive(piece)
+                    group.create_task(_read(process.stderr, errors.extend))
+                    await _read(process.stdout, receive)
                     exit_code = await process.wait.aio()
                     feeding.cancel()
             except ExceptionGroup as failed:
                 raise failed.exceptions[0] from None
-            return exit_code, errors.result()
+            return exit_code
 
         limit = self._ends_at + 60 - time.monotonic() if timeout_s is None else timeout_s
-        with _modal_errors():
+        async with self._errors():
+            starting = asyncio.ensure_future(
+                self._sandbox.exec.aio(
+                    "bash", "-c", script, "bash", argument, workdir=cwd, env={**(env or {}), MARK: mark}, text=False
+                )
+            )
             command = asyncio.create_task(follow())
             try:
                 done, _ = await asyncio.wait({command}, timeout=limit)
+                exit_code = await command if done else 124
+            except BaseException:
+                with suppress(Exception):
+                    await _to_the_end(self._kill(mark, starting, command))
+                raise
+            else:
                 if not done:
-                    await self._kill(mark, command)
-                exit_code, stderr = await command
-                if done and exit_code in (128, 137):
+                    await _to_the_end(self._kill(mark, starting, command))
+                elif exit_code in (128, 137):
                     await self._check_running()
-                return exit_code if done else 124, stderr
+                return exit_code, bytes(errors)
+            finally:
+                command.cancel()
+                await asyncio.wait({asyncio.gather(command, return_exceptions=True)}, timeout=1)
+
+    async def _kill(
+        self, mark: str, starting: asyncio.Future[ContainerProcess[bytes]], command: asyncio.Task[int]
+    ) -> None:
+        """Kill a command and everything it started, and wait a little for the end of its output.
+
+        A process that escapes may keep the output open, so it need not end.
+        """
+        async with asyncio.timeout(LIMIT_S):
+            await asyncio.wait({starting})
+            for _ in range(3):
+                # Modal may still be starting it, so only a look after its end is sure to find everything.
+                ended = command.done()
+                killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", mark, timeout=5)
+                await killing.wait.aio()
+                if ended:
+                    return
+                await asyncio.wait({command}, timeout=1)
+
+    @asynccontextmanager
+    async def _errors(self) -> AsyncIterator[None]:
+        """As `_modal_errors`, and say so when the error comes from a sandbox that has ended."""
+        with _modal_errors():
+            try:
+                yield
             except (ConflictError, NotFoundError):
                 await self._check_running()
                 raise
-            except BaseException:
-                with suppress(Exception):
-                    await asyncio.shield(self._kill(mark, command))
-                raise
-            finally:
-                command.cancel()
-
-    async def _kill(self, mark: str, command: asyncio.Task[tuple[int, bytes]]) -> None:
-        """Kill a command and everything it started.
-
-        Modal may still be starting it, so only a look after its end is sure to find everything.
-        """
-        async with asyncio.timeout(LIMIT_S):
-            ended = False
-            while not ended:
-                ended = command.done()
-                killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", mark, timeout=10)
-                await killing.wait.aio()
-                await asyncio.wait({command}, timeout=1)
 
     async def _check_running(self) -> None:
         """Raise if the sandbox has ended, which looks as if somebody had killed the command."""
@@ -287,9 +325,14 @@ async def _feed(process: ContainerProcess[bytes], given: BinaryIO) -> None:
         await process.stdin.drain.aio()
 
 
-async def _in_thread(work: Callable[[], None]) -> None:
-    """As `asyncio.to_thread`, but a cancelled call ends only when the thread has, so it cannot go on writing files."""
-    working = asyncio.ensure_future(asyncio.to_thread(work))
+async def _read(stream: StreamReader[bytes], receive: Callable[[bytes], object]) -> None:
+    async for piece in stream:
+        receive(piece)
+
+
+async def _to_the_end(work: Coroutine[None, None, None]) -> None:
+    """Wait for `work`, also when the call is cancelled, so that nothing goes on after it."""
+    working = asyncio.ensure_future(work)
     try:
         await asyncio.shield(working)
     finally:
@@ -313,6 +356,9 @@ def _unpack(archive: BinaryIO, target: Path) -> None:
 
     An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and the links, which
     may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link.
+
+    The folders in it keep their modes, except that the owner can always read and change them. If not, only root could
+    copy or remove a workspace in which an agent made a folder read-only.
     """
     target.mkdir(parents=True, exist_ok=True)
     for path in target.iterdir():
@@ -333,6 +379,8 @@ def _unpack(archive: BinaryIO, target: Path) -> None:
             content = members[member.linkname] if member.islnk() else member
             if content.isdir():
                 path.mkdir(exist_ok=True)
+                if path != target:
+                    path.chmod(member.mode & 0o777 | 0o700)
             elif content.issym():
                 links[path] = content.linkname
             elif content.isfile() and (opened := tar.extractfile(content)):
