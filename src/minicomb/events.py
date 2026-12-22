@@ -61,7 +61,7 @@ class ItemState:
     """The end of what has been written in this turn, at most 2,000 characters. A tool that the agent used is a line of
     its own, starting with `→ `."""
     problems: tuple[str, ...] = ()
-    """What the last checks found."""
+    """What the last checks found, in a step that still runs."""
     reason: str | None = None
     """Why the item was rejected or failed."""
     reused: int = 0
@@ -73,8 +73,9 @@ class ItemState:
     _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
     _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
-    """The attempt, the text and the retry of each running step, because steps can run at once. The item shows the last
-    entry of each."""
+    _problems: dict[str | None, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    """The attempt, the text, the retry and the problems of each running step, because steps can run at once. The item
+    shows the last entry of each."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -87,23 +88,21 @@ class ItemState:
                 self._attempts[event.step] = 0, 0
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
-                for doing in (self._attempts, self._texts, self._retries):
+                for doing in (self._attempts, self._texts, self._retries, self._problems):
                     doing.pop(event.step, None)
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
-                self._attempts.pop(event.step, None)  # So that it goes to the end.
-                self._attempts[event.step] = data["attempt"], data["attempts"]
+                _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
             case "turn_started":
-                self._texts.pop(event.step, None)
-                self._texts[event.step] = ""
+                _set_last(self._texts, event.step, "")
             case "text" | "tool":
                 text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())}\n"
                 self._texts[event.step] = (self._texts.get(event.step, "") + text)[-2000:]
             case "checks_ended":
-                self.problems = tuple(data["problems"])
+                _set_last(self._problems, event.step, tuple(data["problems"]))
             case "retry_started":
-                self._retries[event.step] = data["error"], data["retry"]
+                _set_last(self._retries, event.step, (data["error"], data["retry"]))
                 self._texts.pop(event.step, None)  # A turn that is retried writes its text again.
                 self.retries += 1
             case "retry_ended":
@@ -115,11 +114,18 @@ class ItemState:
                 self.status = data["status"]
                 self.reason = data["reason"]
                 self.ended_at = event.at
-                for doing in (self.steps, self._attempts, self._texts, self._retries):
+                for doing in (self.steps, self._attempts, self._texts, self._retries, self._problems):
                     doing.clear()
         self.attempt, self.attempts = next(reversed(self._attempts.values()), (0, 0))
         self.text = next(reversed(self._texts.values()), "")
         self.retrying, self.retry = next(reversed(self._retries.values()), (None, 0))
+        self.problems = next(reversed(self._problems.values()), ())
+
+
+def _set_last[T](doing: dict[str | None, T], step: str | None, value: T) -> None:
+    """Set the entry of a step, and move it to the end."""
+    doing.pop(step, None)
+    doing[step] = value
 
 
 @dataclass

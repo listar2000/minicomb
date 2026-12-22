@@ -56,8 +56,12 @@ def test_an_item_shows_the_attempt_and_the_retry_of_a_step_that_still_runs():
     item = state.items["a"]
     assert (item.attempt, item.retrying, item.retry) == (2, "overloaded", 2)
 
-    state.apply(event("retry_ended", "a", "pipe/draft#2"))
-    assert (item.retrying, item.retry) == ("rate limited", 1), "the other step still waits"
+    state.apply(event("retry_started", "a", "pipe/draft", retry=2, retries=3, wait_s=5, error="rate limited"))
+    assert (item.retrying, item.retry) == ("rate limited", 2), "the retry that started last"
+
+    state.apply(event("retry_ended", "a", "pipe/draft"))
+    assert (item.retrying, item.retry) == ("overloaded", 2), "the other step still waits"
+    state.apply(event("retry_started", "a", "pipe/draft", retry=1, retries=3, wait_s=5, error="rate limited"))
 
     state.apply(event("step_ended", "a", "pipe/draft#2", outcome="done"))
     assert item.attempt == 1
@@ -81,6 +85,20 @@ def test_an_attempt_belongs_to_the_step_whose_loop_it_is():
 
     state.apply(event("attempt_started", "a", "pipe", attempt=1, attempts=2, agent="reviewer"))
     assert (item.attempt, item.attempts) == (1, 2), "a loop runs beside the inner step"
+
+
+def test_problems_go_when_their_step_ends():
+    state = fold(
+        [
+            *started("a"),
+            event("step_started", "a", "pipe"),
+            event("step_started", "a", "pipe/draft"),
+            event("checks_ended", "a", "pipe/draft", passed=False, problems=["the title is missing"]),
+            event("step_ended", "a", "pipe/draft", outcome="rejected"),
+            event("step_started", "a", "pipe/photos"),
+        ]
+    )
+    assert state.items["a"].problems == (), "the pipeline caught the rejection, and the next agent has another task"
 
 
 def test_the_text_of_a_turn_that_is_retried_is_not_shown_twice():
