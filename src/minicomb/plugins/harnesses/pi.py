@@ -12,8 +12,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -29,6 +31,12 @@ from minicomb.settings import AgentSettings
 COMMAND_S = 10 * 60
 """How long a command may take when the model does not say."""
 STOP_LIMIT_S = 10
+VERSION_LIMIT_S = 60
+OUTPUT_LENGTH = 20_000_000
+"""How much of a command's output goes to Pi, which breaks when it gets some hundred million characters at once. The
+longest file that `pi_tools.ts` reads has to fit in as base64."""
+REASON_LENGTH = 1000
+"""How much of an explanation goes into an error. Some services answer with a whole web page."""
 
 SYSTEM = f"""\
 You work on the files in {WORKSPACE}, on a Linux machine that you reach only through your tools. Do what the user \
@@ -64,6 +72,7 @@ class PiHarness:
                 "with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1`"
             )
         self._program = program
+        _check_version(program)
 
     async def open(self, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> HarnessChat:
         return _Chat(self._program, sandbox, agent, endpoint)
@@ -146,11 +155,12 @@ class _Chat:
         # A signal ended it, for example because this machine ran out of memory.
         kind = TransientError if code < 0 or code > 128 else MinicombError
         said = self._hide((self._folder / "stderr").read_text(errors="replace")).strip()
-        return kind(f"Pi broke off: exit code {code}, {said[-1000:]}")
+        return kind(f"Pi broke off: exit code {code}, {said[-REASON_LENGTH:]}")
 
     async def _execute(self, pi: asyncio.subprocess.Process, id: str, request: Mapping[str, Any]) -> None:
         """Run a command that Pi asks for, and send back what came of it."""
-        limit = request.get("timeout", COMMAND_S)
+        given = request.get("timeout", 0)
+        limit = given if given > 0 else COMMAND_S
         try:
             ended = await self._sandbox.exec(
                 request["command"], cwd=WORKSPACE, stdin=request.get("stdin"), timeout_s=limit
@@ -158,11 +168,17 @@ class _Chat:
         except asyncio.CancelledError:
             _send(pi, type="extension_ui_response", id=id, cancelled=True)
             raise
-        _send(pi, type="extension_ui_response", id=id, value=json.dumps(asdict(ended)))
+        _send(
+            pi,
+            type="extension_ui_response",
+            id=id,
+            value=json.dumps(asdict(ended) | {"stdout": _shorten(ended.stdout)}),
+        )
 
     def _result(self, output: _Output) -> Turn:
         if output.failure is not None:
-            raise (TransientError if output.may_pass else MinicombError)(f"Pi stopped: {self._hide(output.failure)}")
+            kind = TransientError if output.may_pass else MinicombError
+            raise kind(f"Pi stopped: {self._hide(output.failure)[:REASON_LENGTH]}")
         if output.cut:
             raise MinicombError(
                 f"{self._model} reached its output limit before the end of its reply; "
@@ -186,7 +202,7 @@ class _Output:
     failure: str | None = None
     """Why there is no reply, unless Pi still finds a way out."""
     may_pass: bool = False
-    """Whether the last request failed in a way that Pi would have tried again."""
+    """Whether the last request failed in a way that may go away."""
 
     def read(self, record: object) -> None:
         match record:
@@ -212,6 +228,31 @@ class _Output:
             spent = Usage(usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0, usage.get("cost"))
             self.spent.append(spent)
             self.on_event(TurnEvent("usage", usage=spent))
+
+
+def _check_version(program: str) -> None:
+    """Refuse a Pi with which a turn may seem to work, but without the tokens and the cost, for example."""
+    try:
+        ended = subprocess.run(
+            [program, "--version"], capture_output=True, text=True, errors="replace", timeout=VERSION_LIMIT_S
+        )
+        said = (ended.stdout + ended.stderr).strip()[:REASON_LENGTH] or "nothing"
+        version = None if ended.returncode else re.match(r"(\d+)\.(\d+)\.", ended.stdout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        said, version = str(error), None
+    if version is None or (int(version[1]), int(version[2])) < (1, 7):
+        raise SettingsError(
+            f"the harness `pi` needs Pi 1.7 or newer, but `{program} --version` says: {said}; "
+            "update Pi with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1`"
+        )
+
+
+def _shorten(output: str) -> str:
+    """`output` with its middle cut out if it is too long. The model sees the end, and can look up the start."""
+    half = OUTPUT_LENGTH // 2
+    if len(output) <= 2 * half:
+        return output
+    return f"{output[:half]}\n[{len(output) - 2 * half} characters are cut out here]\n{output[-half:]}"
 
 
 def _environment(folder: Path, agent: AgentSettings, endpoint: Endpoint) -> dict[str, str]:
