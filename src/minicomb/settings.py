@@ -215,10 +215,6 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
         raise SettingsError(f'{kind} "{use}": {problem}') from (None if key else error)
 
 
-def is_built_in(kind: str, use: str) -> bool:
-    return use in _BUILT_IN[kind]
-
-
 def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)](
     kind: str, name: str, tables: Mapping[str, T]
 ) -> T:

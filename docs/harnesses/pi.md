@@ -1,6 +1,6 @@
 # Pi
 
-The harness `pi` runs [Pi](https://github.com/earendil-works/pi), an open-source agent program that works with any model. It is the default.
+The harness `pi` runs [Pi](https://github.com/earendil-works/pi) in the sandbox. Pi is an open-source agent program that works with any model. It is the default.
 
 ```toml
 [agent.default]
@@ -8,27 +8,22 @@ harness = "pi"
 model = "your/model"
 ```
 
-## Install
+## What it needs
 
-Pi runs on the machine that runs minicomb. Install [Node.js](https://nodejs.org) 22.19 or newer, and then Pi, version 1.7 or newer:
+- **An endpoint with an OpenAI-compatible chat completions API.** The [endpoints](../endpoints/README.md) say which have one.
+- **An image with glibc,** as Debian and Ubuntu have it. Pi does not run on Alpine. You need not install anything, because minicomb adds Pi 1.11.0 to the image.
 
-```sh
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1
-```
+## The key
 
-Without it, a run does not start when any agent in the settings has this harness, also a solver.
-
-The [endpoint](../endpoints/README.md) needs an OpenAI-compatible chat completions API.
+The endpoint's key is in the sandbox while the agent works, so the agent could read it. Use a key that can do little harm, such as one with a spending limit. The agent's commands do not get it as a variable, so it does not show up in what `env` prints.
 
 ## How it works
 
-Pi's tools read, write and edit files and run commands, all in the sandbox. Pi itself calls the model from your machine, so the endpoint's key never enters the sandbox.
+Pi's tools read, write and edit files and run commands. When a chat has become too long for the service, Pi sums up the older part and goes on. For a model whose ID starts with `anthropic/`, it also marks what Anthropic should cache, which makes a long chat cheaper.
 
-Nothing that you set up for your own use of Pi counts, and no `AGENTS.md`, neither one on your machine nor one in the workspace. Put what the agent should know in the pipeline's prompt.
-
-When the service says that a chat has become too long, Pi sums up the older part and goes on. For a model whose ID starts with `anthropic/`, it also marks what Anthropic should cache, which makes a long chat cheaper.
+Pi uses no settings, extensions, skills or `AGENTS.md` from the workspace or the home folder, because a workspace may come from anywhere. Put what the agent should know in the pipeline's prompt.
 
 ## Limits
 
-- After 20 million characters, the middle of a command's output is cut out. The tools for reading and editing refuse a file of more than 10 MB. The model is told in both cases.
+- A command has no time limit unless the agent gives it one. Pi's prompt says so, but one that hangs can still take the rest of the turn, up to [`turn_timeout_s`](../settings.md).
 - Pi may send a failed request up to three more times before the turn fails. The display does not show that.
