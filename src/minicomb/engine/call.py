@@ -308,6 +308,9 @@ class Call:
             _text.set(self._new_text())
         self.publish(kind, **data)
 
+    def end_text(self) -> None:
+        self._write_rest(_text.get())
+
     def publish(self, kind: EventKind, **data: Any) -> None:
         self.run.publish(kind, self.item.id, self.step, **data)
 

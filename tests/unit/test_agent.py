@@ -247,6 +247,21 @@ async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world,
     assert "".join(event.data["text"] for event in events if event.kind == "text") == "The key is [secret]."
 
 
+async def test_the_end_of_a_text_that_could_start_a_key_stays_in_its_turn(world):
+    @step
+    async def pipeline(ws):
+        chat = LLM("editor").chat()
+        await chat.say("Does it work?")
+        await chat.say("How well?")
+
+    world.llm("editor", ["It works", "Fine."])  # The key starts with an s.
+    await world.run_one(pipeline)
+
+    events = open_record(world.out).events()
+    told = "".join(event.data.get("text", "|") for event in events if event.kind in ("text", "turn_started"))
+    assert told == "|It works|Fine."
+
+
 @pytest.mark.parametrize("reply", ['```json\n{"size": 9}\n```', 'I measured it twice.\n\n```\n{"size": 9}\n```\nDone.'])
 async def test_json_in_a_code_block_is_accepted(world, reply):
     @step

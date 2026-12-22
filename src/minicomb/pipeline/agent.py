@@ -21,6 +21,7 @@ from minicomb.engine.context import (
     at_end,
     changing,
     emit,
+    end_text,
     in_thread,
     llm_settings,
     plugin,
@@ -336,6 +337,7 @@ def _shown(name: str) -> Iterator[_Shown]:
     try:
         yield shown
     finally:
+        end_text()
         if shown.usage is None and shown.began:
             # It may have spent more than it reported, so the run's cost must not look exact.
             emit("usage", **asdict(Usage()))
