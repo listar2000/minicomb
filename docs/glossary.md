@@ -160,6 +160,10 @@ The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such 
 
 A finished call kept in the [record](#record). Resuming reuses it if nothing it depends on has changed ([resuming](record.md#resuming)).
 
+## Session
+
+Everything in a [chat](#chat) with an [agent](#agent), also its reasoning, its commands and what they printed, as the [harness](#harness) keeps it ([record](record.md)).
+
 ## Settings
 
 `minicomb.toml`, and the `--set` options that override it ([settings](settings.md)).

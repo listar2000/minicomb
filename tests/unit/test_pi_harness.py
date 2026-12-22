@@ -20,7 +20,7 @@ from minicomb import MinicombError, SettingsError, TransientError
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses import pi
 from minicomb.plugins.harnesses.pi import PiHarness
-from minicomb.protocols import ExecResult, HarnessChat, SandboxSpec, TurnEvent, Usage
+from minicomb.protocols import ExecResult, HarnessChat, KeepsSession, SandboxSpec, TurnEvent, Usage
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox
 
@@ -196,6 +196,44 @@ async def test_the_model_gets_its_reasoning_back_with_the_results(sandbox, servi
 
     [asked] = [message for message in service.requests[-1]["messages"] if message["role"] == "assistant"]
     assert asked["reasoning_content"] == "Herons wade."
+
+
+async def test_the_session_has_the_reasoning_the_commands_and_what_they_printed(sandbox, service):
+    service.will(uses("bash", command="echo Heron"), says("One bird."))
+    service.answers[0] = service.answers[0].replace(b'"content": ""', b'"reasoning_content": "Birds first."')
+    chat = await open_chat(sandbox, service.url)
+    assert isinstance(chat, KeepsSession)
+    assert await chat.read_session() == []
+
+    await chat.turn("List the birds.", on_event=ignore)
+
+    blocks = [
+        block
+        for entry in await chat.read_session()
+        if isinstance(content := entry.get("message", {}).get("content"), list)
+        for block in content
+    ]
+    texts = [block.get("text") or block.get("thinking") or block["arguments"] for block in blocks]
+    assert texts == ["List the birds.", "Birds first.", {"command": "echo Heron"}, "Heron\n", "One bird."]
+    assert "Signature" not in str(blocks)
+
+
+async def test_the_session_has_no_text_in_which_pi_changed_a_key(sandbox, service, tmp_path):
+    lines = ["-----BEGIN KEY-----", "aGVyb25zIHdhZGU", "-----END KEY-----"]
+    (tmp_path / "workspace" / "deploy.txt").write_text("\n".join(["Birds.", *lines]))
+    service.will(uses("edit", path="deploy.txt", edits=[{"oldText": "Birds.", "newText": "Herons."}]), says())
+    chat = await open_chat(sandbox, service.url)
+    assert isinstance(chat, KeepsSession)
+
+    await chat.turn("Edit it.", on_event=ignore)
+    entries = await chat.read_session()
+    (file,) = tmp_path.glob("kept/*/session.jsonl")
+    with file.open("a") as saved:
+        saved.write('{"type": "mess')
+
+    assert (tmp_path / "workspace" / "deploy.txt").read_text().startswith("Herons.")
+    assert lines[1] in file.read_text() and lines[1] not in str(entries)
+    assert await chat.read_session() == entries, "Pi may be killed while it writes"
 
 
 @pytest.mark.parametrize(("model", "marks"), [("anthropic/claude-haiku-5.5", 3), ("some/model", 0)])

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Literal, overload
 from weakref import WeakSet
@@ -150,6 +150,11 @@ def at_end(close: Callable[[], Awaitable[None]]) -> None:
 def remember(*messages: Message) -> None:
     """Add to the chat that is saved with the current call, or for a check, with the `verify` around it."""
     current_call().messages.extend(messages)
+
+
+def keep_session(chat: object, agent: str, entries: Sequence[Mapping[str, Any]]) -> None:
+    """Save all of an agent's chat so far, in the same place as `remember`. It replaces what was kept of `chat`."""
+    current_call().sessions[chat] = agent, entries
 
 
 def emit(kind: EventKind, **data: Any) -> None:

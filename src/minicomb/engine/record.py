@@ -45,6 +45,8 @@ class CallRecord:
     problems: tuple[str, ...]
     messages: tuple[Message, ...]
     """The chat, for a call that had one."""
+    sessions: tuple[Path, ...] = ()
+    """A file for each chat with an agent whose harness gives its session."""
 
 
 @dataclass(frozen=True)
@@ -122,8 +124,8 @@ def open_record(path: Path) -> Record:
 class SavedCall:
     """A call in the record: one that finished, or one that was cut off and can go on.
 
-    Its folder holds `call.json`, with the fields below, `files/`, `chat.json` for a call that had one, and a folder
-    for each workspace in its result.
+    Its folder holds `call.json`, with the fields below, `files/`, `chat.json` for a call that had one, `sessions/` with
+    a file for each agent whose harness gives its session, and a folder for each workspace in its result.
     """
 
     name: str
@@ -169,8 +171,18 @@ class SavedCall:
         chat = self.folder / "chat.json"
         messages = json.loads(chat.read_bytes()) if chat.exists() else []
         return CallRecord(
-            self.name, self.step, self.outcome, self.files, tuple(self.problems), tuple(map(_message, messages))
+            self.name,
+            self.step,
+            self.outcome,
+            self.files,
+            tuple(self.problems),
+            tuple(map(_message, messages)),
+            tuple(sorted(self.folder.glob("sessions/*"), key=_number)),
         )
+
+
+type Session = tuple[str, Sequence[Mapping[str, Any]]]
+"""An agent's name, and the entries of its chat."""
 
 
 def can_be_raised_again(rejection: Reject) -> bool:
@@ -236,14 +248,21 @@ class ItemWriter:
         return chosen
 
     def save(
-        self, call: SavedCall, files: Workspace, result: Any, chat: Sequence[Message], *, replaces: SavedCall | None
+        self,
+        call: SavedCall,
+        files: Workspace,
+        result: Any,
+        chat: Sequence[Message],
+        sessions: Sequence[Session],
+        *,
+        replaces: SavedCall | None,
     ) -> SavedCall:
         """Save `call` with its files and its result, which may be a `Reject`, and then delete the call it `replaces`.
 
         A key in a private copy is replaced there too, so that the pipeline sees what a resumed run would see.
         """
-        number = next(self._numbers)
-        new = self._folder / "calls" / f".new-{number}"
+        call_number = next(self._numbers)
+        new = self._folder / "calls" / f".new-{call_number}"
         new.mkdir()
         names: dict[Path, str] = {}
 
@@ -260,8 +279,12 @@ class ItemWriter:
         call = replace(call, result=encode(result, keep), replaces=replaces and replaces.folder.name)
         if chat:
             _write_json(new / "chat.json", self._secrets.clean([asdict(message) for message in chat]))
+        for number, (agent, entries) in enumerate(sessions, start=1):
+            path = new / "sessions" / f"{number:02}-{_file_name(agent)}.jsonl"
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"".join(_to_bytes(self._secrets.clean(entry)) + b"\n" for entry in entries))
         _write_json(new / "call.json", self._secrets.clean(_as_json(call)))
-        folder = new.rename(new.with_name(f"{number:04}-{re.sub(r'[^\w.-]', '_', call.name)}"))
+        folder = new.rename(new.with_name(f"{call_number:04}-{_file_name(call.name)}"))
         if replaces:
             _delete(replaces.folder)
         return replace(call, folder=folder)
@@ -416,6 +439,10 @@ def _saved_calls(folder: Path) -> list[SavedCall]:
             calls.append(SavedCall(**json.loads((path / "call.json").read_bytes()), folder=path))
     replaced = {call.replaces for call in calls}
     return [call for call in calls if call.folder.name not in replaced]
+
+
+def _file_name(name: str) -> str:
+    return re.sub(r"[^\w.-]", "_", name)
 
 
 def _number(folder: Path) -> int:
