@@ -205,17 +205,18 @@ class DockerSandbox:
         _check_absolute(target)
         with tempfile.TemporaryFile() as archive:
             await _to_the_end(asyncio.to_thread(_pack, source, target, archive))
-            await _checked("exec", self._name, "bash", "-c", EMPTY, target)
-            await _checked("cp", "-", f"{self._name}:/", stdin=archive, limit_s=self._spec.lifetime_s)
+            await self._check(await _docker("exec", self._name, "bash", "-c", EMPTY, target))
+            limit_s = self._spec.lifetime_s
+            await self._check(await _docker("cp", "-", f"{self._name}:/", stdin=archive, limit_s=limit_s))
 
     async def download(self, source: str, target: Path) -> None:
         _check_absolute(source)
         with tempfile.TemporaryFile() as archive:
             copied = await _docker("cp", f"{self._name}:{source}/.", "-", stdout=archive, limit_s=self._spec.lifetime_s)
-            if copied.exit_code:
-                if any(sign in copied.stderr.lower() for sign in ("could not find the file", "not a directory")):
-                    raise FileProblem(f"the sandbox has no folder {source}")
-                raise _error(_said(copied))
+            if any(sign in copied.stderr.lower() for sign in ("could not find the file", "not a directory")):
+                await self._check_running()
+                raise FileProblem(f"the sandbox has no folder {source}")
+            await self._check(copied)
             await _to_the_end(asyncio.to_thread(_unpack, archive, target))
 
     async def stop(self) -> None:
@@ -242,12 +243,18 @@ class DockerSandbox:
             await self.stop()
             raise TransientError("a command could not be killed, so its sandbox was removed") from None
 
+    async def _check(self, result: ExecResult) -> None:
+        """Raise when a part of a copy failed."""
+        if result.exit_code:
+            await self._check_running()
+            raise _error(_said(result))
+
     async def _check_running(self) -> None:
-        """Tell a command that failed from a sandbox that ended, because `docker exec` gives an exit code for both."""
+        """Tell a call that failed from a sandbox that ended, because Docker may give only an exit code for both."""
         state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
         if state.stdout.strip() != "true":
             reason = state.stderr.strip() or "its lifetime_s may be too short"
-            raise TransientError(f"the sandbox ended while a command ran in it: {reason}")
+            raise TransientError(f"the sandbox has ended: {reason}")
 
 
 def _variables(env: Mapping[str, str]) -> dict[str, str]:
@@ -419,8 +426,8 @@ async def _read(stream: asyncio.StreamReader | None, on_text: Callable[[str], No
     return "".join(pieces)
 
 
-async def _checked(*arguments: str, stdin: IO[bytes] | None = None, limit_s: float = LIMIT_S) -> None:
-    result = await _docker(*arguments, stdin=stdin, limit_s=limit_s)
+async def _checked(*arguments: str, limit_s: float = LIMIT_S) -> None:
+    result = await _docker(*arguments, limit_s=limit_s)
     if result.exit_code:
         raise _error(_said(result))
 

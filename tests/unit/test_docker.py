@@ -189,3 +189,21 @@ async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env)
     docker(RUN_HERE)
     with pytest.raises(ValueError, match=next(iter(env))):
         await DockerSandbox("nest", SandboxSpec()).exec("env", env=env)
+
+
+@pytest.mark.parametrize("failing", ["exec", "cp"])
+@pytest.mark.parametrize(("running", "expected"), [("false", TransientError), ("true", MinicombError)])
+async def test_a_copy_cut_off_by_the_end_of_the_sandbox_may_work_in_another(
+    docker, tmp_path, failing, running, expected
+):
+    # Docker may give no more than the exit code of a process that was killed, or miss what is already removed.
+    said = "Could not find the file /workspace/." if running == "false" and failing == "cp" else ""
+    docker(f"[[ $1 != {failing} ]] || {{ echo '{said}' >&2; exit 137; }}; [[ $1 != container ]] || echo {running}")
+    sandbox = DockerSandbox("nest", SandboxSpec())
+    copies = [sandbox.upload(tmp_path, "/workspace")]
+    if failing == "cp":
+        copies.append(sandbox.download("/workspace", tmp_path / "target"))
+    for copy in copies:
+        with pytest.raises(MinicombError) as caught:
+            await copy
+        assert type(caught.value) is expected
