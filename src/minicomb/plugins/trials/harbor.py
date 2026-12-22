@@ -221,7 +221,9 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     spent = [part["agent_result"] for part in parts if part["agent_result"]]
     usage = _usage(spent) if has_solver else _NOTHING
     rewards = (result["verifier_result"] or {}).get("rewards") or {}
-    if not result["reward_valid"]:
+    # Harbor also grades a trial after an error that it does not know, such as one of the sandbox service. But it would
+    # rather repeat that trial, so the reward says nothing about the solver.
+    if not result["reward_valid"] or any(fault["policy"]["should_retry"] for fault in faults):
         return Trial(None, folder, error or "the tests wrote no reward", usage)
     # Harbor does not notice every fault of the service: Claude Code tries a refused key again until its time is up.
     if any(part["exception_info"] and (part["agent_result"] or {}).get("n_output_tokens") == 0 for part in parts):

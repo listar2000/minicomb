@@ -4,9 +4,11 @@ import asyncio
 import itertools
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from typing import Any
 
 import pytest
+from harbor.models.trial.error_policy import policy_for
 
 from minicomb import SettingsError, TransientError
 from minicomb.plugins.endpoint import OpenAIEndpoint
@@ -81,8 +83,7 @@ def result(
     steps: list[dict[str, Any]] | None = None,
 ) -> str:
     """A script that leaves two trials with this result."""
-    traceback = f'Traceback (most recent call last):\n  File "trial.py", line 1, in run\nharbor.{error}: {message}\n'
-    fault = {"exception_type": error, "exception_message": message, "exception_traceback": traceback}
+    fault = {"exception_type": error, "exception_message": message, "policy": asdict(policy_for(error))}
     content: dict[str, Any] = {
         "reward_valid": valid,
         "verifier_result": {"rewards": rewards},
@@ -103,6 +104,7 @@ def result(
         (result(None, "RewardFileNotFoundError", valid=False), None, "RewardFileNotFoundError: it broke"),
         (result({}, valid=False), None, "no reward"),
         (result({"reward": 0}, "ApiRateLimitError", valid=False), None, "ApiRateLimitError: it broke"),
+        (result({"reward": 0}, "ConnectionError"), None, "ConnectionError: it broke"),
         (result({"reward": 0}, "AgentTimeoutError"), 0, None),
         (result({"reward": 0}, "AgentTimeoutError", agent=spent(0, 0, 0)), None, "never answered"),
     ],
@@ -114,6 +116,7 @@ def result(
         "tests that crash",
         "tests that write nothing",
         "a service that failed",
+        "a sandbox service that failed",
         "a solver that was too slow",
         "a service that never answered",
     ],
