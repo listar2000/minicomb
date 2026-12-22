@@ -127,8 +127,7 @@ class Rubric:
         if not self._reading:
             return ws, []
         given = Workspace(new_folder())
-        for name in ws.files(*self._reading):
-            given.copy(ws.path / name, name)  # What a link leads to, because that may not be in `reading`.
+        given.adopt(ws, *self._reading)
         return given, [f"there is no {pattern} to judge" for pattern in self._reading if not given.exists(pattern)]
 
     async def _verdict(self, given: Workspace) -> Mapping[str, Any]:
