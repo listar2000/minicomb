@@ -71,7 +71,7 @@ class RunSettings:
     """How many items run at the same time."""
     attempts: int = field(default=3, metadata={"at least": 1})
     """How many attempts a loop gets, unless the call says otherwise."""
-    retries: int = field(default=3, metadata={"at least": 0})
+    retries: int = field(default=6, metadata={"at least": 0})
     """How often an operation is tried again after a transient error."""
     retry_wait_s: float = field(default=5, metadata={"at least": 0})
     """The wait before the first retry. Each later wait is twice as long."""
