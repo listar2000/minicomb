@@ -1,0 +1,100 @@
+"""Settings and plug-ins: what a mistake says, what it must never show, and how overrides combine."""
+
+import sys
+import traceback
+
+import pytest
+
+from minicomb import SettingsError
+from minicomb.settings import Settings, load_plugin, load_settings
+
+KEY = "sk-secret-0123456789"
+
+
+@pytest.fixture
+def load(tmp_path):
+    def load(text: str, overrides: dict[str, str] | None = None) -> Settings:
+        file = tmp_path / "minicomb.toml"
+        file.write_text(text)
+        return load_settings(file, overrides)
+
+    return load
+
+
+@pytest.mark.parametrize(
+    ("text", "would_work"),
+    [
+        ('[agent.writer]\nmodle = "some/model"', 'did you mean "model"?'),
+        ('[agents.writer]\nmodel = "some/model"', 'did you mean "agent"?'),
+        ("[agent.writer]\ntemperature = 0", "options"),
+        ('[agent.writer]\nname = "editor"', "model"),
+        ('[agent]\nmodel = "some/model"', "[agent.default]"),
+        ("[run]\nat_once = true", "a whole number"),
+    ],
+)
+def test_a_mistake_says_what_would_work(load, text, would_work):
+    with pytest.raises(SettingsError) as error:
+        load(text)
+    assert would_work in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("text", "overrides"),
+    [
+        (f'[endpoint.default]\nkey = "{KEY}"', {}),
+        (f'[endpoint.default]\nkey_env = "{KEY}"', {}),
+        (f'[endpoint.default]\nkey_env = ["{KEY}"]', {}),
+        (f"[endpoint.default]\nkey_env = {KEY}", {}),
+        ("", {"endpoint.default.key": KEY}),
+        ("", {"endpoint.default.options": KEY}),
+    ],
+)
+def test_a_key_in_the_wrong_place_is_an_error_that_does_not_show_it(load, text, overrides):
+    with pytest.raises(SettingsError) as error:
+        load(text, overrides)
+    assert KEY not in "".join(traceback.format_exception(error.value))
+
+
+def test_overrides_of_the_default_table_count_for_a_name_without_one_in_any_order(load):
+    text = """
+    [agent.default]
+    model = "a/small"
+    options = { reasoning = { effort = "low", summary = true } }
+    """
+    changes = {"agent.judge.options.reasoning.effort": "high", "agent.default.model": "b/large"}
+
+    settings = load(text, changes)
+
+    assert settings.agent("judge").model == "b/large"
+    assert settings.agent("judge").options == {"reasoning": {"effort": "high", "summary": True}}
+    assert settings.agent("writer").options == {"reasoning": {"effort": "low", "summary": True}}
+
+
+def test_a_misspelt_option_of_a_plugin_gets_a_suggestion(tmp_path, monkeypatch):
+    (tmp_path / "suggesting_plugin.py").write_text(
+        "class Provider:\n    def __init__(self, region='us'):\n        pass\n"
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+
+    with pytest.raises(SettingsError, match='did you mean "region"'):
+        load_plugin("sandbox", "suggesting_plugin:Provider", {"regoin": "eu"})
+
+
+def test_a_plugin_that_cannot_be_made_says_why_without_showing_the_key(tmp_path, monkeypatch):
+    (tmp_path / "failing_plugin.py").write_text(
+        "class Endpoint:\n    def __init__(self, url, key):\n        raise ValueError(f'bad header {key!r}')\n"
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+
+    # A key read from a file often ends in a newline, which `repr` writes differently.
+    with pytest.raises(SettingsError, match="bad header") as error:
+        load_plugin("endpoint", "failing_plugin:Endpoint", {"url": "http://localhost/v1", "key": f"{KEY}\n"})
+
+    assert KEY not in "".join(traceback.format_exception(error.value))
+
+
+def test_a_built_in_plugin_without_its_extra_says_what_to_install(monkeypatch):
+    monkeypatch.setitem(sys.modules, "minicomb.sandboxes.modal", None)  # Importing it now fails.
+
+    with pytest.raises(SettingsError, match=r"minicomb\[modal\]"):
+        load_plugin("sandbox", "modal", {})

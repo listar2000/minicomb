@@ -2,13 +2,62 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+import difflib
+import importlib
+import inspect
+import tomllib
+from collections.abc import Callable, Collection, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from types import NoneType, UnionType
+from typing import Any, get_args, get_type_hints
+
+from minicomb.errors import SettingsError
 
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
+
+_NAMED = ("agent", "llm", "endpoint", "sandbox")
+"""The tables that hold one table for each name."""
+
+_TABLES = ("run", "pipeline", *_NAMED, "trials")
+
+_BUILT_IN = {
+    "endpoint": {"openai": "minicomb.endpoint:OpenAIEndpoint"},
+    "harness": {
+        "basic": "minicomb.harnesses.basic:BasicHarness",
+        "claude-code": "minicomb.harnesses.claude_code:ClaudeCodeHarness",
+    },
+    "sandbox": {
+        "docker": "minicomb.sandboxes.docker:DockerProvider",
+        "modal": "minicomb.sandboxes.modal:ModalProvider",
+    },
+    "trials": {"harbor": "minicomb.trials.harbor:HarborRunner"},
+}
+
+_EXTRAS = ("modal", "harbor")
+"""The built-in plug-ins that need an extra from pyproject.toml, which has the same name."""
+
+_FROM_TOML: Mapping[Any, tuple[type, ...]] = {
+    str: (str,),
+    bool: (bool,),
+    int: (int,),
+    float: (int, float),
+    Path: (str,),
+    Mapping[str, Any]: (dict,),
+    NoneType: (),
+}
+"""The TOML types that a field takes, by the type in its dataclass. TOML cannot write None."""
+
+_IN_WORDS = {
+    str: "a string",
+    bool: "true or false",
+    int: "a whole number",
+    float: "a decimal number",
+    dict: "a table",
+    list: "an array",
+}
 
 
 @dataclass(frozen=True)
@@ -86,33 +135,171 @@ class Settings:
 
     def agent(self, name: str) -> AgentSettings:
         """The settings of `name`, or of `default` under that name. Raise `SettingsError` when neither exists."""
-        raise NotImplementedError
+        return _look_up("agent", name, self.agents)
 
     def llm(self, name: str) -> LLMSettings:
-        raise NotImplementedError
+        return _look_up("llm", name, self.llms)
 
     def endpoint(self, name: str) -> EndpointSettings:
-        raise NotImplementedError
+        return _look_up("endpoint", name, self.endpoints)
 
     def sandbox(self, name: str) -> SandboxSettings:
         """As `agent`, but Docker with its defaults when the settings have no sandbox table at all."""
-        raise NotImplementedError
+        return _look_up("sandbox", name, self.sandboxes) if self.sandboxes else SandboxSettings(name)
 
 
 def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None) -> Settings:
     """Read `minicomb.toml`. `path` None gives the defaults.
 
     `overrides` maps a dotted key, such as `agent.writer.model`, to a value, read as TOML when it parses and as a
-    string otherwise. A name that has no table yet starts with a copy of `default`'s. An unknown key, a wrong type or
-    bad TOML raises `SettingsError` naming the key and the file. A relative `build` path is read from the settings
-    file's folder.
+    string otherwise. A name that has no table yet starts with a copy of `default`'s, with its overrides. An unknown
+    key, a wrong type or bad TOML raises `SettingsError` naming the key and the file, or `--set` for an override. A
+    relative `build` path is read from the settings file's folder.
     """
-    raise NotImplementedError
+    overrides = overrides or {}
+    tables = _read_file(path) if path else {}
+    folder = path.parent if path else Path()
+    settings = _to_settings(tables, str(path), folder)
+    # `default` goes first, because a name without a table starts with a copy of it.
+    for key in sorted(overrides, key=lambda key: key.split(".")[1:2] != [DEFAULT]):
+        _override(tables, key, overrides[key])
+        # What came before was fine, so a mistake found here is in this override.
+        settings = _to_settings(tables, "--set", folder)
+    return settings
 
 
 def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
     """Make the plug-in that `use` names. `kind` is `endpoint`, `harness`, `sandbox` or `trials`.
 
-    Raise `SettingsError` when the name is unknown, listing the built-in names, or when the options do not fit.
+    Raise `SettingsError` when the name is unknown, listing the built-in names, when the options do not fit, or when the
+    plug-in cannot be imported or made. The error never shows the option `key`.
     """
-    raise NotImplementedError
+    built_in = _BUILT_IN[kind]
+    module, colon, attribute = built_in.get(use, use).partition(":")
+    if not colon:
+        names = ", ".join(built_in)
+        raise SettingsError(f'{kind} "{use}": no such plug-in; use {names}, or your own as package.module:attribute')
+    try:
+        plugin = getattr(importlib.import_module(module), attribute)
+        _check_options(plugin, options)
+        return plugin(**options)
+    except Exception as error:
+        problem = str(error) if isinstance(error, SettingsError) else f"{type(error).__name__}: {error}"
+        if isinstance(error, ImportError) and use in _EXTRAS:
+            problem += f'; it needs an extra: pip install "minicomb[{use}]"'
+        key = str(options.get("key") or "").strip()
+        if key:
+            problem = problem.replace(key, "[secret]")
+        # A traceback also prints the cause, which may show the key.
+        raise SettingsError(f'{kind} "{use}": {problem}') from (None if key else error)
+
+
+def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)](
+    kind: str, name: str, tables: Mapping[str, T]
+) -> T:
+    if name in tables:
+        return tables[name]
+    if DEFAULT in tables:
+        return replace(tables[DEFAULT], name=name)
+    raise SettingsError(f"the settings have no [{kind}.{name}] and no [{kind}.{DEFAULT}]; add one of them")
+
+
+def _read_file(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as file:
+            return tomllib.load(file)
+    except OSError as error:
+        raise SettingsError(f"{path}: {error.strerror}") from error
+    except ValueError as error:  # Not TOML, or not even UTF-8.
+        raise SettingsError(f"{path}: this is not valid TOML: {error}") from error
+
+
+def _override(tables: dict[str, Any], key: str, value: str) -> None:
+    """Put `value` at the dotted `key`. A part that is not a table becomes one."""
+    *parents, last = key.split(".")
+    if len(parents) > 1 and parents[0] in _NAMED:
+        named = tables.setdefault(parents[0], {})
+        named.setdefault(parents[1], deepcopy(named.get(DEFAULT, {})))
+    table = tables
+    for part in parents:
+        if not isinstance(table.get(part), dict):
+            table[part] = {}
+        table = table[part]
+    try:
+        table[last] = tomllib.loads(f"value = {value}")["value"]
+    except tomllib.TOMLDecodeError:
+        table[last] = value
+
+
+def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settings:
+    """Check what TOML gave against the dataclasses above. `source` is where a mistake is.
+
+    An error shows the type of a wrong value and never the value, because it could be a key in the wrong place.
+    """
+    for key, table in tables.items():
+        if key not in _TABLES:
+            raise SettingsError(f'{source}: no such table "{key}"; {_instead(key, _TABLES)}')
+        _check_type(table, (dict,), f"{source}: {key}")
+
+    def one[T](kind: type[T], key: str) -> T:
+        return kind(**_fields(kind, tables.get(key, {}), f"{source}: {key}", folder))
+
+    def each[T](kind: type[T], key: str) -> dict[str, T]:
+        made = {}
+        for name, table in tables.get(key, {}).items():
+            where = f"{source}: {key}.{name}"
+            if not isinstance(table, dict):
+                raise SettingsError(f"{where}: expected a table such as [{key}.{DEFAULT}], for one {key}")
+            made[name] = kind(**{"name": name, **_fields(kind, table, where, folder)})
+        return made
+
+    endpoints = each(EndpointSettings, "endpoint")
+    for name, endpoint in endpoints.items():
+        # Other errors show this name, so make sure that it is not the key itself.
+        if endpoint.key_env is not None and not endpoint.key_env.isidentifier():
+            raise SettingsError(f"{source}: endpoint.{name}.key_env: expected the name of an environment variable")
+    return Settings(
+        run=one(RunSettings, "run"),
+        agents=each(AgentSettings, "agent"),
+        llms=each(LLMSettings, "llm"),
+        endpoints=endpoints,
+        sandboxes=each(SandboxSettings, "sandbox"),
+        trials=one(TrialSettings, "trials"),
+        pipeline=tables.get("pipeline", {}),
+    )
+
+
+def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> dict[str, Any]:
+    """The arguments for the dataclass `kind`, after checking the keys and types in `table` against its fields."""
+    types = get_type_hints(kind)
+    types.pop("name", None)  # It is in the table's header, so it is not a key.
+    fields = {}
+    for key, value in table.items():
+        if key not in types:
+            raise SettingsError(f'{where}: no such key "{key}"; {_instead(key, types)}')
+        wanted = get_args(types[key]) if isinstance(types[key], UnionType) else (types[key],)
+        _check_type(value, [accepted for part in wanted for accepted in _FROM_TOML[part]], f"{where}.{key}")
+        fields[key] = folder / value if Path in wanted else value
+    return fields
+
+
+def _check_type(value: Any, accepted: Collection[type], where: str) -> None:
+    # Not `isinstance`, for which true is a whole number.
+    if type(value) not in accepted:
+        expected = " or ".join(_IN_WORDS[type_] for type_ in accepted)
+        raise SettingsError(f"{where}: expected {expected}, not {_IN_WORDS.get(type(value), 'a date or time')}")
+
+
+def _check_options(plugin: Callable[..., Any], options: Mapping[str, Any]) -> None:
+    """Find a misspelt option before Python does, because its error does not say what would work."""
+    parameters = inspect.signature(plugin).parameters
+    if any(parameter.kind is parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return
+    for name in options:
+        if name not in parameters:
+            raise SettingsError(f'no such option "{name}"; {_instead(name, parameters)}')
+
+
+def _instead(name: str, known: Collection[str]) -> str:
+    close = difflib.get_close_matches(name, known, n=1)
+    return f'did you mean "{close[0]}"?' if close else f"known: {', '.join(known) or 'none'}"
