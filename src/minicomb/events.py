@@ -68,6 +68,52 @@ class ItemState:
     ended_at: float | None = None
     tokens: int = 0
     cost_usd: float = 0.0
+    _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
+    """What each running step has written in its turn, the turn that started last at the end. Steps that run at once
+    also write at once, so `text` follows one of them."""
+
+    def _apply(self, event: Event) -> None:
+        data = event.data
+        match event.kind:
+            case "item_started":
+                self.status = "running"
+                self.started_at = event.at
+            case "step_started":
+                self.steps.append(event.step or "")
+                self.attempt = self.attempts = 0
+            case "step_ended":
+                self.steps = [step for step in self.steps if step != event.step]
+                self._texts.pop(event.step, None)
+            case "call_reused":
+                self.reused += 1
+            case "attempt_started":
+                self.attempt = data["attempt"]
+                self.attempts = data["attempts"]
+            case "turn_started":
+                self._texts.pop(event.step, None)
+                self._texts[event.step] = self.text = ""
+            case "text":
+                self._texts[event.step] = (self._texts.get(event.step, "") + data["text"])[-2000:]
+                self.text = list(self._texts.values())[-1]
+            case "checks_ended":
+                self.problems = tuple(data["problems"])
+            case "retry_started":
+                self.retrying = data["error"]
+                self.retry = data["retry"]
+                self.retries += 1
+            case "retry_ended":
+                self.retrying = None
+                self.retry = 0
+            case "usage":
+                self.tokens += data["input_tokens"] + data["output_tokens"]
+                self.cost_usd += data["cost_usd"] or 0
+            case "item_ended":
+                self.status = data["status"]
+                self.reason = data["reason"]
+                self.ended_at = event.at
+                self.steps = []
+                self.retrying = None
+                self.retry = 0
 
 
 @dataclass
@@ -80,8 +126,31 @@ class RunState:
     ended_at: float | None = None
 
     def apply(self, event: Event) -> None:
-        """Update the state. An event kind it does not know changes nothing, so old readers survive new events."""
-        raise NotImplementedError
+        """Update the state. An event kind it does not know changes nothing, so old readers survive new events.
+
+        An item that is still running when a run ends was cut off, so it is `waiting` again. The same goes for one that
+        an earlier run left behind when it died.
+        """
+        match event.kind:
+            case "run_started":
+                self.pipeline = event.data["pipeline"]
+                self.only = tuple(event.data["only"])
+                self.started_at = event.at
+                self.ended_at = None
+                self._set_waiting([*self._running(), *event.data["items"]])
+            case "run_ended":
+                self.ended_at = event.at
+                self._set_waiting(self._running())
+            case _ if event.item in self.items:
+                self.items[event.item]._apply(event)
+
+    def _running(self) -> list[str]:
+        return [id for id, item in self.items.items() if item.status == "running"]
+
+    def _set_waiting(self, ids: Iterable[str]) -> None:
+        for id in ids:
+            old = self.items.get(id, ItemState(id))
+            self.items[id] = ItemState(id, tokens=old.tokens, cost_usd=old.cost_usd)
 
     def count(self, status: Status) -> int:
         return sum(item.status == status for item in self.items.values())
@@ -98,4 +167,7 @@ class RunState:
 def fold(events: Iterable[Event]) -> RunState:
     """The state after `events`. When a record holds several runs of one command, the last `run_started` resets
     every item it names to `waiting`. Only its tokens and cost stay, because they were spent."""
-    raise NotImplementedError
+    state = RunState()
+    for event in events:
+        state.apply(event)
+    return state
