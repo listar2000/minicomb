@@ -18,11 +18,13 @@ class Secrets:
     """The keys of a run."""
 
     def __init__(self, keys: Iterable[str]) -> None:
-        given = {key for key in keys if len(key) >= _SHORTEST}
-        # In a file or a command that has JSON, a key with a line break or a quote looks different.
-        in_json = {json.dumps(key, ensure_ascii=ascii)[1:-1] for key in given for ascii in (True, False)}
+        forms = {key for key in keys if len(key) >= _SHORTEST}
+        # In JSON, a key with a line break or a quote looks different, and different again in JSON that JSON holds,
+        # such as a refused call that wanted to write a JSON file.
+        for _ in range(2):
+            forms |= {json.dumps(form, ensure_ascii=ascii)[1:-1] for form in forms for ascii in (True, False)}
         # The longest first, in case one is the start of another.
-        self._keys = sorted(given | in_json, key=len, reverse=True)
+        self._keys = sorted(forms, key=len, reverse=True)
 
     def clean(self, value: Any) -> Any:
         """`value` with the keys in all its texts replaced. It is made of JSON values, tuples and mappings."""

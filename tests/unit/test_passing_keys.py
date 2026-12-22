@@ -77,6 +77,10 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
     assert "I used [secret]" in "".join(event.data["text"] for event in shown if event.kind == "text")
 
 
+def as_json(text):
+    return [json.dumps(text, ensure_ascii=False), json.dumps(json.dumps(text))]
+
+
 class SessionHarness(FakeHarness):
     """Its agents have a session: what the variable was in the sandbox at each turn."""
 
@@ -86,7 +90,7 @@ class SessionHarness(FakeHarness):
 
         async def read_session():
             printed = (await sandbox.exec(LOOK)).stdout
-            entries.append({"agent": agent.name, "printed": [printed, json.dumps(printed)], printed: None})
+            entries.append({"agent": agent.name, "printed": [printed, *as_json(printed)], printed: None})
             return entries
 
         chat.read_session = read_session
@@ -111,8 +115,9 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     (call,) = open_record(world.out).item("item").calls
     assert [path.name for path in call.sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
     deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in call.sessions]
-    assert deployer == [{"agent": "deployer", "printed": ["[secret]\n", '"[secret]\\n"'], "[secret]\n": None}] * 2
-    assert judge == [{"agent": "judge", "printed": ["none\n", '"none\\n"'], "none\n": None}]
+    hidden, none = "[secret]\n", "none\n"
+    assert deployer == [{"agent": "deployer", "printed": [hidden, *as_json(hidden)], hidden: None}] * 2
+    assert judge == [{"agent": "judge", "printed": [none, *as_json(none)], none: None}]
 
 
 async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):
