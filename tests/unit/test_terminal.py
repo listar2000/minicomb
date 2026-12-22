@@ -24,11 +24,11 @@ def running(id: str, **fields: Any) -> ItemState:
 @pytest.mark.parametrize("width", [40, 80, 200])
 @pytest.mark.parametrize("height", [12, 24, 60])
 def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
-    items = [running(f"running-{n}", text="A long line. " * 30) for n in range(30)]
+    items = [running(f"running-{n}", text="A long line. " * 30, last_at=1 + n % 3 * 499) for n in range(30)]
     items += [ItemState(f"failed-{n}", "failed", reason="The endpoint stayed down. " * 9) for n in range(30)]
     state = RunState("pipe", {item.id: item for item in items})
 
-    lines = _lines(console(), state, 0, width, height)
+    lines = _lines(console(), state, 1000, width, height)
 
     assert len(lines) <= height
     assert max(line.cell_len for line in lines) <= width
@@ -36,6 +36,32 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
     for kind, others in (("running-", "more running"), ("failed-", "more rejected or failed")):
         left_out = next((int(line.split()[1]) for line in shown.splitlines() if others in line), 0)
         assert shown.count(kind) + left_out == 30
+
+
+def test_with_many_items_those_that_may_need_a_look_come_first():
+    items = [running(f"busy-{n}", text="→ bash: ls", last_at=990) for n in range(50)]
+    items.insert(20, running("retried", last_at=980, retrying="endpoint overloaded", retry=1))
+    items.insert(30, running("quiet", text="→ bash: python tool.py --forever", last_at=700))
+    items.insert(40, running("quieter", text="→ bash: make world", last_at=400))
+
+    state = RunState("pipe", {item.id: item for item in items})
+    shown = [line.plain for line in _lines(console(), state, 1000, 80, 24)]
+
+    first = next(n for n, line in enumerate(shown) if "quieter" in line)
+    rows = [("quieter", "quiet for 10:00", "make world"), ("quiet", "quiet for 5:00", "python tool.py --forever")]
+    for n, (id, *texts) in enumerate([*rows, ("retried", "retry 1", "endpoint overloaded")]):
+        assert id in shown[first + 2 * n]
+        assert all(text in shown[first + 2 * n + 1] for text in texts)
+    assert "busy-0" in shown[first + 6]
+    assert any("2 quiet" in line for line in shown[:first])
+
+
+def test_items_that_all_fit_stay_where_they_are_when_one_is_quiet():
+    items = [running("a", last_at=990), running("b", last_at=400), running("c", last_at=990)]
+    state = RunState("pipe", {item.id: item for item in items})
+    shown = [line.plain for line in _lines(console(), state, 1000, 80, 24)]
+    assert [line[2] for line in shown if " draft " in line] == ["a", "b", "c"]
+    assert sum("quiet for" in line for line in shown) == 1
 
 
 def test_nothing_an_agent_writes_can_change_the_terminal():

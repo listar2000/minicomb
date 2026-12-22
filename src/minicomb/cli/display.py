@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 import sys
 import time
@@ -10,6 +11,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from itertools import accumulate
 from threading import Lock
 
 from rich.cells import cell_len
@@ -28,6 +30,9 @@ MARKS: dict[Status, tuple[str, str]] = {
 }
 """The mark and the colour of each status. Its name is always there too, so nobody has to see the colour."""
 _RETRY = ("↻", "magenta")
+_QUIET = ("◷", "yellow")
+_QUIET_S = 120
+"""A running item is quiet when nothing has happened in it for this long. Most tools and requests take less."""
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 WIDEST = 100
 """In a wider terminal, the figures at the right would be too far from the names at the left."""
@@ -172,19 +177,22 @@ def _lines(console: Console, state: RunState, now: float, width: int, height: in
     text_rows = 2 if layout.narrow else 1
     ended_rows = 2 if layout.stacked else 1
     more_running = more_ended = 0
+    troubled = {item.id for item in running if item.retrying or _quiet_s(item, now)}
     if height is not None:
         room = height - len(head) - 2  # An empty line comes before each of the two lists.
-        more_ended = _too_many(len(ended), ended_rows, max(room - len(running) * (1 + text_rows), room // 3))
+        more_ended = _too_many([ended_rows] * len(ended), max(room - len(running) * (1 + text_rows), room // 3))
         room -= (len(ended) - more_ended) * ended_rows + bool(more_ended)
         while text_rows and len(running) * (1 + text_rows) > room:
             text_rows -= 1
-        more_running = _too_many(len(running), 1 + text_rows, room)
+        if len(running) + len(troubled) > room:  # Not all of them fit, so these come first, the longest quiet on top.
+            running.sort(key=lambda item: item.last_at or now if item.id in troubled else math.inf)
+        more_running = _too_many([1 + (text_rows or item.id in troubled) for item in running], room)
 
     lines = head
     if running:
         lines.append(Text())
         for item in running[: len(running) - more_running]:
-            lines += _running(layout, item, now, text_rows)
+            lines += _running(layout, item, now, text_rows or int(item.id in troubled))
         if more_running:
             lines.append(Text(f"… {more_running} more running", "dim"))
     if ended:
@@ -201,9 +209,15 @@ def _lines(console: Console, state: RunState, now: float, width: int, height: in
     return lines
 
 
-def _too_many(count: int, rows: int, room: int) -> int:
-    """How many of `count` items, of `rows` rows each, to leave out so that the others and a line about them fit."""
-    return 0 if count * rows <= room else count - max(room - 1, 0) // rows
+def _too_many(rows: list[int], room: int) -> int:
+    """How many items, of so many rows each, to leave out so that the others and a line about them fit."""
+    return 0 if sum(rows) <= room else sum(so_far > room - 1 for so_far in accumulate(rows))
+
+
+def _quiet_s(item: ItemState, now: float) -> float:
+    """How long nothing has happened in a running item, or 0 if that is not long yet."""
+    seconds = now - (item.last_at or now)
+    return seconds if seconds >= _QUIET_S else 0
 
 
 def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
@@ -217,10 +231,16 @@ def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
         text = f"{count} {status}" if layout.narrow else f"{mark} {count} {status}"
         counts.append(Text(text, style if count else "dim"))
     counts = flow(counts, layout.width)
-    retrying = sum(item.retrying is not None for item in state.items.values())
-    retries = Text(f"{_RETRY[0]} {retrying} retrying", _RETRY[1])
-    if retrying and counts[-1].cell_len + 2 + retries.cell_len <= layout.width:
-        counts[-1] = _spread(counts[-1], retries, layout.width)
+    running = [item for item in state.items.values() if item.status == "running"]
+    retrying = sum(item.retrying is not None for item in running)
+    quiet = sum(not item.retrying and _quiet_s(item, now) > 0 for item in running)
+    more = Text()
+    for (mark, style), count, status in ((_RETRY, retrying, "retrying"), (_QUIET, quiet, "quiet")):
+        text = Text(f"{'   ' if more else ''}{mark} {count} {status}", style)
+        if count and counts[-1].cell_len + 2 + more.cell_len + text.cell_len <= layout.width:
+            more.append(text)
+    if more:
+        counts[-1] = _spread(counts[-1], more, layout.width)
 
     titles = [_spread(title, figures, layout.width)] if one_line else [title, figures]
     return [*titles, _bar(state, layout.width), *counts]
@@ -242,7 +262,12 @@ def _bar(state: RunState, width: int) -> Text:
 
 def _running(layout: _Layout, item: ItemState, now: float, text_rows: int) -> list[Text]:
     """A row of facts, and `text_rows` rows of what the item is doing. If that is 0, it goes into the row."""
-    mark = _RETRY if item.retrying else (_SPINNER[int(now * 10) % len(_SPINNER)], MARKS["running"][1])
+    mark = _SPINNER[int(now * 10) % len(_SPINNER)], MARKS["running"][1]
+    quiet = Text()
+    if item.retrying:
+        mark = _RETRY
+    elif seconds := _quiet_s(item, now):
+        mark, quiet = _QUIET, Text(f"quiet for {duration(seconds)}  ", _QUIET[1])
     left = _start(layout, mark, item, _step(item))
     seconds = now - (item.started_at or now)
     if layout.narrow:
@@ -252,8 +277,9 @@ def _running(layout: _Layout, item: ItemState, now: float, text_rows: int) -> li
         attempt = f"attempt {item.attempt}/{item.attempts}" if item.attempts else ""
         right = Text(f"{attempt}{_figures(seconds, item)}")
     if text_rows:
-        below = _doing(layout, item, layout.width - 2, text_rows)
-        return [_spread(left, right, layout.width), *(Text("  ").append(row) for row in below)]
+        first, *others = _doing(layout, item, layout.width - 2 - quiet.cell_len, text_rows)
+        below = [Text.assemble("  ", quiet, first), *(Text("  ").append(row) for row in others)]
+        return [_spread(left, right, layout.width), *below]
     room = layout.width - left.cell_len - right.cell_len - 6
     if room >= 10:
         left.append("   ").append(_doing(layout, item, room, 1)[0])

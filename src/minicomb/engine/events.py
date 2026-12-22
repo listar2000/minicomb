@@ -72,6 +72,8 @@ class ItemState:
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
+    last_at: float | None = field(default=None, compare=False)
+    """When something last happened in it, such as the use of a tool."""
     tokens: int = 0
     cost_usd: float = 0.0
     some_cost_unknown: bool = False
@@ -86,6 +88,7 @@ class ItemState:
 
     def _apply(self, event: Event) -> None:
         data = event.data
+        self.last_at = event.at
         match event.kind:
             case "item_started":
                 self.status = "running"
