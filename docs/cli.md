@@ -14,7 +14,7 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. It can be repeated. |
-| `--dry` | Check the pipeline, settings, items and keys, print them, and start nothing. It needs no `--out`, and does not look into the record, so it does not check `--redo`. |
+| `--dry` | Check the pipeline, settings, items, keys and the programs that a harness needs, print them, and start nothing. It needs no `--out`, and does not look into the record, so it does not check `--redo`. |
 
 Running the same command again resumes the run. It then shows all items of the record, also those that had ended before.
 
