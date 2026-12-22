@@ -1,0 +1,222 @@
+"""What the core suite does not reach: runs that are stopped, die or lose their reader, and mistakes in a command."""
+
+import io
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from minicomb._output import print_all
+from minicomb.cli import main
+from minicomb.record import open_record
+
+
+@pytest.fixture(autouse=True)
+def folder(tmp_path, monkeypatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    return tmp_path
+
+
+def write(name: str, body: str) -> None:
+    """Save a pipeline called `pipe` as `<name>.py`. All tests share one process, so each needs its own name."""
+    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import Reject, step\n"
+    Path(f"{name}.py").write_text(f"{imports}\n@step\nasync def pipe(ws):\n    Path('started').touch()\n{body}")
+
+
+def start(name: str) -> subprocess.Popen[str]:
+    """Run a pipeline in a process of its own, until it has begun."""
+    run = subprocess.Popen(
+        [sys.executable, "-c", "from minicomb.cli import entry; entry()", "run", f"{name}.py:pipe", "--out", "june"],
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    wait_for(Path("started").exists)
+    return run
+
+
+def wait_for(condition) -> None:
+    limit = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < limit, "it took too long"
+        time.sleep(0.01)
+
+
+def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short():
+    write(
+        "slow_to_stop",
+        """
+    try:
+        await asyncio.sleep(60)
+    finally:
+        Path("stopping").touch()
+        await asyncio.sleep(0.3)
+        Path("stopped").touch()
+""",
+    )
+    run = start("slow_to_stop")
+    run.send_signal(signal.SIGINT)
+    wait_for(Path("stopping").exists)
+    for _ in range(2):
+        run.send_signal(signal.SIGINT)
+        time.sleep(0.05)
+    output = run.communicate(timeout=10)[0]
+
+    assert Path("stopped").exists(), output
+    assert run.returncode == 1
+    assert "Traceback" not in output
+    state = open_record(Path("june")).state()
+    assert state.ended_at is not None
+    assert state.items["item"].status == "waiting", "the same command goes on with it"
+
+
+def test_several_signals_at_once_do_not_cut_the_clean_up_short():
+    write(
+        "signals",
+        """
+    import os, signal
+    try:
+        for _ in range(4):
+            os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.sleep(60)
+    finally:
+        await asyncio.sleep(0.1)
+        Path("stopped").touch()
+""",
+    )
+    assert main(["run", "signals.py:pipe", "--out", "june"]) == 1
+    assert Path("stopped").exists()
+
+
+def test_a_later_ctrl_c_ends_a_run_whose_pipeline_blocks_the_event_loop():
+    write("blocks", "    time.sleep(60)\n")
+    run = start("blocks")
+    run.send_signal(signal.SIGINT)
+    time.sleep(1.1)
+    run.send_signal(signal.SIGINT)
+    output = run.communicate(timeout=10)[0]
+
+    assert run.returncode == 1
+    assert "Traceback" not in output
+    assert open_record(Path("june")).state().ended_at is not None
+
+
+def test_a_thread_that_hangs_is_named_and_ctrl_c_ends_it():
+    write("hangs", "    await asyncio.wait_for(asyncio.to_thread(time.sleep, 60), 0.1)\n")
+    run = start("hangs")
+    assert run.stdout
+    output = ""
+    while "Ctrl-C ends it" not in output:
+        line = run.stdout.readline()
+        assert line, output
+        output += line
+    run.send_signal(signal.SIGINT)
+    output += run.communicate(timeout=10)[0]
+
+    assert run.returncode == 1
+    assert "1 failed" in output, "the run had ended, so it is reported as usual"
+    assert "Traceback" not in output
+
+
+def test_a_run_whose_output_nobody_reads_any_more_stops_and_fails_no_item():
+    write(
+        "talks",
+        "    for _ in range(500):\n        await tick(ws)\n\n@step\nasync def tick(ws): await asyncio.sleep(0.01)\n",
+    )
+    run = start("talks")
+    assert run.stdout
+    run.stdout.close()
+
+    assert run.wait(timeout=10) == 1
+    record = open_record(Path("june"))
+    assert not record.live
+    assert record.state().items["item"].status == "waiting"
+
+
+def test_watch_and_show_tell_that_a_run_died(capsys):
+    write("dies", "    await asyncio.sleep(60)\n")
+    run = start("dies")
+    run.kill()
+    run.communicate()
+
+    assert main(["watch", "june"]) == 1
+    assert "died" in capsys.readouterr().out
+    assert main(["show", "june", "item"]) == 0
+    assert "waiting" in capsys.readouterr().out, "nothing is running any more"
+
+
+def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
+    write("resumes", "    if ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
+    for id in ("heron", "newt"):
+        Path("items", id).mkdir(parents=True)
+        Path("items", id, "topic.md").write_text(id)
+    command = ["run", "resumes.py:pipe", "items", "--out", "june"]
+    assert main(command) == 1
+    capsys.readouterr()
+
+    assert main(command) == 1, "newt is still rejected"
+    resumed = capsys.readouterr().out
+    assert "✓ 1 done   ✗ 1 rejected" in resumed
+    assert "too shy" in resumed, "it is why the exit code is 1"
+    assert "0:00  heron" not in resumed, "that was in the first run"
+    assert main(["watch", "june"]) == 1
+    assert capsys.readouterr().out == resumed
+
+
+def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "60")
+    reason = "still too vague after three rounds, because the page never names the habitat of the animal"
+    write("rejects", f"    raise Reject({reason!r})\n")
+    id = "-a-rather-long-name-for-an-item-that-nobody-will-want-to-type"
+    Path("items", id).mkdir(parents=True)
+    assert main(["run", "rejects.py:pipe", "items", "--out", "june"]) == 1
+    assert f"minicomb show june -- {id}\n" in capsys.readouterr().out
+
+    assert main(["show", "june", "--", id]) == 0
+    shown = capsys.readouterr().out
+    assert f"june/items/{id}/workspace/\n" in shown
+    assert reason in " ".join(shown.split())
+
+
+def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
+    write("has_a_bug", "    pass\n\nwriter = Agnt('writer')\n")
+
+    assert main(["run", "has_a_bug.py:pipe", "--out", "june"]) == 2
+
+    shown = capsys.readouterr().err
+    assert 'has_a_bug.py", line 10' in shown
+    assert "NameError: name 'Agnt' is not defined" in shown
+    assert "importlib" not in shown, "only the pipeline's own code"
+
+
+@pytest.mark.parametrize(
+    ("command", "advice"),
+    [
+        (["rnu"], "did you mean run?"),
+        (["run"], "minicomb run PIPELINE [ITEMS] --out RECORD"),
+        (["run", "a.py:pipe", "--ot", "june"], "did you mean --out?"),
+        (["run", "a.py:pipe", "items", ""], "'' is one argument too many"),
+        (["run", "a.py:pipe", "--dry=1"], "--dry takes no value"),
+        (["run", "a.py:pipe"], "--out runs/june"),
+        (["run", "a.py:pipe", "--out", "june", "--set", "run.attempts"], "--set run.attempts=5"),
+        (["run", "a.py:pipe", "--out", "june", "--at-once", "0"], "--at-once 0: expected a whole number, at least 1"),
+        (["run", "a.py:pipe", "--out", "june", "--again", "done"], "--redo STEP"),
+    ],
+)
+def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys, command, advice):
+    assert main(command) == 2
+    assert advice in capsys.readouterr().err
+
+
+def test_output_that_cannot_show_our_marks_gets_question_marks(monkeypatch):
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
+    print_all("✓ heron")
+    sys.stdout.seek(0)
+    assert sys.stdout.read() == "? heron\n"

@@ -83,9 +83,14 @@ class Record:
     def state(self) -> RunState:
         return fold(self.events())
 
-    def item(self, id: str) -> ItemRecord:
-        """Raise `MinicombError` for an unknown item, naming the known ones."""
-        items = self.state().items
+    def value(self, id: str) -> Any:
+        """What the pipeline returned for an item. It reads nothing else, so it is quick for many items."""
+        return (_outcome(self.path / "items" / id) or {"value": None})["value"]
+
+    def item(self, id: str, state: RunState | None = None) -> ItemRecord:
+        """Raise `MinicombError` for an unknown item, naming the known ones. With the `state` of the record, it does not
+        read all events again."""
+        items = (state or self.state()).items
         if id not in items:
             raise MinicombError(f'{self.path} has no item "{id}"; it has {", ".join(items) or "none"}')
         folder = self.path / "items" / id

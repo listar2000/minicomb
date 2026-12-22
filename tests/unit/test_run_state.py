@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from minicomb.events import Event, fold
+from minicomb.events import Event, fold, sum_steps
 
 
 def event(kind: Any, item: str | None = None, step: str | None = None, **data: Any) -> Event:
@@ -152,3 +152,29 @@ def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():
         state.apply(again)
     assert state.items["a"].some_cost_unknown, "what was spent stays, and so does what is not known about it"
     assert not state.items["b"].some_cost_unknown
+
+
+def test_the_sum_of_a_step_includes_the_steps_inside_it_and_earlier_runs_and_one_that_was_cut_off_waits():
+    def run(start: float, *middle: tuple[str, str, dict]) -> list[Event]:
+        steps = [("step_started", "pipe", {}), ("step_started", "pipe/draft", {})]
+        steps += [
+            *middle,
+            ("step_ended", "pipe/draft", {"outcome": "done"}),
+            ("step_ended", "pipe", {"outcome": "failed"}),
+        ]
+        inside = [Event(kind, start + n, "otter", step, data) for n, (kind, step, data) in enumerate(steps)]
+        return [Event("item_started", start, "otter"), *inside, Event("run_ended", start + 100)]
+
+    usage = {"input_tokens": 100, "output_tokens": 20, "cost_usd": 0.01}
+    unknown = {**usage, "cost_usd": None}
+    attempt = {"attempt": 1, "attempts": 3, "agent": "writer"}
+    first = run(
+        0, ("attempt_started", "pipe/draft", attempt), ("usage", "pipe/draft", usage), ("usage", "pipe", unknown)
+    )
+    steps = sum_steps([*first, *run(1000, ("call_reused", "pipe/draft", {"name": "writer.work"}))], "otter")
+
+    assert [(path, step.status, step.seconds, step.attempts, step.tokens) for path, step in steps.items()] == [
+        ("pipe", "waiting", 6 + 4, 1, 240),
+        ("pipe/draft", "done", 4 + 2, 1, 120),
+    ]
+    assert [step.some_cost_unknown for step in steps.values()] == [True, False]
