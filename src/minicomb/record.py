@@ -16,6 +16,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from importlib import import_module
 from operator import attrgetter
@@ -351,10 +352,11 @@ def _outcome(folder: Path) -> dict[str, Any] | None:
 
 def _saved_calls(folder: Path) -> list[SavedCall]:
     """The calls of an item, in the order they were saved."""
-    folders = [path for path in folder.glob("calls/*") if not path.name.startswith(".")]
-    return [
-        SavedCall(**json.loads((path / "call.json").read_bytes()), folder=path) for path in sorted(folders, key=_number)
-    ]
+    calls = []
+    for path in sorted((path for path in folder.glob("calls/*") if not path.name.startswith(".")), key=_number):
+        with suppress(FileNotFoundError):  # A run may replace a call while someone reads the record.
+            calls.append(SavedCall(**json.loads((path / "call.json").read_bytes()), folder=path))
+    return calls
 
 
 def _number(folder: Path) -> int:
