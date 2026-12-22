@@ -133,39 +133,17 @@ class SandboxProvider(Protocol):
 
 
 @dataclass(frozen=True)
-class ToolCall:
-    id: str
-    name: str
-    arguments: Mapping[str, Any] | str
-    """What the model wrote, as text, when that is not a JSON object."""
-
-
-@dataclass(frozen=True)
 class Message:
-    """One message of a chat. An `assistant` message may carry tool calls; a `tool` message answers one."""
+    """One message of a chat."""
 
-    role: Literal["system", "user", "assistant", "tool"]
+    role: Literal["system", "user", "assistant"]
     text: str
-    tool_calls: tuple[ToolCall, ...] = ()
-    tool_call_id: str | None = None
-    reasoning: Mapping[str, Any] | None = None
-    """The `reasoning` of the completion that an `assistant` message came from."""
-
-
-@dataclass(frozen=True)
-class Tool:
-    """A function the model may call. `parameters` is a JSON Schema."""
-
-    name: str
-    description: str
-    parameters: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
 class CompletionRequest:
     model: str
     messages: tuple[Message, ...]
-    tools: tuple[Tool, ...] = ()
     schema: Mapping[str, Any] | None = None
     """A JSON Schema the reply should match. The endpoint asks for it; minicomb checks the reply itself."""
     options: Mapping[str, Any] = field(default_factory=dict)
@@ -175,13 +153,9 @@ class CompletionRequest:
 @dataclass(frozen=True)
 class Completion:
     text: str
-    tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage = Usage()
     cut: bool = False
     """Whether the model stopped only because it reached its output limit."""
-    reasoning: Mapping[str, Any] | None = None
-    """What the model thought, in a form that only the endpoint knows. When the model uses tools, send it back in the
-    message of this completion. Without it, the model thinks everything through again after each result."""
 
 
 @runtime_checkable
