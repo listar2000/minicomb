@@ -166,7 +166,7 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     """
     overrides = overrides or {}
     tables = _read_file(path) if path else {}
-    folder = path.parent if path else Path()
+    folder = (path.parent if path else Path()).absolute()  # A step may change the current folder later.
     settings = _to_settings(tables, str(path), folder)
     # `default` goes first, because a name without a table starts with a copy of it.
     for key in sorted(overrides, key=lambda key: key.split(".")[1:2] != [DEFAULT]):
