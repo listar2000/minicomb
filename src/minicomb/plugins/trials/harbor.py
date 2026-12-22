@@ -10,7 +10,8 @@ import secrets
 import signal
 import sys
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,8 @@ _HOUR_S = 3600
 _LIMIT_S = 24 * _HOUR_S
 """Harbor limits each part of a trial itself, so this only ends a Harbor that hangs."""
 _CLEANUP_S = 120
+_LOOK_AGAIN_S = 2
+"""How often to look how many trials have ended."""
 
 # Modal's own errors, as a traceback names them, except those that say that the task asks for something wrong.
 _PLATFORM_FAULT = re.compile(
@@ -65,7 +68,14 @@ class HarborRunner:
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
 
     async def run(
-        self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, *, times: int, out: Path
+        self,
+        task: Path,
+        solver: AgentSettings | None,
+        endpoint: Endpoint | None,
+        *,
+        times: int,
+        out: Path,
+        on_ended: Callable[[int], None] | None = None,
     ) -> Sequence[Trial]:
         out.mkdir(parents=True, exist_ok=True)
         out = out.resolve()  # Harbor's own folder for the job, so that `harbor view` can show it.
@@ -87,7 +97,7 @@ class HarborRunner:
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
         variables = {name: value for name, value in os.environ.items() if name in _PASSED_ON}
-        code = await _run_harbor(out, {**variables, **self._env, key_name: key})
+        code = await _run_harbor(out, {**variables, **self._env, key_name: key}, on_ended or (lambda _: None))
 
         printed = (out / "harbor.log").read_text(errors="replace").strip()[-2000:]
         if code < 0 or (code and _PLATFORM_FAULT.search(printed)):
@@ -147,7 +157,7 @@ def _agent(solver: AgentSettings | None, endpoint: Endpoint | None, key_name: st
     }
 
 
-async def _run_harbor(folder: Path, variables: Mapping[str, str]) -> int:
+async def _run_harbor(folder: Path, variables: Mapping[str, str], on_ended: Callable[[int], None]) -> int:
     """Run `job.json`. The task may read any of the `variables`."""
     with (folder / "harbor.log").open("wb") as output:
         process = await asyncio.create_subprocess_exec(
@@ -168,9 +178,17 @@ async def _run_harbor(folder: Path, variables: Mapping[str, str]) -> int:
             stderr=output,
             start_new_session=True,
         )
+    told = 0
     try:
         async with asyncio.timeout(_LIMIT_S):
-            return await process.wait()
+            while True:
+                with suppress(TimeoutError):
+                    return await asyncio.wait_for(process.wait(), _LOOK_AGAIN_S)
+                with suppress(TransientError):  # Harbor has not written it yet, or is writing it now.
+                    ended = _read_result(folder)["stats"]["n_completed_trials"]
+                    if ended != told:
+                        told = ended
+                        on_ended(ended)
     except TimeoutError:
         raise TransientError(f"Harbor did not finish within {_LIMIT_S} seconds") from None
     finally:

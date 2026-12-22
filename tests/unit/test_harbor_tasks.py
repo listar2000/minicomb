@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, TransientError, harbor, step, verify
+from minicomb.engine.record import open_record
 from minicomb.harbor import solution_fails, solve
 from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
@@ -244,6 +245,31 @@ async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_wa
     item = await world.run_one(pipeline, TASK)
 
     assert item.value == [None, 1.0], item.reason
+
+
+@pytest.mark.parametrize("times", [2, 1])
+async def test_a_person_sees_how_many_of_several_trials_have_ended(world, monkeypatch, times):
+    run = FakeTrialRunner.run
+
+    async def run_and_tell(self, *arguments, on_ended=None, **named):
+        trials = await run(self, *arguments, **named)
+        if on_ended:
+            on_ended(1)
+        return trials
+
+    monkeypatch.setattr(FakeTrialRunner, "run", run_and_tell)
+    world.agent("solver")
+    world.trials([1.0, None, 0.0] if times == 2 else [1.0])
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, Agent("solver"), times=times, replacements=1)
+
+    await world.run_one(pipeline, TASK)
+
+    events = [event for event in open_record(world.out).events() if event.kind == "trials_ended"]
+    told = list(dict.fromkeys((event.data["ended"], event.data["trials"]) for event in events))
+    assert told == ([(0, 2), (1, 2), (2, 2), (2, 3), (3, 3)] if times == 2 else [])
 
 
 def change_trials(monkeypatch, change: Callable[[Trial], Trial]) -> None:

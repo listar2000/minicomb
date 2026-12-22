@@ -8,6 +8,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from importlib.metadata import distributions
+from inspect import signature
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -124,10 +125,22 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
     async def run(count: int) -> Sequence[Trial]:
         # The runner may write into the task, so each run gets its own copy.
         copy = await in_thread(task.fork)
+        before = len(trials)
+
+        def on_ended(ended: int) -> None:
+            emit("trials_ended", ended=before + ended, trials=before + count)
+
+        # A single trial has no progress to show, and not every trial runner knows how far it is.
+        followed = times > 1 and "on_ended" in signature(runner.run).parameters
         spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
         try:
             async with kept_folder("harbor", name) as out:
-                ran = await runner.run(copy.path, settings, endpoint, times=count, out=out)
+                if followed:
+                    on_ended(0)
+                    ran = await runner.run(copy.path, settings, endpoint, times=count, out=out, on_ended=on_ended)
+                    on_ended(count)
+                else:
+                    ran = await runner.run(copy.path, settings, endpoint, times=count, out=out)
             spent = [trial.usage or Usage() for trial in ran]
             return ran
         finally:

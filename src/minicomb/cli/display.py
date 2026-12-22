@@ -104,7 +104,7 @@ def _print_changes(console: Console, earlier: Iterable[Event]) -> Iterator[Calla
         if event.kind == "step_ended" and not item.steps:
             return  # That was the pipeline itself, so the item ends too, and its line says more.
         change = (item.status, _step(item), item.attempt, item.retries)
-        if printed.get(item.id) != change:
+        if printed.get(item.id) != change or (event.kind == "trials_ended" and item.trials):
             printed[item.id] = change
             print(_plain_line(state, item, event.at), flush=True)
 
@@ -121,6 +121,8 @@ def _plain_line(state: RunState, item: ItemState, now: float) -> str:
         parts.append(f"attempt {item.attempt}/{item.attempts}")
     if item.retrying:
         parts.append(_retry(item))
+    elif item.trials:
+        parts.append(_trials(item))
     if item.reason:
         parts.append(clean(item.reason))
     return "  ".join(part for part in parts if part)
@@ -266,6 +268,8 @@ def _doing(layout: _Layout, item: ItemState, width: int, rows: int) -> list[Text
     written = next((line for line in map(clean, reversed(item.text.splitlines())) if line), None)
     if item.retrying:
         text, style = _retry(item), _RETRY[1]
+    elif item.trials:
+        text = _trials(item)
     elif written:
         text, streams = written, not written.startswith("→ ")
     elif item.problems:
@@ -315,6 +319,10 @@ def _step(item: ItemState) -> str:
 
 def _retry(item: ItemState) -> str:
     return f"retry {item.retry}: {clean(item.retrying or '')}"
+
+
+def _trials(item: ItemState) -> str:
+    return f"{item.trials_ended} of {item.trials} trials ended"
 
 
 def _spread(left: Text, right: Text, width: int) -> Text:
