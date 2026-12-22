@@ -83,6 +83,10 @@ async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world)
     assert solutions == [{"solve.sh"}]
 
 
+def test_a_report_names_the_check_as_the_pipeline_does():
+    assert solution_fails("wrong").name == "solution_fails"
+
+
 async def test_a_problem_shows_how_long_output_ends_and_not_a_file_that_a_link_leads_to(world, tmp_path):
     (tmp_path / "private.txt").write_text("a private note")
 
@@ -197,5 +201,21 @@ async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete
 
     await world.run_one(pipeline, TASK)
 
+    assert world.state.cost_usd == 0.5
+    assert world.state.some_cost_unknown
+
+
+async def test_trials_that_the_platform_cut_off_make_the_cost_of_the_run_incomplete(world, monkeypatch):
+    let_trials_spend(monkeypatch, Usage(100, 10, 0.5))
+    world.agent("solver")
+    world.trials([TransientError("the platform is full"), 1.0])
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, Agent("solver"), times=1)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "done", item.reason
     assert world.state.cost_usd == 0.5
     assert world.state.some_cost_unknown

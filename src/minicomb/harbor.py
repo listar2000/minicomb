@@ -89,11 +89,15 @@ async def _run_trials(ws: Workspace, solver: Agent | None, times: int, replaceme
     async def run(count: int) -> Sequence[Trial]:
         # The runner may write into the task, so each run gets its own copy.
         copy = await in_thread(task.fork)
-        ran = await runner.run(copy.path, settings, endpoint, times=count, out=new_folder())
-        if solver:  # The task's own solution uses no model.
-            for trial in ran:
-                emit("usage", **asdict(trial.usage or Usage(cost_usd=None)))
-        return ran
+        spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
+        try:
+            ran = await runner.run(copy.path, settings, endpoint, times=count, out=new_folder())
+            spent = [trial.usage or Usage() for trial in ran]
+            return ran
+        finally:
+            if solver:  # The task's own solution uses no model.
+                for usage in spent:
+                    emit("usage", **asdict(usage))
 
     trials: list[Trial] = []
     while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):
