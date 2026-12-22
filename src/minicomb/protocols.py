@@ -24,11 +24,12 @@ READING = "/reading"
 
 @dataclass(frozen=True)
 class Usage:
-    """What a turn, a completion or a trial spent. `cost_usd` is None when the endpoint does not report it."""
+    """What a turn, a completion or a trial spent."""
 
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None
+    """None when the endpoint does not report it, also when only a part of the cost is known."""
 
 
 # Sandboxes
@@ -57,7 +58,13 @@ class ExecResult:
 
 @runtime_checkable
 class Sandbox(Protocol):
-    """One running sandbox. Commands in it run as root, whatever user the image names."""
+    """One running sandbox. Commands in it run as root, whatever user the image names. Its folders are given as absolute
+    paths.
+
+    `exec`, `upload` and `download` raise `TransientError` when the sandbox has ended, for example after its
+    `lifetime_s`, also when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a
+    plug-in has to look.
+    """
 
     async def exec(
         self,
@@ -76,10 +83,9 @@ class Sandbox(Protocol):
         belong in `env` or `stdin`, never in `command`.
 
         The call returns soon after the command itself has ended, even if a process that it left in the background
-        holds the output open.
+        holds the output open. That process goes on running, and what it still prints may be lost.
 
-        Raise `TransientError` when the sandbox has ended, for example after its `lifetime_s`. Minicomb never retries
-        this call itself, because the command may have done half its work.
+        Minicomb never retries this call itself, because the command may have done half its work.
         """
         ...
 

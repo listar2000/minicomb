@@ -29,7 +29,8 @@ class Reject(MinicombError):
 
 
 class FileProblem(Reject):
-    """A workspace file is missing or unreadable, or a Dockerfile in it does not build.
+    """A workspace file is missing or unreadable, a Dockerfile in it does not build, or a sandbox lacks a folder to
+    download.
 
     Inside a check it counts as a problem the check found.
     """
