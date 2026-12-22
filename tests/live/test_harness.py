@@ -22,7 +22,7 @@ from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
 from minicomb.settings import AgentSettings, EndpointSettings, SandboxSettings, Settings, load_plugin
 from tests.live import scripted_model
-from tests.live.needs import BEDROCK, MODAL_KEYS, SERVICES, Service, needs
+from tests.live.needs import BEDROCK, CLOUDS, SERVICES, Service, needs
 from tests.live.scripted_model import Answer, refuses, runs, says
 from tests.support.world import write_files
 
@@ -147,9 +147,9 @@ async def test_a_service_that_is_down_may_come_back(agent):
 
 
 @pytest.mark.timeout(600)
-@needs(*MODAL_KEYS)
+@pytest.mark.parametrize("cloud", [pytest.param(cloud, marks=needs(*keys)) for cloud, keys in CLOUDS.items()])
 @pytest.mark.parametrize("service", SERVICES)
-async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Service, tmp_path):
+async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Service, cloud: str, tmp_path):
     if name == "claude-code" and service is BEDROCK:
         pytest.skip("on Bedrock, Claude models have an address of their own")
 
@@ -163,7 +163,7 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     settings = Settings(
         agents={"writer": AgentSettings("writer", harness=name, model=service.model)},
         endpoints={"default": EndpointSettings(url=service.url, key_env=service.key_env)},
-        sandboxes={"default": SandboxSettings(use="modal", image="python:3.12", network=False)},
+        sandboxes={"default": SandboxSettings(use=cloud, image="python:3.12", network=False)},
     )
     state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)
 

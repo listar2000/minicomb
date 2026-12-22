@@ -42,6 +42,6 @@ The harness calls the model from the sandbox, so the endpoint's key is there and
 
 ## A sandbox without a network
 
-An agent whose sandbox has `network = false` still reaches its model over HTTPS, and nothing else. That works with [`modal`](../sandboxes/modal.md). With [`docker`](../sandboxes/docker.md) it does not, so an item fails as soon as it needs such an agent.
+An agent whose sandbox has `network = false` still reaches its model over HTTPS, and nothing else. That works with [`modal`](../sandboxes/modal.md) and [`sail`](../sandboxes/sail.md). With [`docker`](../sandboxes/docker.md) it does not, so an item fails as soon as it needs such an agent.
 
 The model's service has to be reachable from the sandbox. A service at `localhost` on your own machine is not.
