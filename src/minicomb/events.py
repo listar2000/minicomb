@@ -70,6 +70,8 @@ class ItemState:
     ended_at: float | None = None
     tokens: int = 0
     cost_usd: float = 0.0
+    some_cost_unknown: bool = False
+    """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
     _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
     _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
@@ -110,6 +112,7 @@ class ItemState:
             case "usage":
                 self.tokens += data["input_tokens"] + data["output_tokens"]
                 self.cost_usd += data["cost_usd"] or 0
+                self.some_cost_unknown |= data["cost_usd"] is None
             case "item_ended":
                 self.status = data["status"]
                 self.reason = data["reason"]
@@ -162,7 +165,9 @@ class RunState:
     def _set_waiting(self, ids: Iterable[str]) -> None:
         for id in ids:
             old = self.items.get(id, ItemState(id))
-            self.items[id] = ItemState(id, tokens=old.tokens, cost_usd=old.cost_usd)
+            self.items[id] = ItemState(
+                id, tokens=old.tokens, cost_usd=old.cost_usd, some_cost_unknown=old.some_cost_unknown
+            )
 
     def count(self, status: Status) -> int:
         return sum(item.status == status for item in self.items.values())
@@ -174,6 +179,10 @@ class RunState:
     @property
     def cost_usd(self) -> float:
         return sum(item.cost_usd for item in self.items.values())
+
+    @property
+    def some_cost_unknown(self) -> bool:
+        return any(item.some_cost_unknown for item in self.items.values())
 
 
 def fold(events: Iterable[Event]) -> RunState:
