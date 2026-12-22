@@ -10,31 +10,37 @@ from tests.support.fakes import FakeSandboxProvider
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
 
 
-async def test_closing_a_chat_while_its_sandbox_is_being_created_leaves_none(world, monkeypatch):
-    starting = asyncio.Event()
+async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_gone(world, monkeypatch):
+    creating = asyncio.Event()
     create = FakeSandboxProvider.create
 
     async def create_slowly(provider, spec):
-        starting.set()
-        await asyncio.sleep(0.05)
-        return await create(provider, spec)
+        creating.set()
+        try:
+            return await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            sandbox = await create(provider, spec)  # It was too late to stop the platform.
+            await asyncio.sleep(0.05)
+            await sandbox.stop()
+            raise
 
     @step
     async def pipeline(ws):
         chat = Agent("helper").chat(ws)
         talking = asyncio.create_task(chat.say("Hello."))
-        await starting.wait()
+        await creating.wait()
         await chat.close()
-        await asyncio.wait([talking], timeout=0.2)
-        with pytest.raises(MinicombError, match="closed"):
-            await chat.say("Are you still there?")
-        return world.open_sandboxes
+        stopped = [sandbox.stopped for sandbox in world.sandboxes]
+        for reply in (talking, chat.say("Are you still there?")):
+            with pytest.raises(MinicombError, match="closed"):
+                await reply
+        return stopped
 
     monkeypatch.setattr(FakeSandboxProvider, "create", create_slowly)
-    world.agent("helper", lambda turn: "Hello.")
+    world.agent("helper")
     item = await world.run_one(pipeline)
 
-    assert item.value == 0, item.reason
+    assert item.value == [True], item.reason
 
 
 async def test_a_turn_that_is_sent_again_starts_from_the_same_files(world):
@@ -75,6 +81,33 @@ async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one
 
     assert (outcomes["signed"].value, outcomes["unsigned"].status) == (1, "rejected"), outcomes
     assert (len(world.turns("writer")), len(world.sandboxes)) == (3, 3), "only the unsigned letter needed the agent"
+
+
+async def test_files_that_passed_without_another_turn_still_depend_on_the_agent_that_made_them(world):
+    broken = True
+
+    @check
+    def online(ws):
+        if broken:
+            raise RuntimeError("the site does not answer")
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[online])
+        raise RuntimeError("a bug, so that the item runs every time")
+
+    def writer(turn):
+        turn.write("page.md", "Page.")
+
+    world.agent("writer", writer)
+    await world.run_one(pipeline)
+    broken = False
+    await world.run_one(pipeline)
+    assert len(world.turns("writer")) == 1
+    world.agent("writer", writer, model="writer/2")
+    await world.run_one(pipeline)
+
+    assert len(world.turns("writer")) == 2
 
 
 async def test_a_loop_is_made_again_when_a_folder_it_reads_has_changed(world, tmp_path):
@@ -120,3 +153,25 @@ async def test_json_in_a_code_block_is_accepted(world, reply):
     world.llm("editor", [reply])
 
     assert (await world.run_one(pipeline)).value == {"size": 9}
+
+
+async def test_a_wrong_schema_is_an_error_before_the_model_is_asked(world):
+    @step
+    async def pipeline(ws):
+        await LLM("editor").ask("How long is it?", schema={"type": "nubmer"})
+
+    world.llm("editor", ["9"])
+    item = await world.run_one(pipeline)
+
+    assert (item.status, len(world.requests("editor"))) == ("failed", 0)
+    assert "nubmer" in item.reason
+
+
+async def test_not_a_number_is_not_a_reply_in_json(world):
+    @step
+    async def pipeline(ws):
+        return await LLM("editor").ask("How good is it?", schema={"type": "number", "maximum": 5})
+
+    world.llm("editor", ["NaN", "4"])
+
+    assert (await world.run_one(pipeline)).value == 4

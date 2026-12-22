@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 from collections.abc import Mapping, Sequence
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import asdict, dataclass
@@ -72,6 +73,7 @@ class Chat:
             if reply.unfinished:
                 raise MinicombError(f"{self._partner.name}: {reply.unfinished}")
             return reply.text
+        validator_for(schema).check_schema(dict(schema))
         faults: list[str] = []
         for _ in range(4):  # The message, and three corrections.
             reply = await self._send(message, schema)
@@ -97,7 +99,13 @@ class Chat:
         if self._turn and not self._turn.done():
             raise MinicombError(f"{self._partner.name} is still replying; wait for that, or open another chat")
         self._turn = asyncio.create_task(self._partner.send(message, schema))
-        return await self._turn
+        try:
+            return await self._turn
+        except asyncio.CancelledError:
+            caller = asyncio.current_task()
+            if self._closed and caller and not caller.cancelling():
+                raise MinicombError(f"this chat with {self._partner.name} was closed before the reply came") from None
+            raise
 
     async def __aenter__(self) -> Self:
         return self
@@ -139,6 +147,7 @@ class Agent:
         folders = _workspaces(reading)
 
         async def loop(start: Start | None) -> Work:
+            agent_settings(self.name)  # It made the files that `start` holds, even if they pass without a turn now.
             files = await asyncio.to_thread((start.files if start else ws).fork)
             used = start.attempts if start else 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
@@ -182,7 +191,8 @@ class Agent:
 
     def chat(self, ws: Workspace, *, reading: Reading | None = None) -> Chat:
         """Open a conversation. The agent gets `ws` as it is at each message, and after each reply `ws` holds its
-        edits. A turn that was stopped leaves its edits there too, because the agent remembers making them."""
+        edits. So it does after a turn that `turn_timeout_s` stopped, because the agent remembers making them. If you
+        cancel `say` yourself, the edits of that turn are lost."""
         return Chat(_OpenAgent(self.name, ws, _workspaces(reading)))
 
 
@@ -309,12 +319,17 @@ def _workspaces(reading: Reading | None) -> dict[str, Workspace]:
 
 
 async def _replace(ws: Workspace, files: Workspace) -> None:
-    """Make `ws` equal `files`. A thread cannot be stopped, so on cancellation this waits until it has finished."""
-    copying = asyncio.ensure_future(asyncio.to_thread(ws.adopt, files))
+    """Make `ws` equal `files`, and delete `files`. A thread cannot be stopped, so on cancellation this waits for it."""
+
+    def move() -> None:
+        ws.adopt(files)
+        shutil.rmtree(files.path, ignore_errors=True)  # What cannot be deleted goes when the item ends.
+
+    moving = asyncio.ensure_future(asyncio.to_thread(move))
     try:
-        await asyncio.shield(copying)
+        await asyncio.shield(moving)
     finally:
-        await asyncio.wait([copying])
+        await asyncio.wait([moving])
 
 
 def _exchange(message: str, reply: str) -> tuple[Message, ...]:
@@ -336,8 +351,13 @@ def _json_in(reply: str, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
     """The JSON value in a reply, which may be in a code block, and why it does not match."""
     blocks = re.findall(r"^```\w*\n(.*?)^```", reply, re.DOTALL | re.MULTILINE)
     try:
-        value = json.loads(blocks[-1] if blocks else reply)
+        value = json.loads(blocks[-1] if blocks else reply, parse_constant=_refuse)
     except ValueError as error:
         return None, [f"it is not JSON: {error}"]
     errors = validator_for(schema)(schema).iter_errors(value)
     return value, [f"{error.json_path}: {error.message}" for error in errors]
+
+
+def _refuse(constant: str) -> None:
+    """Python would read `NaN` and `Infinity`, and `NaN` is within every `maximum`."""
+    raise ValueError(f"{constant} is not a JSON value")
