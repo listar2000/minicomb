@@ -168,6 +168,7 @@ async def verify(ws: Workspace, checks: Checks) -> Report:
 
     If a check raises an error or `Reject`, so does this, and `ws` stays as it was, without any evidence.
     """
+    require_checks(checks)
     with changing(ws):
         return await saved_call(
             "verify",
@@ -176,6 +177,15 @@ async def verify(ws: Workspace, checks: Checks) -> Report:
             lambda _: _run(ws, checks),
             reuse=lambda report: "always" if report.passed else "until_again",
         )
+
+
+def require_checks(checks: Checks) -> None:
+    """Raise `TypeError` for anything that is not a check, such as a function whose author forgot `@check`."""
+    for entry in checks:
+        for checker in entry if isinstance(entry, tuple) else (entry,):
+            if not isinstance(checker, Checker):
+                name = getattr(checker, "__name__", repr(checker))
+                raise TypeError(f"{name} is not a check. A function needs `@check` above it.")
 
 
 type _Evidence = tuple[Workspace, set[str]]

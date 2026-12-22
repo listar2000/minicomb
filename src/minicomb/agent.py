@@ -31,7 +31,7 @@ from minicomb._context import (
     settings,
     to_the_end,
 )
-from minicomb.checks import Checks, check, verify
+from minicomb.checks import Checks, check, require_checks, verify
 from minicomb.errors import MinicombError, Reject
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, Usage
 from minicomb.sandbox import open_sandbox
@@ -146,6 +146,7 @@ class Agent:
         pass and otherwise carries their problems.
         """
         checks = [_made.bind(patterns=patterns_of(makes)), *until] if makes else until
+        require_checks(checks)  # Here too, because the first turn costs money and comes before `verify`.
         folders = _workspaces(reading)
 
         async def loop(start: Start | None) -> Work:
