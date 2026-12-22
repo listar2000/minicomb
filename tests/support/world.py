@@ -1,0 +1,252 @@
+"""The world outside minicomb, as one test wants it.
+
+A test says what each agent, LLM and trial does, runs a pipeline, and looks at how each item ended:
+
+    async def test_the_writer_writes(world):
+        def writer(turn):                     # `turn` is an AgentTurn
+            turn.write("plan.md", "Swim.")    # it edits real files
+            return "I wrote it."              # its reply; raise to fail the turn
+
+        world.agent("writer", writer)
+        world.llm("editor", [{"ok": True}])   # replies in order, or a function of the CompletionRequest
+
+        @step                                 # inside the test, because `@step` raises until minicomb exists
+        async def pipeline(ws):
+            await Agent("writer").work(ws, "Write plan.md.")
+
+        item = await world.run_one(pipeline, {"trip.json": {"stops": ["the lake"]}})
+        assert item.status == "done"
+        assert item.files["plan.md"] == "Swim."
+        assert len(world.turns("writer")) == 1
+
+`world.run` does the same for several items. Calling either again resumes the run. The `world` fixture is in
+`tests/conftest.py`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from minicomb.events import RunState
+from minicomb.protocols import CompletionRequest
+from minicomb.runner import run_pipeline
+from minicomb.settings import (
+    AgentSettings,
+    EndpointSettings,
+    LLMSettings,
+    RunSettings,
+    SandboxSettings,
+    Settings,
+    TrialSettings,
+)
+from minicomb.step import Step
+from tests.support import fakes
+from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
+
+KEY_ENV = "MINICOMB_TEST_KEY"
+"""The variable that holds the fake endpoint's key. The `world` fixture sets it to `KEY`."""
+KEY = "sk-fake-0123456789abcdef"
+
+type Files = Mapping[str, Any]
+"""The files of a folder by name. A value that is not text or bytes is written as JSON."""
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """How one item ended, from the files that docs/record.md lets anyone rely on."""
+
+    status: str
+    reason: str | None
+    problems: list[str]
+    value: Any
+    files: dict[str, str]
+    """The text of every file in the item's workspace."""
+
+
+class World:
+    """Scripts for everything outside minicomb, and a count of what was asked of it."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.out = folder / "record"
+        self.items = folder / "items"
+        self.limits: dict[str, Any] = {}
+        """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
+        self.arguments: dict[str, Any] = {}
+        """The settings' `pipeline` table."""
+        self.sandboxes: list[FakeSandbox] = []
+        """Every sandbox created so far."""
+        self.sandbox_errors: list[Exception] = []
+        """Raised, one for each, by the next sandboxes to be created."""
+        self.command_errors: list[Exception] = []
+        """Raised, one for each, by the next commands in any sandbox."""
+        self.trial_runs: list[TrialRun] = []
+        self.state = RunState()
+        """What the last run returned."""
+        self.endpoints: list[FakeEndpoint] = []
+        """Every endpoint made so far."""
+        self._agents: dict[str, AgentSettings] = {}
+        self._llms: dict[str, LLMSettings] = {}
+        self._scripts: dict[str, Script] = {}
+        self._trials: Script = []
+        self._turns: list[AgentTurn] = []
+        self._requests: list[CompletionRequest] = []
+        self._chats: Counter[str] = Counter()
+        self._written: Mapping[str, Files] | None = None
+        self._interruption: tuple[str, int, asyncio.Event] | None = None
+        fakes.current = self
+
+    # What a test sets up
+
+    def agent(self, name: str, script: Script | None = None, **settings: Any) -> None:
+        """Say what an agent does. `settings` are fields of its `AgentSettings`, such as `model`."""
+        self._scripts[name] = script or []
+        table = {"harness": "tests.support.fakes:FakeHarness", "model": f"{name}/1", **settings}
+        self._agents[name] = AgentSettings(name=name, **table)
+
+    def llm(self, name: str, script: Script, **settings: Any) -> None:
+        """Say what an LLM replies. Requests carry only a model, so `<name>/` has to stay in front of it."""
+        self._scripts[name] = script
+        self._llms[name] = LLMSettings(name=name, **{"model": f"{name}/1", **settings})
+
+    def trials(self, script: Script) -> None:
+        """Say which reward each trial gets."""
+        self._trials = script
+
+    @property
+    def settings(self) -> Settings:
+        fake = "tests.support.fakes:Fake"
+        return Settings(
+            run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
+            agents={"default": AgentSettings(harness=f"{fake}Harness", model="default/1"), **self._agents},
+            llms=self._llms,
+            endpoints={"default": EndpointSettings(use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)},
+            sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
+            trials=TrialSettings(use=f"{fake}TrialRunner"),
+            pipeline=self.arguments,
+        )
+
+    # Running
+
+    async def run(self, pipeline: Step, items: Mapping[str, Files] | None, **options: Any) -> dict[str, Outcome]:
+        """Run a pipeline and return how each item ended. `options` are those of `run_pipeline`."""
+        if items is not None and items != self._written:
+            shutil.rmtree(self.items, ignore_errors=True)
+            self.items.mkdir()
+            for name, files in items.items():
+                write_files(self.items / name, files)
+            self._written = items
+        folder = self.items if items is not None else None
+        self.state = await run_pipeline(pipeline, folder, self.out, self.settings, **options)
+        return self.outcomes()
+
+    async def run_one(self, pipeline: Step, files: Files | None = None, **options: Any) -> Outcome:
+        """Run a pipeline for one item, whose ID is `item`."""
+        return (await self.run(pipeline, {"item": files or {}}, **options))["item"]
+
+    async def start(
+        self, pipeline: Step, items: Mapping[str, Files], *, until: asyncio.Event
+    ) -> asyncio.Task[dict[str, Outcome]]:
+        """Start `run` and return it, still going, once `until` is set."""
+        run = asyncio.ensure_future(self.run(pipeline, items))
+        waiting = asyncio.ensure_future(until.wait())
+        await asyncio.wait([run, waiting], return_when=asyncio.FIRST_COMPLETED)
+        waiting.cancel()
+        if run.done():
+            run.result()
+            raise AssertionError("the run ended before the test could look at it")
+        return run
+
+    async def interrupt(self, pipeline: Step, items: Mapping[str, Files], *, agent: str, turn: int = 1) -> None:
+        """Run a pipeline, and cancel the run while `agent` works on the `turn`-th turn it ever gets."""
+        reached = asyncio.Event()
+        self._interruption = (agent, turn, reached)
+        run = await self.start(pipeline, items, until=reached)
+        run.cancel()
+        await asyncio.wait([run])
+        self._interruption = None
+        assert run.cancelled()
+
+    def outcomes(self) -> dict[str, Outcome]:
+        """How each item that ended did so."""
+        outcomes = {}
+        for path in sorted(self.out.glob("items/*/outcome.json")):
+            told = json.loads(path.read_text())
+            fields = {name: told[name] for name in ("status", "reason", "problems", "value")}
+            outcomes[path.parent.name] = Outcome(**fields, files=read_files(path.parent / "workspace"))
+        return outcomes
+
+    # What happened
+
+    def turns(self, agent: str) -> list[AgentTurn]:
+        """Every turn sent to an agent, in all its chats, including those that raised."""
+        return [turn for turn in self._turns if turn.agent == agent]
+
+    def requests(self, llm: str) -> list[CompletionRequest]:
+        """Every request sent to an LLM, including those that raised."""
+        return [request for request in self._requests if _llm_name(request) == llm]
+
+    @property
+    def open_sandboxes(self) -> int:
+        return sum(not sandbox.stopped for sandbox in self.sandboxes)
+
+    # What the fakes call
+
+    def count_chat(self, agent: str) -> int:
+        self._chats[agent] += 1
+        return self._chats[agent]
+
+    async def take_turn(self, turn: AgentTurn) -> Any:
+        self._turns.append(turn)
+        if self._interruption and self._interruption[:2] == (turn.agent, len(self.turns(turn.agent))):
+            self._interruption[2].set()
+            await asyncio.Event().wait()
+        return await play(self._script(turn.agent), turn)
+
+    async def answer(self, request: CompletionRequest) -> Any:
+        self._requests.append(request)
+        return await play(self._script(_llm_name(request)), request)
+
+    async def run_trial(self, run: TrialRun) -> float | None:
+        self.trial_runs.append(run)
+        return await play(self._trials, run)
+
+    def _script(self, name: str) -> Script:
+        if name not in self._scripts:
+            raise LookupError(f"this test has no script for {name}")
+        return self._scripts[name]
+
+
+def _llm_name(request: CompletionRequest) -> str:
+    return request.model.split("/")[0]
+
+
+def score(points: int, *quotes: tuple[str, str], why: str = "Because.") -> dict[str, Any]:
+    """A judge's entry for one criterion, quoting `(file, text)`. A whole verdict is `{"clear": score(1, ...), ...}`."""
+    return {"points": points, "why": why, "quotes": [{"file": file, "text": text} for file, text in quotes]}
+
+
+def write_files(folder: Path, files: Files) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content if isinstance(content, str) else json.dumps(content))
+
+
+def read_files(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): path.read_text(errors="replace")
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }

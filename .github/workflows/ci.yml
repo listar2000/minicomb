@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # `edited` because the title and the approval line are checked too.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Naming the shell adds `pipefail`, so a failure on the left of a pipe fails the step.
+    shell: bash
+
+env:
+  UV_VERSION: 0.13.6
+  UV_PYTHON: "3.12"
+  # The `<` keeps an unfilled `<name>` from counting.
+  APPROVAL: "^Core suite change approved by: *[^[:space:]<]"
+
+# On a pull request, HEAD is the branch merged into main. On a push to main, it is the new commit. Either way, its first
+# parent, HEAD^1, is main without the change, so comparing the two shows what the change does, even when main has moved on
+# since the branch began. The push needs this too: two changes that pass alone can break a test together.
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^[a-z][a-z0-9_/-]*: [a-z].*[^. ]$'
+          if [[ ! "$TITLE" =~ $pattern || ${#TITLE} -ge 70 ]]; then
+            echo "The title must be '<area>: <summary>', under 70 characters, with a lowercase summary and no final period."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          # Without its own name, this cache could be the smaller one that `core` saves.
+          cache-suffix: extras
+      # The extras let pyright see the types of the packages that built-in plug-ins import.
+      - run: uv sync --locked --all-extras
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run pyright
+      - name: Unit tests
+        run: |
+          mkdir -p tests/unit
+          # Pytest exits with 5 when there are no tests.
+          uv run pytest tests/unit || [ $? -eq 5 ]
+      - name: Package
+        run: |
+          uv build
+          uv run --isolated --no-project --with dist/*.whl python -c "import minicomb, minicomb.cli"
+
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Progress
+        env:
+          # The text of a pull request becomes the message of its commit on main, with the approval line in it.
+          BODY: ${{ github.event.pull_request.body || github.event.head_commit.message }}
+        run: |
+          options=(--markdown --against HEAD^1)
+          if grep -qE "$APPROVAL" <<< "$BODY"; then options+=(--approved); fi
+          uv run python scripts/progress.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  core-suite:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Existing core tests and fakes are unchanged, or the change is approved
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Without rename detection, a renamed file counts as deleted. The filter leaves out added files.
+          changed=$(git diff --name-only --no-renames --diff-filter=a HEAD^1 HEAD -- \
+            tests/core tests/support tests/conftest.py)
+          if [ -z "$changed" ]; then exit 0; fi
+          echo "Existing files of the core suite that this pull request changes:"
+          echo "$changed"
+          if ! grep -E "$APPROVAL" <<< "$BODY"; then
+            echo "This needs the maintainer's approval. See docs/dev/testing.md."
+            exit 1
+          fi

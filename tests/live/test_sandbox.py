@@ -1,0 +1,185 @@
+"""What every sandbox provider has to do. To check your own, set `MINICOMB_LIVE_SANDBOX=my_package.module:Provider`."""
+
+import asyncio
+import os
+import shutil
+import subprocess
+import time
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+
+from minicomb.protocols import Sandbox, SandboxProvider, SandboxSpec
+from minicomb.settings import load_plugin
+from tests.live.needs import MODAL_KEYS, missing
+
+pytestmark = [pytest.mark.live, pytest.mark.timeout(600)]
+
+IMAGE = "python:3.12-slim"
+OWN = os.environ.get("MINICOMB_LIVE_SANDBOX")
+
+
+@pytest.fixture(params=["docker", "modal", *([OWN] if OWN else [])])
+def use(request: pytest.FixtureRequest) -> str:
+    if request.param == "docker" and (
+        not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode
+    ):
+        pytest.skip("needs a running Docker")
+    if request.param == "modal" and (reason := missing(*MODAL_KEYS)):
+        pytest.skip(reason)
+    return request.param
+
+
+@pytest.fixture
+def provider(use: str) -> SandboxProvider:
+    return load_plugin("sandbox", use, {})
+
+
+@pytest.fixture
+async def sandbox(provider: SandboxProvider) -> AsyncIterator[Sandbox]:
+    sandbox = await provider.create(SandboxSpec(image=IMAGE, env={"COLOUR": "red"}, lifetime_s=600))
+    yield sandbox
+    await sandbox.stop()
+
+
+async def test_a_command_runs_in_bash_and_gives_its_output_and_exit_code(sandbox):
+    result = await sandbox.exec("words=(one two); echo ${words[1]}; echo broken >&2; exit 37")
+    assert (result.exit_code, result.stdout, result.stderr) == (37, "two\n", "broken\n")
+
+    long = await sandbox.exec("seq 1 300000")
+    assert long.stdout.splitlines() == [str(n) for n in range(1, 300_001)], "no output is lost"
+
+
+async def test_a_command_gets_its_folder_environment_and_input(sandbox):
+    result = await sandbox.exec(
+        "pwd; echo $COLOUR $SIZE; cat", cwd="/usr/lib", env={"SIZE": "it's $big"}, stdin="Größe\nlast line"
+    )
+    assert result.stdout == "/usr/lib\nred it's $big\nGröße\nlast line"
+
+    assert (await sandbox.exec("cat")).stdout == "", "without input, a command does not wait for any"
+
+
+async def test_a_command_that_takes_too_long_is_killed_and_gives_124(sandbox):
+    started = time.monotonic()
+    result = await sandbox.exec("echo early; sleep 8; touch /tmp/late", timeout_s=2)
+    assert result.exit_code == 124
+    assert "early" in result.stdout
+    assert time.monotonic() - started < 8
+
+    assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
+
+
+async def test_output_arrives_while_the_command_runs(sandbox):
+    first = asyncio.Event()
+    pieces: list[str] = []
+
+    def on_output(text: str) -> None:
+        pieces.append(text)
+        if "first" in "".join(pieces):
+            first.set()
+
+    command = "echo first; for n in $(seq 300); do [ -e /tmp/go ] && echo second && exit 0; sleep 0.1; done; exit 1"
+    running = asyncio.create_task(sandbox.exec(command, on_output=on_output))
+    await asyncio.wait_for(first.wait(), 25)
+    await sandbox.exec("touch /tmp/go")
+
+    result = await running
+    assert result.exit_code == 0
+    assert "".join(pieces) == result.stdout == "first\nsecond\n"
+
+
+def listing(folder: Path) -> dict[str, tuple[str, object]]:
+    """Everything in a folder: links with their targets, and files with their modes and contents."""
+    found: dict[str, tuple[str, object]] = {}
+    for path in folder.rglob("*"):
+        name = path.relative_to(folder).as_posix()
+        if path.is_symlink():
+            found[name] = ("link", os.readlink(path))
+        elif path.is_dir():
+            found[name] = ("folder", None)
+        else:
+            found[name] = (oct(path.stat().st_mode & 0o777), path.read_bytes())
+    return found
+
+
+async def test_upload_and_download_make_the_folders_equal(sandbox, tmp_path):
+    source, target = tmp_path / "source", tmp_path / "target"
+    for name, content in {
+        "run.sh": b"echo hi\n",
+        "a folder/Größe.txt": b"text",
+        "deep/er/data.bin": bytes(range(256)) * 1000,
+        "removed.txt": b"gone after the first upload",
+    }.items():
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_bytes(content)
+    (source / "run.sh").chmod(0o755)
+    (source / "deep/er/data.bin").chmod(0o600)
+    (source / "empty").mkdir()
+    (source / "link.sh").symlink_to("run.sh")
+    (source / "dangling").symlink_to("nowhere")
+    (source / "folder-link").symlink_to("deep/er")
+
+    await sandbox.upload(source, "/workspace")
+    await sandbox.exec("echo stray > stray.txt; mkdir strays; echo more > strays/more.txt", cwd="/workspace")
+    (source / "removed.txt").unlink()
+    await sandbox.upload(source, "/workspace")
+
+    inside = await sandbox.exec("./link.sh; cat 'a folder/Größe.txt'; ls | sort | tr '\\n' ' '", cwd="/workspace")
+    assert inside.stdout == "hi\ntexta folder dangling deep empty folder-link link.sh run.sh "
+
+    target.mkdir()
+    (target / "stale.txt").write_text("not in the sandbox")
+    await sandbox.download("/workspace", target)
+    assert listing(target) == listing(source)
+
+
+async def test_the_network_can_be_turned_off(provider):
+    for network in (True, False):
+        sandbox = await provider.create(SandboxSpec(image=IMAGE, network=network, lifetime_s=300))
+        try:
+            reached = await sandbox.exec("timeout 10 bash -c '</dev/tcp/1.1.1.1/443'")
+            assert (reached.exit_code == 0) is network
+        finally:
+            await sandbox.stop()
+
+
+async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
+    (tmp_path / "words.txt").write_text("rain\n")
+    (tmp_path / "Dockerfile").write_text(
+        f"FROM {IMAGE}\nCOPY words.txt /srv/words.txt\nRUN tr a-z A-Z < /srv/words.txt > /srv/built.txt\n"
+    )
+    sandbox = await provider.create(SandboxSpec(build=tmp_path, lifetime_s=300))
+    try:
+        assert (await sandbox.exec("cat /srv/words.txt /srv/built.txt")).stdout == "rain\nRAIN\n"
+    finally:
+        await sandbox.stop()
+
+
+async def existing(use: str) -> set[str]:
+    """The IDs of the sandboxes that the platform has now."""
+    if use == "docker":
+        shown = subprocess.run(["docker", "ps", "--all", "--quiet", "--no-trunc"], capture_output=True, text=True)
+        return set(shown.stdout.split())
+    if use == "modal":
+        import modal
+
+        return {sandbox.object_id async for sandbox in modal.Sandbox.list.aio()}
+    pytest.skip(f"this test cannot list the sandboxes of {use}")
+
+
+async def test_no_sandbox_is_left_behind_even_if_nobody_stops_it(use, provider):
+    before = await existing(use)
+    stopped = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=300))
+    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=20))
+    # Use an account in which nothing else starts sandboxes meanwhile, because these would count as ours.
+    created = await existing(use) - before
+    assert len(created) >= 2
+
+    await stopped.stop()
+    await stopped.stop()
+
+    limit = time.monotonic() + 120
+    while left := await existing(use) & created:
+        assert time.monotonic() < limit, f"still there: {left}"
+        await asyncio.sleep(2)

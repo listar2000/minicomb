@@ -1,0 +1,47 @@
+# Record
+
+For anyone looking into a run, or building on what it saved.
+
+```text
+runs/june/
+├── run.json              the pipeline, settings and items
+├── events.jsonl          every event, one on each line
+└── items/<id>/
+    ├── workspace/        its files after the last step that finished
+    ├── outcome.json      status, reason, problems, value
+    └── calls/            saved calls: their files, problems and chat
+```
+
+You can rely on `items/<id>/workspace/`, `items/<id>/outcome.json` and `events.jsonl`. Other files may change between versions. In Python, `minicomb.record.open_record` reads all of it.
+
+`workspace/` follows every step on the item's own files, inner ones too, but not steps on forks. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
+
+No key is ever written to the record.
+
+## Resuming
+
+Running a command again with the same `--out` resumes the run. Items that are done or rejected keep their status. The others start again and reuse their saved calls.
+
+These calls are saved when they finish: `agent.work`, `verify`, `solve`, and any step that calls none of these and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved.
+
+A saved call is reused when everything it depends on is the same:
+
+- the files it was given, and its arguments;
+- the source of the step, or of the checks in a loop or a `verify`;
+- the harness, model and options of each agent it uses, and the model and options of each LLM.
+
+So if you change a late step, a rerun keeps the earlier calls and continues from there. No other setting counts, so you can raise `turn_timeout_s`, or use another endpoint or sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+
+A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last attempt it finished. A new chat starts with those files, which are checked first, and has the attempts that were left, or one if there were none.
+
+A rejection is saved too, and raised again on a rerun, so a pipeline that catches one takes the same path.
+
+`--again rejected` starts rejected items again and gives them a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
+
+`--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done.
+
+Three limits follow:
+
+- An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own. That includes a timestamp, because files that differ each time make every later call differ too.
+- Minicomb cannot see a change in a helper function that a step or check calls. Use `--redo STEP`.
+- Minicomb cannot see a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.

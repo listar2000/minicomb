@@ -1,0 +1,48 @@
+[project]
+name = "minicomb"
+version = "0.0.0"
+description = "Write pipelines in which agents edit a folder until your checks pass."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.27", "jsonschema>=4.21", "python-dotenv>=1.0", "rich>=13.7"]
+
+[project.optional-dependencies]
+modal = ["modal>=1.5"]
+harbor = ["harbor[modal]>=0.24"]
+
+[project.scripts]
+minicomb = "minicomb.cli:entry"
+
+[dependency-groups]
+dev = ["pyright[nodejs]==1.1.414", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/minicomb"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests/core"]
+pythonpath = ["."]
+timeout = 30
+markers = ["live: needs keys and spends money; run only when asked"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pyright]
+include = ["src", "scripts"]
+typeCheckingMode = "standard"
+reportMissingParameterType = true
+reportMissingTypeArgument = true
+reportUnnecessaryTypeIgnoreComment = true
+# `check` and `step` only raise NotImplementedError, which does not fit their overloads. Delete this once they work.
+reportInconsistentOverload = false

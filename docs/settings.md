@@ -1,0 +1,75 @@
+# Settings
+
+For anyone running a pipeline. `minicomb run` reads `minicomb.toml` from the current folder, or the file that `--settings` names.
+
+A pipeline names its agents, LLMs and sandboxes. The settings say what each name means. A name without a table uses the table called `default`.
+
+```toml
+[run]
+at_once = 4            # items at the same time
+attempts = 3           # attempts in a loop
+retries = 3            # retries after a transient error
+retry_wait_s = 5       # wait before the first; each later wait is twice as long
+item_timeout_s = 7200  # an item that takes longer fails; no limit by default
+
+[pipeline]             # arguments of the pipeline
+rounds = 3
+
+[endpoint.default]
+use = "openai"         # any OpenAI-compatible API
+url = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+
+[sandbox.default]
+use = "modal"          # or "docker"
+image = "python:3.12"  # or build = "a/folder/with/a/Dockerfile"
+cpus = 2
+memory_mb = 4096
+network = true
+lifetime_s = 21600     # it is stopped after this long, so allow for your longest loop
+
+[agent.default]
+harness = "basic"      # or "claude-code"
+model = "your/model"
+endpoint = "default"
+sandbox = "default"
+turn_timeout_s = 3600  # a longer turn is stopped, and the checks run on what is there
+
+[agent.judge]
+model = "another/model"
+options = { reasoning = { effort = "high" } }
+
+[llm.default]
+model = "your/model"
+
+[trials]
+use = "harbor"
+options = { environment = "modal" }
+```
+
+A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
+
+`options` is passed to the plug-in. For an agent or an LLM, it goes into each request to the model.
+
+`--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`.
+
+An unknown key is an error, so a spelling mistake cannot be ignored.
+
+## Solvers
+
+Harbor runs the agent that you give to `solve`, so some keys of its table mean something else:
+
+| Key | For a solver |
+| --- | --- |
+| `harness` | A Harbor agent: its name, such as `terminus-2`, or `package.module:Class`. |
+| `turn_timeout_s` | How long it may work on the task. |
+| `options` | Arguments of the Harbor agent. |
+| `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
+
+`basic` is not a Harbor agent, so a solver needs a table of its own.
+
+## Keys
+
+`key_env` names an environment variable. Minicomb also reads a `.env` file beside `minicomb.toml`, and variables that are already set win. A run does not start while the key of an endpoint in the settings is missing.
+
+The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. When it saves a workspace, it replaces them in the workspace's own files too, so your pipeline sees the files that a resumed run would see.
