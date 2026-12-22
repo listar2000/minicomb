@@ -16,7 +16,7 @@ You can rely on `items/<id>/workspace/`, `items/<id>/outcome.json` and `events.j
 
 `workspace/` follows every step on the item's own files, inner ones too, but not steps on forks. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
-No key is ever written to the record.
+No key that an endpoint's `key_env` names is ever written to the record. Minicomb does not know other secrets, such as `MODAL_TOKEN_SECRET`, so keep them out of files and messages.
 
 ## Resuming
 
@@ -40,11 +40,16 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 `--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done.
 
-Four limits follow:
+Five limits follow:
 
 - An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own. That includes a timestamp, because files that differ each time make every later call differ too.
 - Minicomb cannot see a change in a helper function that a step or check calls. Use `--redo STEP`.
 - Minicomb cannot see a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.
+- Minicomb reads the source of a step or check when Python defines it. If it is defined inside a function, that happens during the run, so do not edit the file until the run has ended.
 - A value from the record is a copy. An object that was in it twice is there as two.
+
+`sys.exit` in a step or a check fails its item. In a task of your own that is neither, it ends the run, with that exit code, even while items still wait.
+
+A run that is killed leaves its private copies in the system's temporary folder, in folders called `minicomb-...`. Delete them yourself.
 
 A record is as trusted as code, because resuming imports the modules it names. Do not resume a record from someone whose code you would not run.

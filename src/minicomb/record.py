@@ -1,15 +1,35 @@
-"""The record: the folder that holds everything a run did. See docs/record.md."""
+"""The record: the folder that holds everything a run did. See docs/record.md.
+
+`open_record` reads one, also while a run writes it. `RecordWriter` is for `runner` and `_context`. What it writes is
+either there as a whole or not at all, because it gets its name last. A name that starts with a dot is unfinished work
+or waste.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Literal
+import fcntl
+import itertools
+import json
+import os
+import re
+import shutil
+import threading
+import time
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import asdict, dataclass, fields, is_dataclass, replace
+from importlib import import_module
+from operator import attrgetter
+from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO, Literal
 
-from minicomb.events import Event, RunState, Status
-from minicomb.protocols import Message
-from minicomb.workspace import Workspace
+from minicomb._codec import decode, encode
+from minicomb._secrets import Secrets
+from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.events import Event, RunState, Status, fold
+from minicomb.protocols import Message, ToolCall
+from minicomb.settings import Settings
+from minicomb.workspace import Workspace, copy_folder
 
 
 @dataclass(frozen=True)
@@ -48,20 +68,385 @@ class Record:
     @property
     def live(self) -> bool:
         """Whether a process is running it now. A record that is neither live nor ended belongs to a run that died."""
-        raise NotImplementedError
+        with (self.path / "events.jsonl").open("rb") as events:
+            return not _lock(events, fcntl.LOCK_SH)
 
     def events(self) -> list[Event]:
-        """Every event so far. A last line cut short by a crash is left out."""
-        raise NotImplementedError
+        """Every event so far. A line that a crash or a full disk cut short is left out."""
+        path = self.path / "events.jsonl"
+        events = []
+        for line in path.read_bytes().splitlines() if path.exists() else []:
+            with suppress(ValueError):
+                events.append(Event(**json.loads(line)))
+        return events
 
     def state(self) -> RunState:
-        raise NotImplementedError
+        return fold(self.events())
 
     def item(self, id: str) -> ItemRecord:
         """Raise `MinicombError` for an unknown item, naming the known ones."""
-        raise NotImplementedError
+        items = self.state().items
+        if id not in items:
+            raise MinicombError(f'{self.path} has no item "{id}"; it has {", ".join(items) or "none"}')
+        folder = self.path / "items" / id
+        ended = _outcome(folder) or {"problems": [], "value": None}
+        workspace, new = folder / "workspace", folder / _NEXT
+        return ItemRecord(
+            id=id,
+            status=items[id].status,
+            reason=items[id].reason,
+            problems=tuple(ended["problems"]),
+            value=ended["value"],
+            # A crash while `workspace` was being replaced leaves only the new one.
+            workspace=Workspace(new if new.exists() and not workspace.exists() else workspace),
+            calls=[call.as_record() for call in _saved_calls(folder) if call.outcome != "cut off"],
+        )
 
 
 def open_record(path: Path) -> Record:
     """Raise `MinicombError` when `path` holds no record."""
-    raise NotImplementedError
+    if not (path / "run.json").is_file():
+        raise MinicombError(f"{path} holds no record")
+    return Record(path)
+
+
+@dataclass(frozen=True)
+class SavedCall:
+    """A call in the record: one that finished, or one that was cut off and can go on.
+
+    Its folder holds `call.json`, with the fields below, `files/`, `chat.json` for a call that had one, and a folder
+    for each workspace in its result.
+    """
+
+    name: str
+    step: str
+    place: str
+    """Where it was in the item, such as `field_guide/draft#2/writer.work`."""
+    key: str
+    """A hash of its name, files and arguments."""
+    uses: Mapping[str, str | None]
+    """What it used in the settings, such as `agent.writer`, and a hash of the values that count."""
+    outcome: Literal["done", "rejected", "cut off"]
+    until_again: bool = False
+    """Whether `--again rejected` makes it again."""
+    attempts: int | None = None
+    """The attempts used when it goes on from `files`, or None if it would start afresh."""
+    problems: Sequence[str] = ()
+    rejection: str | None = None
+    """The class of the `Reject`. `result` then holds its attributes."""
+    result: Any = None
+    """The value, as `_codec` encodes it."""
+    replaces: str | None = None
+    """The folder of the call that this one took the place of. A crash may have left it there."""
+    folder: Path = Path()
+
+    @property
+    def files(self) -> Workspace:
+        return Workspace(self.folder / "files")
+
+    def load(self) -> Any:
+        """The value it returned, or the `Reject` it raised, with workspaces of its own. Raise `LookupError` when a
+        class or a function in it is not in the code any more."""
+        result = decode(self.result, lambda name: Workspace(self.folder / name).fork())
+        if self.rejection is None:
+            return result
+        # Without `__init__`, because a pipeline's own class may take any arguments.
+        rejection = _find_class(self.rejection).__new__(_find_class(self.rejection))
+        rejection.args = (result["reason"],)
+        vars(rejection).update(result)
+        return rejection
+
+    def as_record(self) -> CallRecord:
+        assert self.outcome != "cut off"
+        chat = self.folder / "chat.json"
+        messages = json.loads(chat.read_bytes()) if chat.exists() else []
+        return CallRecord(
+            self.name, self.step, self.outcome, self.files, tuple(self.problems), tuple(map(_message, messages))
+        )
+
+
+def can_be_raised_again(rejection: Reject) -> bool:
+    """Whether a later run can read it back. It cannot when its class was defined in a function, or when it holds
+    something that minicomb cannot save."""
+    try:
+        decode(encode(vars(rejection), lambda _: ""), lambda _: Workspace(Path()))
+        return _find_class(_class_name(rejection)) is type(rejection)
+    except (LookupError, TypeError):
+        return False
+
+
+class ItemWriter:
+    """One item's folder in the record, while a run writes it."""
+
+    def __init__(self, folder: Path, secrets: Secrets) -> None:
+        self.id = folder.name
+        self._folder = folder
+        self._secrets = secrets
+        self._unused: list[SavedCall] = []
+        """The calls of earlier runs that this one has not come to."""
+        self._numbers = itertools.count(1)
+        self._showing = threading.Lock()
+        self._copies = Path()
+
+    def status(self) -> Status | None:
+        """How the item ended, or None if it has to run."""
+        return (_outcome(self._folder) or {"status": None})["status"]
+
+    def restart(self, *, forgive: bool, redo: Collection[str]) -> None:
+        """Forget how the item ended, and the saved calls in the steps that `redo` names. With `forgive`, also forget
+        its rejections, but a loop that was rejected can go on."""
+        for call in self._calls():
+            forgiven = forgive and call.until_again
+            if not steps_in(call.step).isdisjoint(redo) or (forgiven and call.attempts is None):
+                _delete(call.folder)
+            elif forgiven:
+                call = replace(call, outcome="cut off", until_again=False, problems=(), rejection=None, result=None)
+                _write_json(call.folder / "call.json", _as_json(call))
+        # Last, so that an item that was not made ready still counts as ended.
+        (self._folder / "outcome.json").unlink(missing_ok=True)
+
+    def start(self, files: Workspace, copies: Path) -> None:
+        """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`."""
+        (self._folder / "calls").mkdir(parents=True, exist_ok=True)
+        self._copies = copies
+        self._unused = self._calls()
+        self._numbers = itertools.count(1 + max((_number(call.folder) for call in self._unused), default=0))
+        self.show(files, PurePosixPath())
+
+    def claim(self, key: str, place: str, holds: Callable[[SavedCall], bool]) -> SavedCall | None:
+        """A saved call to use for the one at `place`, if there is one for which `holds` is true. No other call gets
+        it, so three equal calls stay three."""
+        fitting = [call for call in self._unused if call.key == key and holds(call)]
+        if not fitting:
+            return None
+        # Equal calls may come in any order, and each should get its own result again.
+        chosen = min(fitting, key=lambda call: (call.place != place, call.outcome == "cut off"))
+        self._unused.remove(chosen)
+        return chosen
+
+    def save(
+        self, call: SavedCall, files: Workspace, result: Any, chat: Sequence[Message], *, replaces: SavedCall | None
+    ) -> SavedCall:
+        """Save `call` with its files and its result, which may be a `Reject`, and then delete the call it `replaces`.
+
+        A key in a private copy is replaced there too, so that the pipeline sees what a resumed run would see.
+        """
+        number = next(self._numbers)
+        new = self._folder / "calls" / f".new-{number}"
+        new.mkdir()
+        names: dict[Path, str] = {}
+
+        def keep(ws: Workspace) -> str:
+            if ws.path not in names:
+                names[ws.path] = f"files-{len(names) + 1}" if names else "files"
+                self._copy(ws, new / names[ws.path])
+            return names[ws.path]
+
+        keep(files)
+        if isinstance(result, Reject):
+            call = replace(call, rejection=_class_name(result), problems=result.problems)
+            result = vars(result)
+        call = replace(call, result=encode(result, keep), replaces=replaces and replaces.folder.name)
+        if chat:
+            _write_json(new / "chat.json", self._secrets.clean([asdict(message) for message in chat]))
+        _write_json(new / "call.json", self._secrets.clean(_as_json(call)))
+        folder = new.rename(new.with_name(f"{number:04}-{re.sub(r'[^\w.-]', '_', call.name)}"))
+        if replaces:
+            _delete(replaces.folder)
+        return replace(call, folder=folder)
+
+    def show(self, files: Workspace, place: PurePosixPath) -> None:
+        """Make `workspace/`, or the folder at `place` in it, equal `files`. Keys are replaced as in `save`."""
+        workspace, new = self._folder / "workspace", self._folder / _NEXT
+        with self._showing:  # Steps on two folders of the workspace may end at the same time.
+            shutil.rmtree(new, ignore_errors=True)
+            if place == PurePosixPath():
+                self._copy(files, new)
+            else:
+                copy_folder(workspace, new)
+                self._secrets.clean_files(files.path)
+                Workspace(new).copy(files.path, str(place))
+            old = self._folder / ".old-workspace"
+            shutil.rmtree(old, ignore_errors=True)
+            if workspace.exists():
+                workspace.rename(old)
+            new.rename(workspace)
+            shutil.rmtree(old, ignore_errors=True)
+
+    def end(self, status: Status, reason: str | None, problems: Sequence[str], value: Any) -> None:
+        """`value` is what `readable` gives."""
+        ended = {"status": status, "reason": reason, "problems": problems, "value": value}
+        _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
+
+    def owns(self, files: Workspace) -> bool:
+        """Whether `files` is one of the item's private copies, and not a folder of the user's."""
+        return files.path.is_relative_to(self._copies)
+
+    def _copy(self, files: Workspace, to: Path) -> None:
+        if not self.owns(files):
+            files = files.fork()
+        self._secrets.clean_files(files.path)
+        copy_folder(files.path, to)
+
+    def _calls(self) -> list[SavedCall]:
+        """The saved calls. What a crash left of others is deleted."""
+        calls = _saved_calls(self._folder)
+        for folder in {*self._folder.glob("calls/*")} - {call.folder for call in calls}:
+            shutil.rmtree(folder, ignore_errors=True)
+        return calls
+
+
+class RecordWriter:
+    """The record while a run writes it. No other run can use it until `close`, or until this process ends."""
+
+    def __init__(self, path: Path, secrets: Secrets) -> None:
+        self.path = path
+        self.secrets = secrets
+        self.state = RunState()
+        self._events: BinaryIO | None = None
+
+    def open(self, pipeline: str) -> None:
+        """Take the record for a run of `pipeline`, and make it if there is none. Raise `SettingsError` if it is in use
+        or holds something else."""
+        run = self.path / "run.json"
+        if run.exists():
+            other = json.loads(run.read_bytes())["pipeline"]
+            if other != pipeline:
+                raise SettingsError(f"{self.path} is a record of {other}, not of {pipeline}; choose another --out")
+        elif self.path.exists() and not (self.path.is_dir() and _is_unused(self.path)):
+            raise SettingsError(f"{self.path} is not empty and holds no record; choose another --out")
+        try:
+            self.path.mkdir(parents=True, exist_ok=True)
+            self._events = (self.path / "events.jsonl").open("ab", buffering=0)
+        except OSError as error:
+            raise SettingsError(f"{self.path} cannot be written: {error.strerror}") from error
+        # Reading `Record.live` takes the lock for a moment, so one refusal does not mean that a run has it.
+        if not any(_lock(self._events, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3)):
+            raise SettingsError(f"{self.path} is in use by another run")
+        content = (self.path / "events.jsonl").read_bytes()
+        self._events.truncate(content.rfind(b"\n") + 1)  # A crash may have cut the last line short.
+        self.state = Record(self.path).state()
+
+    def describe(self, pipeline: str, settings: Settings, items: Collection[str]) -> None:
+        known = sorted({*self.state.items, *items})
+        described = {"pipeline": pipeline, "settings": readable(settings), "items": known}
+        _write_json(self.path / "run.json", self.secrets.clean(described))
+
+    def add(self, event: Event) -> Event:
+        """Write an event and update `state`. Return the event without keys."""
+        assert self._events
+        event = replace(event, data=self.secrets.clean(event.data))
+        line = _to_bytes(vars(event)) + b"\n"
+        end = os.fstat(self._events.fileno()).st_size
+        try:
+            while line:  # A disk that is nearly full takes a part of it, and then raises.
+                line = line[self._events.write(line) :]
+        except OSError:
+            self._events.truncate(end)  # So that the next event starts on a new line.
+            raise
+        self.state.apply(event)
+        return event
+
+    def item(self, id: str) -> ItemWriter:
+        return ItemWriter(self.path / "items" / id, self.secrets)
+
+    def close(self) -> None:
+        if self._events:
+            self._events.close()
+
+
+def steps_in(path: str) -> set[str]:
+    """The names of the steps in a path such as `field_guide/draft#2`."""
+    return {part.partition("#")[0] for part in path.split("/")}
+
+
+_NEXT = ".new-workspace"
+
+
+def _lock(file: BinaryIO, kind: int) -> bool:
+    """Lock an open file, unless another process, or this one, has it. The lock ends when the file is closed."""
+    try:
+        fcntl.flock(file, kind | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _is_unused(folder: Path) -> bool:
+    """Whether a new record can go there. A run that died before it had written `run.json` leaves these two."""
+    return {*os.listdir(folder)} <= {"events.jsonl", ".new-run.json"}
+
+
+def _outcome(folder: Path) -> dict[str, Any] | None:
+    path = folder / "outcome.json"
+    return json.loads(path.read_bytes()) if path.exists() else None
+
+
+def _saved_calls(folder: Path) -> list[SavedCall]:
+    """The calls of an item, in the order they were saved, without those that a later one replaced."""
+    calls = []
+    for path in sorted((path for path in folder.glob("calls/*") if not path.name.startswith(".")), key=_number):
+        with suppress(FileNotFoundError):  # A run may replace a call while someone reads the record.
+            calls.append(SavedCall(**json.loads((path / "call.json").read_bytes()), folder=path))
+    replaced = {call.replaces for call in calls}
+    return [call for call in calls if call.folder.name not in replaced]
+
+
+def _number(folder: Path) -> int:
+    return int(folder.name.partition("-")[0])
+
+
+def _delete(folder: Path) -> None:
+    waste = folder.rename(folder.with_name(f".old-{folder.name}"))
+    shutil.rmtree(waste, ignore_errors=True)
+
+
+def _as_json(call: SavedCall) -> dict[str, Any]:
+    return {name: value for name, value in vars(call).items() if name != "folder"}
+
+
+def _to_bytes(value: Any) -> bytes:
+    # A file name that is not UTF-8 has characters that cannot be encoded. As JSON escapes, they survive.
+    return json.dumps(value, ensure_ascii=False).encode(errors="backslashreplace")
+
+
+def _write_json(path: Path, value: Any) -> None:
+    new = path.with_name(f".new-{path.name}")
+    new.write_bytes(_to_bytes(value))
+    new.replace(path)
+
+
+def _message(told: dict[str, Any]) -> Message:
+    return Message(**{**told, "tool_calls": tuple(ToolCall(**call) for call in told["tool_calls"])})
+
+
+def _class_name(value: object) -> str:
+    return f"{type(value).__module__}:{type(value).__qualname__}"
+
+
+def _find_class(name: str) -> type[Reject]:
+    """Raise `LookupError` when it is not in the code any more."""
+    module, _, path = name.partition(":")
+    try:
+        found = attrgetter(path)(import_module(module))
+    except (ImportError, AttributeError) as error:
+        raise LookupError(f"{name} is not in the code any more") from error
+    if not (isinstance(found, type) and issubclass(found, Reject)):
+        raise LookupError(f"{name} is no longer a rejection")
+    return found
+
+
+def readable(value: Any) -> Any:
+    """`value` as JSON for people: a dataclass as an object, a check by its name, and a workspace as the names of its
+    files."""
+    if isinstance(value, Workspace):
+        return value.files()
+    if isinstance(value, Mapping):
+        return {str(name): readable(each) for name, each in value.items()}
+    if isinstance(value, list | tuple):
+        return [readable(each) for each in value]
+    if hasattr(value, "judge"):
+        return str(value.name)
+    if is_dataclass(value):
+        return {each.name: readable(getattr(value, each.name)) for each in fields(value)}
+    return value if value is None or isinstance(value, bool | int | float | str) else str(value)

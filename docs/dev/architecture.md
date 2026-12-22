@@ -21,7 +21,10 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 | `events.py` | Events, and folding them into the run state. |
 | `workspace.py` | Files in a folder. |
 | `record.py` | Writes and reads the record. |
-| `_context.py` | What a running step knows: its item, saving calls, events and retries. |
+| `_context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
+| `_call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
+| `_plugins.py` | Makes each plug-in of a run once. |
+| `_secrets.py` | Finds keys in texts and files, and replaces them. |
 | `_codec.py` | Values as JSON, for comparing and saving them. |
 | `step.py` | Private copy, and swapping it in. |
 | `checks.py` | Runs checks and reports. |

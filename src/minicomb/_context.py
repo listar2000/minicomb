@@ -5,37 +5,52 @@ Python carries it into tasks, so calls started with `gather` know it too. Outsid
 
 When a call ends, the calls still running inside it are cancelled, and what it gave to `at_end` is closed.
 
-This is everything that `checks`, `agent`, `rubric`, `sandbox` and `harbor` use. Only `step`, `record` and `runner` use
-anything else in here.
+This is everything that `checks`, `agent`, `rubric`, `sandbox` and `harbor` use. `_call` does most of the work.
 """
 
 from __future__ import annotations
 
+import asyncio
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
 from typing import Any, Literal, overload
+from weakref import WeakSet
 
+from minicomb._call import Reuse, Start, current_call
+from minicomb._call import in_thread as in_thread
+from minicomb._call import to_the_end as to_the_end
+from minicomb.errors import TransientError, WorkspaceBusy
 from minicomb.events import EventKind
-from minicomb.protocols import Endpoint, Harness, Message, SandboxProvider, TrialRunner
+from minicomb.protocols import (
+    Completion,
+    CompletionRequest,
+    Endpoint,
+    Harness,
+    Message,
+    SandboxProvider,
+    TrialRunner,
+)
 from minicomb.settings import AgentSettings, LLMSettings, Settings
 from minicomb.workspace import Workspace
 
 
 def settings() -> Settings:
     """The run's settings, for the `run` and `sandbox` tables. For an agent or an LLM, use the two functions below."""
-    raise NotImplementedError
+    return current_call().run.settings
 
 
 def agent_settings(name: str) -> AgentSettings:
     """What `Settings.agent` gives. The current call and those around it then depend on its harness, model and
     options, so they are made again when one of these changes."""
-    raise NotImplementedError
+    current_call().uses.add(f"agent.{name}")
+    return settings().agent(name)
 
 
 def llm_settings(name: str) -> LLMSettings:
     """What `Settings.llm` gives. The current call and those around it then depend on its model and options."""
-    raise NotImplementedError
+    current_call().uses.add(f"llm.{name}")
+    return settings().llm(name)
 
 
 @overload
@@ -54,22 +69,8 @@ def plugin(kind, name="default"):
 
     The completions of this endpoint are retried already. Nothing else is, so call it through `retrying`.
     """
-    raise NotImplementedError
-
-
-@dataclass(frozen=True)
-class Start:
-    """Where a loop that has run before goes on."""
-
-    files: Workspace
-    """The files after its last attempt. They belong to the record, so work on a fork."""
-    attempts: int
-    """The attempts it has used up. A loop that was rejected gets all of them again, so for it this is 0."""
-
-
-type Reuse = Literal["always", "until_again", "never"]
-"""How long a finished call is reused: always, until `--again rejected` starts its item again, or never. One that is
-never reused is not saved."""
+    made = current_call().run.plugins.get(kind, name)
+    return _RetryingEndpoint(made) if kind == "endpoint" else made
 
 
 async def saved_call[T](
@@ -98,37 +99,51 @@ async def saved_call[T](
 
     Inside a check or another saved call, `body` runs and nothing is saved.
     """
-    raise NotImplementedError
+    return await current_call().open(name).make(ws, arguments, body, reuse or (lambda _: "always"))
 
 
-def save_start(start: Start) -> None:
-    """Save where the current call goes on if it is cut off after this. A loop does so after each attempt."""
-    raise NotImplementedError
+async def save_start(start: Start) -> None:
+    """Save where the current call goes on if it is cut off after this. A loop does so after each turn.
+
+    It copies `start.files`, and finishes that even when it is cancelled.
+    """
+    call = current_call()
+    if call.key:
+        await in_thread(call.save, "cut off", start.files, attempts=start.attempts)
 
 
 @contextmanager
 def changing(ws: Workspace) -> Iterator[None]:
     """Mark `ws` as being changed in this block. Raise `WorkspaceBusy` when it already is, or when a folder in it or
     around it is."""
-    raise NotImplementedError
-    yield
+    busy = current_call().run.changing
+    path = ws.path
+    if any(path.is_relative_to(other) or other.is_relative_to(path) for other in busy):
+        raise WorkspaceBusy("another call is changing this workspace, or a folder in it or around it; use a fork")
+    busy.add(path)
+    try:
+        yield
+    finally:
+        busy.remove(path)
 
 
 @asynccontextmanager
 async def inside_check() -> AsyncIterator[None]:
     """Make this block a call of its own, for running one check. Nothing in it is saved."""
-    raise NotImplementedError
-    yield
+    async with current_call().open("check").running():
+        yield
 
 
 def at_end(close: Callable[[], Awaitable[None]]) -> None:
     """Await `close` when the current call ends, however it ends. It may have been closed before."""
-    raise NotImplementedError
+    call = current_call()
+    call.check_running()
+    call.closers.append(close)
 
 
 def remember(*messages: Message) -> None:
     """Add to the chat that is saved with the current call, or for a check, with the `verify` around it."""
-    raise NotImplementedError
+    current_call().messages.extend(messages)
 
 
 def emit(kind: EventKind, **data: Any) -> None:
@@ -137,13 +152,58 @@ def emit(kind: EventKind, **data: Any) -> None:
     Keys are replaced in all of it, even one that is split between two `text` events: the end of a text that could be
     the start of a key waits for the next event.
     """
-    raise NotImplementedError
+    current_call().emit(kind, data)
 
 
 async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
     """Await `operation()`, and do it again after a `TransientError`, as often as the settings say.
 
     The waits are events. After the last retry, raise the error. A `retrying` around this one lets that error through,
-    so that retries do not multiply.
+    and one that was raised because of it, so that retries do not multiply.
     """
-    raise NotImplementedError
+    call = current_call()
+    call.join()
+    handled = sys.exception()  # What the pipeline is dealing with, perhaps by asking someone else.
+    limits = call.run.settings.run
+    retry = 0
+    try:
+        while True:
+            try:
+                return await operation()
+            except TransientError as error:
+                if retry == limits.retries or _was_given_up(error, handled):
+                    _given_up.add(error)
+                    raise
+                told = str(error)
+            retry += 1
+            wait_s = limits.retry_wait_s * 2 ** (retry - 1)
+            call.emit("retry_started", {"retry": retry, "retries": limits.retries, "wait_s": wait_s, "error": told})
+            await asyncio.sleep(wait_s)
+    finally:
+        if retry:
+            call.emit("retry_ended", {})
+
+
+_given_up: WeakSet[BaseException] = WeakSet()
+"""The errors that came out of `retrying`."""
+
+
+def _was_given_up(error: BaseException | None, handled: BaseException | None) -> bool:
+    """Whether `error`, or one that led to it, came out of `retrying`. What led to `handled` does not count."""
+    while error and error is not handled:
+        if error in _given_up:
+            return True
+        error = error.__context__
+    return False
+
+
+class _RetryingEndpoint:
+    """An endpoint whose completions are retried."""
+
+    def __init__(self, endpoint: Endpoint) -> None:
+        self.url = endpoint.url
+        self.key = endpoint.key
+        self._endpoint = endpoint
+
+    async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
+        return await retrying(lambda: self._endpoint.complete(request, on_text=on_text))

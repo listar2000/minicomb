@@ -21,9 +21,10 @@ class Reject(MinicombError):
     """
 
     def __init__(self, reason: str, *, problems: Sequence[str] = (), workspace: Workspace | None = None) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.problems = tuple(problems)
+        # `str`, because `raise Reject(error)` is an easy slip.
+        self.reason = str(reason)
+        super().__init__(self.reason)
+        self.problems = tuple(map(str, problems))
         self.workspace = workspace
 
 

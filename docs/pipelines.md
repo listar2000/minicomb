@@ -34,7 +34,7 @@ await gather(*(draft(d) for d in drafts))
 
 A folder of a workspace, such as `ws.at("task")`, is part of it, so steps on both cannot run at once either.
 
-When a step ends, minicomb cancels the calls that are still running inside it. Above, a draft that is rejected ends the step, and the other two stop with it.
+When a step ends, minicomb cancels the calls that are still running inside it. Above, a draft that is rejected ends the step, and the other two stop with it. The step waits for them, so do not catch `asyncio.CancelledError` and go on.
 
 Raise `Reject("why")` to give an item up. To stop early without giving up, return.
 
