@@ -1,0 +1,7 @@
+{
+  "question": "A Kubernetes client that was elected leader is paused for longer than its lease. What can it still do when it wakes up, and why does a longer lease not solve that?",
+  "links": [
+    "https://raw.githubusercontent.com/kubernetes/client-go/v0.34.0/tools/leaderelection/leaderelection.go",
+    "https://github.com/kubernetes/kubernetes/pull/139991"
+  ]
+}

@@ -59,6 +59,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 These keep the parts replaceable. The reviewer checks them.
 
 - **A plug-in imports only `protocols`, `errors`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
+- **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
 - **`cli/display.py` draws only the run state.** It imports nothing else from `engine/` than `events.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.

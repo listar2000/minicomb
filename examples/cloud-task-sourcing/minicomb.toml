@@ -1,0 +1,9 @@
+[endpoint.default]
+url = "https://ai-gateway.vercel.sh/v1"
+key_env = "AI_GATEWAY_API_KEY"
+
+[sandbox.default]
+use = "modal"
+
+[agent.default]  # the researcher and the judge
+model = "deepseek/deepseek-v4.1-flash-1214"

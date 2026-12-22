@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "required": ["answer", "story", "task", "open_questions"],
+  "additionalProperties": false,
+  "properties": {
+    "answer": {"type": "string", "description": "The answer to the question in seed.json, in a few sentences."},
+    "story": {
+      "type": "array",
+      "description": "How it goes wrong, in the order in which it happens.",
+      "minItems": 3,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["happens", "source", "quote"],
+        "additionalProperties": false,
+        "properties": {
+          "happens": {"type": "string", "description": "Who does what, and what is different afterwards."},
+          "source": {"type": "string", "description": "The file that shows it, such as sources/issue-12.md."},
+          "quote": {"type": "string", "minLength": 20, "description": "The passage, copied exactly."}
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": ["title", "goal", "uses", "setup", "trouble", "first_fix", "grading"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string"},
+        "goal": {"type": "string", "description": "What the solver is asked to build or repair."},
+        "uses": {
+          "type": "array",
+          "description": "The names of the features in emulator.json that the task needs, and no others.",
+          "minItems": 1,
+          "items": {"type": "string"}
+        },
+        "setup": {"type": "string", "description": "The processes that run, and what each service holds at the start."},
+        "trouble": {"type": "string", "description": "What the grader does to the solution while it runs, and when."},
+        "first_fix": {"type": "string", "description": "The fix most people would try first, and how it fails."},
+        "grading": {"type": "string", "description": "What a script reads at the end, and what it has to find."}
+      }
+    },
+    "open_questions": {
+      "type": "array",
+      "description": "What the sources do not settle, and what is different in the emulator.",
+      "items": {"type": "string"}
+    }
+  }
+}
