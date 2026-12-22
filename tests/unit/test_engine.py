@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import functools
 import os
 import resource
 import sys
@@ -459,6 +460,15 @@ async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(wo
         names_a_bird.bind(brid="kestrel")
 
     assert "(test_engine.py:" in (await world.run_one(pipe)).reason, "not on a file of minicomb"
+
+
+def test_a_function_with_some_arguments_set_is_refused_with_what_would_work():
+    async def draft(ws, bird): ...
+
+    with pytest.raises(TypeError, match=r"a step has to be a function made with `async def`, and functools\.partial"):
+        step(functools.partial(draft, bird="wren"))
+    with pytest.raises(TypeError, match=r"a check has to be a function .* use `bind`"):
+        check(functools.partial(draft, bird="wren"))
 
 
 def test_a_solver_may_be_an_agent_that_only_harbor_knows():

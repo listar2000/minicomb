@@ -169,8 +169,13 @@ def check(function=None, /, *, keeps=()):
     """
 
     def make(function: Callable[..., Any], /) -> Check:
-        # `def` gives it a name, but a callable need not have one.
-        return Check(function.__name__, patterns_of(keeps), function, source_of(function))  # ty: ignore[missing-attribute]
+        name = getattr(function, "__name__", None)  # A `functools.partial` has none.
+        if name is None:
+            raise TypeError(
+                f"a check has to be a function made with `def` or `async def`, and {function} is not. To set some of "
+                "its arguments, use `bind` on the check."
+            )
+        return Check(name, patterns_of(keeps), function, source_of(function))
 
     return make(function) if function else make
 

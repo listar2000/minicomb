@@ -29,11 +29,11 @@ class Step:
     makes: tuple[str, ...]
 
     def __init__(self, function: StepFunction, *, needs: tuple[str, ...], makes: tuple[str, ...]) -> None:
-        if not inspect.iscoroutinefunction(function):
+        name = getattr(function, "__name__", None)  # A `functools.partial` has none.
+        if name is None or not inspect.iscoroutinefunction(function):
             raise TypeError(f"a step has to be a function made with `async def`, and {function} is not")
         update_wrapper(self, function)
-        # `def` gives it a name, but a callable need not have one.
-        self.name = function.__name__  # ty: ignore[missing-attribute]
+        self.name = name
         self.needs = needs
         self.makes = makes
         self._function = function
