@@ -92,7 +92,7 @@ The rule is about an operation that minicomb repeats itself. A turn of `claude-c
 
 ## The built-in ones
 
-A harness decides where the key goes. `basic` and `pi` run on your machine, so the sandbox never holds a key. `basic` cuts the middle out of a command's output when that is very long. `claude-code` runs in the sandbox and needs the key there, so its agent could read it.
+A harness decides where the endpoint's key goes. `basic` and `pi` run on your machine, so the sandbox never holds it. `basic` cuts the middle out of a command's output when that is very long. `claude-code` runs in the sandbox and needs the key there, so its agent could read it. The variables that the agent's [`pass_env`](settings.md#keys-for-an-agent) names are in the sandbox with every harness, which need not do anything for that.
 
 `claude-code` needs an endpoint that also answers Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. It uses the `claude` that the image has on its `PATH`, so an image can fix the version. That has to be 2.1.321 or newer. An older one is refused, because it runs a program that the workspace's Git configuration names, and that program sees the key. Without a `claude` in the image, the newest one is installed.
 

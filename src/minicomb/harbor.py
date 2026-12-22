@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from minicomb.engine.context import Start, agent_settings, emit, in_thread, plugin, retrying, saved_call
-from minicomb.errors import FileProblem, MinicombError
+from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.checks import Check, check
 from minicomb.protocols import Trial, Usage
@@ -51,6 +51,10 @@ async def solve(
     An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there
     are still fewer than `times` valid trials, raise `MinicombError`, or return what there is with `allow_fewer`.
     """
+    if solver and agent_settings(solver.name).pass_env:
+        raise SettingsError(
+            f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; leave it out"
+        )
 
     async def body(start: Start | None) -> Trials:
         trials = await _run_trials(ws, solver, times, replacements)
