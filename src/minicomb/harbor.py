@@ -288,6 +288,9 @@ async def _try_solution(ws: Workspace, name: str) -> tuple[Trial, str]:
     return trial, _printed(trial)
 
 
+_MOST_FILES = 10
+
+
 def _printed(trial: Trial) -> str:
     """Why a graded trial ended early, and the end of what the task's own solution and the tests wrote."""
     files = Workspace(trial.folder)
@@ -299,7 +302,10 @@ def _printed(trial: Trial) -> str:
                 printed += f"\n\nIt ended early: {fault['exception_type']}: {_end(fault['exception_message'])}"
     for who, *names in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt", "verifier/*.log")):
         # If the task has steps, each has its own files. A link that leads out of the folder is not among them.
-        for path in files.files(*names, *(f"steps/*/{name}" for name in names)):
+        paths = files.files(*names, *(f"steps/*/{name}" for name in names))
+        for path in paths[:_MOST_FILES]:
             text = files.read_bytes(path).decode(errors="replace")
             printed += f"\n\nThe end of {path}, from the {who}:\n{_end(text)}"
+        if len(paths) > _MOST_FILES:
+            printed += f"\n\n{len(paths) - _MOST_FILES} more files from the {who} are not shown."
     return printed

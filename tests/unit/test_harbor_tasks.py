@@ -1,5 +1,6 @@
 """What the core suite leaves out about checks and trials for Harbor tasks."""
 
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
@@ -135,6 +136,17 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
     assert all(text in invalid for text in ["trial-3", "no reward", "the trial's sandbox died"])
 
 
+async def test_a_problem_shows_only_the_first_of_many_log_files(world):
+    def trial(run):
+        write_files(run.folder, {f"verifier/{n:02}.log": f"line {n:02}" for n in range(30)})
+        return 0.0
+
+    world.trials(trial)
+    [[problem]] = await problems_in(world, [TASK], harbor.oracle_passes)
+
+    assert (problem.count("line "), "20 more files" in problem) == (10, True)
+
+
 async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     world.agent("solver")
     world.trials([1.0, None, 0.0])
@@ -153,7 +165,16 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     assert len(world.trial_runs) == 3
 
 
-async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_without_it(world):
+def lock(folder):
+    for path in folder.glob("*/*"):
+        path.chmod(0)
+
+
+@pytest.mark.parametrize(
+    "lose",
+    [shutil.rmtree, pytest.param(lock, marks=pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file"))],
+)
+async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_without_it(world, lose):
     world.agent("solver")
     world.trials([1.0])
     told = []
@@ -174,7 +195,7 @@ async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_wit
     assert kept == ["harbor/item-solver-1/fake-1/reward.txt"]
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    shutil.rmtree(world.out / "harbor")
+    lose(world.out / "harbor")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 

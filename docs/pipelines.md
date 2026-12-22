@@ -161,6 +161,6 @@ ask = "Make task/ harder. Start with /reading/trials/summary.md, and look at wha
 await writer.work(ws, ask, until=until, reading={"trials": trials.logs})
 ```
 
-`summary.md` says for each trial how it ended, and shows the end of what the tests printed. All that Harbor wrote about the trials is beside it, in `trial-1/`, `trial-2/` and so on: `result.json`, `agent/` with what the solver did, and `verifier/` with what the tests printed. The files that the solver made are only there if you [ask Harbor to keep them](harbor.md#options).
+`summary.md` says for each trial how it ended, and shows the end of what the tests printed and of the `.log` files that they wrote in `/logs/verifier`. All that Harbor wrote about the trials is beside it, in `trial-1/`, `trial-2/` and so on: `result.json`, `agent/` with what the solver did, and `verifier/` with what the tests printed. The files that the solver made are only there if you [ask Harbor to keep them](harbor.md#options).
 
 To look at trials yourself, also while they run, use [Harbor's web page](harbor.md#looking-into-trials).

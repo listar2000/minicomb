@@ -172,7 +172,7 @@ class SavedCall:
         try:
             os.listdir(folder)  # A copy of a folder that is gone would be empty.
             return Workspace(folder).fork()
-        except OSError as error:
+        except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
             raise LookupError(f"{folder} is gone or cannot be read") from error
 
     def as_record(self) -> CallRecord:
