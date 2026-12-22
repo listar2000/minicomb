@@ -196,6 +196,23 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     assert reason in " ".join(shown.split())
 
 
+def test_only_a_value_that_is_too_long_for_its_line_is_cut(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "60")
+    write("sings", "    return ws.read('song') if ws.exists('song') else None\n")
+    for id, song in {"heron": "kraak", "wren": "a long and loud trill " * 5}.items():
+        Path("items", id).mkdir(parents=True)
+        Path("items", id, "song").write_text(song)
+    Path("items/newt").mkdir()
+    assert main(["run", "sings.py:pipe", "items", "--out", "june"]) == 0
+    capsys.readouterr()
+
+    assert main(["show", "june"]) == 0
+    heron, newt, wren = (line for line in capsys.readouterr().out.splitlines() if line.startswith("✓ ") and "$" in line)
+    assert heron.endswith('"kraak"')
+    assert newt.endswith("$0.00")
+    assert wren.endswith("…")
+
+
 def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
     write("has_a_bug", "    pass\n\nwriter = Agnt('writer')\n")
 
