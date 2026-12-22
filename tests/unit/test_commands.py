@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from minicomb._output import print_all
 from minicomb.cli import main
-from minicomb.record import open_record
+from minicomb.cli.output import print_all
+from minicomb.engine.record import open_record
 
 
 @pytest.fixture(autouse=True)

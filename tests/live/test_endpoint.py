@@ -6,7 +6,7 @@ import os
 import pytest
 
 from minicomb import MinicombError, TransientError
-from minicomb.endpoint import OpenAIEndpoint
+from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import CompletionRequest, Message, Tool
 from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODEL, needs
 

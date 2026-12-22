@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from minicomb.events import Event, fold, sum_steps
+from minicomb.engine.events import Event, fold, sum_steps
 
 
 def event(kind: Any, item: str | None = None, step: str | None = None, **data: Any) -> Event:

@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from minicomb.errors import FileProblem, MinicombError, TransientError
+from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import SandboxSpec
-from minicomb.sandboxes.docker import DockerProvider, DockerSandbox
 
 
 @pytest.fixture

@@ -17,9 +17,9 @@ from typing import Any, Literal
 from rich.console import Console, RenderableType
 from rich.text import Text
 
-from minicomb._display import MARKS, WIDEST, clean, cost, duration, flow, many, tokens
-from minicomb.events import ItemState, RunState, StepSum
-from minicomb.record import ItemRecord, Record
+from minicomb.cli.display import MARKS, WIDEST, clean, cost, duration, flow, many, tokens
+from minicomb.engine.events import ItemState, RunState, StepSum
+from minicomb.engine.record import ItemRecord, Record
 from minicomb.settings import Settings
 
 type Phase = Literal["live", "ended", "died"]
@@ -41,7 +41,7 @@ def print_error(text: str) -> None:
 
 def print_bug(error: Exception) -> None:
     """Show where the pipeline's own code broke while it was imported."""
-    around = ("importlib", str(Path(__file__).parent))
+    around = ("importlib", str(Path(__file__).parents[1]))
     trace = error.__traceback__
     while trace and any(part in trace.tb_frame.f_code.co_filename for part in around):
         trace = trace.tb_next

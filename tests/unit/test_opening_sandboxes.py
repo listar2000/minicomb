@@ -67,7 +67,7 @@ class Stops:
 def stops(monkeypatch):
     stops = Stops(FakeSandbox.stop)
     monkeypatch.setattr(FakeSandbox, "stop", lambda sandbox: stops(sandbox))
-    monkeypatch.setattr("minicomb.sandbox.STOP_LIMIT_S", 0.1)
+    monkeypatch.setattr("minicomb.pipeline.sandbox.STOP_LIMIT_S", 0.1)
     return stops
 
 

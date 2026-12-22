@@ -25,16 +25,16 @@ _NAMED = ("agent", "llm", "endpoint", "sandbox")
 _TABLES = ("run", "pipeline", *_NAMED, "trials")
 
 _BUILT_IN = {
-    "endpoint": {"openai": "minicomb.endpoint:OpenAIEndpoint"},
+    "endpoint": {"openai": "minicomb.plugins.endpoint:OpenAIEndpoint"},
     "harness": {
-        "basic": "minicomb.harnesses.basic:BasicHarness",
-        "claude-code": "minicomb.harnesses.claude_code:ClaudeCodeHarness",
+        "basic": "minicomb.plugins.harnesses.basic:BasicHarness",
+        "claude-code": "minicomb.plugins.harnesses.claude_code:ClaudeCodeHarness",
     },
     "sandbox": {
-        "docker": "minicomb.sandboxes.docker:DockerProvider",
-        "modal": "minicomb.sandboxes.modal:ModalProvider",
+        "docker": "minicomb.plugins.sandboxes.docker:DockerProvider",
+        "modal": "minicomb.plugins.sandboxes.modal:ModalProvider",
     },
-    "trials": {"harbor": "minicomb.trials.harbor:HarborRunner"},
+    "trials": {"harbor": "minicomb.plugins.trials.harbor:HarborRunner"},
 }
 
 _EXTRAS = ("modal", "harbor")

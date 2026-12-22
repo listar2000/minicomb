@@ -11,10 +11,10 @@ import modal
 import pytest
 
 from minicomb import SettingsError, TransientError
-from minicomb.endpoint import OpenAIEndpoint
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.plugins.trials.harbor import HarborRunner
 from minicomb.protocols import Trial, Usage
 from minicomb.settings import AgentSettings
-from minicomb.trials.harbor import HarborRunner
 from tests.support.world import write_files
 
 KEY = "sk-secret-0123456789"

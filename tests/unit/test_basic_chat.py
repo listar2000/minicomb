@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from minicomb import MinicombError
-from minicomb.harnesses import basic
+from minicomb.plugins.harnesses import basic
 from minicomb.protocols import Completion, CompletionRequest, HarnessChat, SandboxSpec, ToolCall, TurnEvent, Usage
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox

@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 import pytest
 
 from minicomb import LLM, Agent, Workspace
-from minicomb._codec import decode, encode, fingerprint
+from minicomb.engine.codec import decode, encode, fingerprint
 
 
 @dataclass(frozen=True)

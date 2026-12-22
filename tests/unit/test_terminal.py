@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from rich.console import Console
 
-from minicomb._display import _draw, _lines, display, render
-from minicomb.events import Event, ItemState, RunState
+from minicomb.cli.display import _draw, _lines, display, render
+from minicomb.engine.events import Event, ItemState, RunState
 
 
 def console(width: int = 100, height: int = 24, *, terminal: bool = False) -> Console:

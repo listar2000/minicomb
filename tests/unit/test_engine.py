@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from minicomb import FileProblem, Reject, TransientError, Workspace, step
-from minicomb._context import Start, emit, in_thread, llm_settings, plugin, retrying, save_start, saved_call
+from minicomb import FileProblem, Reject, TransientError, Workspace, check, step
+from minicomb.engine.context import Start, emit, in_thread, llm_settings, plugin, retrying, save_start, saved_call
+from minicomb.engine.record import open_record
 from minicomb.errors import SettingsError
 from minicomb.protocols import CompletionRequest, Message
-from minicomb.record import open_record
 from minicomb.workspace import copy_folder
 from tests.support.world import KEY, read_files, write_files
 
@@ -238,7 +238,7 @@ async def test_a_call_that_a_crash_left_beside_its_successor_is_never_used(world
         return [await saved_call("writer.work", ws, {}, loop) for _ in range(2)]
 
     # As if it was killed each time between saving a call and deleting the one that it replaces.
-    monkeypatch.setattr("minicomb.record._delete", lambda folder: None)
+    monkeypatch.setattr("minicomb.engine.record._delete", lambda folder: None)
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
@@ -352,7 +352,7 @@ async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_a
 
     @step
     async def pipeline(ws):
-        monkeypatch.setattr("minicomb.record.copy_folder", slowly)
+        monkeypatch.setattr("minicomb.engine.record.copy_folder", slowly)
         drafting = asyncio.create_task(draft(ws))
         await asyncio.to_thread(saving.wait)
         drafting.cancel()
@@ -398,3 +398,15 @@ async def test_a_loop_that_goes_on_depends_on_the_model_that_it_began_with(world
         await world.run_one(pipeline)
 
     assert begun == [None, 1, None]
+
+
+async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(world):
+    @check
+    def names_a_bird(ws, bird="heron"):
+        yield from ()
+
+    @step
+    async def pipe(ws):
+        names_a_bird.bind(brid="kestrel")
+
+    assert "(test_engine.py:" in (await world.run_one(pipe)).reason, "not on a file of minicomb"

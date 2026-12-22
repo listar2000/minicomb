@@ -7,9 +7,9 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from functools import update_wrapper
 from typing import Any, overload
 
-from minicomb._call import Start, current_call, in_thread
-from minicomb._codec import source_of
-from minicomb._context import changing
+from minicomb.engine.call import Start, current_call, in_thread
+from minicomb.engine.codec import source_of
+from minicomb.engine.context import changing
 from minicomb.errors import FileProblem, Reject
 from minicomb.workspace import Workspace, patterns_of
 

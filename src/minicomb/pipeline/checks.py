@@ -13,8 +13,8 @@ from typing import Any, Protocol, overload, runtime_checkable
 
 from jsonschema.validators import validator_for
 
-from minicomb._codec import source_of
-from minicomb._context import changing, emit, in_thread, inside_check, retrying, saved_call
+from minicomb.engine.codec import source_of
+from minicomb.engine.context import changing, emit, in_thread, inside_check, retrying, saved_call
 from minicomb.errors import FileProblem, Reject
 from minicomb.workspace import Workspace, patterns_of
 
@@ -99,7 +99,7 @@ class Check:
 
     @property
     def __wrapped__(self) -> Callable[..., Any]:
-        """The function, which `_codec.decode` looks for because `@check` puts a `Check` under its name."""
+        """The function, which `codec.decode` looks for because `@check` puts a `Check` under its name."""
         return self._function
 
     async def judge(self, ws: Workspace) -> CheckResult:

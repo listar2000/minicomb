@@ -8,10 +8,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any
 
-from minicomb._context import in_thread
-from minicomb.agent import LLM, Agent
-from minicomb.checks import CheckResult
+from minicomb.engine.context import in_thread
 from minicomb.errors import FileProblem, MinicombError
+from minicomb.pipeline.agent import LLM, Agent
+from minicomb.pipeline.checks import CheckResult
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 _CORRECTIONS = 3

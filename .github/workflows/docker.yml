@@ -9,7 +9,7 @@ on:
       - .github/workflows/docker.yml
       - src/minicomb/errors.py
       - src/minicomb/protocols.py
-      - src/minicomb/sandboxes/docker.py
+      - src/minicomb/plugins/sandboxes/docker.py
       - src/minicomb/settings.py
       - tests/live/needs.py
       - tests/live/test_docker.py

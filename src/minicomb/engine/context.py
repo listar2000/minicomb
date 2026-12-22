@@ -5,7 +5,7 @@ Python carries it into tasks, so calls started with `gather` know it too. Outsid
 
 When a call ends, the calls still running inside it are cancelled, and what it gave to `at_end` is closed.
 
-This is everything that `checks`, `agent`, `rubric`, `sandbox` and `harbor` use. `_call` does most of the work.
+This is everything that `checks`, `agent`, `rubric`, `sandbox` and `harbor` use. `call` does most of the work.
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Literal, overload
 from weakref import WeakSet
 
-from minicomb._call import Reuse, Start, current_call
-from minicomb._call import in_thread as in_thread
-from minicomb._call import to_the_end as to_the_end
+from minicomb.engine.call import Reuse, Start, current_call
+from minicomb.engine.call import in_thread as in_thread
+from minicomb.engine.call import to_the_end as to_the_end
+from minicomb.engine.events import EventKind
 from minicomb.errors import TransientError, WorkspaceBusy
-from minicomb.events import EventKind
 from minicomb.protocols import (
     Completion,
     CompletionRequest,
@@ -85,7 +85,7 @@ async def saved_call[T](
 
     `name` is its name in the record, such as `writer.work`. `arguments` holds everything else that the result depends
     on. Leave out the settings that `agent_settings` and `llm_settings` take care of, but not the `turn_timeout_s` of a
-    solver. Both `arguments` and the value must be something that `_codec.encode` takes.
+    solver. Both `arguments` and the value must be something that `codec.encode` takes.
 
     `body` does the work and returns the value. It changes `ws` last, when nothing can fail any more. A `Reject` is
     saved as well, with its workspace. Any other error is not.

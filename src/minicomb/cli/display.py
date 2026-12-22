@@ -17,7 +17,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.live import Live
 from rich.text import Text
 
-from minicomb.events import Event, ItemState, RunState, Status, fold
+from minicomb.engine.events import Event, ItemState, RunState, Status, fold
 
 MARKS: dict[Status, tuple[str, str]] = {
     "done": ("✓", "green"),

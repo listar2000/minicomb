@@ -4,12 +4,28 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 
 ## How a run works
 
-1. `cli.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
-2. `runner.py` copies each item into a workspace and calls the pipeline, several items at once. It catches what the pipeline raises and gives the item its status.
+1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
+2. `engine/runner.py` copies each item into a workspace and calls the pipeline, several items at once. It catches what the pipeline raises and gives the item its status.
 3. A step makes a private copy of the workspace, runs your function on it, and swaps it in.
 4. A loop gets a sandbox from the sandbox provider, uploads the workspace, and has the harness take a turn. It downloads the files, runs the checks, and sends the problems back.
 5. When a call finishes, it is saved to the record. On a rerun, the saved call is used instead.
 6. Everything that happens is an event. The record stores events. The run state is folded from them, and the display draws the run state.
+
+## The folders
+
+Four files are shared by everything else: `errors.py`, `protocols.py`, `settings.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
+
+| Where | What it holds | What it may import |
+| --- | --- | --- |
+| `cli/` | The command line. | `engine/` and the shared files |
+| `harbor.py` | What a pipeline uses for Harbor tasks. | `pipeline/`, `engine/` and the shared files |
+| `pipeline/` | What any pipeline is written with. | `engine/` and the shared files |
+| `engine/` | Running a pipeline, and saving and resuming its calls. | The shared files |
+| `plugins/` | The built-in plug-ins. | `protocols`, `errors` and settings types |
+
+Imports go only this way, so that you can understand a folder without reading the ones that use it. Nothing imports from `plugins/`, because `settings.py` makes a plug-in from its name.
+
+A module in a folder is private, except for the names that `minicomb/__init__.py` passes on and those that a guide in `docs/` mentions. That is why no file name starts with an underscore.
 
 ## The modules
 
@@ -18,25 +34,25 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 | `errors.py` | The exceptions that decide how an item ends. |
 | `protocols.py` | What a plug-in implements. |
 | `settings.py` | Reads the settings and makes plug-ins. |
-| `events.py` | Events, and folding them into the run state. |
 | `workspace.py` | Files in a folder. |
-| `record.py` | Writes and reads the record. |
-| `_context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
-| `_call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
-| `_plugins.py` | Makes each plug-in of a run once. |
-| `_secrets.py` | Finds keys in texts and files, and replaces them. |
-| `_codec.py` | Values as JSON, for comparing and saving them. |
-| `step.py` | Private copy, and swapping it in. |
-| `checks.py` | Runs checks and reports. |
-| `agent.py` | The loop, and chats. |
-| `rubric.py` | Judging with a model. |
-| `sandbox.py` | Sandboxes for a pipeline's own code. |
-| `runner.py` | Runs a pipeline over items. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
-| `cli.py` | The command line and its commands. |
-| `_output.py` | What the commands print, apart from the display. |
-| `_display.py` | Draws the run state. |
-| `endpoint.py`, `harnesses/`, `sandboxes/`, `trials/` | The built-in plug-ins. |
+| `pipeline/checks.py` | Runs checks and reports. |
+| `pipeline/agent.py` | The loop, and chats. |
+| `pipeline/rubric.py` | Judging with a model. |
+| `pipeline/sandbox.py` | Sandboxes for a pipeline's own code. |
+| `engine/events.py` | Events, and folding them into the run state. |
+| `engine/record.py` | Writes and reads the record. |
+| `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
+| `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
+| `engine/plugins.py` | Makes each plug-in of a run once. |
+| `engine/secrets.py` | Finds keys in texts and files, and replaces them. |
+| `engine/codec.py` | Values as JSON, for comparing and saving them. |
+| `engine/step.py` | Private copy, and swapping it in. |
+| `engine/runner.py` | Runs a pipeline over items. |
+| `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
+| `cli/commands.py` | The command line and its commands. |
+| `cli/output.py` | What the commands print, apart from the display. |
+| `cli/display.py` | Draws the run state. |
 
 ## Boundaries
 
@@ -44,12 +60,12 @@ These keep the parts replaceable. The reviewer checks them.
 
 - **A plug-in imports only `protocols`, `errors`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
 - **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`_display.py` draws only the run state.** It never looks into the engine, so `watch` shows what `run` shows.
+- **`cli/display.py` draws only the run state.** It imports nothing else from `engine/` than `events.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
-- **Only `record.py` reads or writes inside a record.** Its layout has one owner.
-- **Harbor stays in `harbor.py` and `trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
-- **Only `runner.py` decides an item's status,** from the exception that reached it.
-- **Retrying happens in one place,** `_context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. The one exception is a harness that runs someone else's program: it may let that program repeat a single request, a bounded number of times, because the whole turn would be lost otherwise.
+- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner.
+- **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
+- **Only `engine/runner.py` decides an item's status,** from the exception that reached it.
+- **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. The one exception is a harness that runs someone else's program: it may let that program repeat a single request, a bounded number of times, because the whole turn would be lost otherwise.
 
 ## Where new code goes
 
