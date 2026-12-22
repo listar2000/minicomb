@@ -72,7 +72,7 @@ async def test_an_agent_hears_what_a_rubric_still_needs_and_what_is_good_already
     @step
     async def pipeline(ws):
         criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
-        rubric = Rubric(LLM("judge"), criteria, points=5, minimum_total=9)
+        rubric = Rubric(LLM("judge"), criteria, points=5, minimum_each={"true": 3}, minimum_total=9)
         await Agent("writer").work(ws, "Improve en/page.md.", until=[rubric.at("en")])
 
     quote = ("page.md", "Rain")
@@ -83,8 +83,9 @@ async def test_an_agent_hears_what_a_rubric_still_needs_and_what_is_good_already
     assert item.status == "done", item.reason
     problems, _, note = world.turns("writer")[1].message.partition("\n\nen: rubric gives 7 of 10 points")
     assert "- en: true: 2 of 5 points" in problems
-    assert "needs 9" in note and "Short words." in note
-    assert "true" not in note
+    needed, good = note.split("good already")
+    assert "needs 9 in all and at least 3 for true" in needed
+    assert "Short words." in good and "true" not in good
 
 
 async def test_a_problem_shows_the_passages_that_the_judge_means(world):
@@ -101,6 +102,23 @@ async def test_a_problem_shows_the_passages_that_the_judge_means(world):
     assert problem.endswith(
         'Rain rises first. The judge quotes page.md: "Rain falls from"; private.md: "Snow is cold."'
     )
+
+
+async def test_a_criterion_can_have_a_minimum_of_its_own(world):
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
+        rubric = Rubric(LLM("judge"), criteria, points=2, minimum_each={"true": 2})
+        return [(await verify(ws, [rubric])).passed for _ in range(2)]
+
+    quote = ("page.md", "Rain")
+    verdicts = [(0, 2), (2, 1)]
+    world.llm("judge", [{"clear": score(clear, quote), "true": score(true, quote)} for clear, true in verdicts])
+
+    assert (await world.run_one(pipeline, PAGE)).value == [True, False]
+    for wrong in ({"fair": 1}, {"clear": 2}, {"clear": -1}):
+        with pytest.raises(ValueError, match="minimum_each"):
+            Rubric(LLM("judge"), {"clear": "A child can follow it."}, minimum_each=wrong)
 
 
 async def test_an_agent_judge_cannot_write_its_own_evidence(world):
