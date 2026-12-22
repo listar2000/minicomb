@@ -27,7 +27,6 @@ _TABLES = ("run", "pipeline", *_NAMED, "trials")
 _BUILT_IN = {
     "endpoint": {"openai": "minicomb.plugins.endpoint:OpenAIEndpoint"},
     "harness": {
-        "basic": "minicomb.plugins.harnesses.basic:BasicHarness",
         "claude-code": "minicomb.plugins.harnesses.claude_code:ClaudeCodeHarness",
         "pi": "minicomb.plugins.harnesses.pi:PiHarness",
     },

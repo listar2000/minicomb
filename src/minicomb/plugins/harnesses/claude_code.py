@@ -56,7 +56,7 @@ _SETTINGS = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [_HOOK]}]}})
 
 
 class ClaudeCodeHarness:
-    """Runs Claude Code so that the files in the workspace are only files to it, as they are to `basic`.
+    """Runs Claude Code so that the files in the workspace are only files to it.
 
     It would otherwise obey the settings, hooks, MCP servers and `CLAUDE.md` that it finds there. Those can send the key
     away before the model does anything, and a workspace may come from anywhere. What the agent should know belongs in

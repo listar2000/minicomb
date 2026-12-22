@@ -11,7 +11,7 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
 
 
 @pytest.mark.parametrize("service", SERVICES)
-@pytest.mark.parametrize("name", ["basic", "claude-code", "pi"])
+@pytest.mark.parametrize("name", ["claude-code", "pi"])
 async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, service: Service, tmp_path):
     if name == "claude-code" and service is BEDROCK:
         pytest.skip("on Bedrock, Claude models have an address of their own")
