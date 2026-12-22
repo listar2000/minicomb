@@ -5,8 +5,8 @@ allows a lifetime of up to 24 hours. Commands run as root, whatever user the ima
 
 A command that takes too long is killed with everything it started. A process escapes only if its environment was
 replaced, as `sudo` does, and no running process above it has the command's environment. It may then live until the
-sandbox stops, but no call waits for it. A container that the command started goes on
-too, because it belongs to the Docker daemon.
+sandbox stops, but no call waits for it. A container that the command started goes on too, because it belongs to the
+Docker daemon.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO
+from typing import BinaryIO, get_args
 
 import modal
 from grpclib.exceptions import StreamTerminatedError
@@ -41,7 +41,7 @@ from modal.exception import (
 from modal.io_streams import StreamReader
 from modal.types import SandboxRuntime, SandboxState
 
-from minicomb.errors import FileProblem, MinicombError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
 TRANSIENT = (
@@ -99,6 +99,8 @@ LOG_END = "Terminating task due to error"
 class ModalProvider:
     def __init__(self, runtime: SandboxRuntime | None = None) -> None:
         """`runtime` "vm" gives each sandbox its own Linux kernel, which Docker needs. None lets Modal choose."""
+        if runtime not in (None, *get_args(SandboxRuntime)):
+            raise SettingsError(f'no such runtime "{runtime}"; use {" or ".join(get_args(SandboxRuntime))}')
         self._runtime: SandboxRuntime | None = runtime
 
     async def create(self, spec: SandboxSpec) -> Sandbox:

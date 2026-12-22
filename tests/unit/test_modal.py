@@ -19,7 +19,7 @@ import pytest
 from modal.exception import ConflictError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.plugins.sandboxes.modal import ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -271,6 +271,11 @@ async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, t
 
     assert [path.name for path in outside.iterdir()] == ["secret"]
     assert not any(path.is_file() and "secret" in path.read_text() for path in target.iterdir())
+
+
+def test_a_runtime_that_modal_does_not_have_is_refused_before_a_sandbox_is_made():
+    with pytest.raises(SettingsError, match="gvisor or vm"):
+        ModalProvider(**{"runtime": "VM"})
 
 
 @pytest.fixture
