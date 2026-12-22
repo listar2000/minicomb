@@ -72,10 +72,13 @@ class Record:
             return not _lock(events, fcntl.LOCK_SH)
 
     def events(self) -> list[Event]:
-        """Every event so far. A last line cut short by a crash is left out."""
+        """Every event so far. A line that a crash or a full disk cut short is left out."""
         path = self.path / "events.jsonl"
-        content = path.read_bytes() if path.exists() else b""
-        return [Event(**json.loads(line)) for line in content[: content.rfind(b"\n") + 1].splitlines()]
+        events = []
+        for line in path.read_bytes().splitlines() if path.exists() else []:
+            with suppress(ValueError):
+                events.append(Event(**json.loads(line)))
+        return events
 
     def state(self) -> RunState:
         return fold(self.events())
@@ -133,6 +136,8 @@ class SavedCall:
     """The class of the `Reject`. `result` then holds its attributes."""
     result: Any = None
     """The value, as `_codec` encodes it."""
+    replaces: str | None = None
+    """The folder of the call that this one took the place of. A crash may have left it there."""
     folder: Path = Path()
 
     @property
@@ -181,6 +186,7 @@ class ItemWriter:
         """The calls of earlier runs that this one has not come to."""
         self._numbers = itertools.count(1)
         self._showing = threading.Lock()
+        self._copies = Path()
 
     def status(self) -> Status | None:
         """How the item ended, or None if it has to run."""
@@ -189,7 +195,7 @@ class ItemWriter:
     def restart(self, *, forgive: bool, redo: Collection[str]) -> None:
         """Forget how the item ended, and the saved calls in the steps that `redo` names. With `forgive`, also forget
         its rejections, but a loop that was rejected can go on."""
-        for call in _saved_calls(self._folder):
+        for call in self._calls():
             forgiven = forgive and call.until_again
             if not steps_in(call.step).isdisjoint(redo) or (forgiven and call.attempts is None):
                 _delete(call.folder)
@@ -199,13 +205,11 @@ class ItemWriter:
         # Last, so that an item that was not made ready still counts as ended.
         (self._folder / "outcome.json").unlink(missing_ok=True)
 
-    def start(self, files: Workspace) -> None:
-        """Begin with `files`, and with the calls that earlier runs saved."""
-        calls = self._folder / "calls"
-        calls.mkdir(parents=True, exist_ok=True)
-        for waste in calls.glob(".*"):
-            shutil.rmtree(waste, ignore_errors=True)
-        self._unused = _saved_calls(self._folder)
+    def start(self, files: Workspace, copies: Path) -> None:
+        """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`."""
+        (self._folder / "calls").mkdir(parents=True, exist_ok=True)
+        self._copies = copies
+        self._unused = self._calls()
         self._numbers = itertools.count(1 + max((_number(call.folder) for call in self._unused), default=0))
         self.show(files, PurePosixPath())
 
@@ -225,7 +229,7 @@ class ItemWriter:
     ) -> SavedCall:
         """Save `call` with its files and its result, which may be a `Reject`, and then delete the call it `replaces`.
 
-        A key in the files is replaced in the original too, so that the pipeline sees what a resumed run would see.
+        A key in a private copy is replaced there too, so that the pipeline sees what a resumed run would see.
         """
         number = next(self._numbers)
         new = self._folder / "calls" / f".new-{number}"
@@ -242,7 +246,7 @@ class ItemWriter:
         if isinstance(result, Reject):
             call = replace(call, rejection=_class_name(result), problems=result.problems)
             result = vars(result)
-        call = replace(call, result=encode(result, keep))
+        call = replace(call, result=encode(result, keep), replaces=replaces and replaces.folder.name)
         if chat:
             _write_json(new / "chat.json", self._secrets.clean([asdict(message) for message in chat]))
         _write_json(new / "call.json", self._secrets.clean(_as_json(call)))
@@ -270,12 +274,26 @@ class ItemWriter:
             shutil.rmtree(old, ignore_errors=True)
 
     def end(self, status: Status, reason: str | None, problems: Sequence[str], value: Any) -> None:
-        ended = {"status": status, "reason": reason, "problems": problems, "value": _readable(value)}
+        """`value` is what `readable` gives."""
+        ended = {"status": status, "reason": reason, "problems": problems, "value": value}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
 
+    def owns(self, files: Workspace) -> bool:
+        """Whether `files` is one of the item's private copies, and not a folder of the user's."""
+        return files.path.is_relative_to(self._copies)
+
     def _copy(self, files: Workspace, to: Path) -> None:
+        if not self.owns(files):
+            files = files.fork()
         self._secrets.clean_files(files.path)
         copy_folder(files.path, to)
+
+    def _calls(self) -> list[SavedCall]:
+        """The saved calls. What a crash left of others is deleted."""
+        calls = _saved_calls(self._folder)
+        for folder in {*self._folder.glob("calls/*")} - {call.folder for call in calls}:
+            shutil.rmtree(folder, ignore_errors=True)
+        return calls
 
 
 class RecordWriter:
@@ -311,14 +329,21 @@ class RecordWriter:
 
     def describe(self, pipeline: str, settings: Settings, items: Collection[str]) -> None:
         known = sorted({*self.state.items, *items})
-        described = {"pipeline": pipeline, "settings": _readable(settings), "items": known}
+        described = {"pipeline": pipeline, "settings": readable(settings), "items": known}
         _write_json(self.path / "run.json", self.secrets.clean(described))
 
     def add(self, event: Event) -> Event:
         """Write an event and update `state`. Return the event without keys."""
         assert self._events
         event = replace(event, data=self.secrets.clean(event.data))
-        self._events.write(_to_bytes(vars(event)) + b"\n")
+        line = _to_bytes(vars(event)) + b"\n"
+        end = os.fstat(self._events.fileno()).st_size
+        try:
+            while line:  # A disk that is nearly full takes a part of it, and then raises.
+                line = line[self._events.write(line) :]
+        except OSError:
+            self._events.truncate(end)  # So that the next event starts on a new line.
+            raise
         self.state.apply(event)
         return event
 
@@ -348,8 +373,8 @@ def _lock(file: BinaryIO, kind: int) -> bool:
 
 
 def _is_unused(folder: Path) -> bool:
-    """Whether a new record can go there. A run that died before it had written `run.json` leaves its events."""
-    return all(name == "events.jsonl" or name.startswith(".") for name in os.listdir(folder))
+    """Whether a new record can go there. A run that died before it had written `run.json` leaves these two."""
+    return {*os.listdir(folder)} <= {"events.jsonl", ".new-run.json"}
 
 
 def _outcome(folder: Path) -> dict[str, Any] | None:
@@ -358,12 +383,13 @@ def _outcome(folder: Path) -> dict[str, Any] | None:
 
 
 def _saved_calls(folder: Path) -> list[SavedCall]:
-    """The calls of an item, in the order they were saved."""
+    """The calls of an item, in the order they were saved, without those that a later one replaced."""
     calls = []
     for path in sorted((path for path in folder.glob("calls/*") if not path.name.startswith(".")), key=_number):
         with suppress(FileNotFoundError):  # A run may replace a call while someone reads the record.
             calls.append(SavedCall(**json.loads((path / "call.json").read_bytes()), folder=path))
-    return calls
+    replaced = {call.replaces for call in calls}
+    return [call for call in calls if call.folder.name not in replaced]
 
 
 def _number(folder: Path) -> int:
@@ -410,17 +436,17 @@ def _find_class(name: str) -> type[Reject]:
     return found
 
 
-def _readable(value: Any) -> Any:
+def readable(value: Any) -> Any:
     """`value` as JSON for people: a dataclass as an object, a check by its name, and a workspace as the names of its
     files."""
     if isinstance(value, Workspace):
         return value.files()
     if isinstance(value, Mapping):
-        return {str(name): _readable(each) for name, each in value.items()}
+        return {str(name): readable(each) for name, each in value.items()}
     if isinstance(value, list | tuple):
-        return [_readable(each) for each in value]
+        return [readable(each) for each in value]
     if hasattr(value, "judge"):
-        return value.name
+        return str(value.name)
     if is_dataclass(value):
-        return {each.name: _readable(getattr(value, each.name)) for each in fields(value)}
+        return {each.name: readable(getattr(value, each.name)) for each in fields(value)}
     return value if value is None or isinstance(value, bool | int | float | str) else str(value)

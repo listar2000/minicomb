@@ -2,14 +2,21 @@
 
 import asyncio
 import os
+import resource
+import sys
+import threading
+import time
 from dataclasses import dataclass
 
 import pytest
 
-from minicomb import FileProblem, Reject, TransientError, step
-from minicomb._context import plugin, retrying, saved_call
+from minicomb import FileProblem, Reject, TransientError, Workspace, step
+from minicomb._context import Start, emit, plugin, retrying, save_start, saved_call
 from minicomb.errors import SettingsError
 from minicomb.protocols import CompletionRequest, Message
+from minicomb.record import open_record
+from minicomb.workspace import copy_folder
+from tests.support.world import KEY, read_files, write_files
 
 
 class TooFewBirds(Reject):
@@ -73,22 +80,31 @@ async def test_retries_around_retries_do_not_multiply(world):
     def busy(request):
         raise TransientError("the service is busy")
 
+    async def ask(name):
+        await plugin("endpoint").complete(CompletionRequest(f"{name}/1", [Message("user", "Hello.")]))
+
     @step
     async def pipeline(ws):
         async def turn():
             try:
-                await plugin("endpoint").complete(CompletionRequest("clerk/1", [Message("user", "Hello.")]))
-            except TransientError as error:
-                raise TransientError("the turn failed") from error
+                await ask("clerk")
+            except TransientError:
+                raise TransientError("the turn failed")  # noqa: B904
 
-        await retrying(turn)
+        with pytest.raises(TransientError):
+            await retrying(turn)
+        try:
+            await ask("clerk")
+        except TransientError:
+            await ask("deputy")
 
     world.llm("clerk", busy)
+    world.llm("deputy", [TransientError("a short break"), "Hello."])
     world.limits["retries"] = 2
     item = await world.run_one(pipeline)
 
-    assert item.status == "failed"
-    assert len(world.requests("clerk")) == 3
+    assert len(world.requests("clerk")) == 2 * 3
+    assert item.status == "done", "whoever is asked instead gets its own retries"
 
 
 async def test_a_rejection_in_a_task_group_rejects_the_item(world):
@@ -155,11 +171,11 @@ async def test_a_run_never_writes_into_a_folder_of_something_else(world):
         pass
 
     world.out.mkdir()
-    (world.out / "photo.jpg").touch()
+    (world.out / ".env").touch()
 
     with pytest.raises(SettingsError):
         await world.run_one(pipeline)
-    assert [path.name for path in world.out.iterdir()] == ["photo.jpg"]
+    assert [path.name for path in world.out.iterdir()] == [".env"]
 
 
 async def test_forks_are_deleted_when_their_call_ends_unless_its_rejection_holds_them(world):
@@ -180,3 +196,138 @@ async def test_forks_are_deleted_when_their_call_ends_unless_its_rejection_holds
 
     assert item.value == [False, False, True], item.reason
     assert not forks[-1].path.exists(), "the item has ended"
+
+
+async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
+    @step
+    async def pipeline(ws):
+        events = world.out / "events.jsonl"
+        before = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (events.stat().st_size + 40, before[1]))
+        try:
+            with pytest.raises(OSError):
+                emit("text", text="A heron stands in the shallow water.")
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, before)
+        emit("text", text="It waits.")
+
+    assert (await world.run_one(pipeline)).status == "done"
+    record = open_record(world.out)
+    assert [event.data["text"] for event in record.events() if event.kind == "text"] == ["It waits."]
+    assert record.state().items["item"].status == "done"
+
+
+async def test_a_call_that_a_crash_left_beside_its_successor_is_never_used(world, monkeypatch):
+    attempts, crashed = [], []
+
+    async def loop(start):
+        used = start.attempts if start else 0
+        attempts.append(used)
+        while used < 3:
+            used += 1
+            await save_start(Start(Workspace(world.items / "item"), used))
+            if used == 2 and not crashed:
+                crashed.append(True)
+                raise RuntimeError("the process dies here")
+        return len(attempts)
+
+    @step
+    async def pipeline(ws):
+        return [await saved_call("writer.work", ws, {}, loop) for _ in range(2)]
+
+    # As if it was killed each time between saving a call and deleting the one that it replaces.
+    monkeypatch.setattr("minicomb.record._delete", lambda folder: None)
+    await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+
+    assert attempts == [0, 2, 0], "the first call goes on from its second attempt, and the other one starts afresh"
+    assert item.value == [2, 3]
+
+
+async def test_nothing_that_one_item_does_ends_the_others(world):
+    @step
+    async def call_a_tool(ws):
+        await asyncio.to_thread(sys.exit, 0)
+
+    @step
+    async def pipeline(ws):
+        if ws.exists("tool"):
+            await call_a_tool(ws)
+        await rest(ws)
+        return {"grains of sand": 10**5000 if ws.exists("beach") else 3}
+
+    @step
+    async def rest(ws):
+        await asyncio.sleep(0.05)
+
+    items = await world.run(pipeline, {"a": {"tool": ""}, "b": {"beach": ""}, "c": {}})
+
+    assert [items[name].status for name in "abc"] == ["failed", "failed", "done"]
+    assert "sys.exit(0)" in items["a"].reason
+    assert "digits" in items["b"].reason
+
+
+async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
+    @step
+    async def write(ws):
+        ws.write(f"{KEY}/{KEY}.md", KEY)
+        ws.write("long.txt", "x" * (2**20 - 5) + KEY)
+        ws.write("fixed.txt", KEY)
+        (ws.path / "fixed.txt").chmod(0o444)
+        (ws.path / "file link").symlink_to(f"/tmp/{KEY}")
+        (ws.path / "folder link").symlink_to(KEY)
+
+    assert (await world.run_one(write)).status == "done"
+    for path in world.out.rglob("*"):
+        held = os.readlink(path) if path.is_symlink() else path.read_text() if path.is_file() else ""
+        assert KEY not in str(path) and KEY not in held, path
+    link = world.out / "items/item/workspace/folder link"
+    assert os.readlink(link) == "[secret]"
+
+
+async def test_a_key_in_a_folder_of_the_users_stays_there(world):
+    mine = world.folder / "mine"
+    write_files(mine, {".env": KEY})
+
+    @step
+    async def look(ws):
+        ws.write("seen.md", "A heron.")
+        return Workspace(mine)
+
+    @step
+    async def around(ws):
+        await look(ws)
+
+    @step
+    async def pipeline(ws):
+        await look(ws)
+        await look(Workspace(mine))
+        await around(Workspace(mine))
+
+    assert (await world.run_one(pipeline)).status == "done"
+    assert read_files(mine) == {".env": KEY, "seen.md": "A heron."}
+    assert KEY not in "".join(read_files(world.out).values())
+
+
+async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
+    saving = threading.Event()
+
+    def slowly(source, target):
+        saving.set()
+        time.sleep(0.05)
+        copy_folder(source, target)
+
+    @step
+    async def draft(ws):
+        ws.write("draft.md", "A heron.")
+
+    @step
+    async def pipeline(ws):
+        monkeypatch.setattr("minicomb.record.copy_folder", slowly)
+        drafting = asyncio.create_task(draft(ws))
+        await asyncio.to_thread(saving.wait)
+        drafting.cancel()
+        await asyncio.wait([drafting])
+        return [drafting.cancelled(), ws.files()]
+
+    assert (await world.run_one(pipeline)).value == [True, []]

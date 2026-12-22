@@ -89,6 +89,10 @@ class Call:
     """What `SavedCall.key` says, once it is known that this call may be saved."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
+    made: Workspace | None = None
+    """The files that a step made. The workspace gets them after they are saved, so that nothing can fail any more."""
+    cleans: bool = True
+    """Whether saving may replace a key in the files themselves. Not when they are, or go to, a folder of the user's."""
     has_calls: bool = False
     ended: bool = False
     names: Counter[str] = field(default_factory=Counter)
@@ -118,6 +122,7 @@ class Call:
             around=self,
             is_step=is_step,
             saves_inner=self.saves_inner and is_step,
+            cleans=self.cleans,
         )
 
     def check_running(self) -> None:
@@ -152,13 +157,11 @@ class Call:
             await in_thread(_delete_copies, mine, result)
 
     async def _make(self, ws: Workspace, arguments: Any, body: Any, reuse: Callable[[Any], Reuse]) -> Any:
-        if not (self.around and self.around.saves_inner):
-            async with self.running():
-                return await body(None)
-
-        self.key = await in_thread(_key, self.name, ws, arguments)
-        self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
         start = None
+        self.cleans = self.cleans and self.item.owns(ws)
+        if self.around and self.around.saves_inner:
+            self.key = await in_thread(_key, self.name, ws, arguments)
+            self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
         if self.saved and self.saved.outcome == "cut off":
             start = Start(self.saved.files, self.saved.attempts or 0)
             self.uses |= self.saved.uses.keys()
@@ -185,13 +188,16 @@ class Call:
                 )
             raise
         if self._is_whole() and (how_long := reuse(value)) != "never":
-            await in_thread(self.save, "done", ws, value, until_again=how_long == "until_again")
+            await in_thread(self.save, "done", self.made or ws, value, until_again=how_long == "until_again")
+        if self.made:
+            await in_thread(ws.adopt, self.made)
         return value
 
     def check_value(self, value: Any) -> None:
         """Raise `TypeError` for a value that minicomb cannot save, or could not read back to reuse this call."""
         encoded = encode(value, lambda _: "")
-        if self.key and self._is_whole():
+        json.dumps(encoded)  # Python refuses to write a number of more than 4300 digits.
+        if self._is_whole():
             try:
                 decode(encoded, lambda _: Workspace(Path()))
             except LookupError as error:
@@ -203,8 +209,8 @@ class Call:
         return {table: _version(self.run.settings, table) for table in sorted(uses)}
 
     def _is_whole(self) -> bool:
-        """Whether saving this call saves everything it did. A step with calls in it runs again and reuses those."""
-        return not (self.is_step and self.has_calls)
+        """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
+        return bool(self.key) and not (self.is_step and self.has_calls)
 
     def save(
         self,
@@ -220,6 +226,8 @@ class Call:
             self.name, self.step or "", self.place, self.key, self._versions(self.uses), outcome, until_again, attempts
         )
         chat = () if outcome == "cut off" else self.messages
+        if not self.cleans:
+            files = files.fork()
         self.saved = self.item.save(call, files, result, chat, replaces=self.saved)
 
     @asynccontextmanager
@@ -236,6 +244,8 @@ class Call:
             yield
         except ExceptionGroup as group:
             errors.append(unwrapped(group))
+        except SystemExit as error:  # A command-line library may raise it, and it would end the whole run.
+            errors.append(MinicombError(f"sys.exit({error.code!r}) was called").with_traceback(error.__traceback__))
         finally:
             try:
                 errors += await to_the_end(self._end())
@@ -259,7 +269,9 @@ class Call:
                 for task in running:
                     if task.cancelling() <= self.tasks[task]:  # A second time would interrupt it while it cleans up.
                         task.cancel()
-                await asyncio.wait(running)
+                _, stuck = await asyncio.wait(running, timeout=_CLOSE_LIMIT_S)
+                for task in stuck:
+                    self.tasks[task] = task.cancelling()  # So that it is cancelled again.
             elif self.closers:
                 try:
                     async with asyncio.timeout(_CLOSE_LIMIT_S):
@@ -314,7 +326,8 @@ _current: ContextVar[Call | None] = ContextVar("minicomb_call", default=None)
 _text: ContextVar[_Text] = ContextVar("minicomb_text")
 
 _CLOSE_LIMIT_S = 120
-"""How long closing one thing may take. A sandbox provider that never answers would otherwise keep a run from ending."""
+"""How long closing one thing may take, or a call that was cancelled. A sandbox provider that never answers would
+otherwise keep a run from ending."""
 
 
 def current_call() -> Call:

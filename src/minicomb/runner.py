@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import os
 import shutil
 import sys
 import sysconfig
@@ -20,7 +21,7 @@ from minicomb._plugins import Plugins, key_of
 from minicomb._secrets import Secrets
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.events import Event, RunState, Status
-from minicomb.record import Record, RecordWriter
+from minicomb.record import Record, RecordWriter, readable
 from minicomb.settings import Settings
 from minicomb.step import Step
 from minicomb.workspace import Workspace, copies, new_folder
@@ -132,7 +133,7 @@ class _End:
 
 async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> None:
     item = run.record.item(id)
-    folder = Path(await in_thread(tempfile.mkdtemp, prefix="minicomb-"))
+    folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="minicomb-")))
     copies.set(folder)
     try:
         run.publish("item_started", id)
@@ -140,7 +141,8 @@ async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> N
         limit = asyncio.timeout(limit_s)
         try:
             async with limit:
-                end = _End("done", value=await _call_pipeline(Call(run, item), pipeline, source))
+                value = await _call_pipeline(Call(run, item), pipeline, source, folder)
+                end = _End("done", value=await in_thread(readable, value))
         except (Exception, asyncio.CancelledError) as error:
             if run.stopping:
                 raise asyncio.CancelledError from error
@@ -152,9 +154,9 @@ async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> N
         await in_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
-async def _call_pipeline(item: Call, pipeline: Step, source: Path | None) -> Any:
+async def _call_pipeline(item: Call, pipeline: Step, source: Path | None, folder: Path) -> Any:
     ws = await in_thread(lambda: Workspace(source).fork() if source else Workspace(new_folder()))
-    await in_thread(item.item.start, ws)
+    await in_thread(item.item.start, ws, folder)
     item.own = ws.path, PurePosixPath()
     async with item.running():
         return await pipeline(ws, **item.run.settings.pipeline)
@@ -232,6 +234,8 @@ def _items_that_called(steps: Collection[str], out: Path) -> set[str]:
 def _import_file(path: Path) -> Any:
     if not path.is_file():
         raise SettingsError(f"{path}: there is no such file")
+    if "." in path.stem:
+        raise SettingsError(f"{path}: Python cannot import a file with a dot in its name; rename it")
     module = _import_from(path.resolve().parent, path.stem)
     if Path(module.__file__ or "").resolve() != path.resolve():
         raise SettingsError(f"{path}: Python has another module called {path.stem}; rename the file")

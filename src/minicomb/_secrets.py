@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -39,20 +40,30 @@ class Secrets:
         return text[:end], text[end:]
 
     def clean_files(self, folder: Path) -> None:
-        """Replace the keys in the files below `folder`, and in their names. No link is followed."""
+        """Replace the keys in the files below `folder`, in all names there, and in where links lead. No link is
+        followed."""
         if not self._keys:
             return
         for top, folders, files in os.walk(folder, topdown=False):
-            for name in files:
-                path = Path(top, name)
-                if path.is_file() and not path.is_symlink() and self._is_in(path):
-                    content = path.read_bytes()
-                    for key in self._keys:
-                        content = content.replace(key.encode(), _SECRET.encode())
-                    path.write_bytes(content)
             for name in (*folders, *files):
+                path = Path(top, name)
+                if path.is_symlink():
+                    target = os.readlink(path)
+                    if target != self.clean(target):
+                        path.unlink()
+                        path.symlink_to(self.clean(target))
+                elif path.is_file() and self._is_in(path):
+                    self._clean_file(path)
                 if name != self.clean(name):
-                    Path(top, name).rename(Path(top, self.clean(name)))
+                    path.rename(path.with_name(self.clean(name)))
+
+    def _clean_file(self, path: Path) -> None:
+        content, mode = path.read_bytes(), path.stat().st_mode
+        for key in self._keys:
+            content = content.replace(key.encode(), _SECRET.encode())
+        path.unlink()  # It may be read-only.
+        path.write_bytes(content)
+        path.chmod(stat.S_IMODE(mode))
 
     def _is_in(self, path: Path) -> bool:
         """Whether a file holds a key. It reads a part at a time, because a search stops all other threads."""

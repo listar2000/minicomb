@@ -11,6 +11,7 @@ This is everything that `checks`, `agent`, `rubric`, `sandbox` and `harbor` use.
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Literal, overload
@@ -158,10 +159,11 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
     """Await `operation()`, and do it again after a `TransientError`, as often as the settings say.
 
     The waits are events. After the last retry, raise the error. A `retrying` around this one lets that error through,
-    so that retries do not multiply.
+    and one that was raised because of it, so that retries do not multiply.
     """
     call = current_call()
     call.join()
+    handled = sys.exception()  # What the pipeline is dealing with, perhaps by asking someone else.
     limits = call.run.settings.run
     retry = 0
     try:
@@ -169,7 +171,7 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
             try:
                 return await operation()
             except TransientError as error:
-                if retry == limits.retries or error in _given_up or error.__cause__ in _given_up:
+                if retry == limits.retries or _was_given_up(error, handled):
                     _given_up.add(error)
                     raise
                 told = str(error)
@@ -184,6 +186,15 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
 
 _given_up: WeakSet[BaseException] = WeakSet()
 """The errors that came out of `retrying`."""
+
+
+def _was_given_up(error: BaseException | None, handled: BaseException | None) -> bool:
+    """Whether `error`, or one that led to it, came out of `retrying`. What led to `handled` does not count."""
+    while error and error is not handled:
+        if error in _given_up:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class _RetryingEndpoint:

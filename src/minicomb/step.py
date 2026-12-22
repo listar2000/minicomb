@@ -55,8 +55,8 @@ class Step:
             value = await self._function(copy, *args, **kwargs)
             await call.end_inner()  # From here on, nothing may write to the copy.
             await in_thread(_require, copy, self.makes, f"{self.name} did not make")
-            call.check_value(value)  # Now, while `ws` is still as it was.
-            await in_thread(ws.adopt, copy)
+            call.check_value(value)
+            call.made = copy
             return value
 
         with changing(ws):
