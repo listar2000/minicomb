@@ -24,11 +24,12 @@ READING = "/reading"
 
 @dataclass(frozen=True)
 class Usage:
-    """What a turn, a completion or a trial spent. `cost_usd` is None when the endpoint does not report it."""
+    """What a turn, a completion or a trial spent."""
 
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None
+    """None when the endpoint does not report it, also when only a part of the cost is known."""
 
 
 # Sandboxes
