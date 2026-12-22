@@ -302,7 +302,8 @@ def _printed(trial: Trial) -> str:
                 printed += f"\n\nIt ended early: {fault['exception_type']}: {_end(fault['exception_message'])}"
     for who, *names in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt", "verifier/*.log")):
         # If the task has steps, each has its own files. A link that leads out of the folder is not among them.
-        paths = files.files(*names, *(f"steps/*/{name}" for name in names))
+        found = files.files(*names, *(f"steps/*/{name}" for name in names))
+        paths = sorted(found, key=lambda path: path.endswith(".log"))  # What was printed says the most.
         for path in paths[:_MOST_FILES]:
             text = files.read_bytes(path).decode(errors="replace")
             printed += f"\n\nThe end of {path}, from the {who}:\n{_end(text)}"

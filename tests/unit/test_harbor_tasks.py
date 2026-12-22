@@ -139,12 +139,13 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
 async def test_a_problem_shows_only_the_first_of_many_log_files(world):
     def trial(run):
         write_files(run.folder, {f"verifier/{n:02}.log": f"line {n:02}" for n in range(30)})
+        write_files(run.folder, {"verifier/test-stdout.txt": "line of the tests"})
         return 0.0
 
     world.trials(trial)
     [[problem]] = await problems_in(world, [TASK], harbor.oracle_passes)
 
-    assert (problem.count("line "), "20 more files" in problem) == (10, True)
+    assert (problem.count("line "), "21 more files" in problem, "line of the tests" in problem) == (10, True, True)
 
 
 async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
