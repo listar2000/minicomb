@@ -174,7 +174,12 @@ def _end_after(error: BaseException) -> _End:
     return _End("failed", told + _place_in_pipeline(error))
 
 
-_LIBRARIES = (str(Path(__file__).parents[1]), *(sysconfig.get_path(name) for name in ("stdlib", "purelib", "platlib")))
+# `inspect` shows where Python's own library is. With Homebrew's Python, `sysconfig` names another path to it.
+_LIBRARIES = (
+    str(Path(__file__).parents[1]),
+    str(Path(inspect.__file__).parent),
+    *(sysconfig.get_path(name) for name in ("purelib", "platlib")),
+)
 
 
 def _place_in_pipeline(error: BaseException) -> str:
