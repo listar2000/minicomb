@@ -76,7 +76,7 @@ uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb"
 Save the two examples above as `trips.py` and `minicomb.toml` in an empty folder. A run also needs:
 
 - **A model.** Put its ID in place of `your/model`, and the key of its service in a file named `.env` in the same folder, as `AI_GATEWAY_API_KEY=...`. The example uses Vercel AI Gateway. [Amazon Bedrock](docs/endpoints/amazon-bedrock.md) is supported too, and [any OpenAI-compatible API](docs/endpoints/README.md) works.
-- **A place for sandboxes.** For Modal, add the `MODAL_TOKEN_ID=...` and `MODAL_TOKEN_SECRET=...` of your account to `.env`. To use Docker on your machine, write `use = "docker"`. Then you need no account, and can leave out `[modal]` when you install.
+- **A place for sandboxes.** For Modal, add the `MODAL_TOKEN_ID=...` and `MODAL_TOKEN_SECRET=...` of your account to `.env`. To use Docker on your machine, write `use = "docker"`. Then you need no account, and can leave out `[modal]` when you install. [Sail](docs/sandboxes/sail.md) is supported too.
 - **An item.** For this pipeline, that is a folder with a `trip.json`:
 
 ```sh
@@ -98,7 +98,7 @@ minicomb run trips.py:day_plan items/ --dry
 | [Record](docs/record.md) | What a run saves, and how resuming works. |
 | [Harnesses](docs/harnesses/README.md) | Pi, Claude Code, or your own. |
 | [Endpoints](docs/endpoints/README.md) | Vercel AI Gateway, Amazon Bedrock, another service, or your own. |
-| [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, or your own. |
+| [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, Sail, or your own. |
 | [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
 | [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
 | [Example](examples/cloud-task-sourcing/README.md) | A whole pipeline, with its prompt, checks, rubric and settings. |

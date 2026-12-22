@@ -6,7 +6,7 @@ Minicomb reaches everything outside it through plug-ins, and you choose them in 
 | --- | --- | --- | --- |
 | [Harness](harnesses/README.md) | Lets a model work in a sandbox. | [`pi`](harnesses/pi.md), [`claude-code`](harnesses/claude-code.md) | [Guide](harnesses/custom.md) |
 | [Endpoint](endpoints/README.md) | Answers completion requests. | `openai`, for [Vercel AI Gateway](endpoints/vercel-ai-gateway.md), [Amazon Bedrock](endpoints/amazon-bedrock.md) and others | [Guide](endpoints/custom.md) |
-| [Sandbox provider](sandboxes/README.md) | Creates sandboxes that run commands and copy folders. | [`docker`](sandboxes/docker.md), [`modal`](sandboxes/modal.md) | [Guide](sandboxes/custom.md) |
+| [Sandbox provider](sandboxes/README.md) | Creates sandboxes that run commands and copy folders. | [`docker`](sandboxes/docker.md), [`modal`](sandboxes/modal.md), [`sail`](sandboxes/sail.md) | [Guide](sandboxes/custom.md) |
 | Trial runner | Runs and grades Harbor tasks. | [`harbor`](harbor.md) | `TrialRunner` in [`protocols.py`](../src/minicomb/protocols.py) |
 
 A pipeline never names a plug-in, and the rest of minicomb works the same with each. What is special about one is on its own page.

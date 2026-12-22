@@ -154,7 +154,7 @@ An isolated machine where commands run.
 
 ## Sandbox provider
 
-The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker or Modal ([sandboxes](sandboxes/README.md)).
+The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker, Modal or Sail ([sandboxes](sandboxes/README.md)).
 
 ## Saved call
 
