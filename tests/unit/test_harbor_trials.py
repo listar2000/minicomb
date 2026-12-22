@@ -45,7 +45,7 @@ def run(tmp_path, monkeypatch):
     """Run two trials of a solver, with `script` in place of the `harbor` command."""
 
     async def run(
-        script: str, files: Mapping[str, str] = {"task.toml": ""}, *, key: str = KEY, environment: str = "docker"
+        script: str, files: Mapping[str, str] = {"task.toml": ""}, *, key: str = KEY, **options: Any
     ) -> list[Trial]:
         package = {"harbor/__init__.py": "", "harbor/cli/__init__.py": "", "harbor/cli/main.py": START + script}
         write_files(tmp_path / "stand-in", package)
@@ -53,7 +53,7 @@ def run(tmp_path, monkeypatch):
         task = tmp_path / "task"
         write_files(task, files)
         endpoint = OpenAIEndpoint("https://models.example/v1", key)
-        return list(await HarborRunner(environment).run(task, SOLVER, endpoint, times=2, out=tmp_path / "out"))
+        return list(await HarborRunner(**options).run(task, SOLVER, endpoint, times=2, out=tmp_path / "out"))
 
     return run
 
@@ -83,8 +83,11 @@ def forgotten(tmp_path, monkeypatch):
     return sandbox
 
 
-def spent(input_tokens: int | None, output_tokens: int | None, cost_usd: float | None) -> dict[str, Any]:
-    return {"n_input_tokens": input_tokens, "n_output_tokens": output_tokens, "cost_usd": cost_usd}
+def spent(
+    input_tokens: int | None, output_tokens: int | None, cost_usd: float | None, cached: int | None = None
+) -> dict[str, Any]:
+    tokens = {"n_input_tokens": input_tokens, "n_cache_tokens": cached, "n_output_tokens": output_tokens}
+    return {**tokens, "cost_usd": cost_usd}
 
 
 SPENT = spent(500, 90, 0.5)
@@ -277,6 +280,28 @@ async def test_a_sandbox_that_harbor_forgot_is_stopped_whatever_the_outcome(run,
 async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, agent, steps, usage):
     for trial in await run(result({"reward": 1}, agent=agent, steps=steps)):
         assert trial.usage == usage
+
+
+@pytest.mark.parametrize(
+    ("agent", "steps", "cost"),
+    [
+        (spent(500_000, 90_000, None, cached=400_000), None, 1.3),
+        (spent(500_000, 90_000, 0, cached=400_000), None, 1.3),
+        (spent(500_000, 90_000, 0.5, cached=400_000), None, 0.5),
+        (spent(500_000, 90_000, None), None, None),
+        (None, [SPENT, spent(500_000, 90_000, None, cached=400_000)], 1.8),
+    ],
+    ids=["no cost", "a cost of 0", "a cost", "no number of cached tokens", "steps, one without a cost"],
+)
+async def test_a_price_gives_the_cost_that_harbor_does_not_know(run, agent, steps, cost):
+    prices = {"some/model": {"input": 2, "cached_input": 0.5, "output": 10}}
+    for trial in await run(result({"reward": 1}, agent=agent, steps=steps), prices=prices):
+        assert trial.usage.cost_usd == pytest.approx(cost)
+
+
+def test_a_price_that_leaves_out_a_number_is_refused_before_a_trial():
+    with pytest.raises(SettingsError, match="cached_input"):
+        HarborRunner(prices={"some/model": {"input": 2, "output": 10}})
 
 
 async def test_settings_that_harbor_refuses_are_the_users_mistake(run):

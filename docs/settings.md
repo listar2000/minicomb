@@ -75,6 +75,20 @@ A solver has to name its harness, so it needs a table of its own. The default, `
 
 `environment` in the options of `[trials]` can be `modal`, or any type of Harbor environment that needs no key, such as `docker`. Other services do not work, because Harbor takes their keys only from environment variables, where a task could read them. Variables for a proxy, such as `HTTPS_PROXY`, are not passed on to Harbor either, because they can hold a password.
 
+Harbor does not know the cost of every solver. Its `pi`, for example, reports only the tokens, except with OpenRouter. Give the model's prices, in US dollars per million tokens, and minicomb works the cost out:
+
+```toml
+[trials.options]
+environment = "modal"
+
+[trials.options.prices."your/model"]
+input = 0.3
+cached_input = 0.03
+output = 1.2
+```
+
+A cost that Harbor reports is used as it is. Harbor does not say how many tokens were written to a cache, so they count as `input`, although some services charge more for them.
+
 ## Keys
 
 `key_env` names an environment variable. Minicomb also reads a `.env` file beside `minicomb.toml`, and variables that are already set win. A run does not start while the key of an endpoint in the settings is missing.

@@ -13,6 +13,7 @@ import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -45,13 +46,26 @@ _PLATFORM_FAULT = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class _Price:
+    """What a model costs, in US dollars per million tokens."""
+
+    input: float
+    cached_input: float
+    output: float
+
+
 class HarborRunner:
-    def __init__(self, environment: str = "docker") -> None:
+    def __init__(self, environment: str = "docker", prices: Mapping[str, Mapping[str, float]] | None = None) -> None:
         """`environment` is where the trials run: a type of Harbor environment, such as `docker` or `modal`.
 
         Harbor does not get this process's variables, so any other service has to work without a key in one.
+
+        `prices` holds `input`, `cached_input` and `output` for a model's ID, in US dollars per million tokens. They
+        give the cost of a solver where Harbor does not know it.
         """
         self._environment = environment
+        self._prices = {model: _price(model, given) for model, given in (prices or {}).items()}
 
     async def run(
         self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, *, times: int, out: Path
@@ -102,7 +116,16 @@ class HarborRunner:
         results = sorted(jobs.glob("job/*/result.json"))
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
-        return [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        price = self._prices.get(solver.model) if solver else None
+        return [_read_trial(result.parent, has_solver=solver is not None, price=price) for result in results]
+
+
+def _price(model: str, given: Mapping[str, float]) -> _Price:
+    try:
+        return _Price(**{name: float(number) for name, number in given.items()})
+    except (AttributeError, TypeError, ValueError):
+        wanted = "input, cached_input and output, each in US dollars per million tokens"
+        raise SettingsError(f'the price of "{model}" needs three numbers: {wanted}') from None
 
 
 def _links_out(task: Path) -> list[str]:
@@ -217,7 +240,7 @@ def _hide(key: str, folder: Path) -> None:
                 path.write_bytes(content.replace(key.encode(), b"[secret]"))
 
 
-def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
+def _read_trial(folder: Path, *, has_solver: bool, price: _Price | None) -> Trial:
     """Read Harbor's `result.json`. Harbor calls a reward invalid when, for example, the solver's service failed."""
     try:
         result = json.loads((folder / "result.json").read_text())
@@ -229,7 +252,8 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     if any(_is_of_the_platform(fault) for fault in faults):
         raise TransientError(f"the platform failed during a trial: {error}")
     # Harbor knows no numbers for the task's own solution, which uses no model.
-    usage = _usage([part["agent_result"] for part in parts if part["agent_result"]]) if has_solver else _NOTHING
+    spent = [part["agent_result"] for part in parts if part["agent_result"]]
+    usage = _usage(spent, price) if has_solver else _NOTHING
     rewards = (result["verifier_result"] or {}).get("rewards") or {}
     if not result["reward_valid"]:
         return Trial(None, folder, error or "the tests wrote no reward", usage)
@@ -247,8 +271,9 @@ def _is_of_the_platform(fault: Mapping[str, str]) -> bool:
     return bool(_PLATFORM_FAULT.search(fault["exception_traceback"].replace(fault["exception_message"], "")))
 
 
-def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
-    """What an agent used in all its steps. A number that Harbor does not know for one of them is unknown."""
+def _usage(steps: Sequence[Mapping[str, Any]], price: _Price | None) -> Usage | None:
+    """What an agent used in all its steps. A number that Harbor does not know for one of them is unknown, but the
+    `price` may give the cost."""
 
     def total(numbers: Sequence[Any]) -> Any:
         return None if None in numbers else sum(numbers)
@@ -257,11 +282,17 @@ def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
     output_tokens = total([step.get("n_output_tokens") for step in steps])
     if input_tokens is None or output_tokens is None:
         return None
-    return Usage(input_tokens, output_tokens, total([_cost(step) for step in steps]))
+    return Usage(input_tokens, output_tokens, total([_cost(step, price) for step in steps]))
 
 
-def _cost(step: Mapping[str, Any]) -> float | None:
-    # Some agents, such as mini-swe-agent, report 0 when they do not know the model's price.
-    used_tokens = step["n_input_tokens"] or step["n_output_tokens"]
+def _cost(step: Mapping[str, Any], price: _Price | None) -> float | None:
+    input_tokens, cached, output_tokens = step["n_input_tokens"], step.get("n_cache_tokens"), step["n_output_tokens"]
     cost = step.get("cost_usd")
-    return None if cost == 0 and used_tokens else cost
+    # Some agents, such as mini-swe-agent, report 0 when they do not know the model's price.
+    if cost or (cost == 0 and not input_tokens and not output_tokens):
+        return cost
+    if price is None or cached is None:
+        return None
+    # Harbor counts the cached tokens as input tokens too.
+    dollars = (input_tokens - cached) * price.input + cached * price.cached_input + output_tokens * price.output
+    return dollars / 1_000_000
