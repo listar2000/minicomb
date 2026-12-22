@@ -25,7 +25,7 @@ It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [ins
 
 `environment.type` says where the trials run. Without it, that is `docker` on your machine. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
 
-`retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service. Without it, such a fault can cost the trial its reward, or even count as a failure of the solver.
+`retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service. Without it, or when the last retry fails too, such a fault can cost the trial its reward, or even count as a failure of the solver. Minicomb itself runs trials again only when Harbor was killed or left no results.
 
 `artifacts` names files or folders in the solver's sandbox that Harbor keeps for each trial, in the trial's `artifacts/`. With `artifacts = ["/app"]`, for a task whose solver works in `/app`, you and your agents can see what each solver left there. Leave out what is large with `{ source = "/app", exclude = ["node_modules"] }`.
 

@@ -299,7 +299,8 @@ class TrialRunner(Protocol):
         Call `on_ended` with the number of trials that have ended, each time it changes, so that a person sees how far
         they are. A runner that does not know the number need not call it.
 
-        Give no reward to a trial that the solver's service spoiled, even if the tests graded it. Raise
-        `TransientError` when the platform failed; minicomb then runs all the trials again.
+        Give no reward to a trial that the solver's service spoiled, even if the tests graded it. Repeating a trial
+        that the platform spoiled is the runner's own work. Raise `TransientError` only when there are no results to
+        return; minicomb then runs all the trials again.
         """
         ...

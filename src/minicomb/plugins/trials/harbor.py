@@ -40,13 +40,6 @@ _CLEANUP_S = 120
 _LOOK_AGAIN_S = 2
 """How often to look how many trials have ended."""
 
-# Modal's own errors, as a traceback names them, except those that say that the task asks for something wrong.
-_PLATFORM_FAULT = re.compile(
-    r"^[ |]*(grpclib\.exceptions|modal\.exception)\."
-    r"(?!ImageBuildError|InvalidError|ExecTimeoutError|SandboxFilesystem)",
-    re.MULTILINE,
-)
-
 _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
 _LOG_END = "Terminating task due to error"
@@ -113,7 +106,7 @@ class HarborRunner:
         code = await _run_harbor(out, {**variables, key_name: key}, on_ended or (lambda _: None))
 
         printed = (out / "harbor.log").read_text(errors="replace").strip()[-2000:]
-        if code < 0 or (code and _PLATFORM_FAULT.search(printed)):
+        if code < 0:
             raise TransientError(f"Harbor stopped with exit code {code}: {printed}")
         # Harbor makes this file when it has accepted everything but the task, and what a service needs installed.
         if code and (not (out / "job.log").exists() or "MissingExtraError" in printed):
@@ -224,8 +217,6 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     parts = (result, *(result["step_results"] or ()))
     faults = [part["exception_info"] for part in parts if part["exception_info"]]
     error = "; ".join(f"{fault['exception_type']}: {fault['exception_message']}" for fault in faults)
-    if any(_is_of_the_platform(fault) for fault in faults):
-        raise TransientError(f"the platform failed during a trial: {error}")
     # Harbor knows no numbers for the task's own solution, which uses no model.
     spent = [part["agent_result"] for part in parts if part["agent_result"]]
     usage = _usage(spent) if has_solver else _NOTHING
@@ -294,11 +285,6 @@ def _read_result(folder: Path) -> dict[str, Any]:
         return json.loads((folder / "result.json").read_text())
     except (OSError, ValueError) as error:
         raise TransientError(f"Harbor did not finish writing a result: {error}") from error
-
-
-def _is_of_the_platform(fault: Mapping[str, str]) -> bool:
-    # The message can hold what the solver's commands printed, such as a traceback of its own.
-    return bool(_PLATFORM_FAULT.search(fault["exception_traceback"].replace(fault["exception_message"], "")))
 
 
 def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
