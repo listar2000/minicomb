@@ -100,3 +100,5 @@ minicomb run trips.py:day_plan items/ --dry
 | [Plug-ins](docs/plugins.md) | Adding a sandbox provider, harness, endpoint or trial runner. |
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents.
+
+Minicomb is open source, under the [Apache License 2.0](LICENSE).
