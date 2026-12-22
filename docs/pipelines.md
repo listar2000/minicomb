@@ -117,7 +117,7 @@ Minicomb retries most things that fail for a passing reason, but not `exec`, bec
 ```python
 quality = Rubric(
     judge,
-    {"clear": "A newcomer can follow it.", "complete": "It covers every topic in outline.json."},
+    {"clear": "A newcomer can follow page.md.", "complete": "page.md covers every topic in outline.json."},
     points=5,
     minimum_each=3,
     minimum_total=7,

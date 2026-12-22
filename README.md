@@ -9,7 +9,7 @@ Minicomb is a Python framework for pipelines in which AI agents do the work and 
 ## What you can build
 
 - **RL environments and benchmarks.** Agents write tasks for [Harbor](https://www.harborframework.com), which runs other agents at them and grades the work. Minicomb has Harbor prove that a task's own solution passes and an empty one does not, and let a model try the task several times. It shows your agent how that went, so that it can make the task harder or fairer.
-- **Sources and ideas.** Agents research a question, and checks compare each quote with its source. [This example](examples/cloud-task-sourcing/README.md) turns questions about how real systems fail into ideas for tasks.
+- **Sources and ideas.** Agents research a question, and checks compare each quote with the saved source. [This example](examples/cloud-task-sourcing/README.md) turns questions about how real systems fail into ideas for tasks.
 - **Anything else that is files and can be checked,** such as datasets, documentation, websites, reports or ported code.
 
 ## What a pipeline looks like
@@ -17,14 +17,14 @@ Minicomb is a Python framework for pipelines in which AI agents do the work and 
 This one turns an idea into a task that a model can solve, but not every time:
 
 ```python
-from minicomb import LLM, Agent, Reject, Rubric, step
+from minicomb import Agent, Reject, Rubric, step, unchanged
 from minicomb.harbor import noop_fails, oracle_passes, solve, valid
 
 author = Agent("author")
 solver = Agent("solver")
 
 fair = Rubric(
-    LLM("judge"),
+    Agent("judge"),
     {
         "true": "The task poses the problem that idea.md describes.",
         "fair": "The tests check only what the instruction asks for.",
@@ -39,7 +39,7 @@ good = [valid.at("task"), (oracle_passes.at("task"), noop_fails.at("task")), fai
 async def environment(ws):
     ask, reading = "Turn idea.md into a Harbor task, in task/.", {}
     for _ in range(3):
-        await author.work(ws, ask, until=good, reading=reading)
+        await author.work(ws, ask, until=[unchanged(ws, "idea.md"), *good], reading=reading)
         trials = await solve(ws.at("task"), solver, times=4)
         if 0 < trials.pass_rate < 1:
             return {"pass_rate": trials.pass_rate}
@@ -49,18 +49,18 @@ async def environment(ws):
     raise Reject("the task stayed too easy or too hard")
 ```
 
-`author.work` is a loop. The author works, then the checks in `good` run: the files are valid, the task's own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts. Then four solvers try the task, and the author gets to read what they did.
+`author.work` is a loop. The author works, then the checks run: the idea is as it was, the task's files are valid, its own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts. Then four solvers try the task, and the author gets to read what they did.
 
 - **Plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 - **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
-- **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md), or in [Docker](docs/sandboxes/docker.md). A run with 100 agents at once took a third of one core and 151 MB on the machine that started it.
-- **No work is lost.** Each finished call is saved. After a crash or Ctrl-C, the same command goes on from there. After you improved a step, you can repeat just that one.
-- **Nothing is hidden.** You see live what each agent does and what it costs. The [record](docs/record.md) of a run keeps all that it thought, ran and changed.
+- **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and the machine that started them used a third of one core and 151 MB. To start small, use [Docker](docs/sandboxes/docker.md) on your own machine.
+- **Finished work is kept.** What agents, checks and solvers finished is saved. After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming). After you improved a step, you can repeat it and keep what came before it.
+- **Nothing is hidden.** You see live what each agent does, and what it costs if the service says so. The [record](docs/record.md) of a run keeps what it thought, each command it ran, and the files it left.
 - **Any model.** The names in the code point to a settings file. There you choose the model, its service, the [harness](docs/harnesses/README.md) and the sandbox, without touching the pipeline.
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 20 seconds and less than a cent. You need Linux or macOS, [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 20 seconds and less than a cent. You need Linux or macOS with Git and [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
@@ -119,7 +119,7 @@ model = "anthropic/claude-haiku-5.5"
 model = "anthropic/claude-haiku-5.5"
 ```
 
-This uses models from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and sandboxes from [Modal](https://modal.com). To use Docker on your own machine, write `use = "docker"`. [Another service for models](docs/endpoints/README.md) needs only its address and key.
+This uses models from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and sandboxes from [Modal](https://modal.com). To use Docker on your own machine, write `use = "docker"`. [Another service for models](docs/endpoints/README.md) needs its address, its key and its own names for the models.
 
 **4. Add your keys.** Save them as `.env` in the same folder. Docker needs none, so then the first line is enough:
 
@@ -138,7 +138,7 @@ minicomb run trips.py:day_plan items/ --dry
 minicomb run trips.py:day_plan items/ --out runs/june
 ```
 
-`--dry` loads the pipeline, checks the settings, the items and the model's key, and starts nothing. It does not try Modal's token. The second command does the work. You may see a second attempt: this model likes to edit `trip.json` too, the first check tells it to put the file back, and it does. Then look at what came out:
+`--dry` loads the pipeline and the settings, lists the items, and sees whether the model's key is there. It starts nothing, so a wrong key or a missing Modal token shows only in the real run. The second command does the work. You may see a second attempt: this model likes to edit `trip.json` too, the first check tells it to put the file back, and it does. Then look at what came out:
 
 ```sh
 cat runs/june/results/lisbon/plan.md

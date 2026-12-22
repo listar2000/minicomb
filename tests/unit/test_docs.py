@@ -7,13 +7,15 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
+from typing import Any
 
 import pytest
 
 from minicomb import Agent, MinicombError, TransientError, step
-from minicomb.cli import main
+from minicomb.engine.runner import load_pipeline
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
-from minicomb.settings import load_plugin
+from minicomb.settings import load_plugin, load_settings
+from tests.support.world import score
 
 ROOT = Path(__file__).parents[2]
 DOCS = ROOT / "docs"
@@ -54,19 +56,65 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     assert not broken
 
 
-def test_the_pipelines_and_the_settings_in_the_readme_start(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AI_GATEWAY_API_KEY", "a-key-for-this-test")
+@pytest.fixture
+def readme(tmp_path, monkeypatch) -> dict[str, Any]:
+    """The pipelines in the README by name, and its settings."""
     blocks = re.findall(r"^```(python|toml)\n(.+?)^```", (ROOT / "README.md").read_text(), re.MULTILINE | re.DOTALL)
-    [settings] = [text for language, text in blocks if language == "toml"]
-    Path("minicomb.toml").write_text(settings)
-    Path("items/lisbon").mkdir(parents=True)
-    pipelines = [text for language, text in blocks if language == "python"]
-    assert pipelines
-    for n, pipeline in enumerate(pipelines):
-        Path(f"readme_{n}.py").write_text(pipeline)
-        [name] = re.findall(r"^@step.*\nasync def (\w+)", pipeline, re.MULTILINE)
-        assert main(["run", f"readme_{n}.py:{name}", "items", "--dry"]) == 0, capsys.readouterr()
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    found: dict[str, Any] = {}
+    for n, (language, text) in enumerate(blocks):
+        file = tmp_path / f"{tmp_path.name}_{n}.py"  # Python keeps modules by name, so each test needs its own.
+        file.write_text(text)
+        if language == "toml":
+            found["settings"] = load_settings(file)
+        else:
+            [name] = re.findall(r"^@step.*\nasync def (\w+)", text, re.MULTILINE)
+            found[name] = load_pipeline(f"{file}:{name}")
+    return found
+
+
+async def test_the_first_run_in_the_readme_works(world, readme):
+    def writer(turn):
+        first = len(world.turns("writer")) == 1
+        turn.write("plan.md", "The Castle." if first else "The Castle, then the Aquarium.")
+
+    world.agent("writer", writer)
+    world.llm("editor", [{name: score(1, ("plan.md", "The Castle")) for name in ("clear", "realistic")}])
+
+    item = await world.run_one(readme["day_plan"], {"trip.json": {"days": 2, "stops": ["Castle", "Aquarium"]}})
+
+    assert item.status == "done", item.reason
+    assert "never mentions Aquarium" in world.turns("writer")[1].message
+    assert (set(readme["settings"].agents), set(readme["settings"].llms)) == ({"writer"}, {"editor"})
+
+
+async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_until_some_solvers_fail(world, readme):
+    def author(turn):
+        if len(world.turns("author")) == 1:
+            turn.write("idea.md", "Something easy.")
+            return
+        turn.write("idea.md", "A lost lease.")
+        for name in ("task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh"):
+            turn.write(f"task/{name}", "" if name == "task.toml" else "Something.")
+
+    rewards = iter([1.0] * 5 + [0.0] * 3)  # Of the first four solvers, then of the next four.
+
+    def trial(run):
+        if run.solver is None:
+            return 0.0 if (run.task / "solution/solve.sh").read_text() == "#!/bin/sh\n" else 1.0
+        return next(rewards)
+
+    world.agent("author", author)
+    world.agent("solver")
+    world.agent("judge", lambda turn: {name: score(1, ("idea.md", "lease")) for name in ("true", "fair", "open")})
+    world.trials(trial)
+
+    item = await world.run_one(readme["environment"], {"idea.md": "A lost lease."})
+
+    assert (item.status, item.value) == ("done", {"pass_rate": 0.25}), item.reason
+    after = [turn.message for turn in world.turns("author")][1:]
+    assert "idea.md was changed" in after[0]
+    assert "4 of 4 solvers passed" in after[1] and "harder" in after[1]
 
 
 MINI = """#!/usr/bin/env python3

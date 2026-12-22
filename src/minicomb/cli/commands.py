@@ -166,7 +166,7 @@ def _meant(word: str, known: Collection[str]) -> str:
 def _overview() -> list[Text]:
     commands = in_columns(*((typed(f"  minicomb {command.usage}"), command.summary) for command in _COMMANDS.values()))
     return [
-        Text("Minicomb runs pipelines in which agents edit a folder until your checks pass.\n"),
+        Text("Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough.\n"),
         *commands,
         Text("\nAdd --help to a command to see what it takes."),
     ]
