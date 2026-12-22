@@ -1,11 +1,12 @@
 """Steps, runs and resuming: details that the core suite does not reach."""
 
 import asyncio
+import os
 
 import pytest
 
 from minicomb import FileProblem, Reject, TransientError, step
-from minicomb._context import plugin, retrying
+from minicomb._context import plugin, retrying, saved_call
 from minicomb.errors import SettingsError
 from minicomb.protocols import CompletionRequest, Message
 
@@ -112,6 +113,20 @@ async def test_the_record_follows_a_step_on_a_folder_of_the_items_files(world):
     item = await world.run_one(pipeline, {"page.md": "The heron.", "de/notes.md": "Reiher?"})
 
     assert item.files == {"page.md": "The heron.", "de/page.md": "Der Reiher."}
+
+
+async def test_a_call_can_be_saved_when_its_workspace_holds_a_pipe(world):
+    async def nothing(start):
+        return None
+
+    @step
+    async def pipeline(ws):
+        os.mkfifo(ws.path / "server.pipe")
+        await saved_call("verify", ws, {}, nothing)
+
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
 
 
 async def test_a_run_never_writes_into_a_folder_of_something_else(world):

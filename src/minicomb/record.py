@@ -29,7 +29,7 @@ from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.events import Event, RunState, Status, fold
 from minicomb.protocols import Message, ToolCall
 from minicomb.settings import Settings
-from minicomb.workspace import Workspace
+from minicomb.workspace import Workspace, copy_folder
 
 
 @dataclass(frozen=True)
@@ -87,6 +87,7 @@ class Record:
             raise MinicombError(f'{self.path} has no item "{id}"; it has {", ".join(items) or "none"}')
         folder = self.path / "items" / id
         ended = _outcome(folder) or {"problems": [], "value": None}
+        workspace, new = folder / "workspace", folder / _NEXT
         return ItemRecord(
             id=id,
             status=items[id].status,
@@ -94,9 +95,7 @@ class Record:
             problems=tuple(ended["problems"]),
             value=ended["value"],
             # A crash while `workspace` was being replaced leaves only the new one.
-            workspace=Workspace(
-                next(filter(Path.exists, (folder / "workspace", folder / _NEXT)), folder / "workspace")
-            ),
+            workspace=Workspace(new if new.exists() and not workspace.exists() else workspace),
             calls=[call.as_record() for call in _saved_calls(folder) if call.outcome != "cut off"],
         )
 
@@ -228,6 +227,7 @@ class ItemWriter:
         """
         number = next(self._numbers)
         new = self._folder / "calls" / f".new-{number}"
+        new.mkdir()
         names: dict[Path, str] = {}
 
         def keep(ws: Workspace) -> str:
@@ -257,7 +257,7 @@ class ItemWriter:
             if place == PurePosixPath():
                 self._copy(files, new)
             else:
-                shutil.copytree(workspace, new, symlinks=True)
+                copy_folder(workspace, new)
                 self._secrets.clean_files(files.path)
                 Workspace(new).copy(files.path, str(place))
             old = self._folder / ".old-workspace"
@@ -273,7 +273,7 @@ class ItemWriter:
 
     def _copy(self, files: Workspace, to: Path) -> None:
         self._secrets.clean_files(files.path)
-        shutil.copytree(files.path, to, symlinks=True)
+        copy_folder(files.path, to)
 
 
 class RecordWriter:
@@ -293,7 +293,7 @@ class RecordWriter:
             other = json.loads(run.read_bytes())["pipeline"]
             if other != pipeline:
                 raise SettingsError(f"{self.path} is a record of {other}, not of {pipeline}; choose another --out")
-        elif self.path.exists() and (not self.path.is_dir() or {*os.listdir(self.path)} - {"events.jsonl"}):
+        elif self.path.exists() and not (self.path.is_dir() and _is_unused(self.path)):
             raise SettingsError(f"{self.path} is not empty and holds no record; choose another --out")
         try:
             self.path.mkdir(parents=True, exist_ok=True)
@@ -343,6 +343,11 @@ def _lock(file: BinaryIO, kind: int) -> bool:
     except BlockingIOError:
         return False
     return True
+
+
+def _is_unused(folder: Path) -> bool:
+    """Whether a new record can go there. A run that died before it had written `run.json` leaves its events."""
+    return all(name == "events.jsonl" or name.startswith(".") for name in os.listdir(folder))
 
 
 def _outcome(folder: Path) -> dict[str, Any] | None:
