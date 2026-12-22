@@ -139,8 +139,6 @@ class _Layout:
     """The width of the column of item IDs."""
     steps: int
     """The width of the column of steps, and of the status of an item that ended."""
-    costs: int
-    """The width of the column of costs, with the space before it."""
     stacked: bool
     """Whether the ID of an item that ended stands above its status and reason, and not beside them."""
 
@@ -163,7 +161,6 @@ def _lines(console: Console, state: RunState, now: float, width: int, height: in
         width,
         names=min(names, width // 3),
         steps=max(min(steps, width // 4), len("rejected")),
-        costs=max(10, *(3 + len(_cost(spent)) for spent in (state, *running))),
         stacked=width < _NARROW or (height is None and names > width // 3),
     )
 
@@ -208,7 +205,7 @@ def _too_many(count: int, rows: int, room: int) -> int:
 def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
     title = Text.assemble((clean(state.pipeline), "bold"), (f"   {many(len(state.items), 'item')}", "dim"))
     seconds = (state.ended_at or now) - (state.started_at or now)
-    figures = Text(f"{tokens(state.tokens)} tokens{_figures(layout, seconds, state)}")
+    figures = Text(f"{tokens(state.tokens)} tokens{_figures(seconds, state)}")
     one_line = title.cell_len + 3 + figures.cell_len <= layout.width
 
     counts = []
@@ -250,7 +247,7 @@ def _running(layout: _Layout, item: ItemState, now: float, text_rows: int) -> li
         right = Text(f"{attempt}{duration(seconds):>8}")
     else:
         attempt = f"attempt {item.attempt}/{item.attempts}" if item.attempts else ""
-        right = Text(f"{attempt}{_figures(layout, seconds, item)}")
+        right = Text(f"{attempt}{_figures(seconds, item)}")
     if text_rows:
         below = _doing(layout, item, layout.width - 2, text_rows)
         return [_spread(left, right, layout.width), *(Text("  ").append(row) for row in below)]
@@ -362,20 +359,19 @@ def tokens(count: int) -> str:
     return str(count)
 
 
-def cost(usd: float, some_unknown: bool) -> str:
-    """What something cost, with a plus when it may be more because the cost of a part was not reported."""
+def cost(usd: float, *, some_unknown: bool) -> str:
+    """What something cost, with a plus when it may be more because the cost of a part was not reported.
+
+    It is short even when no cost is known, so that the columns stay where they are during a run.
+    """
     if some_unknown and not usd:
-        return "cost unknown"
+        return "$ ?"
     return f"${usd:,.2f}{'+' if some_unknown else ''}"
 
 
-def _cost(spent: RunState | ItemState) -> str:
-    return cost(spent.cost_usd, spent.some_cost_unknown)
-
-
-def _figures(layout: _Layout, seconds: float, spent: RunState | ItemState) -> str:
+def _figures(seconds: float, spent: RunState | ItemState) -> str:
     """Time and cost as two columns. Those of the items stand below those of the run."""
-    return f"{duration(seconds):>10}{_cost(spent):>{layout.costs}}"
+    return f"{duration(seconds):>10}  {cost(spent.cost_usd, some_unknown=spent.some_cost_unknown):>8}"
 
 
 def many(count: int, thing: str) -> str:

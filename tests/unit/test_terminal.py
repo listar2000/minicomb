@@ -65,17 +65,22 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
     known = running("known", started_at=1, cost_usd=0.25)
     partly = running("partly", started_at=1, cost_usd=0.05, some_cost_unknown=True)
     unknown = running("unknown", started_at=1, some_cost_unknown=True)
+    large = running("large", started_at=1, cost_usd=1234.5, some_cost_unknown=True)
 
-    def shown(*items: ItemState) -> list[str]:
-        lines = _lines(console(), RunState("pipe", {item.id: item for item in items}), 66, 80)
-        return [line.plain for line in lines if "1:05" in line.plain or "tokens" in line.plain]
+    def rows(*items: ItemState) -> list[str]:
+        """The run's row, and one for each item."""
+        state = RunState("pipe", {item.id: item for item in items}, started_at=1)
+        return [line.plain for line in _lines(console(), state, 66, 80) if "1:05" in line.plain]
 
-    run, *rows = shown(known, partly, unknown)
-    assert [line.split()[-1] for line in (run, *rows[:2])] == ["$0.30+", "$0.25", "$0.05+"]
-    assert rows[2].endswith("cost unknown")
-    assert len({line.index("1:05") for line in rows}) == 1, "the times stay in one column"
-    assert shown(unknown)[0].endswith("cost unknown")
-    assert shown(known)[0].endswith(" $0.25")
+    def ends_with(rows: list[str], *costs: str) -> bool:
+        return all(row.endswith(f"  {cost}") for row, cost in zip(rows, costs, strict=True))
+
+    assert ends_with(rows(known, partly, unknown), "$0.30+", "$0.25", "$0.05+", "$ ?")
+    assert ends_with(rows(unknown), "$ ?", "$ ?")
+    assert ends_with(rows(known), "$0.25", "$0.25")
+    assert ends_with(rows(large), "$1,234.50+", "$1,234.50+")
+    every_row = rows(known, partly, unknown) + rows(unknown) + rows(known)
+    assert len({row.index("1:05") for row in every_row}) == 1, "nothing moves when a cost becomes known or unknown"
 
 
 def test_a_summary_stays_in_the_terminal_with_every_item_that_failed():
