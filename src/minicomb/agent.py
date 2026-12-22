@@ -149,7 +149,6 @@ class Agent:
         folders = _workspaces(reading)
 
         async def loop(start: Start | None) -> Work:
-            agent_settings(self.name)  # It made the files that `start` holds, even if they pass without a turn now.
             files = await in_thread((start.files if start else ws).fork)
             used = start.attempts if start else 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
