@@ -51,6 +51,8 @@ async def environment(ws):
 
 `author.work` is a loop. The author works, then the checks run: the idea is as it was, the task's files are valid, its own solution passes, an empty one does not, and the judge is content. The two in the inner parentheses run at the same time. Whatever they find goes back to the author as its next message, for up to three attempts. Then four solvers try the task, and the author gets to read what they did.
 
+What minicomb brings to such a pipeline:
+
 - **Plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 - **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
 - **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and the machine that started them used a third of one core and 151 MB. To start small, use [Docker](docs/sandboxes/docker.md) on your own machine.
