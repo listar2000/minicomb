@@ -1,7 +1,7 @@
 """The real program of each harness, in a real sandbox.
 
-Most of these tests use a scripted model, so on Docker they need no key and cost nothing. To check a harness of your own,
-set `MINICOMB_LIVE_HARNESS=my_package.module:Harness`.
+Most of these tests use a scripted model, so on Docker they need no key and cost nothing. To check a harness of your
+own, set `MINICOMB_LIVE_HARNESS=my_package.module:Harness`.
 """
 
 import asyncio
