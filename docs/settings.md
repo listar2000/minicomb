@@ -51,7 +51,7 @@ A table does not inherit from `default`: `[agent.judge]` above has the built-in 
 
 `options` is passed to the plug-in. For an agent or an LLM, it goes into each request to the model.
 
-`--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`.
+`--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`. In a sandbox table, overriding `image` or `build` replaces the other one.
 
 An unknown key is an error, so a spelling mistake cannot be ignored. So is a number that cannot work, such as `at_once = 0`, and a sandbox table with both `image` and `build`.
 
