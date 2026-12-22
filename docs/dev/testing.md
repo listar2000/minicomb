@@ -4,13 +4,13 @@ Which tests we have, and when a new one is worth adding.
 
 | Suite | What it is | When it runs |
 | --- | --- | --- |
-| `tests/core` | The behaviour that makes minicomb minicomb. Written before the code. | Always. It may fail while minicomb is being built, but a test that passes on `main` must keep passing. |
+| `tests/core` | The behaviour that makes minicomb minicomb. | Always. A test that passes on `main` must keep passing. |
 | `tests/unit` | Details that the core suite does not reach. | Always. Must pass. |
 | `tests/live` | Real services and real money. | Only when asked. |
 
 ## The core suite
 
-The core suite is our definition of done. Its pass percentage is the project's progress, so it only means something if nobody bends it.
+The core suite is our definition of done, so it only means something if nobody bends it.
 
 - Implement until the tests pass. Never edit, skip or delete a core test to get there, and never write code that recognises a test.
 - If a core test contradicts the specification or cannot pass, leave it failing and say why in your pull request. Changing it takes its own pull request, with approval from the maintainer, who is a person. The body then has the line `Core suite change approved by: <name>`, and CI refuses the change without it. Only add that line after the approval.

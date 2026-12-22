@@ -8,7 +8,7 @@ comments. See docs/dev/writing.md.
 
 ## Why
 
-<!-- The need this meets, in a sentence or two. Link the piece of the plan if there is one. -->
+<!-- The need this meets, in a sentence or two. -->
 
 ## What changes for someone using or building minicomb
 
@@ -16,14 +16,14 @@ comments. See docs/dev/writing.md.
 
 ## How it was checked
 
-<!-- The commands you ran and what came out. Say what you did not run. Take the progress from
+<!-- The commands you ran and what came out. Say what you did not run. Take the numbers of core tests from
 `uv run python scripts/progress.py --against origin/main`. -->
 
 | Command | Result |
 | --- | --- |
 |  |  |
 
-Core progress: _ of _ before, _ of _ after.
+Core tests that pass: _ of _ before, _ of _ after.
 
 ## Left out or unsure
 
