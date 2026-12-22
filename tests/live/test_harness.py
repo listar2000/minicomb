@@ -1,4 +1,4 @@
-"""Each built-in harness doing one tiny edit, and a follow-up in the same chat, on Modal and OpenRouter."""
+"""Each built-in harness doing one tiny edit, and a follow-up in the same chat, on Modal and Vercel AI Gateway."""
 
 import os
 
@@ -7,9 +7,9 @@ import pytest
 from minicomb.endpoint import OpenAIEndpoint
 from minicomb.protocols import WORKSPACE, SandboxSpec, TurnEvent
 from minicomb.settings import AgentSettings, load_plugin
-from tests.live.needs import MODAL_KEYS, MODEL, OPENROUTER_KEY, OPENROUTER_URL, needs
+from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
 
-pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(OPENROUTER_KEY, MODEL, *MODAL_KEYS)]
+pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(GATEWAY_KEY, MODEL, *MODAL_KEYS)]
 
 
 @pytest.mark.parametrize("name", ["basic", "claude-code"])
@@ -19,7 +19,7 @@ async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp
     (source / "note.txt").write_text("The door is red.\n")
     agent = AgentSettings("writer", harness=name, model=os.environ[MODEL])
     # Both harnesses get the address that the guide shows. Claude Code adds `/v1` itself, so its harness has to cope.
-    endpoint = OpenAIEndpoint(url=OPENROUTER_URL, key=os.environ[OPENROUTER_KEY])
+    endpoint = OpenAIEndpoint(url=GATEWAY_URL, key=os.environ[GATEWAY_KEY])
     events: list[TurnEvent] = []
 
     sandbox = await load_plugin("sandbox", "modal", {}).create(SandboxSpec(image="python:3.12", lifetime_s=900))

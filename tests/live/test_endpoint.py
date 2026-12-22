@@ -1,4 +1,4 @@
-"""The built-in endpoint against OpenRouter."""
+"""The built-in endpoint against Vercel AI Gateway."""
 
 import json
 import os
@@ -8,14 +8,14 @@ import pytest
 from minicomb import MinicombError, TransientError
 from minicomb.endpoint import OpenAIEndpoint
 from minicomb.protocols import CompletionRequest, Message, Tool
-from tests.live.needs import MODEL, OPENROUTER_KEY, OPENROUTER_URL, needs
+from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODEL, needs
 
-pytestmark = [pytest.mark.live, pytest.mark.timeout(180), needs(OPENROUTER_KEY, MODEL)]
+pytestmark = [pytest.mark.live, pytest.mark.timeout(180), needs(GATEWAY_KEY, MODEL)]
 
 
 @pytest.fixture
 def endpoint() -> OpenAIEndpoint:
-    return OpenAIEndpoint(url=OPENROUTER_URL, key=os.environ[OPENROUTER_KEY])
+    return OpenAIEndpoint(url=GATEWAY_URL, key=os.environ[GATEWAY_KEY])
 
 
 async def test_a_reply_is_streamed_and_priced(endpoint):
@@ -66,7 +66,7 @@ async def test_a_reply_follows_a_json_schema(endpoint):
 
 
 async def test_a_wrong_key_is_not_worth_retrying():
-    endpoint = OpenAIEndpoint(url=OPENROUTER_URL, key="sk-or-v1-wrong")
+    endpoint = OpenAIEndpoint(url=GATEWAY_URL, key="wrong")
 
     with pytest.raises(MinicombError) as error:
         await endpoint.complete(CompletionRequest(os.environ[MODEL], (Message("user", "Hello"),)))

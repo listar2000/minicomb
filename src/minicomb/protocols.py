@@ -157,7 +157,7 @@ class Completion:
 
 @runtime_checkable
 class Endpoint(Protocol):
-    """A service that answers completion requests, such as OpenRouter."""
+    """A service that answers completion requests, such as Vercel AI Gateway."""
 
     url: str
     key: str | None

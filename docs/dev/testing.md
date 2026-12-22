@@ -24,9 +24,9 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 
 | Variable | What it is |
 | --- | --- |
-| `OPENROUTER_API_KEY` | For the tests that call a model. |
+| `AI_GATEWAY_API_KEY` | For the tests that call a model. |
 | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | For the tests that create Modal sandboxes. |
-| `MINICOMB_LIVE_MODEL` | The OpenRouter ID of the model to call. Choose a cheap one that can use tools and JSON schemas. It has to be a Claude model for the test of `claude-code`. |
+| `MINICOMB_LIVE_MODEL` | The ID of the model to call, as Vercel AI Gateway names it. Choose a cheap one that can use tools and JSON schemas. It has to be a Claude model for the test of `claude-code`. |
 | `MINICOMB_LIVE_SANDBOX` | A sandbox provider of your own to test, as `package.module:Class`. Leave it empty to test only the built-in ones. |
 
 ```sh
