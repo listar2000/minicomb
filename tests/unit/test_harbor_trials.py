@@ -8,7 +8,7 @@ from dataclasses import asdict
 from typing import Any
 
 import pytest
-from harbor.models.trial.error_policy import policy_for
+from harbor.models.trial.error_policy import ErrorPolicyOverride, policy_for
 
 from minicomb import SettingsError, TransientError
 from minicomb.plugins.endpoint import OpenAIEndpoint
@@ -81,9 +81,11 @@ def result(
     valid: bool = True,
     agent: dict[str, Any] | None = SPENT,
     steps: list[dict[str, Any]] | None = None,
+    should_retry: bool | None = None,
 ) -> str:
-    """A script that leaves two trials with this result."""
-    fault = {"exception_type": error, "exception_message": message, "policy": asdict(policy_for(error))}
+    """A script that leaves two trials with this result. `should_retry` overrides what Harbor knows about the error."""
+    policy = policy_for(error, ErrorPolicyOverride(should_retry=should_retry))
+    fault = {"exception_type": error, "exception_message": message, "policy": asdict(policy)}
     content: dict[str, Any] = {
         "reward_valid": valid,
         "verifier_result": {"rewards": rewards},
@@ -105,6 +107,7 @@ def result(
         (result({}, valid=False), None, "no reward"),
         (result({"reward": 0}, "ApiRateLimitError", valid=False), None, "ApiRateLimitError: it broke"),
         (result({"reward": 0}, "ConnectionError"), None, "ConnectionError: it broke"),
+        (result({"reward": 0}, "TheSolversError", should_retry=False), 0, None),
         (result({"reward": 0}, "AgentTimeoutError"), 0, None),
         (result({"reward": 0}, "AgentTimeoutError", agent=spent(0, 0, 0)), None, "never answered"),
     ],
@@ -117,6 +120,7 @@ def result(
         "tests that write nothing",
         "a service that failed",
         "a sandbox service that failed",
+        "an error that the settings call the solver's",
         "a solver that was too slow",
         "a service that never answered",
     ],
