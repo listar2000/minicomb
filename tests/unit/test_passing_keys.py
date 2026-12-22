@@ -1,6 +1,7 @@
 """Keys that an agent gets in its sandbox, or the trial runner gets, with `pass_env`."""
 
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from minicomb import Agent, Rubric, check, open_sandbox, step
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run, run_pipeline
-from minicomb.errors import SettingsError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import solve
 from minicomb.protocols import Trial
 from minicomb.settings import TrialSettings
@@ -195,8 +196,45 @@ class TellingTrials:
 
     async def run(self, task, solver, endpoint, *, times, out):
         told = f"{self._env[NAME]} and {endpoint.key}"
-        write_files(out / "trial", {"agent.log": told})
+        write_files(out, {"trial/agent.log": told})
+        if (task / "broken").exists():
+            raise MinicombError("Harbor broke off")
+        if (task / "locked").exists():
+            (out / "trial").chmod(0)
         return [Trial(None, out / "trial", told)] * times
+
+
+async def solve_with_keys(world, file: str):
+    """The outcome of a `solve` by `TellingTrials`, for a task that has `file`."""
+
+    @step
+    async def pipeline(ws):
+        ws.write(file, "")
+        await solve(ws, Agent("solver"), times=1, allow_fewer=True)
+
+    world.agent("solver")
+    settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))
+    await run_pipeline(pipeline, None, world.out, settings)
+    [item] = world.outcomes().values()
+    return item
+
+
+async def test_the_keys_are_gone_from_the_files_of_trials_that_broke_off(world):
+    item = await solve_with_keys(world, "broken")
+
+    assert "Harbor broke off" in item.reason
+    [log] = world.out.rglob("agent.log")
+    assert log.read_text() == "[secret] and [secret]"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file")
+async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_read(world):
+    item = await solve_with_keys(world, "locked")  # As a folder of root, which Docker leaves when Harbor is killed.
+
+    [folder] = world.out.glob("harbor/*/trial")
+    folder.chmod(0o700)
+    assert item.status == "failed"
+    assert f"{folder.parent} may still hold a key" in item.reason
 
 
 async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, monkeypatch):
@@ -217,4 +255,5 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     assert item.value == "[secret] and [secret]", item.reason
     assert item.files == {"told.txt": "[secret] and [secret]"}
     written = [path for path in world.out.rglob("*") if path.is_file()]
+    assert "agent.log" in {path.name for path in written}
     assert not [path for path in written if any(key in path.read_text() for key in (TOKEN, KEY, later))]

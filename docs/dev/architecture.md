@@ -64,7 +64,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
 - **`cli/display.py` draws only the run state.** It imports nothing else from `engine/` than `events.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
-- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner.
+- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
 - **Only `engine/runner.py` decides an item's status,** from the exception that reached it.
 - **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. The one exception is a harness that runs someone else's program: it may let that program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole turn.
