@@ -211,11 +211,13 @@ async def test_only_requests_to_claude_mark_what_to_cache(sandbox, service, mode
     ("answers", "expected"),
     [
         ([refuses(503, "Overloaded")] * 4, TransientError),
+        ([b""] * 4, TransientError),
         ([refuses(409, "Overbooked")], TransientError),
         ([refuses(403, "Overrun").replace(b"\r\n", b"\r\nRetry-After: 9\r\n", 1)], TransientError),
         ([refuses(402, "Overdrawn" + "!" * 5000)], MinicombError),
+        ([says().replace(b"text/event-stream", b"text/html")], MinicombError),
     ],
-    ids=["Pi tries again", "the status may pass", "the service says when", "will not pass"],
+    ids=["Pi tries again", "no answer", "the status may pass", "the service says when", "will not pass", "a web page"],
 )
 async def test_a_turn_that_fails_is_forgotten(sandbox, service, tmp_path, answers, expected):
     chat = await open_chat(sandbox, service.url)
@@ -225,7 +227,7 @@ async def test_a_turn_that_fails_is_forgotten(sandbox, service, tmp_path, answer
     service.will(says(), *answers, says())
     await chat.turn("Remember the heron.", on_event=ignore)
 
-    with pytest.raises(MinicombError, match="Over") as raised:
+    with pytest.raises(MinicombError, match=r"Over|Connection error|is the url right") as raised:
         await chat.turn("List the birds.", on_event=ignore)
     await chat.turn("Only the waders.", on_event=ignore)
 
@@ -335,21 +337,27 @@ async def test_huge_files_and_outputs_do_not_come_whole(sandbox, service, tmp_pa
     refused, told = service.results()
     assert "longer than 10000000 bytes" in refused
     assert "\n3000000\n" in told
+    assert "the count of lines is too low" in told
     whole = (tmp_path / told.split("Full output: ")[1].split("]")[0].lstrip("/")).read_text()
     assert whole.startswith("1\n2\n")
     assert "2888896 characters are cut out here" in whole
 
 
 @pytest.mark.parametrize(
-    ("tool", "arguments"),
-    [("bash", {"command": "echo one\0two"}), ("bash", {"command": "echo \ud800"}), ("read", {"path": "one\0two"})],
+    ("tool", "arguments", "reason"),
+    [
+        ("bash", {"command": "echo one\0two"}, "NUL character"),
+        ("bash", {"command": "echo \ud800"}, "half of a surrogate pair"),
+        ("read", {"path": "one\0two"}, "NUL character"),
+        ("read", {"path": "."}, "Is a directory"),
+    ],
 )
-async def test_the_model_is_told_about_a_call_that_cannot_run(sandbox, service, tool, arguments):
+async def test_the_model_is_told_about_a_call_that_cannot_run(sandbox, service, tool, arguments, reason):
     service.will(uses(tool, **arguments), says())
 
     await (await open_chat(sandbox, service.url)).turn("Go.", on_event=ignore)
 
-    assert "NUL character or half of a surrogate pair" in service.results()[0]
+    assert reason in service.results()[0]
 
 
 async def test_a_reply_that_reached_the_output_limit_is_an_error(sandbox, service):
@@ -361,9 +369,9 @@ async def test_a_reply_that_reached_the_output_limit_is_an_error(sandbox, servic
 
 async def test_the_key_is_neither_in_the_sandbox_nor_in_an_error(sandbox, service, monkeypatch):
     monkeypatch.setenv("MODEL_KEY", KEY)
-    service.will(uses("bash", command="env"), refuses(401, f"There is no key {KEY}"))
+    service.will(uses("bash", command="env"), refuses(401, f"No bird {'y' * 965}{KEY}"))
 
-    with pytest.raises(MinicombError, match=r"There is no key \[secret\]"):
+    with pytest.raises(MinicombError, match=r"yyy\[secret\]"):  # Not cut before it is hidden.
         await (await open_chat(sandbox, service.url)).turn("Go.", on_event=ignore)
 
     assert "HOME=" in service.results()[0]

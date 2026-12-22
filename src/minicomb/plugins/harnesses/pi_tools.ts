@@ -150,6 +150,9 @@ export default function (pi: ExtensionAPI) {
                 onResponse(response) {
                     status = response.status;
                     comeBack = "retry-after" in response.headers;
+                    if (status < 400 && response.headers["content-type"]?.startsWith("text/html")) {
+                        throw new Error("the service answered with a web page; is the url right?");
+                    }
                 },
                 onProviderStreamEvent(chunk) {
                     usage = (chunk as { usage?: object }).usage ?? usage ?? {};

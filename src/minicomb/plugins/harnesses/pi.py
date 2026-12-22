@@ -248,11 +248,15 @@ def _check_version(program: str) -> None:
 
 
 def _shorten(output: str) -> str:
-    """`output` with its middle cut out if it is too long. The model sees the end, and can look up the start."""
+    """`output` with its middle cut out if it is too long. The model sees the end, and can look up the start.
+
+    The end says so too, because Pi tells the model how many lines there are, and counts only what is left.
+    """
     half = OUTPUT_LENGTH // 2
     if len(output) <= 2 * half:
         return output
-    return f"{output[:half]}\n[{len(output) - 2 * half} characters are cut out here]\n{output[-half:]}"
+    cut = f"{len(output) - 2 * half} characters are cut out"
+    return f"{output[:half]}\n[{cut} here]\n{output[-half:]}\n[{cut} of the middle, so the count of lines is too low]"
 
 
 def _environment(folder: Path, agent: AgentSettings, endpoint: Endpoint) -> dict[str, str]:
