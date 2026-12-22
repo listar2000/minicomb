@@ -72,19 +72,19 @@ async def test_an_agent_hears_what_a_rubric_still_needs_and_what_is_good_already
     @step
     async def pipeline(ws):
         criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
-        await Agent("writer").work(
-            ws, "Improve page.md.", until=[Rubric(LLM("judge"), criteria, points=5, minimum_total=9)]
-        )
+        rubric = Rubric(LLM("judge"), criteria, points=5, minimum_total=9)
+        await Agent("writer").work(ws, "Improve en/page.md.", until=[rubric.at("en")])
 
     quote = ("page.md", "Rain")
     world.agent("writer", lambda turn: "Done.")
     world.llm("judge", [{"clear": score(5, quote, why="Short words."), "true": score(n, quote)} for n in (2, 4)])
-    item = await world.run_one(pipeline, PAGE)
+    item = await world.run_one(pipeline, {"en/page.md": "Rain falls."})
 
     assert item.status == "done", item.reason
-    message = world.turns("writer")[1].message
-    assert "7 of 10" in message and "needs 9" in message
-    assert "Short words." in message
+    problems, _, note = world.turns("writer")[1].message.partition("\n\nen: rubric gives 7 of 10 points")
+    assert "- en: true: 2 of 5 points" in problems
+    assert "needs 9" in note and "Short words." in note
+    assert "true" not in note
 
 
 async def test_a_problem_shows_the_passages_that_the_judge_means(world):

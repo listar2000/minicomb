@@ -47,7 +47,8 @@ class Checker(Protocol):
         ...
 
     def at(self, folder: str) -> Checker:
-        """The same check, given `folder` as its workspace. Each of its problems starts with `<folder>: `."""
+        """The same check, given `folder` as its workspace. Each of its problems starts with `<folder>: `, and so does
+        its `note`."""
         ...
 
 

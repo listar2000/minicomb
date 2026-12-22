@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import secrets
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -109,8 +108,8 @@ class Rubric:
         reasons = {criterion: verdict[criterion]["why"] for criterion in self._criteria}
         if min(scores.values()) >= self._minimum_each and sum(scores.values()) >= self._minimum_total:
             return CheckResult(self.name, True, scores=scores, reasons=reasons)
-        failed = self._failed(await in_thread(self._problems, verdict, given), scores, reasons)
-        return replace(failed, note=self._note(scores, reasons))
+        problems = await in_thread(self._problems, verdict, given)
+        return self._failed(problems, scores, reasons, self._note(scores, reasons))
 
     def at(self, folder: str) -> Rubric:
         moved = copy.copy(self)
@@ -122,9 +121,11 @@ class Rubric:
         problems: Sequence[str],
         scores: Mapping[str, int] | None = None,
         reasons: Mapping[str, str] | None = None,
+        note: str = "",
     ) -> CheckResult:
         place = "" if self._folder == "." else f"{self._folder}: "
-        return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores, reasons)
+        note = place + note if note else ""
+        return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores, reasons, note)
 
     def _problems(self, verdict: Mapping[str, Any], given: Workspace) -> list[str]:
         """One for each criterion below full points."""
