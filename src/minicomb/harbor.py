@@ -99,9 +99,12 @@ async def _run_trials(ws: Workspace, solver: Agent | None, times: int, replaceme
     while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):
         trials += await retrying(partial(run, count))
     logs = Workspace(new_folder())
+    kept: list[Trial] = []
     for n, trial in enumerate(trials, 1):
         await in_thread(logs.copy, trial.folder, _folder(n))
-    return Trials(tuple(trials), logs)
+        # Harbor's errors name files in the folder where the trial ran, whose path differs each time.
+        kept.append(replace(trial, error=trial.error and trial.error.replace(f"{trial.folder}/", "")))
+    return Trials(tuple(kept), logs)
 
 
 def _folder(n: int) -> str:

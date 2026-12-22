@@ -1,12 +1,13 @@
 """What the core suite leaves out about checks and trials for Harbor tasks."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
 
 from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.harbor import solution_fails, solve
-from minicomb.protocols import Usage
+from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import World
 
@@ -139,14 +140,30 @@ async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_wa
     assert item.value == [None, 1.0], item.reason
 
 
+def change_trials(monkeypatch, change: Callable[[Trial], Trial]) -> None:
+    """Let the trial runner return what `change` makes of each trial."""
+    run = FakeTrialRunner.run
+
+    async def run_and_change(self, *arguments, **named):
+        return [change(trial) for trial in await run(self, *arguments, **named)]
+
+    monkeypatch.setattr(FakeTrialRunner, "run", run_and_change)
+
+
 def let_trials_spend(monkeypatch, *usages: Usage | None) -> None:
     """Say what each trial spent, in order."""
-    left, run = list(usages), FakeTrialRunner.run
+    left = list(usages)
+    change_trials(monkeypatch, lambda trial: replace(trial, usage=left.pop(0)))
 
-    async def run_and_spend(self, *arguments, **named):
-        return [replace(trial, usage=left.pop(0)) for trial in await run(self, *arguments, **named)]
 
-    monkeypatch.setattr(FakeTrialRunner, "run", run_and_spend)
+async def test_a_trial_that_fails_the_same_way_again_gives_the_same_problem(world, monkeypatch):
+    change_trials(monkeypatch, lambda trial: replace(trial, error=f"no file at {trial.folder}/verifier/reward.txt"))
+    world.trials([None, None])
+
+    first, second = await problems_in(world, [TASK, TASK], harbor.oracle_passes)
+
+    assert "no file at verifier/reward.txt" in first[0]
+    assert first == second, "`patience` has to see that a problem repeats"
 
 
 async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeypatch):
