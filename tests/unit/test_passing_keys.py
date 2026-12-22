@@ -201,9 +201,12 @@ class TellingTrials:
         return [Trial(None, out / "trial", told)] * times
 
 
-async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world):
+async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, monkeypatch):
+    later = "tok-9876543210-fedcba"
+
     @step
     async def pipeline(ws):
+        monkeypatch.setenv(NAME, later)  # The record would not know this one.
         trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
         ws.write("told.txt", trials.trials[0].error)
         return trials.logs.read("trial-1/agent.log")
@@ -216,4 +219,4 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     assert item.value == "[secret] and [secret]", item.reason
     assert item.files == {"told.txt": "[secret] and [secret]"}
     written = [path for path in world.out.rglob("*") if path.is_file()]
-    assert not [path for path in written if TOKEN in path.read_text() or KEY in path.read_text()]
+    assert not [path for path in written if any(key in path.read_text() for key in (TOKEN, KEY, later))]

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ _PASSED_ON = {
     *("PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ", "TMPDIR", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK"),
     *("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"),
     *("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKER_API_VERSION"),
+    *("MODAL_PROFILE", "MODAL_ENVIRONMENT"),
 }
 """The variables of this process that Harbor always gets. None may hold a secret: a task can read any that it names."""
 _OURS = {"jobs_dir", "job_name", "n_samples", "agents", "tasks", "datasets"}
@@ -53,14 +55,15 @@ class HarborRunner:
         """
         if ours := sorted(_OURS & job.keys()):
             raise SettingsError(f"minicomb itself sets {', '.join(ours)}; leave it out")
+        self._env = env or {}
+        # Without a version, Harbor also takes the keys of its first one, and drops some of them.
+        self._job = {"schema_version": 2, **job}
         try:
             # Harbor ignores a key that it does not know, so a misspelled one would go unnoticed.
-            JobConfig.model_validate(job, extra="forbid")
+            JobConfig.model_validate(self._job, extra="forbid")
         except ValidationError as error:
             wrong = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
-        self._env = env or {}
-        self._job = job
 
     async def run(
         self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, *, times: int, out: Path
@@ -91,8 +94,8 @@ class HarborRunner:
         printed = (folder / "harbor.log").read_text(errors="replace").strip()[-2000:]
         if code < 0 or (code and _PLATFORM_FAULT.search(printed)):
             raise TransientError(f"Harbor stopped with exit code {code}: {printed}")
-        if code and not jobs.exists():
-            # Harbor makes this folder when it has accepted everything but the task.
+        # Harbor makes this folder when it has accepted everything but the task, and what a service needs installed.
+        if code and (not jobs.exists() or "MissingExtraError" in printed):
             raise SettingsError(
                 "Harbor refused the settings of the trials or the solver. If a key is missing, name its "
                 f"variable in `pass_env` in [trials]. Harbor says: {printed}"
@@ -102,7 +105,11 @@ class HarborRunner:
         results = sorted(jobs.glob("job/*/result.json"))
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
-        return [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        if solver and _read_result(jobs / "job")["stats"]["n_retries"]:
+            # Harbor deletes a trial that it repeats, so nobody knows what that one spent.
+            return [replace(trial, usage=None) for trial in trials]
+        return trials
 
 
 def _links_out(task: Path) -> list[str]:
@@ -185,10 +192,7 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
 
 def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     """Read Harbor's `result.json`. Harbor calls a reward invalid when, for example, the solver's service failed."""
-    try:
-        result = json.loads((folder / "result.json").read_text())
-    except ValueError as error:
-        raise TransientError(f"Harbor did not finish writing a result: {error}") from error
+    result = _read_result(folder)
     parts = (result, *(result["step_results"] or ()))
     faults = [part["exception_info"] for part in parts if part["exception_info"]]
     error = "; ".join(f"{fault['exception_type']}: {fault['exception_message']}" for fault in faults)
@@ -207,6 +211,13 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
         return Trial(None, folder, error, usage)
     return Trial(float(rewards.get("reward", next(iter(rewards.values())))), folder, usage=usage)
+
+
+def _read_result(folder: Path) -> dict[str, Any]:
+    try:
+        return json.loads((folder / "result.json").read_text())
+    except (OSError, ValueError) as error:
+        raise TransientError(f"Harbor did not finish writing a result: {error}") from error
 
 
 def _is_of_the_platform(fault: Mapping[str, str]) -> bool:

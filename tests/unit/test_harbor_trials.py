@@ -29,10 +29,12 @@ from pathlib import Path
 job = json.loads(Path(sys.argv[-1]).read_text())
 folder = Path(job["jobs_dir"], job["job_name"])
 
-def write_trials(result):
+def write_trials(result, retries=0):
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"stats": {"n_retries": retries}}))
     for n in range(job["n_samples"]):
         trial = folder / f"task__{n}"
-        trial.mkdir(parents=True)
+        trial.mkdir()
         (trial / "result.json").write_text(json.dumps(result))
 """
 
@@ -189,8 +191,12 @@ async def test_harbor_gets_its_own_settings_as_they_are(run, tmp_path):
 
 @pytest.mark.parametrize(
     ("options", "told"),
-    [({"environment": {"typ": "modal"}}, "environment.typ"), ({"n_samples": 3}, "n_samples")],
-    ids=["one that Harbor would ignore", "one that `solve` decides"],
+    [
+        ({"environment": {"typ": "modal"}}, "environment.typ"),
+        ({"n_attempts": 3}, "n_samples"),
+        ({"n_samples": 3}, "n_samples"),
+    ],
+    ids=["one that Harbor would ignore", "one of Harbor's old format", "one that `solve` decides"],
 )
 def test_a_setting_that_would_have_no_effect_is_refused_before_a_trial(options, told):
     with pytest.raises(SettingsError, match=told):
@@ -239,9 +245,24 @@ async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, ag
         assert trial.usage == usage
 
 
-async def test_settings_that_harbor_refuses_are_the_users_mistake(run):
+async def test_what_repeated_trials_spent_is_unknown(run):
+    # Harbor deletes a trial before it repeats it.
+    trials = await run(result({"reward": 1}).removesuffix(")") + ", retries=1)")
+
+    assert [(trial.reward, trial.usage) for trial in trials] == [(1, None)] * 2
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "sys.exit('no agent terminus-3')",
+        "folder.mkdir(parents=True); sys.exit('MissingExtraError: no agent terminus-3')",
+    ],
+    ids=["before the job", "a package that is not installed"],
+)
+async def test_settings_that_harbor_refuses_are_the_users_mistake(run, script):
     with pytest.raises(SettingsError, match="no agent terminus-3"):
-        await run("sys.exit('no agent terminus-3')")
+        await run(script)
 
 
 @pytest.mark.parametrize(

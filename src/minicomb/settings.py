@@ -302,6 +302,8 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
             )
     trials = one(TrialSettings, "trials")
     _check_variables(trials.pass_env, f"{source}: trials.pass_env")
+    if "env" in trials.options:  # The record keeps the options as they are, and this could be a key.
+        raise SettingsError(f"{source}: trials.options.env: name the variables in pass_env in [trials] instead")
     return Settings(
         run=one(RunSettings, "run"),
         agents=agents,

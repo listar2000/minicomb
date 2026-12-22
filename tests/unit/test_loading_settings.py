@@ -54,6 +54,7 @@ def test_a_mistake_says_what_would_work(load, text, would_work):
         ("", {"endpoint.default.key": KEY}),
         (f'[agent.writer]\npass_env = ["{KEY}"]', {}),
         (f'[trials]\npass_env = ["{KEY}"]', {}),
+        (f'[trials.options.env]\nTOKEN = "{KEY}"', {}),
         ("", {"endpoint.default.options": KEY}),
     ],
 )

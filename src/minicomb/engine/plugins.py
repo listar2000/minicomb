@@ -11,8 +11,12 @@ from minicomb.settings import DEFAULT, EndpointSettings, Settings, load_plugin
 
 class Plugins:
     def __init__(self, settings: Settings) -> None:
+        """Raise `SettingsError` when the environment lacks a variable that `pass_env` names."""
         self._settings = settings
         self._made: dict[tuple[str, str], Any] = {}
+        self.passed = _keys_to_pass(settings)
+        """The variables that agents get in their sandboxes and the trial runner gets, by name. They are read once, so
+        that the record knows every value that one of them has seen."""
 
     def get(self, kind: str, name: str) -> Any:
         """As `context.plugin`, but nothing is retried."""
@@ -30,7 +34,7 @@ class Plugins:
                 trials = self._settings.trials
                 use, options = trials.use, trials.options
                 if trials.pass_env:
-                    options = {**options, "env": {name: _key_in(name, "trials") for name in trials.pass_env}}
+                    options = {**options, "env": {name: self.passed[name] for name in trials.pass_env}}
         if (kind, name) not in self._made:
             self._made[kind, name] = load_plugin(kind, use, options)
         return self._made[kind, name]
@@ -41,9 +45,7 @@ def key_of(endpoint: EndpointSettings) -> str | None:
     return None if endpoint.key_env is None else _key_in(endpoint.key_env, f"endpoint.{endpoint.name}")
 
 
-def keys_to_pass(settings: Settings) -> dict[str, str]:
-    """The variables that `pass_env` names, for agents and for trials. Raise `SettingsError` when the environment lacks
-    one."""
+def _keys_to_pass(settings: Settings) -> dict[str, str]:
     tables = {f"agent.{agent.name}": agent.pass_env for agent in settings.agents.values()}
     tables["trials"] = settings.trials.pass_env
     return {name: _key_in(name, table) for table, names in tables.items() for name in names}

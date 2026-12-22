@@ -45,7 +45,6 @@ model = "your/model"
 [trials]
 use = "harbor"
 options = { environment = { type = "modal" } }
-pass_env = ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
 ```
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
@@ -66,7 +65,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `turn_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
-| `pass_env` | An error when `solve` is called, because Harbor makes the sandbox. What Harbor needs belongs in `pass_env` in `[trials]`. |
+| `pass_env` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
 [Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
 

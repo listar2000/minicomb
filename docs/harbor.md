@@ -7,10 +7,9 @@ Minicomb gives Harbor a task and a solver, and gets back rewards and the files t
 ```toml
 [trials]
 use = "harbor"
-pass_env = ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
 
 [trials.options]
-environment = { type = "modal" }
+environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2 }
 
 [agent.solver]
@@ -18,7 +17,7 @@ harness = "terminus-2"
 model = "your/model"
 ```
 
-It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). For a service other than Modal, add Harbor's own extra for it, such as `--with "harbor[daytona]"`.
+It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder. [Other services](#keys) need a key.
 
 ## Options
 
@@ -28,15 +27,27 @@ It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [ins
 
 `retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service. Without it, such a fault can cost the trial its reward, or even count as a failure of the solver.
 
+Harbor stops its sandboxes, also when you cancel a run. It can miss one that Modal is still creating at that moment, and Modal lets that one run for a day. With `sandbox_idle_timeout_secs`, Modal stops a sandbox in which no command has run for that long, here half an hour.
+
 ## Keys
 
-Harbor gets the key of the solver's endpoint, and only a few of your environment variables, such as `PATH`, `HOME` and `DOCKER_HOST`. `pass_env` names what else it needs: the key of the service where the trials run, or a proxy such as `HTTPS_PROXY`. The values come from the [same places](settings.md#keys) as other keys, and a run does not start while one is missing.
+Harbor gets the key of the solver's endpoint, and only a few of your environment variables, such as `PATH`, `HOME` and `DOCKER_HOST`. `pass_env` names what else it needs, such as the key of the service where the trials run:
 
-**A task can read each variable that `pass_env` names,** for example with `${NAME}` in its `task.toml`. So name only what Harbor needs, and choose a key with few rights that is easy to revoke.
+```toml
+[trials]
+use = "harbor"
+pass_env = ["DAYTONA_API_KEY"]
+
+[trials.options]
+environment = { type = "daytona" }
+retry = { max_retries = 2 }
+```
+
+Such a service also needs Harbor's own extra for it: add `--with "harbor[daytona]"` when you install minicomb. The values of the variables come from the [same places](settings.md#keys) as other keys, and a run does not start while one is missing.
+
+**A task can read each variable that `pass_env` names,** for example with `${NAME}` in its `task.toml`. So name only what Harbor needs, and choose a key with few rights that is easy to revoke. You can also name `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, but a task cannot read the token that `modal token set` saved.
 
 Minicomb [replaces the values](settings.md#keys-for-an-agent) of these variables in all files that it saves. So set anything that is not a secret, such as a region, under `environment.kwargs`.
-
-If a service can keep its login in a file in your home folder, as Modal does after `modal token set`, a task cannot read it, and you need no `pass_env`.
 
 ## Solvers
 
@@ -63,4 +74,4 @@ If the solver should have no network, write `network_mode = "no-network"` under 
 
 ## Cost
 
-The cost of a solver is what Harbor reports. Harbor does not know it for every agent and model, and then minicomb shows `$ ?`. It still counts the tokens.
+The cost of a solver is what Harbor reports. Harbor does not know it for every agent and model, and then minicomb shows `$ ?`. It still counts the tokens. If `retry` repeated a trial, both are unknown for that `solve`, because Harbor deletes what it knew about the first try.
