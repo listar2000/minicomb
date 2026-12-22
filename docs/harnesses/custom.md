@@ -66,7 +66,7 @@ If a chat also has the method `read_session`, the record keeps what it returns, 
 
 ## What minicomb does for you
 
-It creates the sandbox, puts the workspace in `/workspace` before each turn, and copies the files back after it. It runs the checks, and sends the problems as the next message. The variables that [`pass_env`](../settings.md#keys-for-an-agent) names are in the sandbox already.
+It creates the sandbox, puts the workspace in `/workspace` before each turn, and copies the files back after it. It runs the checks, and sends the problems as the next message. A very long list of them is in the folder `/problems`, and what the pipeline passes as `reading` is in `/reading`, so let the agent read files outside its working folder. The variables that [`pass_env`](../settings.md#keys-for-an-agent) names are in the sandbox already.
 
 ## Run an existing program
 

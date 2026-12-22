@@ -53,7 +53,7 @@ await writer.work(
 
 The agent takes a turn, then the checks run. If they find problems, the problems are the agent's next message, in the same chat. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time.
 
-Your prompt only has to say what to make. Minicomb adds that everything in the working folder is kept, that scratch files belong outside it, and that the agent should stop when it has finished. More than 20,000 characters of problems go into a file, and the message says where it is.
+Your prompt only has to say what to make. Minicomb adds that everything in the working folder is kept, that scratch files belong outside it, and that the agent should stop when it has finished. More than 20,000 characters of problems go into `/problems/problems.md` in the agent's sandbox, and the message says so.
 
 If the last attempt still has problems, the call raises `Reject`. The rejection carries the last attempt's files, so a pipeline can keep part of them:
 

@@ -411,7 +411,7 @@ async def _told(problems: Sequence[str], sandbox: Sandbox) -> str:
     told = f"The files have these problems:\n{_listed(problems)}"
     if len(told) > _LONGEST_LIST:
         folder = Workspace(new_folder())
-        folder.write("problems.md", told)
+        folder.write("problems.md", told.encode(errors="replace"))  # A file's name can have bytes that are no text.
         await sandbox.upload(folder.path, _PROBLEMS)
         told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}/problems.md."
     return f"{told}\n\nGo on with the same files. When every problem is solved, stop."
