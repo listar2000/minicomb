@@ -1,5 +1,7 @@
 """What the core suite leaves out about checks and trials for Harbor tasks."""
 
+import os
+import shutil
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -9,7 +11,7 @@ from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.harbor import solution_fails, solve
 from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
-from tests.support.world import World
+from tests.support.world import World, read_files, write_files
 
 TASK = {
     "task.toml": 'schema_version = "1.4"\n',
@@ -104,6 +106,48 @@ async def test_a_problem_shows_how_long_output_ends_and_not_a_file_that_a_link_l
     assert "a private note" not in problem
 
 
+async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
+    def trial(run):
+        if run.number == 3:
+            return None
+        fault = {"exception_type": "AgentTimeoutError", "exception_message": f"too slow in trial {run.number}"}
+        if run.number == 1:
+            files = {"verifier/test-stdout.txt": "output 1", "verifier/pytest.log": "log 1"}
+            files["result.json"] = {"exception_info": fault, "step_results": None}
+        else:
+            files = {"steps/build/verifier/test-stdout.txt": "output 2"}
+            files["result.json"] = {"exception_info": None, "step_results": [{"exception_info": fault}]}
+        write_files(run.folder, files)
+        return float(run.number == 2)
+
+    world.agent("solver")
+    world.trials(trial)
+
+    @step
+    async def pipeline(ws):
+        trials = await solve(ws, Agent("solver"), times=3, allow_fewer=True)
+        return trials.logs.read("summary.md").split("\n## ")
+
+    summary, failed, passed, invalid = (await world.run_one(pipeline, TASK)).value
+
+    assert "1 of 3 trials passed" in summary
+    assert all(text in failed for text in ["trial-1", "failed", "AgentTimeoutError: too slow", "output 1", "log 1"])
+    assert all(text in passed for text in ["trial-2", "passed", "too slow in trial 2", "steps/build", "output 2"])
+    assert all(text in invalid for text in ["trial-3", "no reward", "the trial's sandbox died"])
+
+
+async def test_a_problem_shows_only_the_first_of_many_log_files(world):
+    def trial(run):
+        write_files(run.folder, {f"verifier/{n:02}.log": f"line {n:02}" for n in range(30)})
+        write_files(run.folder, {"verifier/test-stdout.txt": "line of the tests"})
+        return 0.0
+
+    world.trials(trial)
+    [[problem]] = await problems_in(world, [TASK], harbor.oracle_passes)
+
+    assert (problem.count("line "), "21 more files" in problem, "line of the tests" in problem) == (10, True, True)
+
+
 async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     world.agent("solver")
     world.trials([1.0, None, 0.0])
@@ -120,6 +164,64 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
 
     assert told == [["1.0", "None", "0.0"]] * 2
     assert len(world.trial_runs) == 3
+
+
+def lock(folder):
+    for path in folder.glob("*/*"):
+        path.chmod(0)
+
+
+@pytest.mark.parametrize(
+    "lose",
+    [shutil.rmtree, pytest.param(lock, marks=pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file"))],
+)
+async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_without_it(world, lose):
+    world.agent("solver")
+    world.trials([1.0])
+    told = []
+
+    @step
+    async def pipeline(ws):
+        trials = await solve(ws, Agent("solver"), times=1)
+        told.append(trials.logs.read("trial-1/reward.txt"))
+        # A change of the private copy does not reach the record.
+        trials.logs.write("trial-1/reward.txt", "changed")
+        assert len(told) == 3, "the first two runs stop here"
+
+    await world.run_one(pipeline, TASK)
+    kept = [path.relative_to(world.out).as_posix() for path in world.out.rglob("reward.txt")]
+    world.out = world.out.rename(world.out.with_name("moved"))
+    await world.run_one(pipeline, TASK)
+
+    assert kept == ["harbor/item-solver-1/fake-1/reward.txt"]
+    assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
+
+    lose(world.out / "harbor")
+    world.trials([0.0])
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "done", item.reason
+    assert told[2] == "0.0"
+
+
+async def test_every_trial_stays_in_the_record_even_if_its_call_is_not_saved(world):
+    world.agent("solver")
+    world.trials([1.0, TransientError("the platform is full"), None])
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [harbor.oracle_passes])
+        await solve(ws, Agent("solver"), times=1)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "failed"
+    kept = {path.name: read_files(path) for path in (world.out / "harbor").iterdir()}
+    assert kept == {
+        "item-oracle_passes-1": {"fake-1/reward.txt": "1.0"},
+        "item-solver-1": {},
+        "item-solver-2": {"fake-3/reward.txt": "None"},
+    }
 
 
 async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_was(world):

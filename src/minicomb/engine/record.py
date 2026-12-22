@@ -125,7 +125,8 @@ class SavedCall:
     """A call in the record: one that finished, or one that was cut off and can go on.
 
     Its folder holds `call.json`, with the fields below, `files/`, `chat.json` for a call that had one, `sessions/` with
-    a file for each agent whose harness gives its session, and a folder for each workspace in its result.
+    a file for each agent whose harness gives its session, and a folder for each workspace in its result. A workspace
+    in a folder that `ItemWriter.new_folder` made stays there, and `result` says where that is.
     """
 
     name: str
@@ -156,8 +157,8 @@ class SavedCall:
 
     def load(self) -> Any:
         """The value it returned, or the `Reject` it raised, with workspaces of its own. Raise `LookupError` when a
-        class or a function in it is not in the code any more."""
-        result = decode(self.result, lambda name: Workspace(self.folder / name).fork())
+        class or a function in it is not in the code any more, or when a folder in it is gone or cannot be read."""
+        result = decode(self.result, self._fork)
         if self.rejection is None:
             return result
         # Without `__init__`, because a pipeline's own class may take any arguments.
@@ -165,6 +166,14 @@ class SavedCall:
         rejection.args = (result["reason"],)
         vars(rejection).update(result)
         return rejection
+
+    def _fork(self, name: str) -> Workspace:
+        folder = self.folder / name
+        try:
+            os.listdir(folder)  # A copy of a folder that is gone would be empty.
+            return Workspace(folder).fork()
+        except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
+            raise LookupError(f"{folder} is gone or cannot be read") from error
 
     def as_record(self) -> CallRecord:
         assert self.outcome != "cut off"
@@ -208,6 +217,8 @@ class ItemWriter:
         self._numbers = itertools.count(1)
         self._showing = threading.Lock()
         self._copies = Path()
+        self._stay: list[Path] = []
+        """What `new_folder` made."""
 
     def status(self) -> Status | None:
         """How the item ended, or None if it has to run."""
@@ -267,6 +278,9 @@ class ItemWriter:
         names: dict[Path, str] = {}
 
         def keep(ws: Workspace) -> str:
+            path = ws.path.resolve()
+            if any(path.is_relative_to(folder) for folder in self._stay):
+                return os.path.relpath(path, new.resolve())
             if ws.path not in names:
                 names[ws.path] = f"files-{len(names) + 1}" if names else "files"
                 self._copy(ws, new / names[ws.path])
@@ -324,6 +338,17 @@ class ItemWriter:
         shutil.rmtree(new, ignore_errors=True)
         ended = {"status": status, "reason": reason, "problems": problems, "value": value}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
+
+    def new_folder(self, group: str, name: str) -> Path:
+        """An empty folder in the folder `group` of the record, named after the item and `name`. If what is in it is a
+        workspace in a call's result, `save` makes no second copy."""
+        for number in itertools.count(1):
+            folder = self._folder.parents[1] / group / f"{_file_name(self.id)}-{_file_name(name)}-{number}"
+            with suppress(FileExistsError):
+                folder.mkdir(parents=True)
+                self._stay.append(folder.resolve())
+                return folder
+        raise AssertionError("the numbers never end")
 
     def owns(self, files: Workspace) -> bool:
         """Whether `files` is one of the item's private copies, and not a folder of the user's."""

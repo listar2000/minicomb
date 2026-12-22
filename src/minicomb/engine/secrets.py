@@ -47,21 +47,29 @@ class Secrets:
 
     def clean_files(self, folder: Path) -> None:
         """Replace the keys in the files below `folder`, in all names there, and in where links lead. No link is
-        followed."""
+        followed. Raise `OSError` after the rest is done when one of them may not be read or changed."""
         if not self._keys:
             return
-        for top, folders, files in os.walk(folder, topdown=False):
+        refused: list[OSError] = []
+        for top, folders, files in os.walk(folder, topdown=False, onerror=refused.append):
             for name in (*folders, *files):
-                path = Path(top, name)
-                if path.is_symlink():
-                    target = os.readlink(path)
-                    if target != self.clean(target):
-                        path.unlink()
-                        path.symlink_to(self.clean(target))
-                elif path.is_file() and self._is_in(path):
-                    self._clean_file(path)
-                if name != self.clean(name):
-                    path.rename(path.with_name(self.clean(name)))
+                try:
+                    self._clean_path(Path(top, name))
+                except PermissionError as error:
+                    refused.append(error)
+        if refused:
+            raise refused[0]
+
+    def _clean_path(self, path: Path) -> None:
+        if path.is_symlink():
+            target = os.readlink(path)
+            if target != self.clean(target):
+                path.unlink()
+                path.symlink_to(self.clean(target))
+        elif path.is_file() and self._is_in(path):
+            self._clean_file(path)
+        if path.name != self.clean(path.name):
+            path.rename(path.with_name(self.clean(path.name)))
 
     def _clean_file(self, path: Path) -> None:
         content, mode = path.read_bytes(), path.stat().st_mode

@@ -27,6 +27,8 @@ It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [ins
 
 `retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service. Without it, such a fault can cost the trial its reward, or even count as a failure of the solver.
 
+`artifacts` names files or folders in the solver's sandbox that Harbor keeps for each trial, in the trial's `artifacts/`. With `artifacts = ["/app"]`, for a task whose solver works in `/app`, you and your agents can see what each solver left there. Leave out what is large with `{ source = "/app", exclude = ["node_modules"] }`.
+
 Harbor stops its sandboxes, also when you cancel a run. It can miss one that Modal is still creating at that moment, and Modal lets that one run for a day. With `sandbox_idle_timeout_secs`, Modal stops a sandbox in which no command has run for that long, here half an hour.
 
 ## Keys
@@ -71,6 +73,20 @@ endpoint = "claude"
 Harbor's `pi`, which is not minicomb's harness of that name, has to know the kind of API: `options = { model_api = "openai-completions" }`.
 
 If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, it could not install one.
+
+## Looking into trials
+
+Harbor writes in the record while it works. So you can look into every trial at once, also one that a check such as `oracle_passes` ran, and one of a run that failed or that you stopped. Harbor's own web page shows them:
+
+```sh
+uvx harbor view runs/june/harbor
+```
+
+It lists each time that Harbor ran, under the name of the item and of the solver or the check, such as `lisbon-solver-1`. There you see how many trials have ended, what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log.
+
+The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
+
+Keys in these files are replaced when Harbor has ended. If minicomb may not change one of them, such as a file that Docker left to root, the item fails and the error names the folder. After you stopped a run, after `item_timeout_s` or an error in another part of the item, and after minicomb itself was killed, a key may be left and nothing tells you. So look for keys then before you pass the record on.
 
 ## Cost
 
