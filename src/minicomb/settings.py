@@ -7,7 +7,7 @@ import importlib
 import inspect
 import operator
 import tomllib
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
@@ -47,6 +47,7 @@ _FROM_TOML: Mapping[Any, tuple[type, ...]] = {
     float: (int, float),
     Path: (str,),
     Mapping[str, Any]: (dict,),
+    Sequence[str]: (list,),
     NoneType: (),
 }
 """The TOML types that a field takes, by the type in its dataclass. TOML cannot write None."""
@@ -111,6 +112,9 @@ class AgentSettings:
     turn_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer turn is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
+    pass_env: Sequence[str] = ()
+    """The environment variables that its sandbox gets, such as the key of a service. Neither `default` nor a solver can
+    have any."""
 
 
 @dataclass(frozen=True)
@@ -161,8 +165,9 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     override of a sandbox's `image` or `build` replaces the other one. A relative `build` path is read from the settings
     file's folder.
 
-    An unknown key, a wrong type, a number outside its field's limit, a sandbox with both `image` and `build`, or bad
-    TOML raises `SettingsError` naming the key and the file, or `--set` for an override.
+    An unknown key, a wrong type, a number outside its field's limit, a sandbox with both `image` and `build`, a
+    `pass_env` in `agent.default`, or bad TOML raises `SettingsError` naming the key and the file, or `--set` for an
+    override.
     """
     overrides = overrides or {}
     tables = _read_file(path) if path else {}
@@ -285,9 +290,18 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         # cannot have, such as a hyphen.
         if endpoint.key_env is not None and not endpoint.key_env.isidentifier():
             raise SettingsError(f"{source}: endpoint.{name}.key_env: expected the name of an environment variable")
+    agents = each(AgentSettings, "agent")
+    for name, agent in agents.items():
+        if not all(isinstance(variable, str) and variable.isidentifier() for variable in agent.pass_env):
+            raise SettingsError(f"{source}: agent.{name}.pass_env: expected the names of environment variables")
+        if name == DEFAULT and agent.pass_env:  # An agent that is added later would get the keys unnoticed.
+            raise SettingsError(
+                f"{source}: agent.{name}.pass_env: keys go only to an agent that the settings name; give that agent a "
+                "table of its own, such as [agent.writer], with pass_env in it"
+            )
     return Settings(
         run=one(RunSettings, "run"),
-        agents=each(AgentSettings, "agent"),
+        agents=agents,
         llms=each(LLMSettings, "llm"),
         endpoints=endpoints,
         sandboxes=sandboxes,

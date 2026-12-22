@@ -9,21 +9,90 @@ For anyone connecting minicomb to another service. There are four kinds, each a 
 | Harness | `pi`, `claude-code` | Lets a model work in a sandbox. |
 | Trial runner | `harbor` | Runs and grades Harbor tasks. |
 
-To use your own, name it in the settings:
+## Write your own
 
-```toml
-[sandbox.default]
-use = "my_package.machines:Provider"
-options = { size = "small" }
+A plug-in is a class with the methods of its protocol. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.
+
+This file is a whole harness. It gives the model one tool, which runs a bash script in the sandbox, and a reply that does not use it ends the turn:
+
+```python
+# my_plugins.py
+from minicomb.protocols import WORKSPACE, CompletionRequest, Message, Tool, Turn, TurnEvent
+
+RULES = f"You work on the files in {WORKSPACE}. Use the tool until everything is done, and only then reply without it."
+PARAMETERS = {"type": "object", "properties": {"script": {"type": "string"}}, "required": ["script"]}
+BASH = Tool("bash", f"Run a bash script in {WORKSPACE}, and get what it prints.", PARAMETERS)
+
+
+class ScriptHarness:
+    async def open(self, sandbox, agent, endpoint):
+        return ScriptChat(sandbox, agent, endpoint)
+
+
+class ScriptChat:
+    def __init__(self, sandbox, agent, endpoint):
+        self.sandbox, self.agent, self.endpoint = sandbox, agent, endpoint
+        self.messages = [Message("system", RULES)]
+
+    async def turn(self, message, *, on_event):
+        before = len(self.messages)
+        self.messages.append(Message("user", message))
+        try:
+            while True:
+                request = CompletionRequest(self.agent.model, tuple(self.messages), (BASH,), options=self.agent.options)
+                reply = await self.endpoint.complete(request, on_text=lambda text: on_event(TurnEvent("text", text)))
+                on_event(TurnEvent("usage", usage=reply.usage))
+                results = [await self.run(call, on_event) for call in reply.tool_calls]
+                # Only now, because a chat with a call that has no result would be refused.
+                if reply.text.strip() or results:  # Some services refuse a chat that has an empty message.
+                    self.messages.append(Message("assistant", reply.text, reply.tool_calls, reasoning=reply.reasoning))
+                self.messages += results
+                if not results:
+                    return Turn(reply.text)
+        except Exception:  # Minicomb may send the turn again, so the chat forgets it.
+            del self.messages[before:]
+            raise
+
+    async def run(self, call, on_event):
+        script = call.arguments["script"]
+        on_event(TurnEvent("tool", script))
+        ended = await self.sandbox.exec(script, cwd=WORKSPACE, timeout_s=600)
+        return Message("tool", f"{ended.stdout}{ended.stderr}\nexit code {ended.exit_code}", tool_call_id=call.id)
+
+    async def close(self):
+        pass
 ```
 
-Minicomb calls `Provider(size="small")` once in each run. An endpoint also gets `url` and `key`. A harness gets nothing here: it finds the agent's `options` in its settings, and passes them on to the model.
+```toml
+[agent.default]
+harness = "my_plugins:ScriptHarness"
+model = "your/model"
+```
 
-Raise `TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
+It leaves out what a harness needs in the long run. A tool call that is not valid fails the item, and a very long output fills up the chat. A reply that the output limit cut off counts as finished. When a turn is stopped during a command, the chat forgets the reply that asked for it.
+
+The other kinds work the same way:
+
+| Kind | Where you name it | What minicomb calls it with |
+| --- | --- | --- |
+| Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
+| Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because a harness may need them. |
+| Harness | `harness` in `[agent.<name>]` | Nothing. Its `open` gets the agent's settings, and passes their `options` on to the model. |
+| Trial runner | `use` in `[trials]` | The table's `options`. |
+
+For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` becomes `Machines(size="small")`, once in each run. Without a `url` in the settings, an endpoint gets an empty one, and without a `key_env`, its `key` is None.
+
+`minicomb run --dry` finds a mistake in the name of a sandbox provider, but not in that of your own endpoint, harness or trial runner. That shows only when the first item needs it.
+
+## Errors and retries
+
+Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
 
 The rule is about an operation that minicomb repeats itself. A turn of `claude-code` or `pi` is different: it is many requests that Claude Code or Pi makes, and minicomb can only repeat all of them. So these programs may send a failed request up to three more times before the turn fails, and the display does not show that.
 
-A harness decides where the key goes. `pi` runs on your machine, so the sandbox never holds a key. `claude-code` runs in the sandbox and needs the key there, so its agent could read it.
+## The built-in ones
+
+A harness decides where the endpoint's key goes. `pi` runs on your machine, so the sandbox never holds it. `claude-code` runs in the sandbox and needs the key there, so its agent could read it. The variables that the agent's [`pass_env`](settings.md#keys-for-an-agent) names are in the sandbox with every harness, which need not do anything for that.
 
 `claude-code` needs an endpoint that also answers Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. It uses the `claude` that the image has on its `PATH`, so an image can fix the version. That has to be 2.1.321 or newer. An older one is refused, because it runs a program that the workspace's Git configuration names, and that program sees the key. Without a `claude` in the image, the newest one is installed.
 

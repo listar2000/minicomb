@@ -44,7 +44,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/record.py` | Writes and reads the record. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
 | `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
-| `engine/plugins.py` | Makes each plug-in of a run once. |
+| `engine/plugins.py` | Makes each plug-in of a run once, and reads the keys that the settings name. |
 | `engine/secrets.py` | Finds keys in texts and files, and replaces them. |
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
 | `engine/step.py` | Private copy, and swapping it in. |

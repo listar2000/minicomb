@@ -1,4 +1,4 @@
-"""The plug-ins of a run, each made once."""
+"""The plug-ins of a run, each made once, and the keys that the settings name."""
 
 from __future__ import annotations
 
@@ -35,11 +35,17 @@ class Plugins:
 
 def key_of(endpoint: EndpointSettings) -> str | None:
     """Raise `SettingsError` when the environment lacks the key."""
-    if endpoint.key_env is None:
-        return None
-    if key := os.environ.get(endpoint.key_env, "").strip():
+    return None if endpoint.key_env is None else _key_in(endpoint.key_env, f"endpoint.{endpoint.name}")
+
+
+def keys_to_pass(settings: Settings) -> dict[str, str]:
+    """The variables that the agents' `pass_env` names. Raise `SettingsError` when the environment lacks one."""
+    return {name: _key_in(name, f"agent.{agent.name}") for agent in settings.agents.values() for name in agent.pass_env}
+
+
+def _key_in(variable: str, table: str) -> str:
+    if key := os.environ.get(variable, "").strip():
         return key
     raise SettingsError(
-        f"endpoint.{endpoint.name}: the environment variable {endpoint.key_env} is not set; set it, or put it in a "
-        ".env file beside the settings"
+        f"{table}: the environment variable {variable} is not set; set it, or put it in a .env file beside the settings"
     )
