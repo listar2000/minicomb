@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -28,8 +29,12 @@ class OpenAIEndpoint:
     """
 
     def __init__(self, url: str, key: str | None = None) -> None:
-        if not url.startswith(("http://", "https://")):
-            raise SettingsError(f'the url of an endpoint starts with http:// or https://, but this one is "{url}"')
+        try:
+            address = httpx.URL(url)
+        except httpx.InvalidURL:
+            address = httpx.URL()
+        if address.scheme not in ("http", "https") or not address.host:
+            raise SettingsError(f'the url of an endpoint looks like https://host/v1, but this one is "{url}"')
         # The HTTP client would refuse such a key too, with an error that shows it.
         if key and not re.fullmatch("[!-~]+", key):
             raise SettingsError("the key of an endpoint has a space, a line break or a letter that no key can have")
@@ -69,8 +74,10 @@ class OpenAIEndpoint:
                     return answer.completion()
                 try:
                     chunk = json.loads(data)
-                except ValueError as error:
-                    raise self._error("the answer is broken", 500, data.decode(errors="replace")) from error
+                except ValueError:
+                    chunk = None
+                if not isinstance(chunk, dict):
+                    raise self._error("the answer is broken", 500, data.decode(errors="replace"))
                 if failure := _failure_in(chunk):
                     raise self._error("the answer broke off", _status_of(failure), failure)
                 if (text := answer.add(chunk)) and on_text:
@@ -104,7 +111,8 @@ class OpenAIEndpoint:
 class _Call:
     """A tool call whose pieces are still arriving."""
 
-    id: str = ""
+    index: int | None
+    id: str
     name: str = ""
     arguments: str = ""
 
@@ -114,9 +122,13 @@ class _Answer:
     """A completion whose chunks are still arriving."""
 
     text: str = ""
-    calls: dict[int, _Call] = field(default_factory=dict)
+    calls: list[_Call] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     finish: str | None = None
+    halves: codecs.IncrementalDecoder = field(
+        default_factory=lambda: codecs.getincrementaldecoder("utf-16-le")("replace")
+    )
+    """Joins a surrogate pair that a service split over two chunks. No other half can be sent back in the chat."""
 
     def add(self, chunk: Mapping[str, Any]) -> str:
         """Take in one chunk, and return the text in it."""
@@ -126,12 +138,16 @@ class _Answer:
         for choice in chunk.get("choices") or ():
             self.finish = choice.get("finish_reason") or self.finish
             delta = choice.get("delta") or {}
-            text += delta.get("content") or ""
+            text += self.halves.decode((delta.get("content") or "").encode("utf-16-le", "surrogatepass"))
             for piece in delta.get("tool_calls") or ():
-                call = self.calls.setdefault(piece["index"], _Call())
+                index, id = piece.get("index"), piece.get("id")
+                call = next((call for call in reversed(self.calls) if call.index == index), None)
+                # The ID counts too, because some services give each call the same index, or none. Others repeat the ID
+                # and the name in every piece.
+                if call is None or (id and id != call.id):
+                    call = _Call(index, id or "")
+                    self.calls.append(call)
                 function = piece.get("function") or {}
-                # Some services repeat the ID and the name in every piece.
-                call.id = call.id or piece.get("id") or ""
                 call.name = call.name or function.get("name") or ""
                 call.arguments += function.get("arguments") or ""
         self.text += text
@@ -142,7 +158,7 @@ class _Answer:
             raise TransientError("the answer ended before it was complete")
         if self.finish == "content_filter":
             raise MinicombError("the service's content filter stopped the answer")
-        calls = tuple(ToolCall(call.id, call.name, _arguments(call.arguments)) for call in self.calls.values())
+        calls = tuple(ToolCall(call.id, call.name, _arguments(call.arguments)) for call in self.calls)
         return Completion(self.text, calls, self.usage, cut=self.finish == "length")
 
 
@@ -170,7 +186,8 @@ def _reason(failure: Any) -> str:
     if not isinstance(failure, dict):
         return str(failure)
     # When a provider behind OpenRouter fails, the message only says so, and what the provider said is in `raw`.
-    said = (failure.get("message"), (failure.get("metadata") or {}).get("raw"))
+    metadata = failure.get("metadata")
+    said = (failure.get("message"), metadata.get("raw") if isinstance(metadata, dict) else metadata)
     return ": ".join(str(part) for part in said if part) or json.dumps(failure)
 
 

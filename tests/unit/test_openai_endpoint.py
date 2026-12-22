@@ -88,6 +88,7 @@ async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypa
         ({"body": stream(chunk("Half"))}, True, "before it was complete"),
         ({"body": stream(chunk("Half", "error"))}, True, "before it was complete"),
         ({"body": "data: <html>Bad gateway</html>\n\n"}, True, "Bad gateway"),
+        ({"body": "data: null\n\n"}, True, "null"),
         ({"body": stream({"error": {"code": "server_error", "message": "Lost it"}})}, True, "Lost it"),
         ({"body": stream({"error": {"code": 400, "message": "Too long"}, "choices": []})}, False, "Too long"),
         ({"body": stream(chunk("Half", "content_filter"))}, False, "content filter"),
@@ -95,6 +96,9 @@ async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypa
         ({"body": '{"error": {"code": 403, "message": "Flagged"}}', "kind": JSON}, False, "Flagged"),
         ({"body": "<html>Welcome</html>", "kind": "text/html"}, False, "is the url right"),
         ({"body": "<html>Time-out</html>", "kind": "text/html", "status": 524}, True, "Time-out"),
+        ({"body": '{"error": {"message": "Busy", "metadata": "eu"}}', "kind": JSON, "status": 429}, True, "Busy"),
+        ({"body": "{}", "kind": JSON, "status": 408}, True, "408"),
+        ({"body": "{}", "kind": JSON, "status": 409}, True, "409"),
         ({"body": "{}", "kind": JSON, "status": 402}, False, "402"),
         ({"body": "{}", "kind": JSON, "status": 402, "headers": "Retry-After: 5\r\n"}, True, "402"),
         (
@@ -125,6 +129,39 @@ async def test_text_is_not_split_at_a_line_separator_inside_it():
     assert pieces == ["one\u2028two\x85three"]
 
 
+async def test_an_emoji_that_was_split_over_two_chunks_is_whole():
+    pieces: list[str] = []
+    halves = [chunk("Rain \ud83c"), chunk("\udf27 today \ud83c"), chunk("!", "stop")]
+    body = "".join(f"data: {json.dumps(half)}\n\n" for half in halves)
+
+    async with service(body) as (splitting, _):
+        completion = await ask(splitting, on_text=pieces.append)
+
+    assert completion.text == "".join(pieces) == "Rain \U0001f327 today \ufffd!"
+
+
+@pytest.mark.parametrize(
+    "marks",
+    [
+        [{"index": 0, "id": "a"}, {"index": 0, "id": "a"}, {"index": 1, "id": "b"}],
+        [{"index": 0, "id": "a"}, {"index": 0}, {"index": 0, "id": "b"}],
+        [{"id": "a"}, {}, {"id": "b"}],
+    ],
+    ids=["the ID in every piece", "the same index for each call", "no index"],
+)
+async def test_tool_calls_are_told_apart_when_a_service_marks_them_loosely(marks):
+    written = ['{"lines":', " 3}", ""]
+    pieces = [
+        {**mark, "function": {"name": "read", "arguments": text}} for mark, text in zip(marks, written, strict=True)
+    ]
+    chunks = [{"choices": [{"delta": {"tool_calls": [piece]}}]} for piece in pieces]
+
+    async with service(stream(*chunks, chunk(None, "tool_calls"))) as (loose, _):
+        completion = await ask(loose)
+
+    assert completion.tool_calls == (ToolCall("a", "read", {"lines": 3}), ToolCall("b", "read", {}))
+
+
 async def test_a_broken_tool_call_is_sent_back_as_an_object_that_shows_what_the_model_wrote():
     broken = Message("assistant", "\n", (ToolCall("call_0", "bash", '{"command": "ec'),))
     answered = Message("tool", "That was not JSON.", tool_call_id="call_0")
@@ -145,7 +182,7 @@ def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(key):
     assert KEY not in str(error.value)
 
 
-@pytest.mark.parametrize("url", ["", "example.invalid/v1"])
-def test_a_url_without_a_scheme_is_a_mistake_in_the_settings(url):
+@pytest.mark.parametrize("url", ["", "example.invalid/v1", "https://", "http://example.invalid:port/v1"])
+def test_a_url_that_leads_nowhere_is_a_mistake_in_the_settings(url):
     with pytest.raises(SettingsError, match="https://"):
         OpenAIEndpoint(url)
