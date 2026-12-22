@@ -169,9 +169,9 @@ class Call:
                 pass  # A class or a function in the result is gone, so make the call again.
             else:
                 self.publish("call_reused", name=self.name)
-                await in_thread(ws.adopt, self.saved.files)
                 if isinstance(result, Reject):
-                    raise result
+                    raise result  # It left `ws` as it was.
+                await in_thread(ws.adopt, self.saved.files)
                 return result
 
         try:
