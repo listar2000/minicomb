@@ -91,19 +91,17 @@ class Rubric:
         self._minimum_each = minimum_each
         self._minimum_total = minimum_total
         self._reading = patterns_of(reading)
-        self._folder = ""
+        self._folder = "."
 
     async def judge(self, ws: Workspace) -> CheckResult:
         try:
-            files = ws.at(self._folder) if self._folder else ws
-            names = files.files(*self._reading)
-            missing = [f"there is no {pattern} to judge" for pattern in self._reading if not files.exists(pattern)]
+            given, missing = await asyncio.to_thread(self._gather, ws.at(self._folder))
         except FileProblem as problem:
             return self._failed([problem.reason])
         if missing:
             return self._failed(missing)
 
-        verdict = await self._verdict(files, names)
+        verdict = await self._verdict(given)
         scores = {criterion: int(verdict[criterion]["points"]) for criterion in self._criteria}
         if min(scores.values()) >= self._minimum_each and sum(scores.values()) >= self._minimum_total:
             return CheckResult(self.name, True, scores=scores)
@@ -121,25 +119,32 @@ class Rubric:
         return moved
 
     def _failed(self, problems: Sequence[str], scores: Mapping[str, int] | None = None) -> CheckResult:
-        place = f"{self._folder}: " if self._folder else ""
+        place = "" if self._folder == "." else f"{self._folder}: "
         return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores)
 
-    async def _verdict(self, ws: Workspace, names: Sequence[str]) -> Mapping[str, Any]:
-        """What the judge says about the files `names`, after it has corrected its quotes."""
+    def _gather(self, ws: Workspace) -> tuple[Workspace, list[str]]:
+        """The files that the judge gets, and a problem for each pattern in `reading` that matches nothing."""
+        if not self._reading:
+            return ws, []
+        given = Workspace(new_folder())
+        for name in ws.files(*self._reading):
+            given.copy(ws.path / name, name)  # What a link leads to, because that may not be in `reading`.
+        return given, [f"there is no {pattern} to judge" for pattern in self._reading if not given.exists(pattern)]
+
+    async def _verdict(self, given: Workspace) -> Mapping[str, Any]:
+        """What the judge says about the files it was given, after it has corrected its quotes."""
         if isinstance(self._judge, LLM):
-            files = _in_message(self._texts(ws, names))
+            files = _in_message(await asyncio.to_thread(self._texts, given))
             chat = self._judge.chat()
         else:
             files = _IN_FOLDER
-            folder = Workspace(new_folder())
-            await asyncio.to_thread(folder.adopt, ws, *self._reading)
-            chat = self._judge.chat(folder)
+            chat = self._judge.chat(await asyncio.to_thread(given.fork))
 
         schema = self._schema()
         corrections = 0
         async with chat:
             verdict = await chat.say(self._question(files), schema=schema)
-            while mistakes := await asyncio.to_thread(_mistakes, verdict, ws, names):
+            while mistakes := await asyncio.to_thread(_mistakes, verdict, given):
                 if corrections == _CORRECTIONS:
                     break
                 corrections += 1
@@ -153,18 +158,18 @@ class Rubric:
             )
         return verdict
 
-    def _texts(self, ws: Workspace, names: Sequence[str]) -> dict[str, str]:
+    def _texts(self, given: Workspace) -> dict[str, str]:
         """The files as an LLM gets them. Raise `MinicombError` if they are too large or not text."""
         advice = "Name fewer files in `reading`, or let an Agent judge."
-        sizes = {name: (ws.path / name).stat().st_size for name in names}
+        sizes = {name: (given.path / name).stat().st_size for name in given.files()}
         if sum(sizes.values()) > _LLM_LIMIT_KIB * 1024:
-            largest = max(names, key=sizes.__getitem__)
+            largest = max(sizes, key=sizes.__getitem__)
             raise MinicombError(
                 f"{self.name}: the files are too large for an LLM, which gets at most {_LLM_LIMIT_KIB} KiB. "
                 f"The largest is {largest}, with {sizes[largest] // 1024} KiB. {advice}"
             )
         try:
-            return {name: ws.read(name) for name in names}
+            return {name: given.read(name) for name in sizes}
         except FileProblem as problem:
             raise MinicombError(f"{self.name}: an LLM can judge only text: {problem.reason}. {advice}") from problem
 
@@ -210,11 +215,11 @@ def _in_message(texts: Mapping[str, str]) -> str:
     return "\n\n".join([about + "with its name, and where it ends.", *files])
 
 
-def _mistakes(verdict: Mapping[str, Any], ws: Workspace, names: Sequence[str]) -> dict[str, list[str]]:
+def _mistakes(verdict: Mapping[str, Any], given: Workspace) -> dict[str, list[str]]:
     """What is wrong with the quotes of each criterion. One whose quotes are right is left out."""
     mistakes = {}
     for criterion, score in verdict.items():
-        found = [mistake for quote in score["quotes"] if (mistake := _mistake(quote, ws, names))]
+        found = [mistake for quote in score["quotes"] if (mistake := _mistake(quote, given))]
         if score["points"] and not score["quotes"]:
             found = ["it has points but no quote"]
         if found:
@@ -222,13 +227,15 @@ def _mistakes(verdict: Mapping[str, Any], ws: Workspace, names: Sequence[str]) -
     return mistakes
 
 
-def _mistake(quote: Mapping[str, str], ws: Workspace, names: Sequence[str]) -> str | None:
+def _mistake(quote: Mapping[str, str], given: Workspace) -> str | None:
     file, text = quote["file"], _one_line(quote["text"])
     if not text:
         return "a quote is empty"
-    if file not in names:
+    try:
+        content = given.read_bytes(file).decode(errors="replace")
+    except FileProblem:
         return f"there is no file {file} among those you judge"
-    if text not in _one_line(ws.read_bytes(file).decode(errors="replace")):
+    if text not in _one_line(content):
         return f'{file} does not say "{text}"'
     return None
 

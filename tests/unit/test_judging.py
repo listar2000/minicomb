@@ -47,21 +47,51 @@ async def test_an_agent_judge_cannot_write_its_own_evidence(world):
     assert "Rain is warm." in world.turns("judge")[1].message
 
 
+@pytest.mark.parametrize(
+    ("link", "target", "reading", "quoted"),
+    [("page.md", "drafts/two.md", "page.md", "page.md"), ("latest", "drafts", (), "latest/two.md")],
+)
+async def test_an_agent_judge_can_read_and_quote_what_a_link_leads_to(world, link, target, reading, quoted):
+    @step
+    async def pipeline(ws):
+        ws.write("drafts/two.md", "Rain falls.")
+        (ws.path / link).symlink_to(target)
+        return (await verify(ws, [Rubric(Agent("judge"), {"clear": "A child can follow it."}, reading=reading)])).passed
+
+    world.agent("judge", lambda turn: {"clear": score(1, (quoted, turn.read(quoted)))})
+    item = await world.run_one(pipeline)
+
+    assert item.value is True, item.reason
+    assert len(world.turns("judge")) == 1
+
+
+async def test_at_moves_a_copy_of_the_rubric(world):
+    rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, reading="page.md")
+    group = (rubric, rubric.at("."), rubric.at("site").at("museum"))
+
+    @step
+    async def pipeline(ws):
+        return list((await verify(ws, [group])).problems)
+
+    item = await world.run_one(pipeline)
+
+    here, dot, moved = item.value
+    assert (dot, moved) == (here, f"museum/site: {here}")
+
+
 async def test_a_folder_that_leads_out_of_the_workspace_is_a_problem_with_the_files(world):
     (world.folder / "page.md").write_text("Outside.")
 
     @step
     async def pipeline(ws):
-        ws.write("museum/page.md", "Inside.")
-        (ws.path / "museum/site").symlink_to(world.folder)
+        (ws.path / "site").symlink_to(world.folder)
         rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, reading="page.md")
-        return list((await verify(ws, [rubric.at("site").at("museum")])).problems)
+        return list((await verify(ws, [rubric.at("site")])).problems)
 
-    world.llm("judge", [])
     item = await world.run_one(pipeline)
 
     (problem,) = item.value
-    assert problem.startswith("museum/site: ")
+    assert problem.startswith("site: ")
 
 
 async def test_a_changed_rubric_is_judged_again_and_the_same_one_is_not(world):
