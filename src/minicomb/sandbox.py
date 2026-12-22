@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from minicomb.protocols import Sandbox
+from minicomb._context import plugin, retrying, settings
+from minicomb.errors import FileProblem, SettingsError
+from minicomb.protocols import Sandbox, SandboxSpec
 from minicomb.workspace import Workspace
 
 
@@ -28,5 +32,53 @@ async def open_sandbox(
 
     Creating it is retried, and so are its `upload` and `download`. Its `exec` is not.
     """
-    raise NotImplementedError
-    yield
+    table = settings().sandbox(name)
+    provider = plugin("sandbox", name)
+    if build is not None:
+        build.read("Dockerfile")  # A provider may take a missing one for a bug, but the agent has to add it.
+    from_settings = build is None and image is None
+    folder = table.build if from_settings else build and build.path
+    spec = SandboxSpec(
+        image=None if folder else image or table.image,
+        build=folder,
+        cpus=table.cpus if cpus is None else cpus,
+        memory_mb=table.memory_mb if memory_mb is None else memory_mb,
+        network=table.network if network is None else network,
+        env=env or {},
+        lifetime_s=table.lifetime_s,
+    )
+    try:
+        sandbox = await retrying(lambda: provider.create(spec))
+    except FileProblem as problem:
+        if from_settings:
+            raise SettingsError(f"sandbox.{name}: `build` does not build: {problem.reason}") from problem
+        raise
+    try:
+        yield _RetryingSandbox(sandbox)
+    finally:
+        await _stop(sandbox)
+
+
+class _RetryingSandbox:
+    """A sandbox whose uploads and downloads are retried."""
+
+    def __init__(self, sandbox: Sandbox) -> None:
+        self._sandbox = sandbox
+        self.exec = sandbox.exec
+        self.stop = sandbox.stop
+
+    async def upload(self, source: Path, target: str) -> None:
+        await retrying(lambda: self._sandbox.upload(source, target))
+
+    async def download(self, source: str, target: Path) -> None:
+        await retrying(lambda: self._sandbox.download(source, target))
+
+
+async def _stop(sandbox: Sandbox) -> None:
+    """Stop `sandbox`. When this is cancelled meanwhile, finish that first, because one left running costs money."""
+    stopping = asyncio.create_task(retrying(sandbox.stop))
+    try:
+        await asyncio.shield(stopping)
+    except asyncio.CancelledError:
+        await stopping
+        raise
