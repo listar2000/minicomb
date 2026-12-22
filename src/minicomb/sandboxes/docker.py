@@ -115,7 +115,11 @@ for init in "${children[@]}"; do
     mapfile -d '' words < "/proc/$init/cmdline"
     [[ $init != $$ && ${words[*]} == *"$0"* ]] || continue
     kill -STOP "$init"
-    while find_children "$init"; [[ ${children[*]} ]]; do kill -KILL "${children[@]}"; done
+    # A process can be read just before its parent dies, and is then missed once. So nothing has to be found twice.
+    for ((empty = 0; empty < 2; empty++)); do
+        find_children "$init"
+        [[ ! ${children[*]} ]] || { kill -KILL "${children[@]}"; empty=-1; }
+    done
     kill -KILL "$init"
 done
 """

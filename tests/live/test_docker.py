@@ -70,6 +70,22 @@ async def test_whatever_a_command_started_is_killed_with_it(sandbox, start, how)
     assert (await sandbox.exec("sleep 5; ls /tmp/late")).exit_code != 0
 
 
+async def test_a_process_is_killed_whose_parent_dies_while_it_is_looked_for(sandbox):
+    # The IDs are read in the order of text: the process, which is 1xx, then those that stay, then its parent, 9x or so.
+    # The parent has much memory to give back, so it takes a while to die.
+    await sandbox.exec("while sleep 300 & [ $! -lt 80 ]; do :; done &> /dev/null")
+    parent = """
+import subprocess
+held = b"x" * 200_000_000
+while subprocess.Popen(["true"]).pid < 99: pass
+print("ready", flush=True)
+subprocess.run(["sleep", "77"])
+"""
+    result = await sandbox.exec(f"python3 -c '{parent}'", timeout_s=3)
+    assert (result.exit_code, result.stdout) == (124, "ready\n")
+    assert "sleep\x0077" not in (await sandbox.exec("cat /proc/[0-9]*/cmdline")).stdout
+
+
 async def test_links_that_lead_out_of_the_folder_are_copied_as_links(sandbox, tmp_path):
     source, target, outside = tmp_path / "source", tmp_path / "target", tmp_path / "outside"
     source.mkdir()
