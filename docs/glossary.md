@@ -38,7 +38,7 @@ Said of an [item](#item) whose pipeline returned. Checks pass, items are done.
 
 ## Endpoint
 
-A service that answers completion requests, such as Vercel AI Gateway.
+A service that answers completion requests, such as Vercel AI Gateway or Amazon Bedrock.
 
 ## Event
 

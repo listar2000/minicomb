@@ -1,12 +1,10 @@
 """The built-in trial runner with one trivial Harbor task, on Modal. Only the last test calls a model."""
 
-import os
-
 import pytest
 
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.settings import AgentSettings, load_plugin
-from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
+from tests.live.needs import GATEWAY, MODAL_KEYS, needs
 from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
@@ -45,17 +43,16 @@ async def test_the_oracle_solves_a_task_and_a_solution_that_does_nothing_gets_no
     assert ungraded.error
 
 
-@needs(GATEWAY_KEY, MODEL)
+@needs(GATEWAY.key_env, GATEWAY.model_env)
 async def test_a_solver_without_a_network_reaches_its_model_and_leaves_no_key_behind(tmp_path):
     runner = load_plugin("trials", "harbor", {"environment": "modal"})
     task = tmp_path / "hello-task"
     write_files(task, {**TASK, "task.toml": TASK["task.toml"] + 'network_mode = "no-network"\n'})
     # Harbor installs this agent in the sandbox, so its requests come from there.
-    solver = AgentSettings("solver", harness="mini-swe-agent", model=os.environ[MODEL])
-    key = os.environ[GATEWAY_KEY]
+    solver = AgentSettings("solver", harness="mini-swe-agent", model=GATEWAY.model)
 
-    [trial] = await runner.run(task, solver, OpenAIEndpoint(GATEWAY_URL, key), times=1, out=tmp_path / "out")
+    [trial] = await runner.run(task, solver, OpenAIEndpoint(GATEWAY.url, GATEWAY.key), times=1, out=tmp_path / "out")
 
     assert trial.passed, trial.error
     assert trial.usage and trial.usage.output_tokens
-    assert not [p for p in tmp_path.rglob("*") if p.is_file() and key.encode() in p.read_bytes()]
+    assert not [p for p in tmp_path.rglob("*") if p.is_file() and GATEWAY.key.encode() in p.read_bytes()]
