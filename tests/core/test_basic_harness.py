@@ -151,18 +151,21 @@ async def test_a_chat_is_still_usable_after_a_transient_error(workspace):
 
 
 async def test_a_turn_that_is_stopped_ends_its_command_and_is_remembered(workspace):
-    model = Model(Reply("Writing.", ["echo half > note.txt; sleep 1; echo late > late.txt"]), Reply("Finished."))
+    model = Model(Reply("Writing.", ["echo half > note.txt; sleep 0.7; echo late > late.txt"]), Reply("Finished."))
     chat = await open_chat(workspace, model)
 
+    writing = asyncio.create_task(chat.turn("Write note.txt.", on_event=ignore))
+    while not (workspace / "note.txt").exists() and not writing.done():
+        await asyncio.sleep(0.01)
     with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.5):
-            await chat.turn("Write note.txt.", on_event=ignore)
+        async with asyncio.timeout(0):
+            await writing
     turn = await chat.turn("note.txt is too short.", on_event=ignore)
 
     assert turn.text == "Finished."
     texts = [message.text for message in model.requests[1].messages]
     assert "Write note.txt." in texts and "Writing." in texts, "the model has to know what it was doing"
-    await asyncio.sleep(0.7)
+    await asyncio.sleep(0.9)
     assert [path.name for path in workspace.iterdir()] == ["note.txt"]
 
 
