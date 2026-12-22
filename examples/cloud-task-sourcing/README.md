@@ -22,7 +22,7 @@ To use another model, endpoint or sandbox, change [`minicomb.toml`](minicomb.tom
 
 One agent does the research, as [`research.md`](research.md) tells it. It has five attempts. After each one, these run in order, and what they find is the agent's next message:
 
-1. The files that the agent was given are as they were, because the later checks rely on them.
+1. `seed.json` and `emulator.json` are as they were, because the later checks rely on them.
 2. `idea.json` has the format in [`idea.schema.json`](idea.schema.json).
 3. Each quote in it is in the source it names, and each source has its address and is quoted.
 4. The task uses only what works in the emulator, as [`emulator.json`](emulator.json) lists it.
