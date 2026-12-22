@@ -9,24 +9,42 @@ Runs a pipeline for each folder in `ITEMS`. `PIPELINE` is `file.py:name` or `pac
 | Option | What it does |
 | --- | --- |
 | `--settings FILE` | Use this settings file. |
-| `--set KEY=VALUE` | Override a setting. |
+| `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again STATUS` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. It can be repeated. |
 | `--dry` | Check the pipeline, settings, items and keys, print them, and start nothing. It needs no `--out`. |
 
-Running the same command again resumes the run. Ctrl-C stops the sandboxes and keeps the record, so it is safe.
+Running the same command again resumes the run. Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
-The exit code is 0 when every item is done, 1 when one is not, and 2 for a mistake in the command or settings. With `--only`, just the items it names count.
+The exit code is 0 when every item is done, 1 when one is not, and 2 for a mistake in the command or settings. With `--only`, just the items it names count. A run that you stop gives 1.
+
+If the pipeline's file has a bug, `run` shows the line that broke. A bug that only shows while an item runs fails that item, and its reason names the line.
 
 ## `minicomb watch RECORD`
 
-Shows the same display as `run`, from another terminal, until the run ends. Its exit code is that of the run, or 2 if there is no such record.
+Shows the same display as `run`, from another terminal, until the run ends. Its exit code is that of the run, or 2 if there is no such record. Ctrl-C stops the watching, not the run.
+
+If the process of the run died before it could end the record, `watch` and `show` say so.
 
 ## `minicomb show RECORD [ITEM]`
 
-Shows how a run went. With an item, shows its steps, the problems that stopped it, the value it returned and where its files are. The exit code is 0, or 2 if there is no such record or item.
+Shows how a run went, and what the pipeline returned for each item that is done. With an item, shows its steps, the problems that stopped it, the value it returned and where its files are. The exit code is 0, or 2 if there is no such record or item.
+
+```text
+✗ otter   rejected   writer left problems after attempt 3 of 3: photos/ is empty
+
+  step            time   attempts   tokens    cost
+✗ field_guide    12:40          4   210.0k   $0.88
+✓   draft         3:02          1    48.0k   $0.19
+✗   photos        9:38          3   162.0k   $0.69
+
+files          runs/june/items/otter/workspace/
+last attempt   runs/june/items/otter/calls/0002-writer.work/files/
+```
+
+A step's figures include the steps inside it, and what earlier runs of the same record spent on it. `files` are those after the last step that finished. When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
 ## The display
 
