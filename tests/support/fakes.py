@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from minicomb.errors import FileProblem
+from minicomb.errors import FileProblem, TransientError
 from minicomb.protocols import (
     READING,
     WORKSPACE,
@@ -165,7 +165,10 @@ class FakeSandbox:
 
     async def download(self, source: str, target: Path) -> None:
         self._check_running()
-        _mirror(self._local(source), target)
+        folder = self._local(source)
+        if not folder.is_dir():
+            raise FileProblem(f"the sandbox has no folder {source}")
+        _mirror(folder, target)
 
     async def stop(self) -> None:
         self.stopped = True
@@ -176,7 +179,7 @@ class FakeSandbox:
 
     def _check_running(self) -> None:
         if self.stopped:
-            raise RuntimeError("this sandbox was stopped")
+            raise TransientError("this sandbox was stopped")
 
 
 async def _collect(stream: asyncio.StreamReader, on_output: Callable[[str], None] | None) -> str:
