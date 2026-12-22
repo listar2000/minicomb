@@ -1,0 +1,32 @@
+"""Imports in `src/minicomb` go only the way that docs/dev/architecture.md says."""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+SOURCE = Path(__file__).parents[2] / "src/minicomb"
+FILES = sorted(path.relative_to(SOURCE).as_posix() for path in SOURCE.rglob("*.py"))
+FILES.remove("__init__.py")  # It passes on names from everywhere.
+
+SHARED = "errors|protocols|settings|workspace"
+MAY_IMPORT = {
+    **{f"{name}.py": rf"({SHARED})\b" for name in SHARED.split("|")},
+    "engine": rf"({SHARED}|engine)\b",
+    "pipeline": rf"({SHARED}|engine|pipeline)\b",
+    "harbor.py": rf"({SHARED}|engine|pipeline)\b",
+    "cli": rf"({SHARED}|engine|cli)\b",
+    "cli/display.py": rf"({SHARED}|engine\.events|cli)\b",
+    "plugins": r"(errors|protocols)\b|settings\.\w*Settings$",
+}
+
+
+@pytest.mark.parametrize("file", FILES)
+def test_a_file_imports_only_from_where_it_may(file):
+    allowed = MAY_IMPORT.get(file) or MAY_IMPORT[file.split("/")[0]]
+    for node in ast.walk(ast.parse((SOURCE / file).read_text())):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            module = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
+            for name in (module + each.name for each in node.names):
+                assert name.split(".")[0] != "minicomb" or re.match(allowed, name.removeprefix("minicomb.")), name
