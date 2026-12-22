@@ -2,13 +2,13 @@
 
 import asyncio
 import functools
+import time
 
 import pytest
 
 from minicomb import (
     CheckResult,
     Reject,
-    TransientError,
     Workspace,
     WorkspaceBusy,
     check,
@@ -111,42 +111,51 @@ async def test_a_step_cannot_change_a_workspace_that_is_being_checked(world):
     assert item.status == "done", item.reason
 
 
-async def test_the_copies_of_checks_do_not_pile_up(world):
-    copies = []
+async def test_a_cancelled_verify_ends_only_when_the_evidence_is_there(world, monkeypatch):
+    loop, copying = asyncio.get_running_loop(), asyncio.Event()
+    adopt = Workspace.adopt
+
+    def slow_adopt(ws, other, *patterns):
+        if "logs/count.log" in patterns:
+            loop.call_soon_threadsafe(copying.set)
+            time.sleep(0.05)
+        adopt(ws, other, *patterns)
 
     @check(keeps="logs/")
     def counted(ws):
-        copies.append(ws.path)
-        copies.append(ws.fork().path)
         ws.write("logs/count.log", "Three birds.")
-        if len(copies) == 2:
-            raise TransientError("the connection was lost")
 
     @step
     async def pipeline(ws):
-        await verify(ws, [counted])
-        return [path.exists() for path in copies]
+        checking = asyncio.create_task(verify(ws, [counted]))
+        await copying.wait()
+        checking.cancel()
+        await asyncio.wait([checking])
+        return [checking.cancelled(), ws.files()]
 
+    monkeypatch.setattr(Workspace, "adopt", slow_adopt)
     item = await world.run_one(pipeline)
 
-    assert item.value == [False] * 4, item.reason
-    assert item.files == {"logs/count.log": "Three birds."}
+    assert item.value == [True, ["logs/count.log"]], item.reason
 
 
-async def test_a_rejection_can_carry_the_files_of_a_check(world):
+async def read(ws, name):
+    return ws.read(name)
+
+
+async def test_an_unreadable_file_is_a_problem_also_in_a_task_group(tmp_path):
     @check
-    def possible(ws):
-        ws.write("sketch.md", "A bird?")
-        raise Reject("there is no such bird", workspace=ws)
+    async def complete(ws):
+        yield "the title is too long"
+        async with asyncio.TaskGroup() as outer:
+            async with asyncio.TaskGroup() as inner:
+                inner.create_task(read(ws, "wren.md"))
+            outer.create_task(read(ws, "robin.md"))
 
-    @step
-    async def pipeline(ws):
-        try:
-            await verify(ws, [possible])
-        except Reject as rejection:
-            return rejection.workspace.read("sketch.md")
+    title, missing = (await complete.at("guide").judge(Workspace(tmp_path))).problems
 
-    assert (await world.run_one(pipeline)).value == "A bird?"
+    assert title == "guide: the title is too long"
+    assert missing.startswith("guide: ") and "wren.md" in missing
 
 
 async def test_unchanged_notices_links_and_the_executable_bit(tmp_path):
@@ -173,7 +182,9 @@ class Titled:
 
     async def judge(self, ws):
         ws.write("logs/titled.log", "Looked.")
-        return CheckResult(self.name, ws.read("title.txt") != "")
+        async with asyncio.TaskGroup() as tasks:
+            title = tasks.create_task(read(ws, "title.txt"))
+        return CheckResult(self.name, title.result() != "")
 
     def at(self, folder):
         return self

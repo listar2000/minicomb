@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import shutil
-from collections.abc import AsyncIterable, Callable, Coroutine, Iterable, Mapping, Sequence
+import os
+from collections.abc import AsyncIterable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import PurePosixPath
@@ -13,11 +13,10 @@ from typing import Any, Protocol, overload, runtime_checkable
 
 from jsonschema.validators import validator_for
 
-from minicomb._codec import fingerprint, source_of
-from minicomb._context import changing, emit, inside_check, retrying, saved_call
+from minicomb._codec import source_of
+from minicomb._context import changing, emit, in_thread, inside_check, retrying, saved_call
 from minicomb.errors import FileProblem, Reject
-from minicomb.sandbox import to_the_end
-from minicomb.workspace import Workspace, copies, new_folder, patterns_of
+from minicomb.workspace import Workspace, patterns_of
 
 
 @dataclass(frozen=True)
@@ -117,8 +116,8 @@ class Check:
             elif found is not None:
                 # A function that yields does its work here, so this needs a thread too.
                 await asyncio.to_thread(problems.extend, [found] if isinstance(found, str) else found)
-        except FileProblem as problem:
-            problems.append(problem.reason)
+        except* FileProblem as errors:  # Also those from a `TaskGroup` in the check.
+            problems += _reasons(errors)
         prefix = "" if self._folder == "." else f"{self._folder}: "
         return CheckResult(self.name, not problems, tuple(prefix + problem for problem in problems))
 
@@ -133,6 +132,13 @@ class Check:
         """The same check with some of the function's keyword arguments set. Raise `TypeError` for an unknown one."""
         inspect.signature(self._function).bind_partial(None, **arguments)
         return replace(self, _arguments={**self._arguments, **arguments})
+
+
+def _reasons(errors: ExceptionGroup[FileProblem]) -> list[str]:
+    reasons: list[str] = []
+    for error in errors.exceptions:
+        reasons += _reasons(error) if isinstance(error, ExceptionGroup) else [error.reason]
+    return reasons
 
 
 @overload
@@ -177,38 +183,22 @@ type _Evidence = tuple[Workspace, set[str]]
 
 
 async def _run(ws: Workspace, checks: Checks) -> Report:
-    # The private copies of the checks go in one folder, and so does what a check forks itself. After an error it stays
-    # until the item ends, because a `Reject` may point to a copy in it.
-    folder = new_folder()
-    outer = copies.set(folder)
-    try:
-        report, evidence = await _run_groups(ws, checks)
-    finally:
-        copies.reset(outer)
-    emit("checks_ended", passed=report.passed, problems=list(report.problems))
-
-    def bring_back() -> None:
-        _add(evidence, ws)
-        shutil.rmtree(folder, ignore_errors=True)
-
-    # A thread cannot be stopped, so it must not go on changing `ws` after this call has ended.
-    await to_the_end(asyncio.to_thread(bring_back))
-    return report
-
-
-async def _run_groups(ws: Workspace, checks: Checks) -> tuple[Report, Sequence[_Evidence]]:
     report = Report(())
     evidence: list[_Evidence] = []
     for entry in checks:
         group = entry if isinstance(entry, tuple) else (entry,)
         if report.passed:
-            judged = await _together(_judge(checker, ws, evidence) for checker in group)
+            async with asyncio.TaskGroup() as tasks:
+                judging = [tasks.create_task(_judge(checker, ws, evidence)) for checker in group]
+            judged = [task.result() for task in judging]
             results = [result for result, _ in judged]
             evidence += [kept for _, kept in judged]
         else:
             results = [CheckResult(checker.name, None) for checker in group]
         report = Report((*report.results, *results))
-    return report, evidence
+    emit("checks_ended", passed=report.passed, problems=list(report.problems))
+    await in_thread(_add, evidence, ws)
+    return report
 
 
 async def _judge(checker: Checker, ws: Workspace, evidence: Sequence[_Evidence]) -> tuple[CheckResult, _Evidence]:
@@ -224,13 +214,13 @@ async def _judge(checker: Checker, ws: Workspace, evidence: Sequence[_Evidence])
         return copy, hashes(copy)
 
     async def once() -> tuple[CheckResult, _Evidence]:
-        copy, before = await asyncio.to_thread(prepare)
-        async with inside_check():
-            try:
+        copy, before = await in_thread(prepare)
+        try:
+            async with inside_check():
                 result = await checker.judge(copy)
-            except FileProblem as problem:
-                result = CheckResult(checker.name, False, (problem.reason,))
-        after = await asyncio.to_thread(hashes, copy)
+        except FileProblem as problem:
+            result = CheckResult(checker.name, False, (problem.reason,))
+        after = await in_thread(hashes, copy)
         return result, (copy, {name for name, _ in before.items() ^ after.items()})
 
     return await retrying(once)
@@ -242,25 +232,13 @@ def _add(evidence: Iterable[_Evidence], ws: Workspace) -> None:
             ws.adopt(copy, *names)
 
 
-async def _together[T](coroutines: Iterable[Coroutine[Any, Any, T]]) -> list[T]:
-    """Await them all at the same time. An error cancels the others and is raised as it is, not in a group."""
-    try:
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(coroutine) for coroutine in coroutines]
-    except ExceptionGroup as errors:
-        first = errors.exceptions[0]
-    else:
-        return [task.result() for task in tasks]
-    raise first  # Out here, so that it keeps its own cause and context.
-
-
 def unchanged(ws: Workspace, *patterns: str) -> Check:
     """A check that the matching files are still as they are in `ws` now: none changed, added or removed."""
     return replace(_unchanged.bind(patterns=patterns, before=_state(ws, patterns)), name="unchanged")
 
 
 @check
-def _unchanged(ws: Workspace, patterns: Sequence[str], before: Mapping[str, Sequence[str]]) -> Iterable[str]:
+def _unchanged(ws: Workspace, patterns: Sequence[str], before: Mapping[str, Sequence[Any]]) -> Iterable[str]:
     now = _state(ws, patterns)
     for name in sorted(before.keys() | now.keys()):
         if name not in now:
@@ -271,11 +249,14 @@ def _unchanged(ws: Workspace, patterns: Sequence[str], before: Mapping[str, Sequ
             yield f"{name} was changed, but its content and its mode have to stay as they were"
 
 
-def _state(ws: Workspace, patterns: Sequence[str]) -> dict[str, Sequence[str]]:
-    """All that can change about each file that matches. The fingerprint of a link says where it leads, not what is
-    there, and a file in a folder behind a link has none."""
-    fingerprints = fingerprint(ws)
-    return {name: [digest, fingerprints.get(name, "")] for name, digest in ws.hashes(*patterns).items()}
+def _state(ws: Workspace, patterns: Sequence[str]) -> dict[str, Sequence[Any]]:
+    """The content of each file that matches, whether it is executable, and where it leads if it is a link."""
+    state = {}
+    for name, content in ws.hashes(*patterns).items():
+        path = ws.path / name
+        executable = bool(path.stat().st_mode & 0o111)
+        state[name] = [content, executable, os.readlink(path) if path.is_symlink() else None]
+    return state
 
 
 def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
