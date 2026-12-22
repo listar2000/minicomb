@@ -30,7 +30,7 @@ Answer with one JSON object that has an entry for every criterion, under its exa
 {"<criterion>": {"quotes": [{"file": "<name>", "text": "<passage>"}], "why": "<reason>", "points": <number>}, ...}
 
 - `quotes` are the passages that your points rest on, and those that show what is wrong. Copy each word for word and \
-in one piece. A criterion that gets points needs at least one.
+in one piece. A criterion that gets points needs at least one. What is missing cannot be quoted, so say it in `why`.
 - `why` is for whoever improves the files. If you do not give full points, say what is wrong, where it is, and what \
 would make it right."""
 
