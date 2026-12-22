@@ -68,9 +68,10 @@ class ItemState:
     ended_at: float | None = None
     tokens: int = 0
     cost_usd: float = 0.0
+    _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
-    """What each running step has written in its turn, the turn that started last at the end. Steps that run at once
-    also write at once, so `text` follows one of them."""
+    _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
+    """The same for each running step, because steps can run at once. The item shows the last entry of each."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -80,30 +81,27 @@ class ItemState:
                 self.started_at = event.at
             case "step_started":
                 self.steps.append(event.step or "")
-                self.attempt = self.attempts = 0
+                self._attempts[event.step] = 0, 0
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
-                self._texts.pop(event.step, None)
+                for doing in (self._attempts, self._texts, self._retries):
+                    doing.pop(event.step, None)
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
-                self.attempt = data["attempt"]
-                self.attempts = data["attempts"]
+                self._attempts[event.step] = data["attempt"], data["attempts"]
             case "turn_started":
-                self._texts.pop(event.step, None)
-                self._texts[event.step] = self.text = ""
+                self._texts.pop(event.step, None)  # So that it goes to the end.
+                self._texts[event.step] = ""
             case "text":
                 self._texts[event.step] = (self._texts.get(event.step, "") + data["text"])[-2000:]
-                self.text = list(self._texts.values())[-1]
             case "checks_ended":
                 self.problems = tuple(data["problems"])
             case "retry_started":
-                self.retrying = data["error"]
-                self.retry = data["retry"]
+                self._retries[event.step] = data["error"], data["retry"]
                 self.retries += 1
             case "retry_ended":
-                self.retrying = None
-                self.retry = 0
+                self._retries.pop(event.step, None)
             case "usage":
                 self.tokens += data["input_tokens"] + data["output_tokens"]
                 self.cost_usd += data["cost_usd"] or 0
@@ -111,9 +109,11 @@ class ItemState:
                 self.status = data["status"]
                 self.reason = data["reason"]
                 self.ended_at = event.at
-                self.steps = []
-                self.retrying = None
-                self.retry = 0
+                for doing in (self.steps, self._attempts, self._texts, self._retries):
+                    doing.clear()
+        self.attempt, self.attempts = next(reversed(self._attempts.values()), (0, 0))
+        self.text = next(reversed(self._texts.values()), "")
+        self.retrying, self.retry = next(reversed(self._retries.values()), (None, 0))
 
 
 @dataclass
