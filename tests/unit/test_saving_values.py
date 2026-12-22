@@ -1,12 +1,14 @@
 """Values that a pipeline passes between steps: comparing them, and getting them back when a run resumes."""
 
+import functools
 import importlib
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass
-from enum import StrEnum
-from pathlib import Path
-from typing import Any
+from enum import Enum, StrEnum
+from pathlib import Path, PurePosixPath
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -24,6 +26,10 @@ class Sighting:
 
     def __post_init__(self):
         object.__setattr__(self, "times_made", self.times_made + 1)
+
+    @functools.cached_property
+    def letters(self):
+        return len(self.bird)
 
 
 class Shorter:
@@ -54,8 +60,21 @@ def by_name(bird):
     return bird
 
 
-class Colour(StrEnum):
-    BROWN = "brown"
+def twice(function):
+    @functools.wraps(function)
+    def wrapper(bird):
+        return function(bird) * 2
+
+    return wrapper
+
+
+@twice
+def by_weight(bird):
+    return 9
+
+
+endless = []
+endless.append(endless)
 
 
 def saved(value):
@@ -81,8 +100,9 @@ def no_files(ws):
         {"first": Path("birds/wren.md"), "judge": LLM("editor"), "writers": (Agent("a"), Agent("b"))},
         by_size,
         by_name.__wrapped__,
+        by_weight,
     ],
-    ids=["json", "looks-like-ours", "paths-and-agents", "function", "decorated-function"],
+    ids=["json", "looks-like-ours", "paths-and-agents", "function", "marked-function", "wrapped-function"],
 )
 def test_a_value_comes_back_as_it_was(value):
     assert saved(value) == value
@@ -91,6 +111,7 @@ def test_a_value_comes_back_as_it_was(value):
 def test_objects_come_back_with_their_fields_and_without_init(tmp_path):
     photos = Workspace(tmp_path)
     sighting = Sighting("wren", Path("garden"), photos, tags=("small", {"brown": 1}))
+    assert sighting.letters == 4, "what can be computed again is not in the way"
 
     again, check = saved([sighting, Shorter(limit=3)])
 
@@ -98,31 +119,77 @@ def test_objects_come_back_with_their_fields_and_without_init(tmp_path):
     assert isinstance(check, Shorter) and (check.name, check.limit) == ("shorter", 3)
 
 
+class Colour(StrEnum):
+    BROWN = "brown"
+
+
+class Size(NamedTuple):
+    cm: int
+
+
+@dataclass
+class Counted:
+    bird: str
+
+    def __post_init__(self):
+        self.letters = len(self.bird)
+
+
+@dataclass
+class Mistaken(Exception):
+    bird: str
+
+
+@dataclass
+class Tally(dict):
+    bird: str
+
+
+class Season(Sighting, Enum):
+    SPRING = "swift", Path("roof")
+
+
 @pytest.mark.parametrize(
-    ("value", "name"),
+    ("value", "found"),
     [
-        ({"wren"}, "set"),
-        ({"birds": [Sighting("wren", Path(), tags={"small"})]}, "set"),
-        ({3: "wrens"}, "int"),
+        ({"wren"}, "value, of type set"),
+        ({"birds": [1, Sighting("wren", Path(), tags={"small"})]}, r"value\['birds'\]\[1\]\.tags, of type set"),
+        ((Shorter(limit=object()),), r"value\[0\]\.limit, of type object"),
+        ({"count": {3: "wrens"}}, r"value\['count'\].* key 3 "),
+        (Counter("wren"), "Counter"),
+        (Size(9), "Size"),
         (Colour.BROWN, "Colour"),
+        (Season.SPRING, "Season"),
+        (Mistaken("wren"), "Mistaken"),
+        (Tally("wren"), "Tally"),
+        (Counted("wren"), r"value\.letters is not a field of Counted"),
+        (PurePosixPath("birds"), "PurePosixPath"),
         (Shorter, "type"),
         (Shorter(1).judge, "method"),
-        (Shorter(limit=object()), "object"),
+        (endless, "contains itself"),
     ],
 )
-def test_a_value_that_cannot_be_saved_is_a_type_error_that_names_its_type(value, name):
-    with pytest.raises(TypeError, match=rf"of type {name}\b"):
+def test_what_would_not_come_back_the_same_is_a_type_error_that_says_where_it_is(value, found):
+    with pytest.raises(TypeError, match=found):
         encode(value, no_files)
 
 
 RULES = """
+from dataclasses import dataclass
+
 class Rule:
     limit = 3
 
     async def judge(self, ws): ...
 
+@dataclass
+class Nest:
+    eggs: int
+
 def rank(bird):
     return 1
+
+shorter = lambda bird: len(bird)
 """
 
 
@@ -142,22 +209,37 @@ def rules(tmp_path, monkeypatch):
     sys.modules.pop("bird_rules", None)
 
 
-def test_a_check_from_outside_changes_when_the_source_of_its_class_does(rules, tmp_path):
-    rule = rules(RULES).Rule()
-    before = encode(rule, no_files)
-    assert encode(rules(RULES + "\nother = 1\n").Rule(), no_files) == before
+@pytest.mark.parametrize(
+    ("get", "old", "new"),
+    [
+        (lambda module: module.Rule(), "limit = 3", "limit = 4"),
+        (lambda module: module.rank, "return 1", "return 2"),
+        (lambda module: module.shorter, "len(bird)", "-len(bird)"),
+    ],
+    ids=["check", "function", "lambda"],
+)
+def test_code_in_a_value_changes_when_its_source_does(rules, get, old, new):
+    value = get(rules(RULES))
+    before = encode(value, no_files)
+    assert encode(get(rules(RULES + "\nother = 1\n")), no_files) == before
 
-    edited = RULES.replace("limit = 3", "limit = 4")
-    assert encode(rules(edited).Rule(), no_files) != before
-    assert encode(rule, no_files) == before, "an edit during a run does not reach the class that is running"
+    assert encode(get(rules(RULES.replace(old, new))), no_files) != before
+    assert encode(value, no_files) == before, "an edit during a run does not reach the code that is running"
 
 
-@pytest.mark.parametrize("name", ["Rule", "rank"])
-def test_code_that_is_gone_is_a_lookup_error(rules, name):
+@pytest.mark.parametrize("name", ["Rule()", "Nest(3)", "rank"])
+def test_code_that_is_gone_or_does_not_fit_any_more_is_a_lookup_error(rules, name):
     module = rules(RULES)
-    encoded = encode(module.Rule() if name == "Rule" else module.rank, no_files)
+    encoded = encode(eval(name, vars(module)), no_files)
+    name = name.split("(")[0]
 
-    for source in ["", f"{name} = 'only a text now'"]:
+    edits = ["", f"{name} = 'only a text now'"]
+    if name != "rank":
+        edits += [
+            f"class {name}: ...",
+            RULES.replace("limit = 3", "limit = 4").replace("eggs: int", "eggs: int\n    of: str"),
+        ]
+    for source in edits:
         rules(source)
         with pytest.raises(LookupError, match=name):
             decode(encoded, no_files)
@@ -165,6 +247,12 @@ def test_code_that_is_gone_is_a_lookup_error(rules, name):
     Path(module.__file__).unlink()
     importlib.invalidate_caches()
     with pytest.raises(LookupError, match="bird_rules"):
+        decode(encoded, no_files)
+
+
+def test_a_function_that_has_no_name_in_a_module_cannot_come_back():
+    encoded = encode(lambda bird: bird, no_files)
+    with pytest.raises(LookupError, match="<lambda>"):
         decode(encoded, no_files)
 
 

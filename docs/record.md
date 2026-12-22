@@ -40,8 +40,11 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 `--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done.
 
-Three limits follow:
+Four limits follow:
 
 - An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own. That includes a timestamp, because files that differ each time make every later call differ too.
 - Minicomb cannot see a change in a helper function that a step or check calls. Use `--redo STEP`.
 - Minicomb cannot see a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.
+- A value from the record is a copy. An object that was in it twice is there as two.
+
+A record is as trusted as code, because resuming imports the modules it names. Do not resume a record from someone whose code you would not run.

@@ -7,99 +7,108 @@ import importlib
 import inspect
 import operator
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import fields, is_dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 from types import FunctionType
 from typing import Any
 
 from minicomb.workspace import Workspace, files_and_links
 
-# What is not JSON becomes an object with one of the `$` keys below. A mapping that has such a key itself, perhaps from
-# a file that an agent wrote, goes into a `$mapping`, so that it can never pass for one of ours.
+# What is not JSON becomes an object with one of the `$` keys below. A dictionary that has such a key itself, perhaps
+# from a file that an agent wrote, goes into a `$dict`, so that it can never pass for one of ours.
 
 
 def encode(value: Any, save: Callable[[Workspace], str]) -> Any:
     """`value` as JSON. It may be made of:
 
-    - JSON values, tuples, and mappings whose keys are text;
+    - JSON values, which includes dictionaries whose keys are text, and tuples;
     - workspaces, whose files `save` keeps under the name it returns;
     - paths, but not the files there;
-    - dataclasses, such as an `Agent`, by their fields;
+    - dataclasses, such as an `Agent` or an `LLM`, by their fields;
     - checks, which means anything with a `judge` method, by their attributes. One whose class is not minicomb's own
       also counts as changed when the source of its class changes;
-    - functions, by module and name.
+    - functions, by module, name and source.
 
-    Raise `TypeError` for anything else, and name its type.
+    Raise `TypeError` for anything else, and for what `decode` would give back as something else, such as an enum. The
+    error says where in the value it is.
 
     Compare two results as JSON text with sorted keys, because Python says that `1 == True`.
     """
+    try:
+        return _encode(value, save, "value")
+    except RecursionError:
+        raise TypeError("minicomb cannot save a value that contains itself or is nested this deeply") from None
 
-    def each(items: Mapping[str, Any]) -> dict[str, Any]:
-        return {name: encode(item, save) for name, item in items.items()}
 
-    if value is None or type(value) in (bool, int, float, str):
+def _encode(value: Any, save: Callable[[Workspace], str], place: str) -> Any:
+    kind = type(value)
+    if value is None or kind in (bool, int, float, str):
         return value
-    if type(value) is list:
-        return [encode(item, save) for item in value]
-    if type(value) is tuple:
-        return {"$tuple": [encode(item, save) for item in value]}
-    if isinstance(value, Workspace):
-        return {"$workspace": save(value)}
-    if isinstance(value, PurePath):
-        return {"$path": str(value)}
-    if isinstance(value, FunctionType):
-        return {"$function": _reference(value)}
-    if callable(getattr(type(value), "judge", None)):
-        encoded = {"$object": _reference(type(value)), "attributes": each(_attributes(value))}
-        if type(value).__module__.split(".")[0] != "minicomb":
-            encoded["source"] = _source_of_class(type(value))
-        return encoded
-    if is_dataclass(value) and not isinstance(value, type):
-        attributes = {field.name: getattr(value, field.name) for field in fields(value)}
-        return {"$object": _reference(type(value)), "attributes": each(attributes)}
-    if isinstance(value, Mapping):
+    if kind in (list, tuple):
+        items = [_encode(item, save, f"{place}[{number}]") for number, item in enumerate(value)]
+        return items if kind is list else {"$tuple": items}
+    if kind is dict:
         for key in value:
             if type(key) is not str:
-                raise TypeError(f"minicomb cannot save a mapping with a key of type {type(key).__name__}; use text")
-        return {"$mapping": each(value)} if any(key.startswith("$") for key in value) else each(value)
+                raise TypeError(f"minicomb cannot save {place}, because its key {key!r} is not text")
+        encoded = {key: _encode(item, save, f"{place}[{key!r}]") for key, item in value.items()}
+        return {"$dict": encoded} if any(key.startswith("$") for key in value) else encoded
+    if kind is Workspace:
+        return {"$workspace": save(value)}
+    if kind is type(Path()):
+        return {"$path": str(value)}
+    if kind is FunctionType:
+        return {"$function": _name_of(value), "source": _read_source(value)}
+    if _comes_back(kind):
+        attributes = _attributes(value)
+        extra = attributes.keys() - {field.name for field in fields(kind)} if is_dataclass(kind) else set()
+        if extra and not _is_check(kind):
+            name = f"{place}.{min(extra)}"
+            raise TypeError(
+                f"minicomb cannot save {place}, because {name} is not a field of {kind.__name__}. Make it one."
+            )
+        encoded = {name: _encode(item, save, f"{place}.{name}") for name, item in attributes.items()}
+        return {"$object": _name_of(kind), "shape": _shape(kind), "attributes": encoded}
     raise TypeError(
-        f"minicomb cannot save a value of type {type(value).__name__}; use JSON values, tuples, workspaces, paths, "
-        "dataclasses, agents, LLMs, checks or functions"
+        f"minicomb cannot save {place}, of type {kind.__name__}. It saves JSON values, tuples, workspaces, paths, "
+        "dataclasses, agents, LLMs, checks and functions. Use a list for a set, `.value` for an enum, and "
+        "`.isoformat()` for a date."
     )
 
 
 def decode(encoded: Any, load: Callable[[str], Workspace]) -> Any:
     """The value that `encode` got. `load` returns the files that `save` kept under a name.
 
-    Fields and attributes are set without calling `__init__`. Raise `LookupError` when a class or a function is not in
-    the code any more.
+    Fields and attributes are set without calling `__init__`. An object that was in the value twice comes back as two.
+
+    Raise `LookupError` when a class or a function cannot be found in the code by its name, as one that was defined
+    inside a function, or when a class has changed so that the object does not fit it any more.
     """
-
-    def each(items: Mapping[str, Any]) -> dict[str, Any]:
-        return {name: decode(item, load) for name, item in items.items()}
-
     match encoded:
         case list():
             return [decode(item, load) for item in encoded]
         case {"$tuple": items}:
-            return tuple(decode(item, load) for item in items)
+            return tuple(decode(items, load))
         case {"$workspace": name}:
             return load(name)
         case {"$path": path}:
             return Path(path)
-        case {"$function": reference}:
+        case {"$function": name}:
             # Under the function's name is what its decorator made of it, such as a `Check`.
-            return _find(reference, inspect.isfunction)
-        case {"$object": reference, "attributes": attributes}:
-            value = object.__new__(_find(reference, inspect.isclass))
-            for name, attribute in each(attributes).items():
-                object.__setattr__(value, name, attribute)  # The class may be frozen.
+            return _find(name, inspect.isfunction)
+        case {"$object": name, "shape": shape, "attributes": attributes}:
+            kind = _find(name, _comes_back)
+            if _shape(kind) != shape:
+                raise LookupError(f"{name} has changed")
+            value = object.__new__(kind)
+            for attribute, item in attributes.items():
+                object.__setattr__(value, attribute, decode(item, load))  # The class may be frozen.
             return value
-        case {"$mapping": items}:
-            return each(items)
+        case {"$dict": items}:
+            return {key: decode(item, load) for key, item in items.items()}
         case dict():
-            return each(encoded)
+            return {key: decode(item, load) for key, item in encoded.items()}
     return encoded
 
 
@@ -111,8 +120,8 @@ def source_of(function: Callable[..., Any]) -> str:
     return inspect.getsource(function)
 
 
-_source_of_class = functools.cache(source_of)
-"""The same for a class, which keeps no such attribute. It is read once, at the first call."""
+_read_source = functools.cache(source_of)
+"""The same for a class or a function that keeps no such attribute. It is read once, at the first call."""
 
 
 def fingerprint(ws: Workspace) -> dict[str, str]:
@@ -129,24 +138,42 @@ def fingerprint(ws: Workspace) -> dict[str, str]:
     return texts
 
 
-def _reference(definition: FunctionType | type) -> str:
+def _name_of(definition: FunctionType | type) -> str:
     return f"{definition.__module__}:{definition.__qualname__}"
 
 
-def _find(reference: str, fits: Callable[[Any], bool]) -> Any:
-    module, _, name = reference.partition(":")
+def _find(name: str, fits: Callable[[Any], bool]) -> Any:
+    module, _, path = name.partition(":")
     try:
-        found = inspect.unwrap(operator.attrgetter(name)(importlib.import_module(module)), stop=fits)
+        found = inspect.unwrap(operator.attrgetter(path)(importlib.import_module(module)), stop=fits)
     except (ImportError, AttributeError) as error:
-        raise LookupError(f"{reference} is not in the code any more") from error
+        raise LookupError(f"the code has no {name}") from error
     if not fits(found):
-        raise LookupError(f"{reference} is something else now")
+        raise LookupError(f"{name} is something else now")
     return found
 
 
+def _is_check(kind: type) -> bool:
+    return callable(getattr(kind, "judge", None))
+
+
+def _comes_back(kind: Any) -> bool:
+    """Whether this is a class whose objects can be made again from their attributes. An enum, an exception or a
+    container holds more than those, and has a `__new__` of its own."""
+    return isinstance(kind, type) and (is_dataclass(kind) or _is_check(kind)) and kind.__new__ is object.__new__
+
+
+def _shape(kind: type) -> str | list[str] | None:
+    """What must stay the same about a class for a saved object to fit it."""
+    if _is_check(kind) and kind.__module__.split(".")[0] != "minicomb":
+        return _read_source(kind)
+    return sorted(field.name for field in fields(kind)) if is_dataclass(kind) else None
+
+
 def _attributes(value: object) -> dict[str, Any]:
-    """The attributes of an object, whether or not its class has `__slots__`."""
+    """The attributes of an object, whether or not its class has `__slots__`, but not what it can compute again."""
     state: Any = object.__getstate__(value) or {}
     if isinstance(state, tuple):
         state = {**(state[0] or {}), **state[1]}
-    return state
+    cached = functools.cached_property
+    return {name: item for name, item in state.items() if not isinstance(getattr(type(value), name, None), cached)}
