@@ -155,7 +155,8 @@ class Agent:
                     emit("attempt_started", attempt=used, attempts=last, agent=self.name)
                     reply = await agent.send(message)
                     text = reply.text or text
-                    save_start(Start(files, used))  # Before the checks, so that a judge that is down costs no turn.
+                    # Before the checks, so that a judge that is down costs no turn.
+                    await save_start(Start(files, used))
 
                     report = await verify(files, checks)
                     found.append(report.problems)
