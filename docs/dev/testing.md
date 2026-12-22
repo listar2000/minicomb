@@ -30,6 +30,7 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 | `MINICOMB_LIVE_MODEL` | The ID of the model to call, as Vercel AI Gateway names it. Choose a cheap one that can use tools and JSON schemas. It has to be a Claude model for the test of `claude-code`. |
 | `MINICOMB_LIVE_BEDROCK_MODEL` | The same for Amazon Bedrock, such as `us.moonshotai.kimi-k3.1`. It has to be a model at the first address in [the Bedrock guide](../endpoints/amazon-bedrock.md#the-address-of-a-model). |
 | `MINICOMB_LIVE_SANDBOX` | A sandbox provider of your own to test, as `package.module:Class`. Leave it empty to test only the built-in ones. |
+| `MINICOMB_LIVE_HARNESS` | The same for a harness of your own. |
 
 ```sh
 uv run --env-file .env --all-extras pytest tests/live

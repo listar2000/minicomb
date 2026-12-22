@@ -1,10 +1,11 @@
-"""The real program of each built-in harness, in a real sandbox.
+"""The real program of each harness, in a real sandbox. To check your own, set `MINICOMB_LIVE_HARNESS=my_module:Harness`.
 
 Most of these tests use a scripted model, so on Docker they need no key and cost nothing.
 """
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(600)]
 
+OWN = os.environ.get("MINICOMB_LIVE_HARNESS")
 IMAGE = "python:3.12-slim"
 KEY = "sk-fake-0123456789"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
@@ -44,7 +46,7 @@ CONFIGURING = {
 """Files with which a workspace would configure one of the programs."""
 
 
-@pytest.fixture(params=["pi", "claude-code"])
+@pytest.fixture(params=["pi", "claude-code", *([OWN] if OWN else [])])
 def name(request: pytest.FixtureRequest) -> str:
     return request.param
 
@@ -138,7 +140,7 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
 
 async def test_a_service_that_is_down_may_come_back(agent):
     with pytest.raises(TransientError, match="503"):
-        await agent.turn("Hello.", *[refuses(503)] * 9)
+        await agent.turn("Hello.", *[refuses(503)] * 99)
 
 
 @needs(*MODAL_KEYS)

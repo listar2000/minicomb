@@ -26,7 +26,7 @@ def says(text: str) -> Answer:
 
 
 def runs(command: str) -> Answer:
-    """Uses the harness's tool for commands, which has to be called `bash` or `Bash`."""
+    """Uses the harness's tool for commands, which has to be called `bash` or `shell`."""
     return {"command": command}
 
 
@@ -66,7 +66,7 @@ def _chat_completion(id: str, answer: Answer, request: Mapping[str, Any]) -> str
     if "text" in answer:
         message, reason = {"role": "assistant", "content": answer["text"]}, "stop"
     else:
-        tool = _bash(tool["function"]["name"] for tool in request["tools"])
+        tool = _shell(tool["function"]["name"] for tool in request["tools"])
         function = {"name": tool, "arguments": json.dumps({"command": answer["command"]})}
         call = {"index": 0, "id": f"call_{id}", "type": "function", "function": function}
         message, reason = {"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls"
@@ -81,7 +81,7 @@ def _message(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
         block, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": answer["text"]}
         reason = "end_turn"
     else:
-        tool = _bash(tool["name"] for tool in request["tools"])
+        tool = _shell(tool["name"] for tool in request["tools"])
         block = {"type": "tool_use", "id": f"toolu_{id}", "name": tool, "input": {}}
         delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": answer["command"]})}
         reason = "tool_use"
@@ -98,8 +98,8 @@ def _message(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
     return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
 
 
-def _bash(tools: Iterable[str]) -> str:
-    return next(tool for tool in tools if tool.lower() == "bash")
+def _shell(tools: Iterable[str]) -> str:
+    return next(tool for tool in tools if tool.lower() in ("bash", "shell"))
 
 
 if __name__ == "__main__":

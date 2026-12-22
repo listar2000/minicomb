@@ -65,3 +65,16 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 - **Files that configure the program.** A workspace may come from anywhere. Settings, hooks or instructions that the program finds there could send the key away, so turn all of that off.
 - **Output word by word.** Let the program print whole messages, or drop the rest in the sandbox with `grep`. With a few hundred agents at once, each word that reaches minicomb keeps your machine busy.
 - **Requests for permission.** Nobody is there to answer.
+
+## Test it
+
+Minicomb's own tests for harnesses can check yours. They run your program in a sandbox, where a script takes the place of the model, so on Docker they need no key and cost nothing. Get the [repository](https://github.com/listar2000/minicomb), and run them with the folder of your file on Python's path:
+
+```sh
+PYTHONPATH=/folder/of/your/file MINICOMB_LIVE_HARNESS=my_plugins:MyHarness \
+    uv run --all-extras pytest tests/live/test_harness.py -k "my_plugins and docker"
+```
+
+They check that a turn reports each step and what it cost, that nothing in the workspace configures the program, that the chat forgets a turn that failed but not one that was stopped, and that a service that is down counts as a failure that may pass.
+
+The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects a tool called `bash` or `shell` that takes a `command`, a program that ends its turn at a reply without a tool call, and a session that has the messages too. mini-swe-agent ends its turn with a command instead, so these tests do not fit the harness above.
