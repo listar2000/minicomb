@@ -11,7 +11,7 @@ Write the way you would explain it to a colleague who has not seen the code. Use
 - **State what you checked, and what you didn't.** "The Modal tests were not run" is useful. "Should work" is not.
 - **Show an example** that can be copied and run.
 
-A doc has one home for each fact. Link to it rather than repeating it.
+A doc has one home for each fact. Link to it rather than repeating it. What is special about one plug-in belongs on that plug-in's own page, so that a reader who uses another one never meets it.
 
 ## Titles, commits and pull requests
 
