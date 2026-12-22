@@ -2,13 +2,9 @@
 
 import asyncio
 import json
-import math
 from collections.abc import Mapping
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
-import modal
 import pytest
 
 from minicomb import SettingsError, TransientError
@@ -33,10 +29,12 @@ from pathlib import Path
 job = json.loads(Path(sys.argv[-1]).read_text())
 folder = Path(job["jobs_dir"], job["job_name"])
 
-def write_trials(result):
+def write_trials(result, retries=0):
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"stats": {"n_retries": retries}}))
     for n in range(job["n_samples"]):
         trial = folder / f"task__{n}"
-        trial.mkdir(parents=True)
+        trial.mkdir()
         (trial / "result.json").write_text(json.dumps(result))
 """
 
@@ -45,50 +43,20 @@ def write_trials(result):
 def run(tmp_path, monkeypatch):
     """Run two trials of a solver, with `script` in place of the `harbor` command."""
 
-    async def run(
-        script: str, files: Mapping[str, str] = {"task.toml": ""}, *, key: str = KEY, **options: Any
-    ) -> list[Trial]:
+    async def run(script: str, files: Mapping[str, str] = {"task.toml": ""}, **options: Any) -> list[Trial]:
         package = {"harbor/__init__.py": "", "harbor/cli/__init__.py": "", "harbor/cli/main.py": START + script}
         write_files(tmp_path / "stand-in", package)
         monkeypatch.syspath_prepend(tmp_path / "stand-in")
         task = tmp_path / "task"
         write_files(task, files)
-        endpoint = OpenAIEndpoint("https://models.example/v1", key)
+        endpoint = OpenAIEndpoint("https://models.example/v1", KEY)
         return list(await HarborRunner(**options).run(task, SOLVER, endpoint, times=2, out=tmp_path / "out"))
 
     return run
 
 
-@pytest.fixture
-def forgotten(tmp_path, monkeypatch):
-    """The sandbox on Modal that Harbor forgot. It has the tags that Harbor was told to give to its sandboxes."""
-    monkeypatch.setenv("MODAL_TOKEN_ID", "ak-of-this-machine")
-    monkeypatch.setenv("MODAL_TOKEN_SECRET", "as-of-this-machine")
-    sandbox = SimpleNamespace(running=True, reachable=True)
-
-    async def lookup(*_, **__):
-        if not sandbox.reachable:
-            raise modal.exception.ConnectionError("no route to Modal")
-        return SimpleNamespace(app_id="ap-1")
-
-    async def terminate():
-        sandbox.running = False
-
-    async def running(*, app_id, tags):
-        jobs = [json.loads(job.read_text()) for job in tmp_path.glob("out/*/job.json")]
-        if tags in [job["environment"]["kwargs"]["labels"] for job in jobs]:
-            yield SimpleNamespace(terminate=SimpleNamespace(aio=terminate))
-
-    monkeypatch.setattr(modal, "App", SimpleNamespace(lookup=SimpleNamespace(aio=lookup)))
-    monkeypatch.setattr(modal, "Sandbox", SimpleNamespace(list=SimpleNamespace(aio=running)))
-    return sandbox
-
-
-def spent(
-    input_tokens: int | None, output_tokens: int | None, cost_usd: float | None, cached: int | None = None
-) -> dict[str, Any]:
-    tokens = {"n_input_tokens": input_tokens, "n_cache_tokens": cached, "n_output_tokens": output_tokens}
-    return {**tokens, "cost_usd": cost_usd}
+def spent(input_tokens: int | None, output_tokens: int | None, cost_usd: float | None) -> dict[str, Any]:
+    return {"n_input_tokens": input_tokens, "n_output_tokens": output_tokens, "cost_usd": cost_usd}
 
 
 SPENT = spent(500, 90, 0.5)
@@ -181,10 +149,7 @@ async def test_a_task_that_harbor_refuses_gives_trials_that_say_why(run):
         assert trial.folder.is_dir()
 
 
-@pytest.mark.parametrize("environment", ["docker", "modal"])
-async def test_harbor_has_no_secret_under_a_name_that_a_task_could_guess(
-    run, forgotten, tmp_path, monkeypatch, environment
-):
+async def test_harbor_has_no_secret_that_the_settings_do_not_name(run, tmp_path, monkeypatch):
     # Harbor gives a task any variable that it names, and Docker Compose does too.
     secrets = {name: f"secret of {name}" for name in ["OPENAI_API_KEY", "DOCKER_AUTH_CONFIG", "IN_ENV", "IN_ENV_LOCAL"]}
     monkeypatch.setenv("OPENAI_API_KEY", secrets["OPENAI_API_KEY"])
@@ -204,27 +169,38 @@ with Path({str(tmp_path / "seen")!r}).open("a") as file:
 """
     names = []
     for _ in range(2):
-        await run(script, environment=environment)
+        await run(script, env={"DAYTONA_API_KEY": "dtn-0123456789"})
         [*_, line] = (tmp_path / "seen").read_text().splitlines()
         seen = json.loads(line)
+        assert seen["variables"].pop("DAYTONA_API_KEY") == "dtn-0123456789"
         assert seen["variables"].pop(seen["key"]) == KEY
-        assert not {KEY, "ak-of-this-machine", "as-of-this-machine", *secrets.values()} & {*seen["variables"].values()}
+        assert not {KEY, "dtn-0123456789", *secrets.values()} & {*seen["variables"].values()}
         names.append(seen["key"])
-    assert names[0] != names[1]
+    assert names[0] != names[1], "a task could guess the name of the variable with the solver's key"
 
 
-async def test_harbor_finds_the_modal_token_in_a_file_that_is_gone_afterwards(run, forgotten, tmp_path):
-    seen = tmp_path / "seen"
-    await run(
-        f"config = Path.home() / '.modal.toml'\n"
-        f"Path({str(seen)!r}).write_text(f'{{config}}\\n{{config.read_text()}}')\n" + result({"reward": 1}),
-        environment="modal",
-    )
+async def test_harbor_gets_its_own_settings_as_they_are(run, tmp_path):
+    options = {"environment": {"type": "daytona", "kwargs": {"target": "eu"}}, "retry": {"max_retries": 2}}
 
-    config, *lines = seen.read_text().splitlines()
-    assert 'token_id = "ak-of-this-machine"' in lines
-    assert 'token_secret = "as-of-this-machine"' in lines
-    assert not Path(config).exists()
+    await run(result({"reward": 1}), **options)
+
+    [job] = tmp_path.glob("out/*/job.json")
+    written = json.loads(job.read_text())
+    assert {name: written[name] for name in options} == options
+
+
+@pytest.mark.parametrize(
+    ("options", "told"),
+    [
+        ({"environment": {"typ": "modal"}}, "environment.typ"),
+        ({"n_attempts": 3}, "n_samples"),
+        ({"n_samples": 3}, "n_samples"),
+    ],
+    ids=["one that Harbor would ignore", "one of Harbor's old format", "one that `solve` decides"],
+)
+def test_a_setting_that_would_have_no_effect_is_refused_before_a_trial(options, told):
+    with pytest.raises(SettingsError, match=told):
+        HarborRunner(**options)
 
 
 async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path):
@@ -237,20 +213,6 @@ async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path)
     assert [trial.reward for trial in trials] == [None, None]
     assert "environment/notes.md" in trials[0].error
     assert "data.txt" not in trials[0].error
-
-
-@pytest.mark.parametrize("script", [result({"reward": 1}), "os.kill(os.getpid(), signal.SIGKILL)"], ids=["0", "killed"])
-@pytest.mark.parametrize("reachable", [True, False], ids=["", "Modal is unreachable"])
-async def test_a_sandbox_that_harbor_forgot_is_stopped_whatever_the_outcome(run, forgotten, script, reachable):
-    forgotten.reachable = reachable
-
-    if "SIGKILL" in script:
-        with pytest.raises(TransientError, match="Harbor stopped"):
-            await run("folder.mkdir(parents=True)\n" + script, environment="modal")
-    else:
-        assert [trial.reward for trial in await run(script, environment="modal")] == [1, 1]
-
-    assert forgotten.running is not reachable
 
 
 @pytest.mark.parametrize(
@@ -283,60 +245,24 @@ async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, ag
         assert trial.usage == usage
 
 
+async def test_what_repeated_trials_spent_is_unknown(run):
+    # Harbor deletes a trial before it repeats it.
+    trials = await run(result({"reward": 1}).removesuffix(")") + ", retries=1)")
+
+    assert [(trial.reward, trial.usage) for trial in trials] == [(1, None)] * 2
+
+
 @pytest.mark.parametrize(
-    ("agent", "steps", "cost"),
+    "script",
     [
-        (spent(500_000, 90_000, None, cached=400_000), None, 1.3),
-        (spent(500_000, 90_000, 0, cached=400_000), None, 1.3),
-        (spent(500_000, 90_000, 0.5, cached=400_000), None, 0.5),
-        (spent(500_000, 90_000, None), None, None),
-        (spent(1_000, 90_000, None, cached=400_000), None, None),
-        (None, [SPENT, spent(500_000, 90_000, None, cached=400_000)], 1.8),
+        "sys.exit('no agent terminus-3')",
+        "folder.mkdir(parents=True); sys.exit('MissingExtraError: no agent terminus-3')",
     ],
-    ids=[
-        "no cost",
-        "a cost of 0",
-        "a cost",
-        "no number of cached tokens",
-        "more cached than input tokens",
-        "steps, one without a cost",
-    ],
+    ids=["before the job", "a package that is not installed"],
 )
-async def test_a_price_gives_the_cost_that_harbor_does_not_know(run, agent, steps, cost):
-    prices = {"some/model": {"input": 2, "cached_input": 0.5, "output": 10}}
-    for trial in await run(result({"reward": 1}, agent=agent, steps=steps), prices=prices):
-        assert trial.usage.cost_usd == pytest.approx(cost)
-
-
-@pytest.mark.parametrize("cached", [{}, {"cached_input": -1}, {"cached_input": math.nan}], ids=["none", "-1", "nan"])
-def test_a_price_without_three_numbers_that_can_work_is_refused_before_a_trial(cached):
-    with pytest.raises(SettingsError, match="cached_input"):
-        HarborRunner(prices={"some/model": {"input": 2, "output": 10, **cached}})
-
-
-async def test_settings_that_harbor_refuses_are_the_users_mistake(run):
+async def test_settings_that_harbor_refuses_are_the_users_mistake(run, script):
     with pytest.raises(SettingsError, match="no agent terminus-3"):
-        await run("sys.exit('no agent terminus-3')")
-
-
-async def test_harbor_gets_the_key_and_no_file_or_error_keeps_it(run, tmp_path):
-    trials = await run(
-        "key = os.environ[job['agents'][0]['model_api_key_name']]\n"
-        "folder.mkdir(parents=True)\n"
-        "(folder / 'agent.log').write_text(f'used {key}')\n"
-        "sys.exit(f'{len(key)} characters: {key}')"
-    )
-
-    assert f"{len(KEY)} characters: [secret]" in trials[0].error
-    written = [path for path in (tmp_path / "out").rglob("*") if path.is_file()]
-    assert written
-    assert not [path for path in written if KEY in path.read_text()]
-
-
-async def test_a_placeholder_for_a_key_does_not_damage_the_results(run):
-    trials = await run(result({"reward": 1}), key="x")
-
-    assert [trial.reward for trial in trials] == [1, 1]
+        await run(script)
 
 
 @pytest.mark.parametrize(

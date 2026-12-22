@@ -1,12 +1,12 @@
 # Finding cloud tasks
 
-This pipeline takes a question about how a real system fails, such as "what can a leader still do after it lost its lease?". It answers the question from public sources and turns the answer into the idea for a programming task that runs on [moto's server](https://docs.getmoto.org/en/latest/docs/server_mode.html), which emulates AWS and starts inside a task's container without an account.
+This pipeline takes a question about how a real system fails, such as "what can a leader still do after it lost its lease?". It answers the question from public sources and turns the answer into the idea for a programming task that runs on [Floci](https://github.com/floci-io/floci), an emulator of AWS that starts without an account.
 
 It shows a loop in which code checks what code can check, and a judge reads only what passed.
 
 ## Run it
 
-Its agents work with Pi, so [install that](../../docs/harnesses/pi.md#install) first. Then, from this folder, with a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](https://modal.com) account:
+From this folder, with a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](https://modal.com) account:
 
 ```sh
 export AI_GATEWAY_API_KEY=... MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=...
@@ -34,4 +34,4 @@ The first four are code and cost nothing, so the judge reads only what passed th
 
 Copy `seeds/leader-lease/` under another name and change its [`seed.json`](seeds/leader-lease/seed.json). A good question asks how something fails, and has at least one link where that is discussed.
 
-To build tasks for another emulator, such as [LocalStack](https://docs.localstack.cloud/aws/getting-started/auth-token/), which needs a token to start, change `emulator.json`.
+[`emulator.json`](emulator.json) describes Floci 2.2.0. To build tasks for a newer version, or for another emulator such as [LocalStack](https://docs.localstack.cloud/aws/getting-started/auth-token/), which needs a token to start, change that file.

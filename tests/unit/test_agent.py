@@ -10,8 +10,8 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
 from minicomb.engine.record import open_record
-from minicomb.protocols import Turn, TurnEvent, Usage
-from tests.support.fakes import FakeHarnessChat, FakeSandboxProvider
+from minicomb.protocols import TurnEvent, Usage
+from tests.support.fakes import FakeHarness, FakeSandboxProvider
 from tests.support.world import KEY
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
@@ -128,9 +128,6 @@ async def test_a_loop_goes_on_in_another_sandbox_when_its_own_is_lost(world, mon
     async def fail(*arguments):
         raise TransientError("the connection was lost")
 
-    async def read_session(chat):
-        return [{"a": "session"}]
-
     @check
     def has_an_end(ws):
         if lost_in == "check" and len(world.turns("writer")) == 1:
@@ -157,7 +154,6 @@ async def test_a_loop_goes_on_in_another_sandbox_when_its_own_is_lost(world, mon
         running.append(world.open_sandboxes)
         writer(turn)
 
-    monkeypatch.setattr(FakeHarnessChat, "read_session", read_session, raising=False)
     world.agent("writer", writer_who_looks)
     item = await world.run_one(pipeline)
 
@@ -312,16 +308,16 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
             async with asyncio.timeout(0.3 if end == "cancellation" else 20):
                 await Agent("helper").chat(ws).say("Look around.")
 
-    async def turn(self, message, *, on_event):
-        if end == "refusal":
-            raise MinicombError("no credit")
-        on_event(TurnEvent("usage", usage=Usage(100, 20, 0.25)))
-        on_event(TurnEvent("tool", "ls"))
-        if end == "failure":
-            raise MinicombError("the connection was lost")
-        await asyncio.Event().wait()
+    async def read(self, output):
+        if end != "refusal":
+            yield TurnEvent("usage", usage=Usage(100, 20, 0.25))
+            yield TurnEvent("tool", "ls")
+        if end in ("refusal", "failure"):
+            yield TurnEvent("failed", "no credit")
+        else:
+            await asyncio.Event().wait()
 
-    monkeypatch.setattr(FakeHarnessChat, "turn", turn)
+    monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("helper", turn_timeout_s=0.3 if end == "time limit" else 20)
     item = await world.run_one(pipeline)
 
@@ -330,18 +326,18 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
     assert [event.data["cost_usd"] for event in events if event.kind == "usage"] == costs
 
 
-async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes_and_counts_none_twice(world, monkeypatch):
+async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes(world, monkeypatch):
     @step
     async def pipeline(ws):
         await Agent("helper").chat(ws).say("Look around.")
 
-    async def turn(self, message, *, on_event):
-        on_event(TurnEvent("usage", usage=Usage(100, 20, 0.25)))
-        on_event(TurnEvent("tool", "ls"))
-        on_event(TurnEvent("usage", usage=Usage(150, 30, 0.5)))
-        return Turn("Done.", Usage(250, 50, 0.75))
+    async def read(self, output):
+        yield TurnEvent("usage", usage=Usage(100, 20, 0.25))
+        yield TurnEvent("tool", "ls")
+        yield TurnEvent("usage", usage=Usage(150, 30, 0.5))
+        yield TurnEvent("reply", "Done.")
 
-    monkeypatch.setattr(FakeHarnessChat, "turn", turn)
+    monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("helper")
     await world.run_one(pipeline)
 
@@ -354,13 +350,13 @@ async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world,
     async def pipeline(ws):
         await Agent("helper").chat(ws).say("Look around.")
 
-    async def turn(self, message, *, on_event):
-        on_event(TurnEvent("text", f"The key is {KEY[:12]}"))
-        on_event(TurnEvent("usage", usage=Usage(100, 20, 0.25)))
-        on_event(TurnEvent("text", f"{KEY[12:]}."))
-        return Turn("Done.")
+    async def read(self, output):
+        yield TurnEvent("text", f"The key is {KEY[:12]}")
+        yield TurnEvent("usage", usage=Usage(100, 20, 0.25))
+        yield TurnEvent("text", f"{KEY[12:]}.")
+        yield TurnEvent("reply", "Done.")
 
-    monkeypatch.setattr(FakeHarnessChat, "turn", turn)
+    monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("helper")
     await world.run_one(pipeline)
 

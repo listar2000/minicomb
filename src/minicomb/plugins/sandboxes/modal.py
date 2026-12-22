@@ -16,6 +16,7 @@ import codecs
 import io
 import math
 import os
+import re
 import shutil
 import tarfile
 import tempfile
@@ -104,6 +105,7 @@ class ModalProvider:
         self._runtime: SandboxRuntime | None = runtime
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
+        policy = None if spec.network or not spec.reachable else _only(spec.reachable)
         with _modal_errors():
             app = await modal.App.lookup.aio("minicomb", create_if_missing=True)
             image = await _build(spec, app)
@@ -116,7 +118,8 @@ class ModalProvider:
                     # Only a request: Modal removes a sandbox that passes a memory limit, with the work in it.
                     memory=spec.memory_mb,
                     cpu=(spec.cpus, spec.cpus),
-                    block_network=not spec.network,
+                    block_network=not spec.network and not policy,
+                    outbound_policy=policy,
                     env=dict(spec.env),
                     timeout=math.ceil(spec.lifetime_s),
                     runtime=self._runtime,
@@ -139,6 +142,17 @@ async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
             await sandbox.terminate.aio()
 
 
+def _only(host: str) -> modal.OutboundPolicy:
+    """Let nothing through but TLS connections to `host`."""
+    # Modal knows a connection by the name that the client asks for, so an IP address would never match.
+    if not re.search(r"\.[a-z][^.]*$", host.lower()):
+        raise SettingsError(
+            f'Modal can open a closed network only for a domain name, and "{host}" is not one; set `network = true`'
+        )
+    route = modal.OutboundRoute
+    return modal.OutboundPolicy(routes=[route.tls(domains=[host]), route.any().block()])
+
+
 async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
     if spec.build:
         dockerfile = spec.build / "Dockerfile"
@@ -151,19 +165,39 @@ async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
     # An entry point would get `sleep infinity` as its arguments, and the sandbox would end with it.
     image = image.entrypoint([])
     try:
+        if spec.build:
+            image = await _built(image, app, FileProblem, "The Dockerfile does not build.")
+        else:
+            image = await _built(image, app, MinicombError, f"Modal cannot use the image {spec.image}.")
+    except (InvalidError, UnicodeDecodeError) as error:
+        if spec.build:
+            raise FileProblem(f"The Dockerfile does not build: {error}") from error
+        raise
+    return await _set_up(image, spec.setup, app) if spec.setup else image
+
+
+async def _set_up(image: modal.Image, script: str, app: modal.App) -> modal.Image:
+    """Run `script` on top of `image`, as root like everything on Modal."""
+    # In a file, because the log repeats each command, and a long script would push out why it failed.
+    with tempfile.TemporaryDirectory() as folder:
+        Path(folder, "minicomb-setup.sh").write_text(script)
+        image = image.dockerfile_commands(
+            "COPY minicomb-setup.sh /",
+            "RUN bash /minicomb-setup.sh && rm /minicomb-setup.sh",
+            context_dir=folder,
+        )
+        return await _built(image, app, TransientError, "The setup of the sandbox failed.")
+
+
+async def _built(image: modal.Image, app: modal.App, kind: type[MinicombError], failed: str) -> modal.Image:
+    """Build `image`. If that does not work, raise an error of this `kind`: `failed`, and the end of the log."""
+    try:
         return await image.build.aio(app)
     except ImageBuildError as error:
         # Only the text tells a build that Modal stopped from one that failed.
         if "external shut-down" in str(error):
             raise TransientError(f"Modal: {error}") from error
-        log = await _build_log(image)
-        if spec.build:
-            raise FileProblem(f"The Dockerfile does not build. The end of its log:\n{log}") from error
-        raise MinicombError(f"Modal cannot use the image {spec.image}:\n{log}") from error
-    except (InvalidError, UnicodeDecodeError) as error:
-        if spec.build:
-            raise FileProblem(f"The Dockerfile does not build: {error}") from error
-        raise
+        raise kind(f"{failed} The end of its log:\n{await _build_log(image)}") from error
 
 
 async def _build_log(image: modal.Image) -> str:

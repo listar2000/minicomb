@@ -1,0 +1,107 @@
+"""A service that stands for a model. It runs in the agent's sandbox, gives the answers that a test has written, and
+costs nothing.
+
+It speaks the chat completions API and Anthropic's Messages API, so the real program of a harness can work with it.
+`python3 scripted_model.py <folder>` takes one answer after the other from `answers.json` in that folder, and writes the
+body of each request to `requests.jsonl`. It needs only Python's own library.
+"""
+
+import json
+import sys
+from collections.abc import Iterable, Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+PORT = 8765
+INPUT_TOKENS, OUTPUT_TOKENS, COST_USD = 1000, 100, 0.25
+"""What each answer says it spent."""
+
+type Answer = dict[str, Any]
+
+
+def says(text: str) -> Answer:
+    return {"text": text}
+
+
+def runs(command: str) -> Answer:
+    """Uses the harness's tool for commands, which has to be called `bash` or `Bash`."""
+    return {"command": command}
+
+
+def refuses(status: int) -> Answer:
+    return {"status": status}
+
+
+class _Service(BaseHTTPRequestHandler):
+    folder: Path
+
+    def do_POST(self) -> None:
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        write = {"/v1/chat/completions": _chat_completion, "/v1/messages": _message}.get(self.path.partition("?")[0])
+        if write is None:  # Some programs first ask for more than an answer.
+            self._send(404, "application/json", "{}")
+            return
+        with (self.folder / "requests.jsonl").open("a") as requests:
+            print(json.dumps(request), file=requests)
+        script = self.folder / "answers.json"
+        answer, *rest = json.loads(script.read_text()) or [refuses(400)]
+        script.write_text(json.dumps(rest))
+        if "status" in answer:
+            error = {"type": "error", "error": {"type": "api_error", "message": f"refused with {answer['status']}"}}
+            self._send(answer["status"], "application/json", json.dumps(error))
+        else:
+            self._send(200, "text/event-stream", write(f"answer_{uuid4().hex}", answer, request))
+
+    def _send(self, status: int, kind: str, body: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body.encode())))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+
+def _chat_completion(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
+    if "text" in answer:
+        message, reason = {"role": "assistant", "content": answer["text"]}, "stop"
+    else:
+        tool = _bash(tool["function"]["name"] for tool in request["tools"])
+        function = {"name": tool, "arguments": json.dumps({"command": answer["command"]})}
+        call = {"index": 0, "id": f"call_{id}", "type": "function", "function": function}
+        message, reason = {"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls"
+    usage = {"prompt_tokens": INPUT_TOKENS, "completion_tokens": OUTPUT_TOKENS, "cost": COST_USD}
+    choice = {"index": 0, "delta": message, "finish_reason": reason}
+    chunks = [{"id": id, "choices": [choice]}, {"id": id, "choices": [], "usage": usage}]
+    return "".join(f"data: {line}\n\n" for line in [*map(json.dumps, chunks), "[DONE]"])
+
+
+def _message(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
+    if "text" in answer:
+        block, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": answer["text"]}
+        reason = "end_turn"
+    else:
+        tool = _bash(tool["name"] for tool in request["tools"])
+        block = {"type": "tool_use", "id": f"toolu_{id}", "name": tool, "input": {}}
+        delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": answer["command"]})}
+        reason = "tool_use"
+    start = {"id": id, "type": "message", "role": "assistant", "model": request["model"], "content": []}
+    usage = {"input_tokens": INPUT_TOKENS, "output_tokens": OUTPUT_TOKENS, "cost": COST_USD}
+    events = [
+        {"type": "message_start", "message": start | {"usage": usage | {"output_tokens": 0}}},
+        {"type": "content_block_start", "index": 0, "content_block": block},
+        {"type": "content_block_delta", "index": 0, "delta": delta},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": reason}, "usage": usage},
+        {"type": "message_stop"},
+    ]
+    return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+
+
+def _bash(tools: Iterable[str]) -> str:
+    return next(tool for tool in tools if tool.lower() == "bash")
+
+
+if __name__ == "__main__":
+    _Service.folder = Path(sys.argv[1])
+    ThreadingHTTPServer(("127.0.0.1", PORT), _Service).serve_forever()
