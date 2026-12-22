@@ -9,7 +9,6 @@ import re
 import secrets
 import signal
 import sys
-import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -50,7 +49,9 @@ _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
 _LOG_END = "Terminating task due to error"
 """How the last line of the log of such a build begins. It has the reason, or repeats the whole command that failed."""
-_LOG_S = 30
+_LOG_S = 60
+_LATE_S = 12
+"""How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
 
 class HarborRunner:
@@ -76,23 +77,22 @@ class HarborRunner:
         self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, *, times: int, out: Path
     ) -> Sequence[Trial]:
         out.mkdir(parents=True, exist_ok=True)
-        folder = Path(tempfile.mkdtemp(prefix="harbor-", dir=out)).resolve()
+        out = out.resolve()  # Harbor's own folder for the job, so that `harbor view` can show it.
         if links := _links_out(task):
             error = f"the task may not have links that lead out of its folder: {', '.join(links)}"
-            return [Trial(None, folder, error, _NOTHING)] * times
+            return [Trial(None, out, error, _NOTHING)] * times
 
-        jobs = folder / "jobs"
         key_name = f"MINICOMB_KEY_{secrets.token_hex(8)}"
         job = {
             "n_concurrent_trials": times,
             **self._job,
-            "jobs_dir": str(jobs),
-            "job_name": "job",
+            "jobs_dir": str(out.parent),
+            "job_name": out.name,
             "n_samples": times,
             "agents": [_agent(solver, endpoint, key_name, limited=_has_time_limit(task))],
             "tasks": [{"path": str(task.resolve())}],
         }
-        (folder / "job.json").write_text(json.dumps(job, indent=2))
+        (out / "job.json").write_text(json.dumps(job, indent=2))
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
         variables = {
@@ -101,25 +101,25 @@ class HarborRunner:
             # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
             "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
         }
-        code = await _run_harbor(folder, {**variables, key_name: key})
+        code = await _run_harbor(out, {**variables, key_name: key})
 
-        printed = (folder / "harbor.log").read_text(errors="replace").strip()[-2000:]
+        printed = (out / "harbor.log").read_text(errors="replace").strip()[-2000:]
         if code < 0 or (code and _PLATFORM_FAULT.search(printed)):
             raise TransientError(f"Harbor stopped with exit code {code}: {printed}")
-        # Harbor makes this folder when it has accepted everything but the task, and what a service needs installed.
-        if code and (not jobs.exists() or "MissingExtraError" in printed):
+        # Harbor makes this file when it has accepted everything but the task, and what a service needs installed.
+        if code and (not (out / "job.log").exists() or "MissingExtraError" in printed):
             raise SettingsError(
                 "Harbor refused the settings of the trials or the solver. If a key is missing, name its "
                 f"variable in `pass_env` in [trials]. Harbor says: {printed}"
             )
         if code:
-            return [Trial(None, folder, f"Harbor could not run the task: {printed}", _NOTHING)] * times
-        results = sorted(jobs.glob("job/*/result.json"))
+            return [Trial(None, out, f"Harbor could not run the task: {printed}", _NOTHING)] * times
+        results = sorted(out.glob("*/result.json"))
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
         trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
         trials = await _with_build_logs(trials, variables)
-        if solver and _read_result(jobs / "job")["stats"]["n_retries"]:
+        if solver and _read_result(out)["stats"]["n_retries"]:
             # Harbor deletes a trial that it repeats, so nobody knows what that one spent.
             return [replace(trial, usage=None) for trial in trials]
         return trials
@@ -244,6 +244,7 @@ async def _build_log(image: str, variables: Mapping[str, str]) -> str:
     does not give the whole log."""
     with suppress(TimeoutError):
         async with asyncio.timeout(_LOG_S):
+            ended = False
             while True:
                 process = await asyncio.create_subprocess_exec(
                     *(sys.executable, "-P", "-m", "modal", "image", "logs", image),
@@ -261,12 +262,13 @@ async def _build_log(image: str, variables: Mapping[str, str]) -> str:
                 if process.returncode:
                     break
                 log, starts, last = printed.decode(errors="replace").strip().partition(_LOG_END)
-                if starts:
+                if starts and ended:
                     # What comes before the step differs each time, so `patience` would never see the same problem.
                     step = "".join(log.rpartition("\n=> Step")[1:]).strip()
                     last = last if len(last) <= 500 else f": [...]{last[-500:]}"
                     return f"{step[-2000:]}\n{starts}{last}"
-                await asyncio.sleep(0.5)  # The last lines reach the log some seconds after the failure.
+                ended = bool(starts)
+                await asyncio.sleep(_LATE_S if ended else 0.5)
     return ""
 
 

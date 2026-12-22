@@ -1,6 +1,7 @@
 """What the trial runner makes of what Harbor does. A script stands in for Harbor, which needs Docker or a service."""
 
 import asyncio
+import itertools
 import json
 from collections.abc import Mapping
 from typing import Any
@@ -29,8 +30,11 @@ from pathlib import Path
 job = json.loads(Path(sys.argv[-1]).read_text())
 folder = Path(job["jobs_dir"], job["job_name"])
 
+def accept():
+    (folder / "job.log").touch()
+
 def write_trials(result, retries=0):
-    folder.mkdir(parents=True)
+    accept()
     (folder / "result.json").write_text(json.dumps({"stats": {"n_retries": retries}}))
     for n in range(job["n_samples"]):
         trial = folder / f"task__{n}"
@@ -43,6 +47,8 @@ def write_trials(result, retries=0):
 def run(tmp_path, monkeypatch):
     """Run two trials of a solver, with `script` in place of the `harbor` command."""
 
+    numbers = itertools.count()
+
     async def run(script: str, files: Mapping[str, str] = {"task.toml": ""}, **options: Any) -> list[Trial]:
         package = {"harbor/__init__.py": "", "harbor/cli/__init__.py": "", "harbor/cli/main.py": START + script}
         write_files(tmp_path / "stand-in", package)
@@ -50,7 +56,8 @@ def run(tmp_path, monkeypatch):
         task = tmp_path / "task"
         write_files(task, files)
         endpoint = OpenAIEndpoint("https://models.example/v1", KEY)
-        return list(await HarborRunner(**options).run(task, SOLVER, endpoint, times=2, out=tmp_path / "out"))
+        out = tmp_path / "out" / str(next(numbers))
+        return list(await HarborRunner(**options).run(task, SOLVER, endpoint, times=2, out=out))
 
     return run
 
@@ -128,7 +135,7 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
     "script",
     [
         result({"reward": 0}, "ConnectionError", origin="modal.exception"),
-        "folder.mkdir(parents=True); sys.exit('modal.exception.ServiceError: try later')",
+        "accept(); sys.exit('modal.exception.ServiceError: try later')",
         "os.kill(os.getpid(), signal.SIGKILL)",
         result({"reward": 1}) + "; os.remove(folder / 'task__1' / 'result.json')",
         result({"reward": 1}) + "; (folder / 'task__1' / 'result.json').write_text('{')",
@@ -143,18 +150,21 @@ async def test_a_fault_of_the_platform_is_transient_even_if_the_tests_graded_the
 UNBUILT = "Image build for im-Q2q failed.\nView the build logs:\n  modal image logs im-Q2q"
 
 
-async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path):
-    # Modal has the end of the log only a little later, and its last line repeats the whole command.
+async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path, monkeypatch):
+    # Modal has the end of the log only a little later, the last line first. That one repeats the whole command.
+    monkeypatch.setattr("minicomb.plugins.trials.harbor._LATE_S", 0)
     log = """
 import sys
 from pathlib import Path
 
 print("Unpacked in 3.72s\\n\\n=> Step 1: RUN pip install page==9\\nLooking for it")
 asked = Path(__file__).with_name("asked")
-if asked.exists():
+times = len(asked.read_text()) if asked.exists() else 0
+if times > 1:
     print("No version 9 in", sys.argv[-1])
+if times > 0:
     print("Terminating task due to error: failed to run", "pip install page==9 " * 99, "exit status: 1")
-asked.touch()
+asked.write_text("x" * (times + 1))
 """
     write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": log})
 
@@ -179,7 +189,7 @@ async def test_a_trial_whose_build_log_modal_does_not_give_has_only_the_error(ru
 
 
 async def test_a_task_that_harbor_refuses_gives_trials_that_say_why(run):
-    trials = await run("folder.mkdir(parents=True); sys.exit('instruction.md is missing')")
+    trials = await run("accept(); sys.exit('instruction.md is missing')")
 
     assert [trial.reward for trial in trials] == [None, None]
     for trial in trials:
@@ -294,7 +304,7 @@ async def test_what_repeated_trials_spent_is_unknown(run):
     "script",
     [
         "sys.exit('no agent terminus-3')",
-        "folder.mkdir(parents=True); sys.exit('MissingExtraError: no agent terminus-3')",
+        "accept(); sys.exit('MissingExtraError: no agent terminus-3')",
     ],
     ids=["before the job", "a package that is not installed"],
 )
