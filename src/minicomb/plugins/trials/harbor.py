@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import secrets
@@ -121,11 +122,12 @@ class HarborRunner:
 
 
 def _price(model: str, given: Mapping[str, float]) -> _Price:
-    try:
-        return _Price(**{name: float(number) for name, number in given.items()})
-    except (AttributeError, TypeError, ValueError):
-        wanted = "input, cached_input and output, each in US dollars per million tokens"
-        raise SettingsError(f'the price of "{model}" needs three numbers: {wanted}') from None
+    with suppress(AttributeError, TypeError, ValueError):
+        numbers = {name: float(number) for name, number in given.items()}
+        if all(0 <= number < math.inf for number in numbers.values()):
+            return _Price(**numbers)
+    wanted = "input, cached_input and output, each in US dollars per million tokens"
+    raise SettingsError(f'the price of "{model}" needs three numbers, none below 0: {wanted}')
 
 
 def _links_out(task: Path) -> list[str]:
@@ -291,8 +293,8 @@ def _cost(step: Mapping[str, Any], price: _Price | None) -> float | None:
     # Some agents, such as mini-swe-agent, report 0 when they do not know the model's price.
     if cost or (cost == 0 and not input_tokens and not output_tokens):
         return cost
-    if price is None or cached is None:
+    # Harbor counts the cached tokens as input tokens too, but an agent may not.
+    if price is None or cached is None or cached > input_tokens:
         return None
-    # Harbor counts the cached tokens as input tokens too.
     dollars = (input_tokens - cached) * price.input + cached * price.cached_input + output_tokens * price.output
     return dollars / 1_000_000

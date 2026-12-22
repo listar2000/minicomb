@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -289,9 +290,17 @@ async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, ag
         (spent(500_000, 90_000, 0, cached=400_000), None, 1.3),
         (spent(500_000, 90_000, 0.5, cached=400_000), None, 0.5),
         (spent(500_000, 90_000, None), None, None),
+        (spent(1_000, 90_000, None, cached=400_000), None, None),
         (None, [SPENT, spent(500_000, 90_000, None, cached=400_000)], 1.8),
     ],
-    ids=["no cost", "a cost of 0", "a cost", "no number of cached tokens", "steps, one without a cost"],
+    ids=[
+        "no cost",
+        "a cost of 0",
+        "a cost",
+        "no number of cached tokens",
+        "more cached than input tokens",
+        "steps, one without a cost",
+    ],
 )
 async def test_a_price_gives_the_cost_that_harbor_does_not_know(run, agent, steps, cost):
     prices = {"some/model": {"input": 2, "cached_input": 0.5, "output": 10}}
@@ -299,9 +308,10 @@ async def test_a_price_gives_the_cost_that_harbor_does_not_know(run, agent, step
         assert trial.usage.cost_usd == pytest.approx(cost)
 
 
-def test_a_price_that_leaves_out_a_number_is_refused_before_a_trial():
+@pytest.mark.parametrize("cached", [{}, {"cached_input": -1}, {"cached_input": math.nan}], ids=["none", "-1", "nan"])
+def test_a_price_without_three_numbers_that_can_work_is_refused_before_a_trial(cached):
     with pytest.raises(SettingsError, match="cached_input"):
-        HarborRunner(prices={"some/model": {"input": 2, "output": 10}})
+        HarborRunner(prices={"some/model": {"input": 2, "output": 10, **cached}})
 
 
 async def test_settings_that_harbor_refuses_are_the_users_mistake(run):

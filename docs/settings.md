@@ -87,7 +87,7 @@ cached_input = 0.03
 output = 1.2
 ```
 
-A cost that Harbor reports is used as it is. Harbor does not say how many tokens were written to a cache, so they count as `input`, although some services charge more for them.
+A cost that Harbor reports is used as it is. One that minicomb works out is only as good as what the agent reports to Harbor. It is much too high if the agent leaves out the cached tokens, and too low if the service charges more for tokens written to its cache, because those count as `input` or not at all.
 
 ## Keys
 
