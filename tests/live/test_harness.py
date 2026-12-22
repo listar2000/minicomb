@@ -34,7 +34,7 @@ async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp
         await sandbox.download(WORKSPACE, result)
         assert (result / "note.txt").read_text().strip() == "The door is blue."
         assert first.text
-        assert {event.kind for event in events} == {"text", "tool"}
+        assert {event.kind for event in events} >= {"text", "tool"}
         assert first.usage.input_tokens > 0
         assert first.usage.output_tokens > 0
 

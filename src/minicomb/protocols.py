@@ -194,10 +194,14 @@ class TurnEvent:
     """What an agent is doing within a turn.
 
     For `text`, the next piece of what it writes, as it arrives. For `tool`, a whole description of the tool it uses.
+    For `usage`, what one request to the model spent, so that a long turn shows its cost as it grows. A harness that
+    sends these sends one for every request, and one that does not know every request sends none. When there are any,
+    they count for the turn, and `Turn.usage` does not.
     """
 
-    kind: Literal["text", "tool"]
-    text: str
+    kind: Literal["text", "tool", "usage"]
+    text: str = ""
+    usage: Usage = Usage()
 
 
 @dataclass(frozen=True)

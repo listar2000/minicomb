@@ -150,9 +150,14 @@ def emit(kind: EventKind, **data: Any) -> None:
     """Add an event of the current item and step. `EventKind` lists what `data` holds for each kind.
 
     Keys are replaced in all of it, even one that is split between two `text` events: the end of a text that could be
-    the start of a key waits for the next event.
+    the start of a key waits for the next event that is not `usage`, or for `end_text`.
     """
     current_call().emit(kind, data)
+
+
+def end_text() -> None:
+    """Say that a turn's text is complete, so that its end does not wait for more."""
+    current_call().end_text()
 
 
 async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:

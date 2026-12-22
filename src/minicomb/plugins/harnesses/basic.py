@@ -88,6 +88,7 @@ class _Chat:
         while True:
             reply = await self._ask(on_event)
             spent.append(reply.usage)
+            on_event(TurnEvent("usage", usage=reply.usage))
             text += reply.text
             if reply.tool_calls:
                 await self._run(reply, on_event)
