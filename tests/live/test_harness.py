@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from minicomb.endpoint import OpenAIEndpoint
+from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import WORKSPACE, SandboxSpec, TurnEvent
 from minicomb.settings import AgentSettings, load_plugin
 from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs

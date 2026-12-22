@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from minicomb import SettingsError
-from minicomb.endpoint import OpenAIEndpoint
-from minicomb.harnesses.basic import BasicHarness
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.plugins.harnesses.basic import BasicHarness
 from minicomb.settings import (
     AgentSettings,
     EndpointSettings,

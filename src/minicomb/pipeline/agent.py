@@ -14,8 +14,8 @@ from typing import Any, Literal, Self
 
 from jsonschema.validators import validator_for
 
-from minicomb._codec import fingerprint
-from minicomb._context import (
+from minicomb.engine.codec import fingerprint
+from minicomb.engine.context import (
     Start,
     agent_settings,
     at_end,
@@ -31,10 +31,10 @@ from minicomb._context import (
     settings,
     to_the_end,
 )
-from minicomb.checks import Checks, check, require_checks, verify
 from minicomb.errors import MinicombError, Reject
+from minicomb.pipeline.checks import Checks, check, require_checks, verify
+from minicomb.pipeline.sandbox import open_sandbox
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, Usage
-from minicomb.sandbox import open_sandbox
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 type Reading = Mapping[str, Workspace | Path]

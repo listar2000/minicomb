@@ -16,12 +16,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
-from minicomb._codec import decode, encode, fingerprint
-from minicomb._plugins import Plugins
+from minicomb.engine.codec import decode, encode, fingerprint
+from minicomb.engine.events import Event, EventKind
+from minicomb.engine.plugins import Plugins
+from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, can_be_raised_again
 from minicomb.errors import MinicombError, Reject, SettingsError
-from minicomb.events import Event, EventKind
 from minicomb.protocols import Message
-from minicomb.record import ItemWriter, RecordWriter, SavedCall, can_be_raised_again
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copies, new_folder
 

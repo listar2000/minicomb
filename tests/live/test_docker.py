@@ -8,8 +8,8 @@ import subprocess
 import pytest
 
 from minicomb.errors import FileProblem
+from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.protocols import SandboxSpec
-from minicomb.sandboxes.docker import DockerProvider
 
 pytestmark = [
     pytest.mark.live,

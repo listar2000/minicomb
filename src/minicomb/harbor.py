@@ -11,10 +11,10 @@ from importlib.metadata import distributions
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from minicomb._context import Start, agent_settings, emit, in_thread, plugin, retrying, saved_call
-from minicomb.agent import Agent
-from minicomb.checks import Check, check
+from minicomb.engine.context import Start, agent_settings, emit, in_thread, plugin, retrying, saved_call
 from minicomb.errors import FileProblem, MinicombError
+from minicomb.pipeline.agent import Agent
+from minicomb.pipeline.checks import Check, check
 from minicomb.protocols import Trial, Usage
 from minicomb.workspace import Workspace, new_folder
 

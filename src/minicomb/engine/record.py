@@ -1,6 +1,6 @@
 """The record: the folder that holds everything a run did. See docs/record.md.
 
-`open_record` reads one, also while a run writes it. `RecordWriter` is for `runner` and `_context`. What it writes is
+`open_record` reads one, also while a run writes it. `RecordWriter` is for `runner` and `context`. What it writes is
 either there as a whole or not at all, because it gets its name last. A name that starts with a dot is unfinished work
 or waste.
 """
@@ -23,10 +23,10 @@ from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Literal
 
-from minicomb._codec import decode, encode
-from minicomb._secrets import Secrets
+from minicomb.engine.codec import decode, encode
+from minicomb.engine.events import Event, RunState, Status, fold
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, Reject, SettingsError
-from minicomb.events import Event, RunState, Status, fold
 from minicomb.protocols import Message, ToolCall
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copy_folder
@@ -140,7 +140,7 @@ class SavedCall:
     rejection: str | None = None
     """The class of the `Reject`. `result` then holds its attributes."""
     result: Any = None
-    """The value, as `_codec` encodes it."""
+    """The value, as `codec` encodes it."""
     replaces: str | None = None
     """The folder of the call that this one took the place of. A crash may have left it there."""
     folder: Path = Path()

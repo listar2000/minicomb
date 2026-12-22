@@ -15,7 +15,7 @@ class Plugins:
         self._made: dict[tuple[str, str], Any] = {}
 
     def get(self, kind: str, name: str) -> Any:
-        """As `_context.plugin`, but nothing is retried."""
+        """As `context.plugin`, but nothing is retried."""
         use, options = name, {}
         match kind:
             case "sandbox":

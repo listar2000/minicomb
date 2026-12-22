@@ -16,14 +16,14 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from minicomb._call import Call, Run, in_thread, unwrapped
-from minicomb._plugins import Plugins, key_of
-from minicomb._secrets import Secrets
+from minicomb.engine.call import Call, Run, in_thread, unwrapped
+from minicomb.engine.events import Event, RunState, Status
+from minicomb.engine.plugins import Plugins, key_of
+from minicomb.engine.record import Record, RecordWriter, readable
+from minicomb.engine.secrets import Secrets
+from minicomb.engine.step import Step
 from minicomb.errors import MinicombError, Reject, SettingsError
-from minicomb.events import Event, RunState, Status
-from minicomb.record import Record, RecordWriter, readable
 from minicomb.settings import Settings
-from minicomb.step import Step
 from minicomb.workspace import Workspace, copies, new_folder
 
 
@@ -172,7 +172,7 @@ def _end_after(error: BaseException) -> _End:
     return _End("failed", told + _place_in_pipeline(error))
 
 
-_LIBRARIES = (str(Path(__file__).parent), *(sysconfig.get_path(name) for name in ("stdlib", "purelib", "platlib")))
+_LIBRARIES = (str(Path(__file__).parents[1]), *(sysconfig.get_path(name) for name in ("stdlib", "purelib", "platlib")))
 
 
 def _place_in_pipeline(error: BaseException) -> str:

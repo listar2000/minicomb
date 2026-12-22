@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from minicomb import TransientError
-from minicomb.harnesses.basic import BasicHarness
+from minicomb.plugins.harnesses.basic import BasicHarness
 from minicomb.protocols import (
     Completion,
     CompletionRequest,

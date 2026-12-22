@@ -20,8 +20,8 @@ from modal.exception import ConflictError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
 from minicomb.errors import FileProblem, TransientError
+from minicomb.plugins.sandboxes.modal import ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
-from minicomb.sandboxes.modal import ModalProvider, ModalSandbox
 
 pytestmark = pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs the /proc of Linux")
 
@@ -141,7 +141,7 @@ async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails():
 async def test_a_command_that_fails_does_not_wait_for_a_status_that_never_comes(monkeypatch):
     local = LocalSandbox()
     local.status = aio(asyncio.Event().wait)
-    monkeypatch.setattr("minicomb.sandboxes.modal.LIMIT_S", 0.1)
+    monkeypatch.setattr("minicomb.plugins.sandboxes.modal.LIMIT_S", 0.1)
     async with asyncio.timeout(5):
         with pytest.raises(TransientError):
             await sandbox_on(local).exec("exit 1")
@@ -310,7 +310,7 @@ async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, created):
 async def test_a_cancelled_creation_ends_even_if_modal_does_not_answer(created, monkeypatch):
     local, asked, answered = created
     local.terminate = aio(asyncio.Event().wait)
-    monkeypatch.setattr("minicomb.sandboxes.modal.LIMIT_S", 0.1)
+    monkeypatch.setattr("minicomb.plugins.sandboxes.modal.LIMIT_S", 0.1)
     creating = asyncio.create_task(ModalProvider().create(SandboxSpec(image="python:3.12")))
     await asked.wait()
     creating.cancel()

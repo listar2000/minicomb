@@ -7,8 +7,8 @@ from contextlib import suppress
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
+from minicomb.engine.record import open_record
 from minicomb.protocols import Completion, ToolCall
-from minicomb.record import open_record
 from tests.support.fakes import FakeSandboxProvider
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}

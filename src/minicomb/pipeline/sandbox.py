@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from minicomb._context import plugin, retrying, settings, to_the_end
+from minicomb.engine.context import plugin, retrying, settings, to_the_end
 from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.protocols import Sandbox, SandboxSpec
 from minicomb.workspace import Workspace

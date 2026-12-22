@@ -20,7 +20,7 @@ Minicomb stays useful by staying small. Most of the rules below are there for th
 - **One module, one job.** When a module passes about 400 lines, ask whether it still has one job. When a function needs section comments, split it.
 - **Put decisions where they can be tested on plain values,** and leave files, processes and the network at the edges.
 - **Types say what is true.** Use a dataclass for a value with parts, a `Literal` for a fixed set, and never a dictionary whose keys are only known by reading other code.
-- **Underscore for private.** Everything else is a promise. Prefer to promise little.
+- **Underscore for private.** Everything else is a promise. Prefer to promise little. File names have no underscore: [the folders](architecture.md#the-folders) say which modules are private.
 
 ## Errors
 

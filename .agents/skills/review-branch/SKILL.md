@@ -33,7 +33,7 @@ When you look again, read what changed since the last SHA you reviewed, and say 
 One or two sentences: what the change does, and whether it does it.
 
 ### Blocking
-1. `src/minicomb/agent.py:120`: what goes wrong, when, and how you know. A suggested fix.
+1. `src/minicomb/pipeline/agent.py:120`: what goes wrong, when, and how you know. A suggested fix.
 
 ### Minor
 1. ...

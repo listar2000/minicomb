@@ -9,8 +9,8 @@ import tempfile
 import pytest
 
 from minicomb import step
-from minicomb._context import Start, save_start, saved_call
-from minicomb.record import open_record
+from minicomb.engine.context import Start, save_start, saved_call
+from minicomb.engine.record import open_record
 from tests.support.world import KEY, World
 
 WRITES = {"open", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.symlink", "shutil.rmtree"}

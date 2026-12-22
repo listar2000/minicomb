@@ -11,8 +11,8 @@ from asyncio import gather
 from dataclasses import dataclass
 
 from minicomb import LLM, Agent, Reject, Workspace, check, step, verify
+from minicomb.engine.record import open_record
 from minicomb.harbor import solve
-from minicomb.record import open_record
 from tests.support.fakes import FakeHarness
 
 

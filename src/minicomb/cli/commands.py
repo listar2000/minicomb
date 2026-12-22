@@ -20,8 +20,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from rich.text import Text
 
-from minicomb._display import display, render
-from minicomb._output import (
+from minicomb.cli.display import display, render
+from minicomb.cli.output import (
     Phase,
     describe_done,
     describe_item,
@@ -33,10 +33,10 @@ from minicomb._output import (
     print_error,
     typed,
 )
+from minicomb.engine.events import Event, RunState, fold, sum_steps
+from minicomb.engine.record import Record, open_record
+from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
-from minicomb.events import Event, RunState, fold, sum_steps
-from minicomb.record import Record, open_record
-from minicomb.runner import check_run, load_pipeline, run_pipeline
 from minicomb.settings import load_settings
 
 

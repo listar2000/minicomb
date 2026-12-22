@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from minicomb.cli import main
-from minicomb.record import open_record
+from minicomb.engine.record import open_record
 from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
 from tests.support.world import write_files
 

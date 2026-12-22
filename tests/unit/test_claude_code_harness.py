@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from minicomb import MinicombError, TransientError
-from minicomb.harnesses.claude_code import ClaudeCodeHarness
+from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
 from minicomb.protocols import Completion, CompletionRequest, HarnessChat, SandboxSpec, TurnEvent, Usage
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox

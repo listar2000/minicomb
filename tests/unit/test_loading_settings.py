@@ -115,7 +115,7 @@ def test_a_plugin_that_cannot_be_made_says_why_without_showing_the_key(tmp_path,
 
 
 def test_a_built_in_plugin_without_its_extra_says_what_to_install(monkeypatch):
-    monkeypatch.setitem(sys.modules, "minicomb.sandboxes.modal", None)  # Importing it now fails.
+    monkeypatch.setitem(sys.modules, "minicomb.plugins.sandboxes.modal", None)  # Importing it now fails.
 
     with pytest.raises(SettingsError, match=r"minicomb\[modal\]"):
         load_plugin("sandbox", "modal", {})

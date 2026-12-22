@@ -34,9 +34,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from minicomb.events import RunState
+from minicomb.engine.events import RunState
+from minicomb.engine.runner import run_pipeline
+from minicomb.engine.step import Step
 from minicomb.protocols import CompletionRequest
-from minicomb.runner import run_pipeline
 from minicomb.settings import (
     AgentSettings,
     EndpointSettings,
@@ -46,7 +47,6 @@ from minicomb.settings import (
     Settings,
     TrialSettings,
 )
-from minicomb.step import Step
 from tests.support import fakes
 from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
 
