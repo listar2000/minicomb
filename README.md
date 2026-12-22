@@ -98,6 +98,7 @@ minicomb run trips.py:day_plan items/ --dry
 | [Command line](docs/cli.md) | `run`, `watch` and `show`. |
 | [Record](docs/record.md) | What a run saves, and how resuming works. |
 | [Plug-ins](docs/plugins.md) | Adding a sandbox provider, harness, endpoint or trial runner. |
+| [Example](examples/cloud-task-sourcing/README.md) | A whole pipeline, with its prompt, checks, rubric and settings. |
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents.
 
