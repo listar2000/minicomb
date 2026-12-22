@@ -158,6 +158,7 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
         show(Event("item_started", 100, "a"))
         show(Event("trials_ended", 101, "a", "pipe", {"ended": 0, "trials": 2}))
         show(Event("trials_ended", 102, "a", "pipe", {"ended": 1, "trials": 2}))
+        show(Event("trials_ended", 103, "a", "pipe", {"ended": 0, "trials": 0}))
         show(Event("retry_started", 103, "a", "pipe", retry))
         show(Event("trials_ended", 108, "a", "pipe", {"ended": 0, "trials": 2}))
         lines = capsys.readouterr().out.splitlines()

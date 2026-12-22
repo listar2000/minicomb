@@ -138,12 +138,13 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
                 if followed:
                     on_ended(0)
                     ran = await runner.run(copy.path, settings, endpoint, times=count, out=out, on_ended=on_ended)
-                    on_ended(count)
                 else:
                     ran = await runner.run(copy.path, settings, endpoint, times=count, out=out)
             spent = [trial.usage or Usage() for trial in ran]
             return ran
         finally:
+            if followed:
+                emit("trials_ended", ended=0, trials=0)
             if solver:  # The task's own solution uses no model.
                 for usage in spent:
                     emit("usage", **asdict(usage))
