@@ -29,6 +29,7 @@ _BUILT_IN = {
     "harness": {
         "basic": "minicomb.plugins.harnesses.basic:BasicHarness",
         "claude-code": "minicomb.plugins.harnesses.claude_code:ClaudeCodeHarness",
+        "pi": "minicomb.plugins.harnesses.pi:PiHarness",
     },
     "sandbox": {
         "docker": "minicomb.plugins.sandboxes.docker:DockerProvider",
