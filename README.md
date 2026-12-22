@@ -1,4 +1,4 @@
-# Minicomb
+<img src="docs/images/header.svg" alt="Minicomb" width="100%">
 
 Minicomb runs pipelines in which AI agents edit a folder until your checks pass. You write ordinary async Python. Minicomb handles the sandboxes, copying, retrying and saving.
 
