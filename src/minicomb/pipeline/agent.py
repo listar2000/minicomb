@@ -51,6 +51,18 @@ from minicomb.protocols import (
 from minicomb.settings import AgentSettings
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
+_KEPT = f"""\
+Your working folder is {WORKSPACE}. Everything in it is kept when you stop, so put what does not belong to the result \
+in a folder outside it, such as /tmp/scratch: downloads, caches, build output, and files you make only to try \
+something. When you have finished, stop."""
+"""What a loop adds to its prompt."""
+
+_PROBLEMS = "/problems"
+"""Where an agent's sandbox holds the problems that are too long for a message."""
+
+_LONGEST_LIST = 20_000
+"""How many characters of problems a message may have. More would fill the chat, which the agent keeps in mind."""
+
 type Reading = Mapping[str, Workspace | Path]
 """Folders an agent may read beside its workspace, by name. It finds each at `/reading/<name>`, and its first message
 says so."""
@@ -151,7 +163,8 @@ class Agent:
         """Have the agent edit `ws` until the checks pass. This is the loop.
 
         Each attempt is one turn in the same chat, followed by the checks. The problems they find are the next
-        message. `makes` are patterns that must match before any check runs, and a missing one is a problem.
+        message, or a file that it names if they are very long. `makes` are patterns that must match before any check
+        runs, and a missing one is a problem.
 
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
         problems and the last attempt's files. A turn that takes longer than `turn_timeout_s` is stopped, and the
@@ -167,18 +180,15 @@ class Agent:
             files = await in_thread((start.files if start else ws).fork)
             used = start.attempts if start else 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
-            message, text = prompt, ""
+            message, text = f"{prompt}\n\n{_KEPT}", ""
             found: list[tuple[str, ...]] = []
 
             async with aclosing(_OpenAgent(self.name, files, folders)) as agent:
                 report = await verify(files, checks) if start or check_first else None
-                if report:
-                    message = f"{prompt}\n\n{_told(report.problems)}"
-
                 while not (report and report.passed):
                     used += 1
                     emit("attempt_started", attempt=used, attempts=last, agent=self.name)
-                    reply = await agent.send(message)
+                    reply = await agent.send(message, problems=report.problems if report else None)
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
                     await save_start(Start(files, used))
@@ -189,7 +199,7 @@ class Agent:
                     if not report.passed and (used == last or stuck):
                         reason = f"{self.name} left problems after attempt {used} of {last}: "
                         raise Reject(reason + "".join(report.problems[:1]), problems=report.problems, workspace=files)
-                    message = _told(report.problems, reply.unfinished)
+                    message = reply.unfinished
 
             await _replace(ws, files)
             return Work(used, text)
@@ -245,16 +255,20 @@ class _OpenAgent:
         self._open = AsyncExitStack()
         self._knows_reading = not reading
 
-    async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
-        """Take one turn on the workspace as it is now, and leave the agent's edits in it."""
+    async def send(
+        self, message: str, schema: Mapping[str, Any] | None = None, *, problems: Sequence[str] | None = None
+    ) -> _Reply:
+        """Take one turn on the workspace as it is now, and leave the agent's edits in it. The message ends with the
+        `problems` that checks found."""
         mine = agent_settings(self.name)
         harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
+        parts = [message] if message else []
         if not self._knows_reading:
             folders = _listed([f"{READING}/{name}" for name in self._reading])
-            message += f"\n\nYou can also read these folders:\n{folders}"
+            parts.append(f"You can also read these folders:\n{folders}")
         if schema is not None:
             wanted = json.dumps(schema, ensure_ascii=False)
-            message += f"\n\nReply with only a JSON value that matches this JSON Schema:\n{wanted}"
+            parts.append(f"Reply with only a JSON value that matches this JSON Schema:\n{wanted}")
 
         async def turn() -> _Reply:
             # A retry starts from the same files too, because the chat has forgotten the turn that failed.
@@ -276,6 +290,9 @@ class _OpenAgent:
 
         with changing(self._ws):
             sandbox = self._sandbox or await self._start_sandbox(mine)
+            if problems is not None:
+                parts.append(await _told(problems, sandbox))
+            message = "\n\n".join(parts)
             reply = await retrying(turn)
             self._knows_reading = True
             remember(*_exchange(message, reply.text))
@@ -389,9 +406,15 @@ def _exchange(message: str, reply: str) -> tuple[Message, ...]:
     return (question, Message("assistant", reply)) if reply.strip() else (question,)
 
 
-def _told(problems: Sequence[str], unfinished: str = "") -> str:
+async def _told(problems: Sequence[str], sandbox: Sandbox) -> str:
     """What an agent is told after the checks."""
-    return "\n\n".join(filter(None, [unfinished, f"The files have these problems:\n{_listed(problems)}"]))
+    told = f"The files have these problems:\n{_listed(problems)}"
+    if len(told) > _LONGEST_LIST:
+        folder = Workspace(new_folder())
+        folder.write("problems.md", told)
+        await sandbox.upload(folder.path, _PROBLEMS)
+        told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}/problems.md."
+    return f"{told}\n\nGo on with the same files. When every problem is solved, stop."
 
 
 def _listed(lines: Sequence[str]) -> str:
