@@ -6,11 +6,13 @@ import asyncio
 import json
 import os
 import re
+import secrets
 import signal
 import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +22,13 @@ from minicomb.errors import SettingsError, TransientError
 from minicomb.protocols import Endpoint, Trial
 from minicomb.settings import AgentSettings
 
-_KEY_VARIABLE = "MINICOMB_SOLVER_KEY"
+_PASSED_ON = {
+    *("PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ", "TMPDIR", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK"),
+    *("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"),
+    *("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKER_API_VERSION"),
+}
+"""The variables of this process that Harbor gets. None may hold a secret: a task can read any that it names."""
+_MODAL_SETTINGS = ("token_id", "token_secret", "environment", "server_url")
 _LABEL = "minicomb.trials"
 """The Modal tag that says which run of Harbor made a sandbox."""
 _HOUR_S = 3600
@@ -38,7 +46,10 @@ _PLATFORM_FAULT = re.compile(
 
 class HarborRunner:
     def __init__(self, environment: str = "docker") -> None:
-        """`environment` is where the trials run: a type of Harbor environment, such as `docker` or `modal`."""
+        """`environment` is where the trials run: a type of Harbor environment, such as `docker` or `modal`.
+
+        Harbor does not get this process's variables, so any other service has to work without a key in one.
+        """
         self._environment = environment
 
     async def run(
@@ -46,33 +57,37 @@ class HarborRunner:
     ) -> Sequence[Trial]:
         out.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix="harbor-", dir=out)).resolve()
-        config = _read_config(task)
-        if names := _variables_read(task, config):
-            error = f"the task may not read {', '.join(names)} from this machine, because it could be a key"
+        if links := _links_out(task):
+            error = f"the task may not have links that lead out of its folder: {', '.join(links)}"
             return [Trial(None, folder, error)] * times
 
         jobs = folder / "jobs"
         environment: dict[str, Any] = {"type": self._environment}
         if self._environment == "modal":
             environment["kwargs"] = {"labels": {_LABEL: folder.name}}
+        key_name = f"MINICOMB_KEY_{secrets.token_hex(8)}"
         job = {
             "jobs_dir": str(jobs),
             "job_name": "job",
             "n_samples": times,
             "n_concurrent_trials": times,
             "environment": environment,
-            "agents": [_agent(solver, endpoint, limited=_has_time_limit(config))],
+            "agents": [_agent(solver, endpoint, key_name, limited=_has_time_limit(task))],
             "tasks": [{"path": str(task.resolve())}],
         }
         (folder / "job.json").write_text(json.dumps(job, indent=2))
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
-        code = -1
         try:
-            code = await _run_harbor(folder / "job.json", folder / "harbor.log", key)
+            with tempfile.TemporaryDirectory() as home:
+                variables = {name: value for name, value in os.environ.items() if name in _PASSED_ON}
+                if self._environment == "modal":
+                    _save_modal_settings(Path(home))
+                    variables["HOME"] = home
+                code = await _run_harbor(folder, {**variables, key_name: key})
         finally:
             await asyncio.to_thread(_hide, key, folder)
-            if code and jobs.exists() and self._environment == "modal":
+            if self._environment == "modal" and jobs.exists():
                 await _stop_modal_sandboxes(folder.name)
 
         printed = (folder / "harbor.log").read_text(errors="replace").strip()[-2000:]
@@ -83,37 +98,44 @@ class HarborRunner:
             raise SettingsError(f"Harbor refused the settings of the trials or the solver: {printed}")
         if code:
             return [Trial(None, folder, f"Harbor could not run the task: {printed}")] * times
-        return [_read_trial(result.parent) for result in sorted(jobs.glob("job/*/result.json"))]
+        results = sorted(jobs.glob("job/*/result.json"))
+        if len(results) != times:
+            raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
+        return [_read_trial(result.parent) for result in results]
 
 
-def _read_config(task: Path) -> dict[str, Any]:
-    """`task.toml`, or nothing if it cannot be read. Then Harbor says why."""
+def _links_out(task: Path) -> list[str]:
+    """The links that lead out of the task. Harbor would follow some and show the solver a file of this machine."""
+    links = (path for path in task.rglob("*") if path.is_symlink())
+    root = os.path.realpath(task)
+    return sorted(
+        str(link.relative_to(task)) for link in links if not Path(os.path.realpath(link)).is_relative_to(root)
+    )
+
+
+def _has_time_limit(task: Path) -> bool:
+    """Whether the task limits the agent's time, in every step if it has steps."""
     try:
-        return tomllib.loads((task / "task.toml").read_text())
-    except (OSError, ValueError):
-        return {}
+        config = tomllib.loads((task / "task.toml").read_text())
+        steps = config.get("steps") or [{}]
+        return "timeout_sec" in config.get("agent", ()) or all("timeout_sec" in step.get("agent", ()) for step in steps)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False  # Harbor will not accept such a task, and says why.
 
 
-def _variables_read(task: Path, config: Mapping[str, Any]) -> list[str]:
-    """The variables of this process that Harbor would give to the task.
+def _save_modal_settings(home: Path) -> None:
+    """Write the file in which Modal looks for its token when no variable holds it."""
+    from modal.config import config
 
-    Harbor asks first about some, but not about those of a step or of a `docker-compose.yaml`.
-    """
-    names = re.findall(r'"\$\{(\w+)', json.dumps(config, default=str))
-    for path in task.rglob("docker-compose.yaml"):
-        names += re.findall(r"\$\{?(\w+)", path.read_text(errors="replace"))
-    return sorted({name for name in names if name in os.environ or name == _KEY_VARIABLE})
-
-
-def _has_time_limit(config: Mapping[str, Any]) -> bool:
-    """Whether the task limits an agent's time."""
-    try:
-        return any("timeout_sec" in part.get("agent", ()) for part in (config, *config.get("steps", ())))
-    except (TypeError, AttributeError):
-        return False  # Harbor will not accept such a task.
+    settings = {name: config.get(name) for name in _MODAL_SETTINGS}
+    if settings["token_id"]:  # Without a token, Harbor finds no file and says how to log in.
+        lines = [f"{name} = {json.dumps(value)}" for name, value in settings.items() if value]
+        file = home / ".modal.toml"
+        file.touch(mode=0o600)  # Modal warns when other users can read it.
+        file.write_text("\n".join(["[default]", *lines]))
 
 
-def _agent(solver: AgentSettings | None, endpoint: Endpoint | None, *, limited: bool) -> dict[str, Any]:
+def _agent(solver: AgentSettings | None, endpoint: Endpoint | None, key_name: str, *, limited: bool) -> dict[str, Any]:
     """Harbor's settings for the agent. They name the variable that holds the key, because Harbor saves them."""
     if solver is None or endpoint is None:
         return {"name": "oracle", "override_timeout_sec": None if limited else _HOUR_S}
@@ -123,29 +145,31 @@ def _agent(solver: AgentSettings | None, endpoint: Endpoint | None, *, limited: 
         "model_name": f"openai/{solver.model}",
         # Claude Code adds `/v1` itself.
         "base_url": endpoint.url.rstrip("/").removesuffix("/v1") if solver.harness == "claude-code" else endpoint.url,
-        "model_api_key_name": _KEY_VARIABLE,
+        "model_api_key_name": key_name,
         "kwargs": dict(solver.options),
-        # The task's own limit holds if it is shorter. Harbor applies a maximum only to a task that has a limit.
+        # The task's own limit holds if it is shorter. Harbor applies the maximum only where there is a limit, and the
+        # override to every step, so a step loses its own limit if another step has none.
         "max_timeout_sec": solver.turn_timeout_s,
         "override_timeout_sec": None if limited else solver.turn_timeout_s,
     }
 
 
-async def _run_harbor(job: Path, log: Path, key: str) -> int:
-    variables = {
-        "HARBOR_TELEMETRY": "off",
-        **os.environ,
-        _KEY_VARIABLE: key,
-        # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
-        "PYTHONPATH": os.pathsep.join(path or os.getcwd() for path in sys.path),
-        # The other kind of traceback can show the values of local variables.
-        "TYPER_STANDARD_TRACEBACK": "1",
-    }
-    with log.open("wb") as output:
+async def _run_harbor(folder: Path, variables: Mapping[str, str]) -> int:
+    """Run `job.json`. The task may read any of the `variables`."""
+    with (folder / "harbor.log").open("wb") as output:
         process = await asyncio.create_subprocess_exec(
-            *(sys.executable, "-P", "-m", "harbor.cli.main", "run", "--config", str(job)),
-            env=variables,
-            # If Harbor asks whether the task may read a variable, no input means no.
+            *(sys.executable, "-P", "-m", "harbor.cli.main", "run", "--yes", "--config", str(folder / "job.json")),
+            cwd=folder,
+            env={
+                **variables,
+                "HARBOR_TELEMETRY": "off",
+                # Harbor and LiteLLM would add the variables of a `.env` file that they find.
+                "PYTHON_DOTENV_DISABLED": "1",
+                # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
+                "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
+                # The other kind of traceback can show the values of local variables.
+                "TYPER_STANDARD_TRACEBACK": "1",
+            },
             stdin=asyncio.subprocess.DEVNULL,
             stdout=output,
             stderr=output,
@@ -172,13 +196,14 @@ async def _stop(process: asyncio.subprocess.Process) -> None:
 
 
 async def _stop_modal_sandboxes(label: str) -> None:
-    """Stop what is left of a run that did not finish. Harbor forgets a sandbox that Modal was still creating."""
+    """Stop the sandboxes that Harbor forgot: when it gives up while Modal creates one, that one runs on."""
     import modal
 
-    async with asyncio.timeout(_CLEANUP_S):
-        app = await modal.App.lookup.aio("__harbor__", create_if_missing=True)  # Harbor's own app.
-        async for sandbox in modal.Sandbox.list.aio(app_id=app.app_id, tags={_LABEL: label}):
-            await sandbox.terminate.aio()
+    with suppress(Exception):  # The outcome of the trials matters more. Modal ends a sandbox after a day.
+        async with asyncio.timeout(_CLEANUP_S):
+            app = await modal.App.lookup.aio("__harbor__", create_if_missing=True)  # Harbor's own app.
+            async for sandbox in modal.Sandbox.list.aio(app_id=app.app_id, tags={_LABEL: label}):
+                await sandbox.terminate.aio()
 
 
 def _hide(key: str, folder: Path) -> None:
@@ -186,17 +211,21 @@ def _hide(key: str, folder: Path) -> None:
     if len(key) < 8:
         return  # A placeholder, such as the `none` that a local service wants. Replacing it would damage files.
     for path in folder.rglob("*"):
-        if path.is_file() and not path.is_symlink() and key.encode() in (content := path.read_bytes()):
-            path.write_bytes(content.replace(key.encode(), b"[secret]"))
+        with suppress(PermissionError):  # Docker leaves files that belong to root when Harbor is killed.
+            if path.is_file() and not path.is_symlink() and key.encode() in (content := path.read_bytes()):
+                path.write_bytes(content.replace(key.encode(), b"[secret]"))
 
 
 def _read_trial(folder: Path) -> Trial:
     """Read Harbor's `result.json`. Harbor calls a reward invalid when, for example, the solver's service failed."""
-    result = json.loads((folder / "result.json").read_text())
+    try:
+        result = json.loads((folder / "result.json").read_text())
+    except ValueError as error:
+        raise TransientError(f"Harbor did not finish writing a result: {error}") from error
     parts = (result, *(result["step_results"] or ()))
     faults = [part["exception_info"] for part in parts if part["exception_info"]]
     error = "; ".join(f"{fault['exception_type']}: {fault['exception_message']}" for fault in faults)
-    if any(_PLATFORM_FAULT.search(fault["exception_traceback"]) for fault in faults):
+    if any(_is_of_the_platform(fault) for fault in faults):
         raise TransientError(f"the platform failed during a trial: {error}")
     rewards = (result["verifier_result"] or {}).get("rewards") or {}
     if not result["reward_valid"]:
@@ -205,7 +234,11 @@ def _read_trial(folder: Path) -> Trial:
     if any(part["exception_info"] and (part["agent_result"] or {}).get("n_output_tokens") == 0 for part in parts):
         return Trial(None, folder, f"the solver's model never answered: {error}")
     if len(rewards) > 1 and "reward" not in rewards:
-        return Trial(
-            None, folder, f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
-        )
+        error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
+        return Trial(None, folder, error)
     return Trial(float(rewards.get("reward", next(iter(rewards.values())))), folder)
+
+
+def _is_of_the_platform(fault: Mapping[str, str]) -> bool:
+    # The message can hold what the solver's commands printed, such as a traceback of its own.
+    return bool(_PLATFORM_FAULT.search(fault["exception_traceback"].replace(fault["exception_message"], "")))
