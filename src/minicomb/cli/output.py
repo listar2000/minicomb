@@ -191,6 +191,8 @@ def describe_item(item: ItemRecord, state: ItemState, steps: Mapping[str, StepSu
     if item.value is not None:
         value = _json(item.value)
         facts.append(("returned", _whole(value if len(value) <= 60 else _json(item.value, indent=2))))
+    if item.results:
+        facts.append(("results", _whole(f"{_name_of(item.results.path)}/")))
     facts.append(("files", _whole(f"{_name_of(item.workspace.path)}/")))
     last = item.calls[-1] if item.calls else None
     if state.status == "rejected" and last and last.outcome == "rejected" and last.name.endswith(".work"):

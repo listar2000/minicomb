@@ -50,7 +50,7 @@ last attempt   runs/june/items/otter/calls/0002-writer.work/files/
 
 It cuts no path, ID or command, so you can copy them. Without an item, a long value is cut at the end of its line, and a reason after four lines.
 
-A step's figures include the steps inside it, and what earlier runs of the same record spent on it. `files` are those after the last step that finished. When a loop was rejected, `last attempt` holds the files that its checks turned down.
+A step's figures include the steps inside it, and what earlier runs of the same record spent on it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md). When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
 ## The display
 

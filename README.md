@@ -64,7 +64,7 @@ minicomb watch runs/june
 minicomb show runs/june
 ```
 
-Running the first command again resumes the run and repeats only what had not finished.
+What each finished item made is in `runs/june/results/`. Running the first command again resumes the run and repeats only what had not finished.
 
 ## A first run
 
