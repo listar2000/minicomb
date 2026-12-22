@@ -49,6 +49,9 @@ class Run:
     plugins: Plugins
     record: RecordWriter
     on_event: Callable[[Event], None] | None
+    passed: Mapping[str, str]
+    """The variables that agents get in their sandboxes, by name. They are read once, so that the record knows every
+    value that an agent has seen."""
     changing: set[Path] = field(default_factory=set)
     """The workspaces that a call is changing now."""
     stopping: bool = False

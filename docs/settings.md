@@ -67,6 +67,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `turn_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
+| `pass_env` | An error when `solve` is called, because Harbor makes the sandbox and would not set the variables. |
 
 A solver has to name its harness, so it needs a table of its own. The default, `pi`, does not work there, because Harbor's agent of that name refuses the endpoint's address without more options. `basic` is not a Harbor agent.
 
@@ -79,3 +80,21 @@ A solver has to name its harness, so it needs a table of its own. The default, `
 `key_env` names an environment variable. Minicomb also reads a `.env` file beside `minicomb.toml`, and variables that are already set win. A run does not start while the key of an endpoint in the settings is missing.
 
 The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. When it saves a workspace, it replaces them in the workspace's own files too, so your pipeline sees the files that a resumed run would see. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
+
+### Keys for an agent
+
+An agent may have to use a service from inside its sandbox, for example Modal, to try out what it wrote. `pass_env` names the variables that hold the key:
+
+```toml
+[agent.deployer]
+model = "your/model"
+pass_env = ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
+```
+
+Their values come from the same places as the key of an endpoint, and a run does not start while one is missing. Only the sandbox of that agent has them. The sandboxes of other agents, those that a step or check opens, and trials do not. A key can still reach them through what the agent makes: a step gets its replies as they are, and in a chat also its files, in which the key is replaced only when the step ends. In `[agent.default]`, `pass_env` is an error, because an agent that you add later would get the keys unnoticed.
+
+**The agent can read such a key, print it and send it anywhere,** and so can every program that it runs. Pass one that can do little harm: with few rights, a spending limit, and easy to revoke.
+
+Minicomb replaces these values with `[secret]` as it does with other keys. It finds only a whole value of at least eight characters, exactly as it is in the variable. It does not find a part of one, or one that the agent encoded or compressed. Name only keys here, because any other value, such as the name of a region, would be replaced in all files too.
+
+`claude-code` sets some variables for itself, such as `ANTHROPIC_API_KEY`, and its agent does not get your value of those.
