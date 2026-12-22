@@ -48,8 +48,8 @@ _PLATFORM_FAULT = re.compile(
 
 _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
-_LOG_END = b"Terminating task due to error"
-"""How the last line of the log of such a build begins."""
+_LOG_END = "Terminating task due to error"
+"""How the last line of the log of such a build begins. It has the reason, or repeats the whole command that failed."""
 _LOG_S = 30
 
 
@@ -229,7 +229,7 @@ async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]
 
     Modal's error only names the command that shows the log, and Harbor keeps no more than the error. An agent that
     has to repair the Dockerfile cannot run that command."""
-    for image in {match[1] for trial in trials if (match := _UNBUILT.search(trial.error or ""))}:
+    for image in {match[1] for trial in trials if (match := _UNBUILT.match(trial.error or ""))}:
         if log := await _build_log(image, variables):
             told = f"\nThe end of the build log:\n{log}"
             trials = [
@@ -240,8 +240,8 @@ async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]
 
 
 async def _build_log(image: str, variables: Mapping[str, str]) -> str:
-    """The end of Modal's log of a build that failed. It is empty when Modal does not give it."""
-    log = b""
+    """Why a build failed: the end of what its last step printed, and of the log's last line. It is empty when Modal
+    does not give the whole log."""
     with suppress(TimeoutError):
         async with asyncio.timeout(_LOG_S):
             while True:
@@ -253,17 +253,21 @@ async def _build_log(image: str, variables: Mapping[str, str]) -> str:
                     stderr=asyncio.subprocess.DEVNULL,
                 )
                 try:
-                    log, _ = await process.communicate()
+                    printed, _ = await process.communicate()
                 finally:
                     if process.returncode is None:
                         process.kill()
                         await process.wait()
                 if process.returncode:
-                    return ""
-                if _LOG_END in log:
                     break
+                log, starts, last = printed.decode(errors="replace").strip().partition(_LOG_END)
+                if starts:
+                    # What comes before the step differs each time, so `patience` would never see the same problem.
+                    step = "".join(log.rpartition("\n=> Step")[1:]).strip()
+                    last = last if len(last) <= 500 else f": [...]{last[-500:]}"
+                    return f"{step[-2000:]}\n{starts}{last}"
                 await asyncio.sleep(0.5)  # The last lines reach the log some seconds after the failure.
-    return log.decode(errors="replace").strip()[-2000:]
+    return ""
 
 
 def _read_result(folder: Path) -> dict[str, Any]:

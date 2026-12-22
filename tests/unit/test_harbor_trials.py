@@ -140,23 +140,42 @@ async def test_a_fault_of_the_platform_is_transient_even_if_the_tests_graded_the
         await run(script)
 
 
-@pytest.mark.parametrize(
-    ("answer", "told"),
-    [
-        ("print(f'No such version for {sys.argv[-1]}\\nTerminating task due to error: exit status 1')", True),
-        ("sys.exit('no token')", False),
-    ],
-    ids=["Modal gives the log", "Modal does not"],
-)
-async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path, answer, told):
-    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": f"import sys\n{answer}"})
-    failed = "Image build for im-Q2q failed.\nView the build logs:\n  modal image logs im-Q2q"
+UNBUILT = "Image build for im-Q2q failed.\nView the build logs:\n  modal image logs im-Q2q"
 
-    trials = await run(result(None, "ImageBuildError", failed, valid=False, origin="modal.exception"))
+
+async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path):
+    # Modal has the end of the log only a little later, and its last line repeats the whole command.
+    log = """
+import sys
+from pathlib import Path
+
+print("Unpacked in 3.72s\\n\\n=> Step 1: RUN pip install page==9\\nLooking for it")
+asked = Path(__file__).with_name("asked")
+if asked.exists():
+    print("No version 9 in", sys.argv[-1])
+    print("Terminating task due to error: failed to run", "pip install page==9 " * 99, "exit status: 1")
+asked.touch()
+"""
+    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": log})
+
+    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False, origin="modal.exception"))
 
     for trial in trials:
-        assert "Image build for im-Q2q failed" in trial.error
-        assert ("No such version for im-Q2q" in trial.error) is told
+        error, _, reason = trial.error.partition("\nThe end of the build log:\n")
+        assert error == f"ImageBuildError: {UNBUILT}"
+        assert reason.startswith(
+            "=> Step 1: RUN pip install page==9\nLooking for it\nNo version 9 in im-Q2q\nTerminating"
+        )
+        assert reason.endswith("exit status: 1")
+        assert len(reason) < 1000
+
+
+async def test_a_trial_whose_build_log_modal_does_not_give_has_only_the_error(run, tmp_path):
+    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": "raise SystemExit('no token')"})
+
+    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False, origin="modal.exception"))
+
+    assert {trial.error for trial in trials} == {f"ImageBuildError: {UNBUILT}"}
 
 
 async def test_a_task_that_harbor_refuses_gives_trials_that_say_why(run):
