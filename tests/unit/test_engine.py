@@ -254,17 +254,21 @@ async def test_nothing_that_one_item_does_ends_the_others(world):
         if ws.exists("tool"):
             await call_a_tool(ws)
         await rest(ws)
+        if ws.exists("slip"):
+            error = ValueError("no such bird")
+            raise Reject(error, problems=[error])  # pyright: ignore[reportArgumentType]
         return {"grains of sand": 10**5000 if ws.exists("beach") else 3}
 
     @step
     async def rest(ws):
         await asyncio.sleep(0.05)
 
-    items = await world.run(pipeline, {"a": {"tool": ""}, "b": {"beach": ""}, "c": {}})
+    items = await world.run(pipeline, {"a": {"tool": ""}, "b": {"beach": ""}, "c": {"slip": ""}, "d": {}})
 
-    assert [items[name].status for name in "abc"] == ["failed", "failed", "done"]
+    assert [items[name].status for name in "abcd"] == ["failed", "failed", "rejected", "done"]
     assert "sys.exit(0)" in items["a"].reason
     assert "digits" in items["b"].reason
+    assert (items["c"].reason, items["c"].problems) == ("no such bird", ["no such bird"])
 
 
 async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
