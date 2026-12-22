@@ -45,7 +45,7 @@ async def environment(ws):
         if 0 < trials.pass_rate < 1:
             return {"pass_rate": trials.pass_rate}
         wish = "harder" if trials.passes else "fairer"
-        ask = f"{trials.passes} of 4 solvers passed. Look at how, in /reading/trials, and make the task {wish}."
+        ask = f"{trials.passes} of 4 solvers passed, see /reading/trials. Make the task {wish}, with its network on."
         reading = {"trials": trials.logs}
     raise Reject(f"{trials.passes} of 4 solvers still passed after three rounds")
 ```

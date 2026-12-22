@@ -29,7 +29,7 @@ If the service does not say what a request cost, minicomb shows `$ ?`.
 
 ### GPT models
 
-An agent needs tools, and the harness `pi` uses them through chat completions. From GPT-5.4 on, [OpenAI's chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off, and [some models](https://developers.openai.com/api/docs/guides/reasoning) cannot turn it off. So we expect that an agent cannot use them at OpenAI itself, or at a service that passes this limit on. We have not tried it. Through [Vercel AI Gateway](vercel-ai-gateway.md), `openai/gpt-5.4` and `openai/gpt-6.3-astra` work with `pi`. An LLM uses no tools, so this limit does not concern it.
+An agent needs tools, and the harness `pi` uses them through chat completions. From GPT-5.4 on, [OpenAI's chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. So at OpenAI itself, or at a service that passes this limit on, an agent should need `options = { reasoning_effort = "none" }`. [Some models](https://developers.openai.com/api/docs/guides/reasoning), such as GPT-6 Astra, cannot turn reasoning off, and we expect that an agent cannot use those there. We have tried neither. Through [Vercel AI Gateway](vercel-ai-gateway.md), `openai/gpt-5.4` and `openai/gpt-6.3-astra` work with `pi`. An LLM uses no tools, so this limit does not concern it.
 
 ## More than one
 

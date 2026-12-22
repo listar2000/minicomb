@@ -84,7 +84,7 @@ endpoint = "claude"
 
 Harbor's `pi`, which is not minicomb's harness of that name, has to know the kind of API: `options = { model_api = "openai-completions" }`.
 
-If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, or with the older `allow_internet = false` there, Harbor can install neither an agent nor `tmux`, so no trial gets a reward. Agents that write tasks like to switch the network off, so tell yours to leave it on.
+If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, or with the older `allow_internet = false` there, Harbor can install neither an agent nor `tmux`, so no solver gets a reward, although the task's own solution passes. Agents that write tasks like to switch the network off, so tell yours to leave it on.
 
 ## Looking into trials
 

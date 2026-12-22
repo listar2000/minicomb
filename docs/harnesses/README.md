@@ -10,7 +10,7 @@ model = "your/model"
 
 | | [`pi`](pi.md), the default | [`claude-code`](claude-code.md) |
 | --- | --- | --- |
-| Models | Any that the endpoint has | Those that the endpoint offers through Anthropic's Messages API |
+| Models | Any that the endpoint has, with [a limit for GPT](../endpoints/README.md#gpt-models) | Those that the endpoint offers through Anthropic's Messages API |
 | Tokens and cost show up | After each request to the model | When a turn ends |
 
 You can also [write your own](custom.md).

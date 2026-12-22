@@ -37,5 +37,5 @@ The older open models also answer at the first address. Do not use it for them: 
 - **Long replies.** Many of the older models stop after 8,192 output tokens unless a request asks for more, for example with `options = { max_tokens = 32000 }`.
 - **gpt-oss.** These models often write a few words before the JSON that they are asked for. Choose another model for an LLM that judges.
 - **Claude.** On Bedrock, Claude models have only Anthropic's Messages API, so only the harness [`claude-code`](../harnesses/claude-code.md) can use them.
-- **GPT.** Do not expect an agent to work with a recent GPT model here, for the reason that [the page on endpoints](README.md#gpt-models) gives. An LLM needs no tools, but for JSON schemas, AWS describes GPT only without streaming, and minicomb always streams. So try a GPT model with your rubric before a long run.
+- **GPT.** For an agent, the limit that [the page on endpoints](README.md#gpt-models) describes should hold here too: recent models only with reasoning off, and some not at all. An LLM needs no tools, but for JSON schemas, AWS describes GPT only without streaming, and minicomb always streams. So try a GPT model with your rubric before a long run.
 - **Not tried yet.** We had no access to Claude, GPT and GLM 5.4 on Bedrock. What this page says about them comes from the documentation.
