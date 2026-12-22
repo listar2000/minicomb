@@ -15,16 +15,13 @@ import asyncio
 import codecs
 import io
 import math
-import os
 import re
-import shutil
-import tarfile
 import tempfile
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import BinaryIO, get_args
 
 import modal
@@ -42,6 +39,7 @@ from modal.exception import (
 from modal.io_streams import StreamReader
 from modal.types import SandboxRuntime, SandboxState
 
+from minicomb.archive import pack, unpack
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
@@ -95,6 +93,8 @@ LIMIT_S = 30
 """How long to wait for something that takes Modal a few seconds at most."""
 LOG_END = "Terminating task due to error"
 """How the last line of the log of a failed build begins."""
+LATE_S = 12
+"""How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
 
 class ModalProvider:
@@ -204,11 +204,13 @@ async def _built(image: modal.Image, app: modal.App, kind: type[MinicombError], 
 async def _build_log(image: modal.Image) -> str:
     """The end of the log of a build that failed. Its last lines reach Modal's log some seconds after the failure."""
     deadline = time.monotonic() + LIMIT_S
+    ended = False
     while True:
         log = "".join([entry.message async for entry in image.logs.tail.aio()])
-        if LOG_END in log or time.monotonic() > deadline:
+        if ended or time.monotonic() > deadline:
             return log[-4000:]
-        await asyncio.sleep(0.5)
+        ended = LOG_END in log
+        await asyncio.sleep(LATE_S if ended else 0.5)
 
 
 class ModalSandbox:
@@ -246,7 +248,7 @@ class ModalSandbox:
 
     async def upload(self, source: Path, target: str) -> None:
         with tempfile.TemporaryFile() as archive:
-            await _to_the_end(asyncio.to_thread(_pack, source, archive))
+            await _to_the_end(asyncio.to_thread(pack, source, archive))
             exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
         if exit_code:
             await self._check_running()
@@ -262,7 +264,7 @@ class ModalSandbox:
             # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
             if exit_code > 1:
                 raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
-            await _to_the_end(asyncio.to_thread(_unpack, archive, target))
+            await _to_the_end(asyncio.to_thread(unpack, archive, target))
 
     async def stop(self) -> None:
         with _modal_errors():
@@ -396,56 +398,3 @@ async def _to_the_end(work: Coroutine[None, None, None]) -> None:
     if cancelled:
         raise cancelled from working.exception()
     await working
-
-
-def _pack(source: Path, archive: BinaryIO) -> None:
-    def as_root(member: tarfile.TarInfo) -> tarfile.TarInfo:
-        member.uid = member.gid = 0
-        member.uname = member.gname = ""
-        return member
-
-    # Not every `tar` can read the names of Python's own default format.
-    with tarfile.open(fileobj=archive, mode="w", format=tarfile.GNU_FORMAT) as tar:
-        for path in source.iterdir():
-            tar.add(path, path.name, filter=as_root)
-
-
-def _unpack(archive: BinaryIO, target: Path) -> None:
-    """Make `target` equal the folder in `archive`.
-
-    An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and the links, which
-    may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link.
-
-    The folders in it keep their modes, except that the owner can always read and change them. If not, only root could
-    copy or remove a workspace in which an agent made a folder read-only.
-    """
-    target.mkdir(parents=True, exist_ok=True)
-    for path in target.iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
-    archive.seek(0)
-    links: dict[Path, str] = {}
-    with tarfile.open(fileobj=archive, mode="r:") as tar:
-        members = {member.name: member for member in tar}
-        for name, member in members.items():
-            if name.startswith("/") or ".." in PurePosixPath(name).parts:
-                raise MinicombError(f"The sandbox sent a file that lies outside the folder: {name}")
-            path = target / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            content = members[member.linkname] if member.islnk() else member
-            if content.isdir():
-                path.mkdir(exist_ok=True)
-                if path != target:
-                    path.chmod(member.mode & 0o777 | 0o700)
-            elif content.issym():
-                links[path] = content.linkname
-            elif content.isfile() and (opened := tar.extractfile(content)):
-                with path.open("xb") as file:
-                    shutil.copyfileobj(opened, file)
-                path.chmod(member.mode & 0o777)
-                os.utime(path, (member.mtime, member.mtime))
-    for path, destination in links.items():
-        path.symlink_to(destination)

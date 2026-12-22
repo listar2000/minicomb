@@ -8,18 +8,18 @@ import pytest
 
 from minicomb.protocols import SandboxProvider
 from minicomb.settings import load_plugin
-from tests.live.needs import MODAL_KEYS, missing
+from tests.live.needs import CLOUDS, missing
 
 OWN = os.environ.get("MINICOMB_LIVE_SANDBOX")
 
 
-@pytest.fixture(params=["docker", "modal", *([OWN] if OWN else [])])
+@pytest.fixture(params=["docker", *CLOUDS, *([OWN] if OWN else [])])
 def use(request: pytest.FixtureRequest) -> str:
     if request.param == "docker" and (
         not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode
     ):
         pytest.skip("needs a running Docker")
-    if request.param == "modal" and (reason := missing(*MODAL_KEYS)):
+    if reason := missing(*CLOUDS.get(request.param, ())):
         pytest.skip(reason)
     return request.param
 
