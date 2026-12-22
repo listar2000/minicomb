@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+import os
+import tomllib
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
+from functools import partial
+from importlib.metadata import distributions
+from pathlib import Path, PurePosixPath
+from typing import Any
 
+from minicomb._context import Start, agent_settings, emit, in_thread, plugin, retrying, saved_call
 from minicomb.agent import Agent
-from minicomb.checks import Check
-from minicomb.protocols import Trial
-from minicomb.workspace import Workspace
+from minicomb.checks import Check, check
+from minicomb.errors import FileProblem, MinicombError
+from minicomb.protocols import Trial, Usage
+from minicomb.workspace import Workspace, new_folder
 
 
 @dataclass(frozen=True)
@@ -43,27 +51,199 @@ async def solve(
     An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there
     are still fewer than `times` valid trials, raise `MinicombError`, or return what there is with `allow_fewer`.
     """
-    raise NotImplementedError
+
+    async def body(start: Start | None) -> Trials:
+        trials = await _run_trials(ws, solver, times, replacements)
+        if trials.valid < times and not allow_fewer:
+            errors = dict.fromkeys(_error(trial) for trial in trials.trials if not trial.valid)
+            who = f"agent.{solver.name}" if solver else "the task's own solution"
+            raise MinicombError(
+                f"only {trials.valid} of {len(trials.trials)} trials of {who} got a reward, and {times} have to. "
+                f"The others: {'; '.join(errors)}"
+            )
+        return trials
+
+    arguments = {
+        "solver": solver,
+        "turn_timeout_s": agent_settings(solver.name).turn_timeout_s if solver else None,
+        "times": times,
+        "replacements": replacements,
+        "allow_fewer": allow_fewer,
+    }
+    result = await saved_call(
+        "solve", ws, arguments, body, reuse=lambda trials: "always" if trials.valid >= times else "never"
+    )
+    # The record keeps `logs`, but not the folders in which the trials ran.
+    trials = [replace(trial, folder=result.logs.path / _folder(n)) for n, trial in enumerate(result.trials, 1)]
+    return replace(result, trials=tuple(trials))
 
 
-def _missing(name: str) -> Check:
-    raise NotImplementedError(name)
+async def _run_trials(ws: Workspace, solver: Agent | None, times: int, replacements: int) -> Trials:
+    settings = agent_settings(solver.name) if solver else None
+    endpoint = plugin("endpoint", settings.endpoint) if settings else None
+    runner = plugin("trials")
+    task = await in_thread(ws.fork)
+    if solver:
+        task.remove("solution/")
+
+    async def run(count: int) -> Sequence[Trial]:
+        # The runner may write into the task, so each run gets its own copy.
+        copy = await in_thread(task.fork)
+        spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
+        try:
+            ran = await runner.run(copy.path, settings, endpoint, times=count, out=new_folder())
+            spent = [trial.usage or Usage() for trial in ran]
+            return ran
+        finally:
+            if solver:  # The task's own solution uses no model.
+                for usage in spent:
+                    emit("usage", **asdict(usage))
+
+    trials: list[Trial] = []
+    while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):
+        trials += await retrying(partial(run, count))
+    logs = Workspace(new_folder())
+    kept: list[Trial] = []
+    for n, trial in enumerate(trials, 1):
+        await in_thread(logs.copy, trial.folder, _folder(n))
+        # Harbor's errors name files in the folder where the trial ran, whose path differs each time.
+        kept.append(replace(trial, error=trial.error and trial.error.replace(f"{trial.folder}/", "")))
+    return Trials(tuple(kept), logs)
 
 
-def __getattr__(name: str) -> Check:
-    # Placeholders until the checks exist. Replace each with a module-level check that has this behaviour:
-    # valid: `task.toml`, `instruction.md`, `environment/Dockerfile`, `solution/solve.sh` and `tests/test.sh` exist,
-    #   and `task.toml` parses.
-    # oracle_passes: the task's own solution earns the full reward. A trial without a reward is a problem, and the
-    #   problem includes the end of the trial's log.
-    # noop_fails: a solution that does nothing earns less. A trial without a reward is a problem here too, because
-    #   tests have to grade wrong work rather than crash on it.
-    if name in {"valid", "oracle_passes", "noop_fails"}:
-        return _missing(name)
-    raise AttributeError(name)
+def _folder(n: int) -> str:
+    return f"trial-{n}"
+
+
+def _error(trial: Trial) -> str:
+    return _end(trial.error or "the trial runner gave no reason")
+
+
+def _end(text: str, limit: int = 3000) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else f"[...]{text[-limit:]}"
+
+
+_FILES = ("task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh")
+
+
+@check
+def valid(ws: Workspace) -> Iterator[str]:
+    """The files of a task are there, no link leads out of it, and `task.toml` parses. With the `harbor` extra, Harbor
+    also has to accept the task and know every key in `task.toml`."""
+    missing = [name for name in _FILES if not ws.exists(name)]
+    yield from (f"{name} is missing" for name in missing)
+    links = _links_out(ws.path)
+    yield from (f"{name} is a link that leads out of the task, so put what it leads to in its place" for name in links)
+    if "instruction.md" not in missing and not ws.read("instruction.md").strip():
+        yield "instruction.md is empty"
+    if "task.toml" in missing:
+        return
+    try:
+        config = tomllib.loads(ws.read("task.toml"))
+    except tomllib.TOMLDecodeError as error:
+        yield f"task.toml does not parse: {error}"
+        return
+    # An import could find a folder of tasks named `harbor` instead of the package.
+    if any(distributions(name="harbor")):
+        wrong = _wrong_settings(config)
+        yield from wrong
+        if not (missing or links or wrong):
+            yield from _refused(ws)
+
+
+def _links_out(task: Path) -> list[str]:
+    root = os.path.realpath(task)
+    links = (path for path in task.rglob("*") if path.is_symlink())
+    return sorted(
+        path.relative_to(task).as_posix() for path in links if not Path(os.path.realpath(path)).is_relative_to(root)
+    )
+
+
+def _wrong_settings(config: Mapping[str, Any]) -> list[str]:
+    from harbor.models.task.config import TaskConfig
+    from pydantic import ValidationError
+
+    try:
+        # Harbor ignores a key it does not know, so a misspelled time limit would go unnoticed.
+        TaskConfig.model_validate(config, extra="forbid")
+    except ValidationError as error:
+        unknown = "Harbor has no such setting and would ignore it; keys of your own go under [metadata]"
+        return [
+            f"task.toml: {'.'.join(map(str, each['loc']))}: "
+            + (unknown if each["type"] == "extra_forbidden" else each["msg"].removeprefix("Value error, "))
+            for each in error.errors()
+        ]
+    return []
+
+
+def _refused(ws: Workspace) -> Iterator[str]:
+    from harbor.models.task.task import Task
+
+    try:
+        Task(ws.path)
+    except (OSError, ValueError, RuntimeError) as error:
+        # The path of this private copy means nothing to an agent, and differs each time.
+        folder = str(ws.path.resolve())
+        yield f"Harbor does not accept the task: {error}".replace(f"{folder}/", "").replace(folder, ".")
+
+
+@check
+async def oracle_passes(ws: Workspace) -> str | None:
+    """The task's own solution earns the full reward."""
+    trial, printed = await _try_solution(ws)
+    if not trial.valid:
+        return f"The task's own solution got no reward: {_error(trial)}{printed}"
+    if not trial.passed:
+        return f"The task's own solution got a reward of {trial.reward}, but it has to get 1.{printed}"
+
+
+@check
+async def noop_fails(ws: Workspace) -> str | None:
+    """A solution that does nothing earns less than the full reward, and the tests do grade it."""
+    ws.write("solution/solve.sh", "#!/bin/sh\n")
+    return await _has_to_fail(ws, "A solution that does nothing")
 
 
 def solution_fails(name: str, *, task: str = ".") -> Check:
     """As `noop_fails`, for a wrong solution you wrote. `name` is a file to use as `solve.sh`, or a folder to use as
     `solution/`, and `task` is the task's folder. Both are relative to the workspace."""
-    raise NotImplementedError
+    return replace(_solution_fails.bind(name=name, task=task), name="solution_fails")
+
+
+@check
+async def _solution_fails(ws: Workspace, name: str, task: str) -> str | None:
+    name = name.rstrip("/")
+    solution = PurePosixPath(task, "solution").as_posix()
+    if not ws.exists(f"{name}/"):
+        ws.copy(name, f"{solution}/solve.sh")
+    elif ws.exists(f"{name}/solve.sh"):
+        ws.copy(name, solution)
+    else:
+        return f"{name}/solve.sh is missing"
+    return await _has_to_fail(ws.at(task), f"The wrong solution {name}")
+
+
+async def _has_to_fail(ws: Workspace, who: str) -> str | None:
+    trial, printed = await _try_solution(ws)
+    if not trial.valid:
+        return (
+            f"{who} got no reward. The tests have to give wrong work a reward below 1, and not stop before that. "
+            f"What went wrong: {_error(trial)}{printed}"
+        )
+    if trial.passed:
+        return f"{who} got the full reward, so the tests do not notice that the work is not done.{printed}"
+
+
+async def _try_solution(ws: Workspace) -> tuple[Trial, str]:
+    """One trial of the task's solution, and the end of what the solution and the tests printed."""
+    result = await solve(ws, None, times=1, allow_fewer=True)
+    printed = ""
+    for who, name in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt")):
+        try:
+            text = result.logs.read_bytes(f"{_folder(1)}/{name}").decode(errors="replace")
+        except FileProblem:
+            # The trial did not get that far, or a script put a link there that leads out of the folder.
+            continue
+        printed += f"\n\nThe end of what the {who} printed:\n{_end(text)}"
+    return result.trials[0], printed
