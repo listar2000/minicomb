@@ -1,0 +1,52 @@
+"""The exceptions that decide how an item ends."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from minicomb.workspace import Workspace
+
+
+class MinicombError(Exception):
+    """The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`."""
+
+
+class Reject(MinicombError):
+    """Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
+
+    `problems` are the problems still open, if checks found any. `workspace` holds the last attempt's files when
+    a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
+    """
+
+    def __init__(self, reason: str, *, problems: Sequence[str] = (), workspace: Workspace | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.problems = tuple(problems)
+        self.workspace = workspace
+
+
+class FileProblem(Reject):
+    """A workspace file is missing or unreadable, or a Dockerfile in it does not build.
+
+    Inside a check it counts as a problem the check found.
+    """
+
+
+class TransientError(MinicombError):
+    """Something outside the pipeline failed and may work if tried again, such as an overloaded endpoint.
+
+    Plug-ins raise it. Minicomb retries the operation; when no retry remains, the item is `failed`.
+    """
+
+
+class SettingsError(MinicombError):
+    """The settings, the pipeline reference or the command line is wrong. Raised before any item starts.
+
+    Only an unknown agent, LLM or harness is found later, when an item first uses it.
+    """
+
+
+class WorkspaceBusy(MinicombError):
+    """Two calls tried to change one workspace, or a folder in it, at the same time. Give each its own fork."""

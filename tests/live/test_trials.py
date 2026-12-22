@@ -1,0 +1,42 @@
+"""The built-in trial runner with one trivial Harbor task, on Modal. No model is called."""
+
+import pytest
+
+from minicomb.settings import load_plugin
+from tests.live.needs import MODAL_KEYS, needs
+from tests.support.world import write_files
+
+pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
+
+TASK = {
+    "task.toml": 'schema_version = "1.4"\n\n[verifier]\ntimeout_sec = 60\n\n[agent]\ntimeout_sec = 60\n',
+    "instruction.md": "Write the word hello to /app/hello.txt.\n",
+    "environment/Dockerfile": "FROM python:3.12-slim\nWORKDIR /app\n",
+    "solution/solve.sh": "#!/bin/bash\necho hello > /app/hello.txt\n",
+    "tests/test.sh": "#!/bin/bash\n"
+    "if grep -q hello /app/hello.txt; then reward=1; else reward=0; fi\n"
+    "echo $reward > /logs/verifier/reward.txt\n",
+}
+
+
+async def test_the_oracle_solves_a_task_and_a_solution_that_does_nothing_gets_no_reward(tmp_path):
+    runner = load_plugin("trials", "harbor", {"environment": "modal"})
+    task = tmp_path / "hello-task"
+    write_files(task, TASK)
+
+    solved = await runner.run(task, None, None, times=2, out=tmp_path / "solved")
+    assert [trial.reward for trial in solved] == [1, 1], [trial.error for trial in solved]
+    folders = {trial.folder for trial in solved}
+    assert len(folders) == 2
+    for folder in folders:
+        assert folder.is_relative_to(tmp_path / "solved")
+        assert any(path.is_file() for path in folder.rglob("*"))
+
+    (task / "solution" / "solve.sh").write_text("#!/bin/bash\n")
+    [idle] = await runner.run(task, None, None, times=1, out=tmp_path / "idle")
+    assert idle.reward == 0, idle.error
+
+    (task / "tests" / "test.sh").write_text("#!/bin/bash\nexit 1\n")
+    [ungraded] = await runner.run(task, None, None, times=1, out=tmp_path / "ungraded")
+    assert not ungraded.valid
+    assert ungraded.error

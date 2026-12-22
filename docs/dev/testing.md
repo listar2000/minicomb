@@ -1,0 +1,55 @@
+# Testing
+
+Which tests we have, and when a new one is worth adding.
+
+| Suite | What it is | When it runs |
+| --- | --- | --- |
+| `tests/core` | The behaviour that makes minicomb minicomb. Written before the code. | Always. It may fail while minicomb is being built, but a test that passes on `main` must keep passing. |
+| `tests/unit` | Details that the core suite does not reach. | Always. Must pass. |
+| `tests/live` | Real services and real money. | Only when asked. |
+
+## The core suite
+
+The core suite is our definition of done. Its pass percentage is the project's progress, so it only means something if nobody bends it.
+
+- Implement until the tests pass. Never edit, skip or delete a core test to get there, and never write code that recognises a test.
+- If a core test contradicts the specification or cannot pass, leave it failing and say why in your pull request. Changing it takes its own pull request, with approval from the maintainer, who is a person. The body then has the line `Core suite change approved by: <name>`, and CI refuses the change without it. Only add that line after the approval.
+- Adding a core test is fine when a new behaviour is one that pipeline authors will rely on. It is rare.
+
+`tests/support` and `tests/conftest.py` hold the fakes and fixtures that the core suite uses. They count as part of the suite.
+
+## Live tests
+
+They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped.
+
+| Variable | What it is |
+| --- | --- |
+| `OPENROUTER_API_KEY` | For the tests that call a model. |
+| `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | For the tests that create Modal sandboxes. |
+| `MINICOMB_LIVE_MODEL` | The OpenRouter ID of the model to call. Choose a cheap one that can use tools and JSON schemas. It has to be a Claude model for the test of `claude-code`. |
+| `MINICOMB_LIVE_SANDBOX` | A sandbox provider of your own to test, as `package.module:Class`. Leave it empty to test only the built-in ones. |
+
+```sh
+uv run --env-file .env --all-extras pytest tests/live
+```
+
+## When to write a test
+
+Write one when you can finish this sentence: "without this test, someone could break ... and not notice". Then check that no test covers it already.
+
+- **Test what a user can see.** Go through the public interface. A test that has to change when the code is reorganised is testing the wrong thing.
+- **One behaviour, one test.** Name it as a sentence: `test_a_rejected_loop_leaves_the_workspace_as_it_was`.
+- **A bug gets one test,** at the level where a user would meet it. Watch it fail before you fix the bug.
+- **Prefer a real thing to a fake.** Use real folders, real processes and a real local HTTP server. Fake only what costs money or needs the network, and fake it by implementing its protocol.
+- **Use one table for many cases of one rule,** with `parametrize`.
+
+Do not write a test that:
+
+- repeats the code, such as checking a default value or the text of a prompt;
+- checks that a function was called, rather than what came of it;
+- covers a case that the types already rule out;
+- covers again what a core test covers.
+
+Delete a test when the behaviour it pins is gone or another test pins it. If a pull request adds much more test code than code, its description says why.
+
+Tests must not depend on order, on the time of day, on the network, or on the machine's own settings. None sleeps for more than a fraction of a second.
