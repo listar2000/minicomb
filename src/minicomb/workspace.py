@@ -11,7 +11,8 @@ import re
 import shutil
 import tempfile
 import uuid
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
+from contextlib import suppress
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -56,8 +57,8 @@ class Workspace:
     or replacing a link leaves what it points to as it was.
 
     A link to a file in the workspace counts as that file, and no other link does. When `images` is a link to another
-    folder, `images/one.png` is a file, but `images/` and `images/*` match nothing. Copies keep links as links, and
-    leave out pipes and the like.
+    folder, `images/one.png` is a file, but `images/` and `images/*` match nothing. A copy of a folder keeps links as
+    links, and leaves out pipes and the like.
     """
 
     def __init__(self, path: Path) -> None:
@@ -96,7 +97,8 @@ class Workspace:
 
     def write(self, name: str, content: str | bytes) -> None:
         """Write a file, making its folders."""
-        self._place(name).write_bytes(content.encode() if isinstance(content, str) else content)
+        path = self._make_room(self._locate(name))
+        path.write_bytes(content.encode() if isinstance(content, str) else content)
 
     def write_json(self, name: str, value: Any) -> None:
         self.write(name, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
@@ -107,13 +109,13 @@ class Workspace:
 
     def files(self, *patterns: str) -> list[str]:
         """The names of the files that match any pattern, or of all files, sorted."""
-        return sorted(filter(self._is_file, self._matching(patterns or ("**",))))
+        return list(self._contents(patterns))
 
     def hashes(self, *patterns: str) -> dict[str, str]:
         """The SHA-256 of each file `files` lists."""
         hashes = {}
-        for name in self.files(*patterns):
-            with self._locate(name).open("rb") as file:
+        for name, path in self._contents(patterns).items():
+            with path.open("rb") as file:
                 hashes[name] = hashlib.file_digest(file, "sha256").hexdigest()
         return hashes
 
@@ -135,8 +137,7 @@ class Workspace:
 
     def remove(self, pattern: str) -> None:
         """Remove the files that match and the folders this empties. Removing nothing is fine."""
-        for name in self._matching([pattern]):
-            self._remove(name)
+        self._remove(set(self._matching([pattern]).values()))
 
     def at(self, folder: str) -> Workspace:
         """The workspace that starts at `folder`. It shares its files with this one."""
@@ -150,21 +151,28 @@ class Workspace:
 
     def adopt(self, other: Workspace, *patterns: str) -> None:
         """Make this workspace equal `other`, or only the files that match `patterns`, in both directions:
-        a matching file that `other` lacks is removed here."""
+        a matching file that `other` lacks is removed here.
+
+        With `patterns`, a link that counts as a file arrives as a file with that content, because what it leads to
+        may not match. Other links are left alone.
+        """
         if not patterns:
             self._replace(".", other.fork().path)
             return
-        names = self._matching(patterns) | other._matching(patterns)
-        theirs = sorted(filter(other._has, names))
-        # One of the two may be a folder of the other, so copy everything before removing anything.
-        copy = Workspace(new_folder())
-        for name in theirs:
-            shutil.copy2(other._locate(name, follow=False), copy._place(name, follow=False), follow_symlinks=False)
-        for name in filter(self._has, names):
-            self._remove(name)
-        for name in theirs:
-            shutil.move(copy._locate(name, follow=False), self._place(name, follow=False))
-        shutil.rmtree(copy.path)
+        if self.path.is_relative_to(other.path) or other.path.is_relative_to(self.path):
+            other = other.fork()  # Otherwise a file could be removed here before it is copied.
+        theirs = other._contents(patterns)
+        sources: dict[Path, Path] = {}
+        for name, source in theirs.items():
+            path = self._locate(name, follow=False)
+            if sources.setdefault(path, source) != source:
+                raise FileProblem(f"{name} cannot be written, because a link makes it the same file as another one")
+        gone = {self._locate(name, follow=False) for name in self.files(*patterns) if name not in theirs}
+        self._remove(gone - sources.keys())
+        for path, source in sources.items():
+            if _is_file_or_link(path):
+                path.unlink()
+            shutil.copy2(source, self._make_room(path))
 
     def _locate(self, name: str, *, follow: bool = True) -> Path:
         """Where `name` really is. With `follow` False, a link at its end stands for itself."""
@@ -178,15 +186,15 @@ class Workspace:
             raise FileProblem(f"{name} leads out of the workspace")
         return Path(real)
 
-    def _place(self, name: str, *, follow: bool = True) -> Path:
-        """Where to write the file `name`, with its folders made."""
-        path = self._locate(name, follow=follow)
+    def _make_room(self, path: Path) -> Path:
+        """Make the folders for a file at `path`, and return `path`."""
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
         except (FileExistsError, NotADirectoryError) as error:
+            name = path.relative_to(self._path)
             raise FileProblem(f"{name} cannot be written, because a part of its path is not a folder") from error
-        if os.path.exists(path) and not os.path.isfile(path):
-            raise FileProblem(f"{name} cannot be written, because it is not a file")
+        if os.path.lexists(path) and not os.path.isfile(path):
+            raise FileProblem(f"{path.relative_to(self._path)} cannot be written, because it is not a file")
         return path
 
     def _replace(self, name: str, source: Path) -> None:
@@ -196,46 +204,55 @@ class Workspace:
             shutil.rmtree(path)
         elif os.path.lexists(path):
             path.unlink()
-        shutil.move(source, self._place(name, follow=False))
+        shutil.move(source, self._make_room(path))
 
-    def _remove(self, name: str) -> None:
-        path = self._locate(name, follow=False)
-        path.unlink()
-        for folder in path.parents:
-            if folder == self._path or os.listdir(folder):
-                break
-            folder.rmdir()
+    def _remove(self, paths: Set[Path]) -> None:
+        """Remove files and links, and the folders this empties."""
+        for path in paths:
+            path.unlink()
+        for folder in {path.parent for path in paths}:
+            while folder != self._path:
+                try:
+                    folder.rmdir()
+                except OSError:  # It is not empty, or gone already.
+                    break
+                folder = folder.parent
 
-    def _has(self, name: str) -> bool:
-        """Whether there is a file or a link with this name."""
-        try:
-            path = self._locate(name, follow=False)
-        except FileProblem:
-            return False
-        return os.path.islink(path) or os.path.isfile(path)
-
-    def _is_file(self, name: str) -> bool:
-        try:
-            return os.path.isfile(self._locate(name))
-        except FileProblem:
-            return False
-
-    def _matching(self, patterns: Sequence[str]) -> set[str]:
-        """The names of the files and links that match."""
-        found: set[str] = set()
+    def _matching(self, patterns: Sequence[str]) -> dict[str, Path]:
+        """The files and links that match, by name, and where they really are."""
+        found: dict[str, Path] = {}
         for pattern in patterns:
             name = os.path.normpath(pattern) + ("/**" if pattern.endswith("/") else "")
             if "*" in name:
-                found.update(filter(_glob(name.removeprefix("./")).fullmatch, files_and_links(self.path)))
-            elif self._has(name):
-                found.add(name)
+                folder = self.path
+                matches = _glob(name.removeprefix("./")).fullmatch
+                found.update({name: folder / name for name in files_and_links(folder) if matches(name)})
+                continue
+            with suppress(FileProblem):
+                path = self._locate(name, follow=False)
+                if _is_file_or_link(path):
+                    found[name] = path
         return found
+
+    def _contents(self, patterns: Sequence[str]) -> dict[str, Path]:
+        """What `files` lists, and where the content of each file is, which is somewhere else for a link."""
+        contents = {}
+        for name, path in sorted(self._matching(patterns or ["**"]).items()):
+            with suppress(FileProblem):
+                content = self._locate(name) if path.is_symlink() else path
+                if os.path.isfile(content):
+                    contents[name] = content
+        return contents
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
     meanings = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
     parts = re.split(r"((?<![^/])\*\*/|\*\*|\*)", pattern)
     return re.compile("".join(meanings.get(part) or re.escape(part) for part in parts), re.DOTALL)
+
+
+def _is_file_or_link(path: Path) -> bool:
+    return os.path.islink(path) or os.path.isfile(path)
 
 
 def _walk(folder: Path) -> list[tuple[str, os.DirEntry[str]]]:

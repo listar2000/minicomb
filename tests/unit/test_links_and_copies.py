@@ -24,11 +24,43 @@ def test_a_link_counts_as_a_file_only_when_it_leads_to_one_inside(tmp_path):
     assert ws.exists("all/wren.md") and ws.read("all/wren.md") == "Wren."
     assert not ws.exists("all/")
 
-    copied = Workspace(tmp_path / "copied")
-    copied.adopt(ws, "*")
+    adopted = Workspace(tmp_path / "adopted")
+    adopted.adopt(ws)
     ws.copy(".", "backup")
-    for copy in [ws.fork(), ws.at("backup"), copied]:
+    for copy in [ws.fork(), ws.at("backup"), adopted]:
         assert {name: os.readlink(copy.path / name) for name in links} == links
+
+    ws.remove("best.md")
+    assert ws.read("birds/wren.md") == "Wren.", "removing a link leaves what it leads to"
+
+
+def test_a_file_that_a_pattern_names_is_adopted_with_its_content(tmp_path):
+    write_files(tmp_path, {"best/drafts/v2.md": "Best.", "ws/drafts/v2.md": "Older.", "ws/drafts/v1.md": "Oldest."})
+    ws, best = Workspace(tmp_path / "ws"), Workspace(tmp_path / "best")
+    (best.path / "draft.md").symlink_to("drafts/v2.md")
+    (best.path / "all").symlink_to("drafts")
+    (ws.path / "draft.md").symlink_to("drafts/v1.md")
+    (ws.path / "all").symlink_to("drafts")
+
+    ws.adopt(best, "draft.md")
+    assert {name: ws.read(name) for name in ws.files()} == {
+        "draft.md": "Best.",
+        "drafts/v1.md": "Oldest.",
+        "drafts/v2.md": "Older.",
+    }
+
+    ws.adopt(best, "**", "all/v2.md")
+    assert {name: ws.read(name) for name in ws.files()} == {"draft.md": "Best.", "drafts/v2.md": "Best."}
+
+
+def test_adopt_changes_nothing_when_a_link_would_mix_up_two_files(tmp_path):
+    write_files(tmp_path, {"other/all/v1.md": "One.", "other/drafts/v1.md": "Two.", "ws/drafts/v0.md": "Zero."})
+    ws = Workspace(tmp_path / "ws")
+    (ws.path / "all").symlink_to("drafts")
+
+    with pytest.raises(FileProblem):
+        ws.adopt(Workspace(tmp_path / "other"), "**")
+    assert {name: ws.read(name) for name in ws.files()} == {"drafts/v0.md": "Zero."}
 
 
 def test_the_executable_bit_and_empty_folders_are_copied(tmp_path):
@@ -111,6 +143,7 @@ def test_only_stars_are_special_in_a_pattern(tmp_path):
         lambda ws: ws.read("pipe"),
         lambda ws: ws.write("pipe", "x"),
         lambda ws: ws.copy("pipe", "copied"),
+        lambda ws: ws.write("loop", "x"),
         lambda ws: ws.read("notes"),
         lambda ws: ws.write("notes", "x"),
         lambda ws: ws.write("page.md/more.md", "x"),
@@ -122,6 +155,7 @@ def test_only_stars_are_special_in_a_pattern(tmp_path):
 def test_what_an_agent_left_in_the_way_is_a_file_problem(tmp_path, use):
     write_files(tmp_path, {"page.md": "Page.", "notes/one.md": "One.", "deep.json": "[" * 100_000})
     os.mkfifo(tmp_path / "pipe")
+    (tmp_path / "loop").symlink_to("loop")
     ws = Workspace(tmp_path)
 
     with pytest.raises(FileProblem):
