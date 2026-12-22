@@ -182,6 +182,15 @@ def list_files(ws, pattern):
     assert not (pattern.startswith("folder/") and ws.exists(pattern))
 
 
+def use_at(ws, folder):
+    seen = ws.at(folder)
+    with suppress(FileProblem):
+        assert "secret.txt" not in seen.files()
+    with suppress(FileProblem):
+        assert seen.read("secret.txt") != "outside"
+    seen.write("secret.txt", "changed")
+
+
 @pytest.mark.parametrize(
     "use",
     [
@@ -191,8 +200,9 @@ def list_files(ws, pattern):
         adopt_real_files,
         adopt_the_links,
         list_files,
+        use_at,
     ],
-    ids=["copy-to", "remove", "adopt-nothing", "adopt-files", "adopt-links", "list"],
+    ids=["copy-to", "remove", "adopt-nothing", "adopt-files", "adopt-links", "list", "at"],
 )
 def test_nothing_behind_a_link_that_leaves_the_folder_is_shown_or_changed(tmp_path, use):
     for number, pattern in enumerate(["file", "folder", "folder/", "folder/secret.txt", "folder/*", "**/*.txt"]):
