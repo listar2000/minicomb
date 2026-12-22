@@ -112,7 +112,7 @@ class _Call:
     """A tool call whose pieces are still arriving."""
 
     index: int | None
-    id: str
+    id: str = ""
     name: str = ""
     arguments: str = ""
 
@@ -140,15 +140,16 @@ class _Answer:
             delta = choice.get("delta") or {}
             text += self.halves.decode((delta.get("content") or "").encode("utf-16-le", "surrogatepass"))
             for piece in delta.get("tool_calls") or ():
-                index, id = piece.get("index"), piece.get("id")
-                call = next((call for call in reversed(self.calls) if call.index == index), None)
-                # The ID counts too, because some services give each call the same index, or none. Others repeat the ID
-                # and the name in every piece.
-                if call is None or (id and id != call.id):
-                    call = _Call(index, id or "")
-                    self.calls.append(call)
                 function = piece.get("function") or {}
-                call.name = call.name or function.get("name") or ""
+                index, id, name = piece.get("index"), piece.get("id") or "", function.get("name") or ""
+                call = next((call for call in reversed(self.calls) if call.index == index), None)
+                # Some services give each call the same index, or none, so a name with a new ID starts a call too.
+                # Others repeat both in every piece, or make a new ID for each.
+                if call is None or (name and id not in ("", call.id)):
+                    call = _Call(index)
+                    self.calls.append(call)
+                call.id = call.id or id
+                call.name = call.name or name
                 call.arguments += function.get("arguments") or ""
         self.text += text
         return text
@@ -164,6 +165,8 @@ class _Answer:
 
 def _arguments(text: str) -> Mapping[str, Any] | str:
     """The object that the model wrote, or its text when that is not one. For a tool without any, some write nothing."""
+    # Join the surrogate pairs that were split over two pieces.
+    text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     try:
         value = json.loads(text or "{}")
     except ValueError:

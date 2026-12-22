@@ -64,6 +64,11 @@ def chunk(content: str | None = None, finish: str | None = None) -> dict[str, An
     return {"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]}
 
 
+def call_chunk(arguments: str, name: str | None = None, **mark: Any) -> dict[str, Any]:
+    piece = {**mark, "function": {"name": name, "arguments": arguments}}
+    return {"choices": [{"index": 0, "delta": {"tool_calls": [piece]}, "finish_reason": None}]}
+
+
 async def test_an_answer_that_stalls_on_an_open_connection_is_given_up(monkeypatch):
     monkeypatch.setattr(minicomb.endpoint, "STALL_S", 0.2)
 
@@ -131,30 +136,31 @@ async def test_text_is_not_split_at_a_line_separator_inside_it():
 
 async def test_an_emoji_that_was_split_over_two_chunks_is_whole():
     pieces: list[str] = []
-    halves = [chunk("Rain \ud83c"), chunk("\udf27 today \ud83c"), chunk("!", "stop")]
+    call = [call_chunk('{"text": "\ud83c', "say", index=0, id="a"), call_chunk('\udf27"}', index=0)]
+    halves = [chunk("Rain \ud83c"), chunk("\udf27 today \ud83c"), *call, chunk("!", "stop")]
     body = "".join(f"data: {json.dumps(half)}\n\n" for half in halves)
 
     async with service(body) as (splitting, _):
         completion = await ask(splitting, on_text=pieces.append)
 
     assert completion.text == "".join(pieces) == "Rain \U0001f327 today \ufffd!"
+    assert completion.tool_calls == (ToolCall("a", "say", {"text": "\U0001f327"}),)
 
 
 @pytest.mark.parametrize(
     "marks",
     [
-        [{"index": 0, "id": "a"}, {"index": 0, "id": "a"}, {"index": 1, "id": "b"}],
-        [{"index": 0, "id": "a"}, {"index": 0}, {"index": 0, "id": "b"}],
-        [{"id": "a"}, {}, {"id": "b"}],
+        [dict(index=0, id="a", name="read"), dict(index=0, id="a", name="read"), dict(index=1, id="b", name="read")],
+        [dict(index=0, id="a", name="read"), dict(index=0), dict(index=0, id="b", name="read")],
+        [dict(id="a", name="read"), dict(), dict(id="b", name="read")],
+        [dict(index=0, id="a", name="read"), dict(index=0, id="x"), dict(index=1, id="b", name="read")],
+        [dict(index=0, name="read"), dict(index=0, id="a"), dict(index=1, id="b", name="read")],
     ],
-    ids=["the ID in every piece", "the same index for each call", "no index"],
+    ids=["all repeated", "the same index for each call", "no index", "a new ID in every piece", "the ID later"],
 )
 async def test_tool_calls_are_told_apart_when_a_service_marks_them_loosely(marks):
     written = ['{"lines":', " 3}", ""]
-    pieces = [
-        {**mark, "function": {"name": "read", "arguments": text}} for mark, text in zip(marks, written, strict=True)
-    ]
-    chunks = [{"choices": [{"delta": {"tool_calls": [piece]}}]} for piece in pieces]
+    chunks = [call_chunk(text, **mark) for text, mark in zip(written, marks, strict=True)]
 
     async with service(stream(*chunks, chunk(None, "tool_calls"))) as (loose, _):
         completion = await ask(loose)
