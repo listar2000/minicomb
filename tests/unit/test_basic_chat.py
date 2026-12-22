@@ -8,7 +8,7 @@ import pytest
 
 from minicomb import MinicombError
 from minicomb.harnesses import basic
-from minicomb.protocols import Completion, CompletionRequest, HarnessChat, SandboxSpec, ToolCall, TurnEvent
+from minicomb.protocols import Completion, CompletionRequest, HarnessChat, SandboxSpec, ToolCall, TurnEvent, Usage
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox
 
@@ -81,6 +81,15 @@ async def test_a_reply_that_was_cut_off_is_continued_and_becomes_one_text(tmp_pa
     assert turn.text == '{"points": 4}'
     asked = model.requests[1].messages
     assert [message.role for message in asked] == ["system", "user", "assistant", "user"]
+
+
+async def test_a_turn_has_no_cost_when_one_of_its_completions_does_not_say_its_own(tmp_path):
+    priced, unpriced = Usage(100, 20, 0.10), Usage(50, 10, None)
+    chat = await open_chat(tmp_path, Model(Completion("Half", usage=priced, cut=True), Completion(".", usage=unpriced)))
+
+    turn = await chat.turn("Go.", on_event=ignore)
+
+    assert turn.usage == Usage(150, 30, None), "$0.10 would look like the whole cost"
 
 
 async def test_a_blank_reply_is_not_sent_back_because_some_services_refuse_one(tmp_path):
