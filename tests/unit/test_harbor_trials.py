@@ -140,6 +140,25 @@ async def test_a_fault_of_the_platform_is_transient_even_if_the_tests_graded_the
         await run(script)
 
 
+@pytest.mark.parametrize(
+    ("answer", "told"),
+    [
+        ("print(f'No such version for {sys.argv[-1]}\\nTerminating task due to error: exit status 1')", True),
+        ("sys.exit('no token')", False),
+    ],
+    ids=["Modal gives the log", "Modal does not"],
+)
+async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path, answer, told):
+    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": f"import sys\n{answer}"})
+    failed = "Image build for im-Q2q failed.\nView the build logs:\n  modal image logs im-Q2q"
+
+    trials = await run(result(None, "ImageBuildError", failed, valid=False, origin="modal.exception"))
+
+    for trial in trials:
+        assert "Image build for im-Q2q failed" in trial.error
+        assert ("No such version for im-Q2q" in trial.error) is told
+
+
 async def test_a_task_that_harbor_refuses_gives_trials_that_say_why(run):
     trials = await run("folder.mkdir(parents=True); sys.exit('instruction.md is missing')")
 
