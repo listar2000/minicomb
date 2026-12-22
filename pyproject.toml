@@ -44,5 +44,3 @@ typeCheckingMode = "standard"
 reportMissingParameterType = true
 reportMissingTypeArgument = true
 reportUnnecessaryTypeIgnoreComment = true
-# `check` and `step` only raise NotImplementedError, which does not fit their overloads. Delete this once they work.
-reportInconsistentOverload = false

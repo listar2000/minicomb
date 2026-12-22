@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+import asyncio
+import inspect
+import os
+from collections.abc import AsyncIterable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
+from pathlib import PurePosixPath
 from typing import Any, Protocol, overload, runtime_checkable
 
-from minicomb.workspace import Workspace
+from jsonschema.validators import validator_for
+
+from minicomb._codec import source_of
+from minicomb._context import changing, emit, in_thread, inside_check, retrying, saved_call
+from minicomb.errors import FileProblem, Reject
+from minicomb.workspace import Workspace, patterns_of
 
 
 @dataclass(frozen=True)
@@ -57,28 +67,78 @@ class Report:
 
     def as_json(self) -> dict[str, Any]:
         """The report as a JSON value: `passed`, and `results` with each check's fields."""
-        raise NotImplementedError
+        results = [
+            {
+                "name": result.name,
+                "passed": result.passed,
+                "problems": list(result.problems),
+                "scores": None if result.scores is None else dict(result.scores),
+            }
+            for result in self.results
+        ]
+        return {"passed": self.passed, "results": results}
 
     def require(self) -> None:
         """Raise `Reject` with the problems unless the report passed."""
-        raise NotImplementedError
+        if not self.passed:
+            names = [result.name for result in self.results if result.passed is False]
+            raise Reject(f"{', '.join(names)} did not pass", problems=self.problems)
 
 
+@dataclass(eq=False)
 class Check:
     """A check made from a function by `check`."""
 
+    # A saved call depends on every field, so all that a check depends on has to be in one.
     name: str
     keeps: tuple[str, ...]
+    _function: Callable[..., Any]
+    _source: str
+    _arguments: Mapping[str, Any] = field(default_factory=dict)
+    _folder: str = "."
+
+    @property
+    def __wrapped__(self) -> Callable[..., Any]:
+        """The function, which `_codec.decode` looks for because `@check` puts a `Check` under its name."""
+        return self._function
 
     async def judge(self, ws: Workspace) -> CheckResult:
-        raise NotImplementedError
+        problems: list[str] = []
+        try:
+            find = partial(self._function, ws.at(self._folder), **self._arguments)
+            is_async = inspect.iscoroutinefunction(find) or inspect.isasyncgenfunction(find)
+            found = find() if is_async else await asyncio.to_thread(find)
+            if inspect.isawaitable(found):  # Also when a plain function wraps an async one.
+                found = await found
+            if isinstance(found, AsyncIterable):
+                async for problem in found:
+                    problems.append(problem)
+            elif found is not None:
+                # A function that yields does its work here, so this needs a thread too.
+                await asyncio.to_thread(problems.extend, [found] if isinstance(found, str) else found)
+        except* FileProblem as errors:  # Also those from a `TaskGroup` in the check.
+            problems += _reasons(errors)
+        prefix = "" if self._folder == "." else f"{self._folder}: "
+        return CheckResult(self.name, not problems, tuple(prefix + problem for problem in problems))
 
     def at(self, folder: str) -> Check:
-        raise NotImplementedError
+        outer = PurePosixPath(folder)
+        if outer == PurePosixPath("."):
+            return self
+        keeps = tuple(f"{outer}/{pattern}" for pattern in self.keeps)
+        return replace(self, keeps=keeps, _folder=str(outer / self._folder))
 
     def bind(self, **arguments: Any) -> Check:
         """The same check with some of the function's keyword arguments set. Raise `TypeError` for an unknown one."""
-        raise NotImplementedError
+        inspect.signature(self._function).bind_partial(None, **arguments)
+        return replace(self, _arguments={**self._arguments, **arguments})
+
+
+def _reasons(errors: ExceptionGroup[FileProblem]) -> list[str]:
+    reasons: list[str] = []
+    for error in errors.exceptions:
+        reasons += _reasons(error) if isinstance(error, ExceptionGroup) else [error.reason]
+    return reasons
 
 
 @overload
@@ -96,19 +156,116 @@ def check(function=None, /, *, keeps=()):
     `keeps` are patterns for files the check writes as evidence. When its group ends, those it changed, added or
     removed are changed in the workspace too, whether or not it passed. The agent and later checks then see them.
     """
-    raise NotImplementedError
+
+    def make(function: Callable[..., Any], /) -> Check:
+        return Check(function.__name__, patterns_of(keeps), function, source_of(function))
+
+    return make(function) if function else make
 
 
 async def verify(ws: Workspace, checks: Checks) -> Report:
-    """Run checks once, outside a loop, and report. It raises nothing for a problem; see `Report.require`."""
-    raise NotImplementedError
+    """Run checks once, outside a loop, and report. It raises nothing for a problem; see `Report.require`.
+
+    If a check raises an error or `Reject`, so does this, and `ws` stays as it was, without any evidence.
+    """
+    with changing(ws):
+        return await saved_call(
+            "verify",
+            ws,
+            {"checks": checks},
+            lambda _: _run(ws, checks),
+            reuse=lambda report: "always" if report.passed else "until_again",
+        )
+
+
+type _Evidence = tuple[Workspace, set[str]]
+"""The private copy of a check, and the names of the files in `keeps` that it changed, added or removed there."""
+
+
+async def _run(ws: Workspace, checks: Checks) -> Report:
+    report = Report(())
+    evidence: list[_Evidence] = []
+    for entry in checks:
+        group = entry if isinstance(entry, tuple) else (entry,)
+        if report.passed:
+            async with asyncio.TaskGroup() as tasks:
+                judging = [tasks.create_task(_judge(checker, ws, evidence)) for checker in group]
+            judged = [task.result() for task in judging]
+            results = [result for result, _ in judged]
+            evidence += [kept for _, kept in judged]
+        else:
+            results = [CheckResult(checker.name, None) for checker in group]
+        report = Report((*report.results, *results))
+    emit("checks_ended", passed=report.passed, problems=list(report.problems))
+    await in_thread(_add, evidence, ws)
+    return report
+
+
+async def _judge(checker: Checker, ws: Workspace, evidence: Sequence[_Evidence]) -> tuple[CheckResult, _Evidence]:
+    """Run one check on a private copy of `ws` with the evidence of the entries before it."""
+    keeps = patterns_of(getattr(checker, "keeps", ()))
+
+    def hashes(copy: Workspace) -> dict[str, str]:
+        return copy.hashes(*keeps) if keeps else {}  # No pattern would mean every file.
+
+    def prepare() -> tuple[Workspace, dict[str, str]]:
+        copy = ws.fork()
+        _add(evidence, copy)
+        return copy, hashes(copy)
+
+    async def once() -> tuple[CheckResult, _Evidence]:
+        copy, before = await in_thread(prepare)
+        try:
+            async with inside_check():
+                result = await checker.judge(copy)
+        except FileProblem as problem:
+            result = CheckResult(checker.name, False, (problem.reason,))
+        after = await in_thread(hashes, copy)
+        return result, (copy, {name for name, _ in before.items() ^ after.items()})
+
+    return await retrying(once)
+
+
+def _add(evidence: Iterable[_Evidence], ws: Workspace) -> None:
+    for copy, names in evidence:
+        if names:  # No pattern would mean every file.
+            ws.adopt(copy, *names)
 
 
 def unchanged(ws: Workspace, *patterns: str) -> Check:
     """A check that the matching files are still as they are in `ws` now: none changed, added or removed."""
-    raise NotImplementedError
+    return replace(_unchanged.bind(patterns=patterns, before=_state(ws, patterns)), name="unchanged")
+
+
+@check
+def _unchanged(ws: Workspace, patterns: Sequence[str], before: Mapping[str, Sequence[Any]]) -> Iterable[str]:
+    now = _state(ws, patterns)
+    for name in sorted(before.keys() | now.keys()):
+        if name not in now:
+            yield f"{name} was removed, but it has to stay as it was"
+        elif name not in before:
+            yield f"{name} was added, but nothing may be added there"
+        elif now[name] != before[name]:
+            yield f"{name} was changed, but its content and its mode have to stay as they were"
+
+
+def _state(ws: Workspace, patterns: Sequence[str]) -> dict[str, Sequence[Any]]:
+    """The content of each file that matches, whether it is executable, and where it leads if it is a link."""
+    state = {}
+    for name, content in ws.hashes(*patterns).items():
+        path = ws.path / name
+        executable = bool(path.stat().st_mode & 0o111)
+        state[name] = [content, executable, os.readlink(path) if path.is_symlink() else None]
+    return state
 
 
 def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
     """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch."""
-    raise NotImplementedError
+    validator_for(schema).check_schema(dict(schema))
+    return replace(_json_matches.bind(name=name, schema=schema), name="json_matches")
+
+
+@check
+def _json_matches(ws: Workspace, name: str, schema: Mapping[str, Any]) -> Iterable[str]:
+    for error in validator_for(schema)(schema).iter_errors(ws.json(name)):
+        yield f"{name} at {error.json_path}: {error.message}"
