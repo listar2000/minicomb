@@ -85,7 +85,7 @@ echo '{"days": 2, "stops": ["Castle", "Aquarium"]}' > items/lisbon/trip.json
 minicomb run trips.py:day_plan items/ --dry
 ```
 
-`--dry` checks the pipeline, the settings, the items, the model's key and whether Pi is installed, and starts nothing. Without it, and with `--out runs/june`, the run starts. It costs what the model and Modal charge.
+`--dry` checks the pipeline, the settings, the items and the model's key, and starts nothing. Without it, and with `--out runs/june`, the run starts. It costs what the model and Modal charge.
 
 ## Documentation
 

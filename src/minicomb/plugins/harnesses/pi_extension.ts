@@ -10,8 +10,11 @@ import {
     createEditToolDefinition,
     createWriteToolDefinition,
     type ExtensionAPI,
+    isToolCallEventType,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+
+const COMMAND_S = 10 * 60;
 
 const { MODEL, MODEL_URL, MODEL_KEY, MODEL_OPTIONS } = process.env as Record<string, string>;
 // The agent's commands inherit the variables that are left.
@@ -44,12 +47,19 @@ export default function (pi: ExtensionAPI) {
 
     // Pi runs the tools of one reply at the same time, but a command may be there to look at the edit before it.
     const folder = process.cwd();
+    const bash = createBashToolDefinition(folder);
+    Object.assign(bash.parameters.properties.timeout, { description: `Timeout in seconds (default: ${COMMAND_S})` });
     const tools: ToolDefinition<any, any, any>[] = [
-        createBashToolDefinition(folder),
+        bash,
         createEditToolDefinition(folder),
         createWriteToolDefinition(folder),
     ];
     for (const tool of tools) pi.registerTool({ ...tool, executionMode: "sequential" });
+
+    // Pi has no limit of its own, so a command that hangs would take the rest of the turn.
+    pi.on("tool_call", (event) => {
+        if (isToolCallEventType("bash", event)) event.input.timeout ??= COMMAND_S;
+    });
 
     pi.registerProvider("minicomb", {
         baseUrl: MODEL_URL,

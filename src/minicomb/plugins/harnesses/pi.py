@@ -19,8 +19,8 @@ VERSION = "1.11.0"
 
 RULES = """\
 Nobody can answer questions while you work, so decide for yourself. A reply without a tool call ends your turn, so \
-send one only when you are finished. A command has no time limit, so give a `timeout` to one that could hang, and \
-start a server with `server > log 2>&1 &`."""
+send one only when you are finished. Start a server, or anything else that should go on after the command, with \
+`command > log 2>&1 &`."""
 """What Pi's own system prompt does not say."""
 
 CUT = (
