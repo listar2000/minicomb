@@ -7,7 +7,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
 2. `engine/runner.py` copies each item into a workspace and calls the pipeline, several items at once. It catches what the pipeline raises and gives the item its status.
 3. A step makes a private copy of the workspace, runs your function on it, and swaps it in.
-4. A loop gets a sandbox from the sandbox provider, uploads the workspace, and has the harness take a turn. It downloads the files, runs the checks, and sends the problems back.
+4. A loop gets a sandbox from the sandbox provider, with the harness installed. It uploads the workspace, and runs the harness's program for a turn. It downloads the files, runs the checks, and sends the problems back.
 5. When a call finishes, it is saved to the record. On a rerun, the saved call is used instead.
 6. Everything that happens is an event. The record stores events. The run state is folded from them, and the display draws the run state.
 
@@ -39,7 +39,8 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/checks.py` | Runs checks and reports. |
 | `pipeline/agent.py` | The loop, and chats. |
 | `pipeline/rubric.py` | Judging with a model. |
-| `pipeline/sandbox.py` | Sandboxes for a pipeline's own code. |
+| `pipeline/harness.py` | Runs an agent's turns, in the same way for every harness. |
+| `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
 | `engine/record.py` | Writes and reads the record. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |

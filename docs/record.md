@@ -24,7 +24,7 @@ If the [harness](harnesses/README.md) keeps sessions, the folder of a saved call
 
 Harbor writes in `harbor/` while it works, and [its web page](harbor.md#looking-into-trials) shows what is there. Minicomb does not read it again, so you can delete it.
 
-No key that `key_env` or `pass_env` names in the settings is written to the record, except in a form that minicomb [does not find](settings.md#keys-for-an-agent), such as a part of it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no `pass_env` names, so keep them out of files and messages, and out of a sandbox's image. A session has everything that a command printed, so look for such secrets before you pass a record on. If any agent has a key from `pass_env`, treat all sessions as if they held that key. A model that thinks about a key may spell it out with spaces, and a program may print a key of several lines with a number in front of each, and minicomb finds neither.
+No key that `key_env` or `pass_env` names in the settings is written to the record, except in a form that minicomb [does not find](settings.md#keys-for-an-agent), such as a part of it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no `pass_env` names, so keep them out of files and messages, and out of a sandbox's image. A session has everything that a command printed, so look for such secrets before you pass a record on. If any agent has a key from `pass_env`, treat all sessions as if they held that key. A model that thinks about a key may spell it out with spaces, and a program may print a key of several lines with a number or a sign in front of each, as in a diff, and minicomb finds neither.
 
 ## Resuming
 

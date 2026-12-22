@@ -461,14 +461,9 @@ async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(wo
     assert "(test_engine.py:" in (await world.run_one(pipe)).reason, "not on a file of minicomb"
 
 
-def test_a_run_without_the_program_of_a_harness_is_refused_before_it_starts(monkeypatch):
+def test_a_solver_may_be_an_agent_that_only_harbor_knows():
     @step
     async def pipeline(ws):
         pass
 
-    monkeypatch.setenv("PATH", "")
-    solver, writer = AgentSettings("solver", harness="terminus-2"), AgentSettings("writer", harness="pi")
-
-    assert check_run(pipeline, None, Settings(agents={"solver": solver})), "Harbor knows this one, and we don't"
-    with pytest.raises(SettingsError, match="there is no `pi` command"):
-        check_run(pipeline, None, Settings(agents={"solver": solver, "writer": writer}))
+    assert check_run(pipeline, None, Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")}))

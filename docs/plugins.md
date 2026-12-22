@@ -13,12 +13,12 @@ A pipeline never names a plug-in, and the rest of minicomb works the same with e
 
 ## Use your own
 
-A plug-in is a class with the methods of its protocol in [`protocols.py`](../src/minicomb/protocols.py), whose docstrings are the specification. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.
+A plug-in is a class with the attributes and methods of its protocol in [`protocols.py`](../src/minicomb/protocols.py), whose docstrings are the specification. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.
 
 | Kind | Where you name it | What minicomb calls it with |
 | --- | --- | --- |
-| Harness | `harness` in `[agent.<name>]` | Nothing. Its `open` gets the agent's settings, and passes their `options` on to the model. |
-| Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because a harness may need them. |
+| Harness | `harness` in `[agent.<name>]` | Nothing. An agent's `options` are for its model, and the harness's script gets them. |
+| Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because an agent's harness gets them. |
 | Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
 | Trial runner | `use` in `[trials]` | The table's `options`. If its `pass_env` names variables, also `env`, with their values. |
 
@@ -28,6 +28,6 @@ For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` b
 
 ## Errors and retries
 
-Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
+Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, a turn, a completion and a trial run, but never a command in a sandbox.
 
 There is one exception. A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb can only repeat the whole turn, which is many requests. The files stay, but the agent forgets all that it learned in the turn.

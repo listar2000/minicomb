@@ -1,6 +1,7 @@
 """What the docs promise about themselves."""
 
 import json
+import os
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -10,7 +11,7 @@ from threading import Thread
 import pytest
 
 from minicomb import Agent, MinicombError, TransientError, step
-from minicomb.protocols import Completion, CompletionRequest, Message, ToolCall, Usage
+from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import load_plugin
 
 ROOT = Path(__file__).parents[2]
@@ -52,25 +53,36 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     assert not broken
 
 
-async def test_the_harness_in_the_guide_works(world, save_example):
+MINI = """#!/usr/bin/env python3
+# Does what mini-swe-agent would, without a model: it writes a file, and saves the chat where it is told to.
+import json, pathlib, sys
+given = dict(zip(sys.argv, sys.argv[1:]))
+pathlib.Path("plan.md").write_text(given["--task"])
+said = {"role": "assistant", "content": "I wrote it.", "extra": {"response": {
+    "usage": {"prompt_tokens": 30, "completion_tokens": 4, "cost": 0.5}}}}
+end = {"role": "exit", "content": "", "extra": {"exit_status": "Submitted", "submission": ""}}
+pathlib.Path(given["--output"]).write_text(json.dumps({"messages": [said, end]}, indent=2))
+print("Saved.")
+"""
+
+
+async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, monkeypatch):
     save_example("harnesses/custom.md")
-    world.agent("writer", harness="my_plugins:ScriptHarness", options={"effort": "low"})
-    world.command_errors = [TransientError("The sandbox did not answer")]
-    call = ToolCall("1", "bash", {"script": "echo Swim. > plan.md; echo saved"})
-    world.llm("writer", [Completion("", (call,)), Completion("", (call,)), "I wrote it."])
+    (tmp_path / "mini").write_text(MINI)
+    (tmp_path / "mini").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"})
 
     @step
     async def pipeline(ws):
-        return (await Agent("writer").work(ws, "Write plan.md.")).text
+        chat = Agent("writer").chat(ws)
+        return [await chat.say("Swim."), await chat.say("Then rest.")]
 
     item = await world.run_one(pipeline)
 
-    assert item.files["plan.md"] == "Swim.\n", item.reason
-    assert item.value == "I wrote it."
-    last = world.requests("writer")[-1]
-    assert [message.role for message in last.messages] == ["system", "user", "assistant", "tool"]
-    assert "saved" in last.messages[-1].text
-    assert last.options == {"effort": "low"}
+    assert item.value == ["I wrote it."] * 2, item.reason
+    assert item.files == {"plan.md": "Swim.\nThen rest."}
+    assert (world.state.tokens, world.state.cost_usd) == (68, 1.0)
 
 
 async def test_the_endpoint_in_the_guide_works(save_example):

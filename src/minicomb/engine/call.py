@@ -100,7 +100,7 @@ class Call:
     """The settings tables it depends on, such as `agent.writer`."""
     messages: list[Message] = field(default_factory=list)
     sessions: dict[object, Session] = field(default_factory=dict)
-    """What `KeepsSession.read_session` gave last, for each chat with an agent."""
+    """Each chat with an agent, as its harness keeps it."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
     task: asyncio.Task[Any] | None = None

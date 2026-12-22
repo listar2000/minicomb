@@ -8,8 +8,6 @@ Which tests we have, and when a new one is worth adding.
 | `tests/unit` | Details that the core suite does not reach. | Always. Must pass. |
 | `tests/live` | Real services and real money. | Only when asked. |
 
-The unit tests of the `pi` harness use the real Pi. Without the `pi` command, most of them are skipped.
-
 ## The core suite
 
 The core suite is our definition of done, so it only means something if nobody bends it.
@@ -22,7 +20,7 @@ The core suite is our definition of done, so it only means something if nobody b
 
 ## Live tests
 
-They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped. The tests with an agent also need the `pi` command.
+They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped.
 
 | Variable | What it is |
 | --- | --- |

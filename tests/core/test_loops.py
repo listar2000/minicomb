@@ -5,24 +5,6 @@ import asyncio
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, TransientError, check, step
-from minicomb.protocols import WORKSPACE, CompletionRequest, Message, Turn
-
-
-class OwnLoop:
-    """A harness and its only chat. It asks the endpoint itself, edits a file, and asks again."""
-
-    async def open(self, sandbox, agent, endpoint):
-        self._sandbox, self._model, self._endpoint = sandbox, agent.model, endpoint
-        return self
-
-    async def turn(self, message, *, on_event):
-        request = CompletionRequest(self._model, (Message("user", message),))
-        await self._endpoint.complete(request)
-        await self._sandbox.exec("echo Rain. >> draft.md", cwd=WORKSPACE)
-        return Turn((await self._endpoint.complete(request)).text)
-
-    async def close(self):
-        pass
 
 
 async def test_problems_go_back_to_the_agent_in_the_same_chat(world):
@@ -213,19 +195,6 @@ async def test_a_transient_error_is_retried_and_uses_no_attempt(world):
     turns = world.turns("writer")
     assert len(turns) == 3
     assert len({(turn.chat, turn.message) for turn in turns}) == 1, "the same message goes to the same chat"
-
-
-async def test_a_retried_completion_does_not_repeat_the_turn_so_far(world):
-    @step
-    async def pipeline(ws):
-        await Agent("writer").work(ws, "Write one line in draft.md.")
-
-    world.agent("writer", harness=f"{__name__}:OwnLoop", model="model/1")
-    world.llm("model", ["Rain it is.", TransientError("overloaded"), "Done."])
-    item = await world.run_one(pipeline)
-
-    assert item.files == {"draft.md": "Rain.\n"}, item.reason
-    assert len(world.requests("model")) == 3
 
 
 async def test_a_turn_that_takes_too_long_is_stopped_and_what_it_left_is_checked(world):
