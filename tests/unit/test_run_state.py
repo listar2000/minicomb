@@ -28,11 +28,59 @@ def test_steps_that_write_at_once_do_not_mix_their_text():
             event("text", "a", "pipe/draft#2", text="runs by."),
         ]
     )
-    assert state.items["a"].text == "A river runs by."
+    item = state.items["a"]
+    assert item.text == "A river runs by."
+
+    state.apply(event("turn_started", "a", "pipe/draft", agent="writer"))
+    state.apply(event("text", "a", "pipe/draft", text="It waits."))
+    state.apply(event("text", "a", "pipe/draft#2", text=" It is cold."))
+    assert item.text == "It waits.", "the turn that started last"
+
+    state.apply(event("step_ended", "a", "pipe/draft", outcome="done"))
+    assert item.text == "A river runs by. It is cold."
+
+
+def test_an_item_shows_the_attempt_and_the_retry_of_a_step_that_still_runs():
+    state = fold(
+        [
+            *started("a"),
+            event("step_started", "a", "pipe"),
+            event("step_started", "a", "pipe/draft"),
+            event("step_started", "a", "pipe/draft#2"),
+            event("attempt_started", "a", "pipe/draft", attempt=1, attempts=3, agent="writer"),
+            event("attempt_started", "a", "pipe/draft#2", attempt=2, attempts=3, agent="writer"),
+            event("retry_started", "a", "pipe/draft", retry=1, retries=3, wait_s=5, error="rate limited"),
+            event("retry_started", "a", "pipe/draft#2", retry=2, retries=3, wait_s=5, error="overloaded"),
+        ]
+    )
+    item = state.items["a"]
+    assert (item.attempt, item.retrying, item.retry) == (2, "overloaded", 2)
+
+    state.apply(event("retry_ended", "a", "pipe/draft#2"))
+    assert (item.retrying, item.retry) == ("rate limited", 1), "the other step still waits"
 
     state.apply(event("step_ended", "a", "pipe/draft#2", outcome="done"))
-    state.apply(event("text", "a", "pipe/draft", text=" for hours."))
-    assert state.items["a"].text == "The heron stands still for hours."
+    assert item.attempt == 1
+
+    state.apply(event("step_ended", "a", "pipe/draft", outcome="failed"))
+    assert (item.retrying, item.retry) == (None, 0), "its step gave up without a `retry_ended`"
+    assert (item.attempt, item.attempts) == (0, 0), "the outer step has had no loop yet"
+
+
+def test_an_attempt_belongs_to_the_step_whose_loop_it_is():
+    state = fold(
+        [
+            *started("a"),
+            event("step_started", "a", "pipe"),
+            event("attempt_started", "a", "pipe", attempt=3, attempts=3, agent="writer"),
+            event("step_started", "a", "pipe/photos"),
+        ]
+    )
+    item = state.items["a"]
+    assert (item.attempt, item.attempts) == (0, 0), "the inner step has had no loop yet"
+
+    state.apply(event("attempt_started", "a", "pipe", attempt=1, attempts=2, agent="reviewer"))
+    assert (item.attempt, item.attempts) == (1, 2), "a loop runs beside the inner step"
 
 
 def test_items_that_were_cut_off_wait_to_run_again():
