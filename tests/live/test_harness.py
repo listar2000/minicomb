@@ -12,7 +12,7 @@ from tests.live.needs import GATEWAY_KEY, GATEWAY_URL, MODAL_KEYS, MODEL, needs
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(GATEWAY_KEY, MODEL, *MODAL_KEYS)]
 
 
-@pytest.mark.parametrize("name", ["basic", "claude-code", "pi"])
+@pytest.mark.parametrize("name", ["claude-code", "pi"])
 async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp_path):
     source, result = tmp_path / "source", tmp_path / "result"
     source.mkdir()

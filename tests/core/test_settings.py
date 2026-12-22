@@ -6,7 +6,7 @@ import pytest
 
 from minicomb import SettingsError
 from minicomb.plugins.endpoint import OpenAIEndpoint
-from minicomb.plugins.harnesses.basic import BasicHarness
+from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
 from minicomb.settings import (
     AgentSettings,
     EndpointSettings,
@@ -215,7 +215,7 @@ def test_a_plugin_is_named_by_a_built_in_name_or_by_module_and_attribute(tmp_pat
     )
     monkeypatch.syspath_prepend(tmp_path)
 
-    assert isinstance(load_plugin("harness", "basic", {}), BasicHarness)
+    assert isinstance(load_plugin("harness", "claude-code", {}), ClaudeCodeHarness)
     assert isinstance(load_plugin("endpoint", "openai", {"url": "http://localhost/v1", "key": "k"}), OpenAIEndpoint)
     assert load_plugin("sandbox", "machines_plugin:Provider", {"region": "eu"}).region == "eu"
 

@@ -8,7 +8,7 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
 from minicomb.engine.record import open_record
-from minicomb.protocols import Completion, ToolCall, Turn, TurnEvent, Usage
+from minicomb.protocols import Turn, TurnEvent, Usage
 from tests.support.fakes import FakeHarnessChat, FakeSandboxProvider
 from tests.support.world import KEY
 
@@ -185,24 +185,24 @@ async def test_a_stopped_turn_in_a_chat_goes_back_and_keeps_its_edits(world):
     ("end", "costs"),
     [("time limit", [0.25, None]), ("failure", [0.25, None]), ("cancellation", [0.25, None]), ("refusal", [])],
 )
-async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(world, end, costs):
+async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(world, monkeypatch, end, costs):
     @step
     async def pipeline(ws):
         with suppress(MinicombError, TimeoutError):
             async with asyncio.timeout(0.3 if end == "cancellation" else 20):
                 await Agent("helper").chat(ws).say("Look around.")
 
-    async def model(request):
+    async def turn(self, message, *, on_event):
         if end == "refusal":
-            raise TransientError("rate limited")
-        if request.messages[-1].role != "tool":
-            return Completion("", (ToolCall("call-1", "bash", {"command": "ls"}),), Usage(100, 20, 0.25))
+            raise MinicombError("no credit")
+        on_event(TurnEvent("usage", usage=Usage(100, 20, 0.25)))
+        on_event(TurnEvent("tool", "ls"))
         if end == "failure":
-            raise TransientError("the connection was lost")
+            raise MinicombError("the connection was lost")
         await asyncio.Event().wait()
 
-    world.agent("helper", harness="basic", model="model/1", turn_timeout_s=0.3 if end == "time limit" else 20)
-    world.llm("model", model)
+    monkeypatch.setattr(FakeHarnessChat, "turn", turn)
+    world.agent("helper", turn_timeout_s=0.3 if end == "time limit" else 20)
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
@@ -210,18 +210,19 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
     assert [event.data["cost_usd"] for event in events if event.kind == "usage"] == costs
 
 
-async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes_and_counts_none_twice(world):
+async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes_and_counts_none_twice(world, monkeypatch):
     @step
     async def pipeline(ws):
         await Agent("helper").chat(ws).say("Look around.")
 
-    async def model(request):
-        if request.messages[-1].role != "tool":
-            return Completion("", (ToolCall("call-1", "bash", {"command": "ls"}),), Usage(100, 20, 0.25))
-        return Completion("Done.", usage=Usage(150, 30, 0.5))
+    async def turn(self, message, *, on_event):
+        on_event(TurnEvent("usage", usage=Usage(100, 20, 0.25)))
+        on_event(TurnEvent("tool", "ls"))
+        on_event(TurnEvent("usage", usage=Usage(150, 30, 0.5)))
+        return Turn("Done.", Usage(250, 50, 0.75))
 
-    world.agent("helper", harness="basic", model="model/1")
-    world.llm("model", model)
+    monkeypatch.setattr(FakeHarnessChat, "turn", turn)
+    world.agent("helper")
     await world.run_one(pipeline)
 
     events = [event for event in open_record(world.out).events() if event.kind in ("usage", "tool")]
