@@ -6,7 +6,7 @@ from contextlib import suppress
 
 import pytest
 
-from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step
+from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
 from minicomb.protocols import Completion, ToolCall
 from minicomb.record import open_record
 from tests.support.fakes import FakeSandboxProvider
@@ -217,6 +217,25 @@ async def test_json_in_a_code_block_is_accepted(world, reply):
     world.llm("editor", [reply])
 
     assert (await world.run_one(pipeline)).value == {"size": 9}
+
+
+def has_a_title(ws):  # Its author forgot `@check`.
+    yield "add a title"
+
+
+@pytest.mark.parametrize("checks", [[has_a_title], [(check(has_a_title), has_a_title)]])
+async def test_a_function_without_check_is_an_error_before_the_model_is_asked(world, checks):
+    @step
+    async def pipeline(ws):
+        with pytest.raises(TypeError, match="has_a_title is not a check"):
+            await verify(ws, checks)
+        await Agent("writer").work(ws, "Write a page.", until=checks)
+
+    world.agent("writer", lambda turn: turn.write("page.md", "# Bees"))
+    item = await world.run_one(pipeline)
+
+    assert (item.status, world.turns("writer"), world.sandboxes) == ("failed", [], [])
+    assert "has_a_title is not a check. A function needs `@check` above it." in item.reason
 
 
 async def test_a_wrong_schema_is_an_error_before_the_model_is_asked(world):
