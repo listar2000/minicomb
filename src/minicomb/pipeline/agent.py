@@ -79,6 +79,8 @@ class Work:
     """The agent's turns. It is 0 when `check_first` found nothing to do."""
     text: str
     """The agent's last message. It is empty when the files passed before the agent was asked anything."""
+    report: Report
+    """What the checks in `until` said last, with a rubric's points and reasons."""
 
 
 class Chat:
@@ -206,7 +208,8 @@ class Agent:
                     message = reply.unfinished
 
             await _replace(ws, files)
-            return Work(used, text)
+            own = report.results[1:] if makes else report.results  # The check of `makes` is not one of the pipeline's.
+            return Work(used, text, Report(own))
 
         with changing(ws):
             arguments = {
