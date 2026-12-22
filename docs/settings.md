@@ -47,6 +47,7 @@ use = "harbor"
 
 [trials.options]
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
+retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.

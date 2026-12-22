@@ -10,7 +10,7 @@ use = "harbor"
 
 [trials.options]
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
-retry = { max_retries = 2 }
+retry = { max_retries = 2, min_wait_sec = 10 }
 
 [agent.solver]
 harness = "terminus-2"
@@ -25,7 +25,7 @@ It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [ins
 
 `environment.type` says where the trials run. Without it, that is `docker` on your machine. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
 
-`retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service. Without it, such a fault can cost the trial its reward, or even count as a failure of the solver.
+`retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service, and after any error that Harbor does not know. When no retry is left, the trial has no reward, and its `error` names the fault. If an error that Harbor does not know is the solver's own, `override_error_policy = { NameOfTheError = { should_retry = false } }` keeps the reward. Minicomb itself runs all the trials again only when Harbor was killed or lost a result.
 
 `artifacts` names files or folders in the solver's sandbox that Harbor keeps for each trial, in the trial's `artifacts/`. With `artifacts = ["/app"]`, for a task whose solver works in `/app`, you and your agents can see what each solver left there. Leave out what is large with `{ source = "/app", exclude = ["node_modules"] }`.
 
@@ -42,7 +42,7 @@ pass_env = ["DAYTONA_API_KEY"]
 
 [trials.options]
 environment = { type = "daytona" }
-retry = { max_retries = 2 }
+retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
 Such a service also needs Harbor's own extra for it: add `--with "harbor[daytona]"` when you install minicomb. The values of the variables come from the [same places](settings.md#keys) as other keys, and a run does not start while one is missing.

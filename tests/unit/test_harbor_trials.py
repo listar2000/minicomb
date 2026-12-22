@@ -4,9 +4,11 @@ import asyncio
 import itertools
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from typing import Any
 
 import pytest
+from harbor.models.trial.error_policy import ErrorPolicyOverride, policy_for
 
 from minicomb import SettingsError, TransientError
 from minicomb.plugins.endpoint import OpenAIEndpoint
@@ -17,11 +19,6 @@ from tests.support.world import write_files
 
 KEY = "sk-secret-0123456789"
 SOLVER = AgentSettings(harness="terminus-2", model="some/model", turn_timeout_s=600)
-
-PRINTED = """Command failed (exit 1): python page.py
-Traceback (most recent call last):
-  File "page.py", line 1, in <module>
-modal.exception.ConnectionError: no route to Modal"""
 
 START = """
 import json, os, signal, sys, time
@@ -84,11 +81,11 @@ def result(
     valid: bool = True,
     agent: dict[str, Any] | None = SPENT,
     steps: list[dict[str, Any]] | None = None,
-    origin: str = "harbor",
+    should_retry: bool | None = None,
 ) -> str:
-    """A script that leaves two trials with this result."""
-    traceback = f'Traceback (most recent call last):\n  File "trial.py", line 1, in run\n{origin}.{error}: {message}\n'
-    fault = {"exception_type": error, "exception_message": message, "exception_traceback": traceback}
+    """A script that leaves two trials with this result. `should_retry` overrides what Harbor knows about the error."""
+    policy = policy_for(error, ErrorPolicyOverride(should_retry=should_retry))
+    fault = {"exception_type": error, "exception_message": message, "policy": asdict(policy)}
     content: dict[str, Any] = {
         "reward_valid": valid,
         "verifier_result": {"rewards": rewards},
@@ -109,10 +106,10 @@ def result(
         (result(None, "RewardFileNotFoundError", valid=False), None, "RewardFileNotFoundError: it broke"),
         (result({}, valid=False), None, "no reward"),
         (result({"reward": 0}, "ApiRateLimitError", valid=False), None, "ApiRateLimitError: it broke"),
+        (result({"reward": 0}, "ConnectionError"), None, "ConnectionError: it broke"),
+        (result({"reward": 0}, "TheSolversError", should_retry=False), 0, None),
         (result({"reward": 0}, "AgentTimeoutError"), 0, None),
         (result({"reward": 0}, "AgentTimeoutError", agent=spent(0, 0, 0)), None, "never answered"),
-        (result({"reward": 0}, "NonZeroAgentExitCodeError", PRINTED), 0, None),
-        (result(None, "ImageBuildError", valid=False, origin="modal.exception"), None, "ImageBuildError: it broke"),
     ],
     ids=[
         "graded",
@@ -122,10 +119,10 @@ def result(
         "tests that crash",
         "tests that write nothing",
         "a service that failed",
+        "a sandbox service that failed",
+        "an error that the settings call the solver's",
         "a solver that was too slow",
         "a service that never answered",
-        "a solver whose own program failed on Modal",
-        "an image that does not build",
     ],
 )
 async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(run, script, reward, reason):
@@ -141,15 +138,13 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
 @pytest.mark.parametrize(
     "script",
     [
-        result({"reward": 0}, "ConnectionError", origin="modal.exception"),
-        "accept(); sys.exit('modal.exception.ServiceError: try later')",
         "os.kill(os.getpid(), signal.SIGKILL)",
         result({"reward": 1}) + "; os.remove(folder / 'task__1' / 'result.json')",
         result({"reward": 1}) + "; (folder / 'task__1' / 'result.json').write_text('{')",
     ],
-    ids=["during a trial", "around the trials", "Harbor was killed", "a missing result", "half a result"],
+    ids=["Harbor was killed", "a missing result", "half a result"],
 )
-async def test_a_fault_of_the_platform_is_transient_even_if_the_tests_graded_the_trial(run, script):
+async def test_a_harbor_that_leaves_no_results_is_worth_another_try(run, script):
     with pytest.raises(TransientError):
         await run(script)
 
@@ -175,7 +170,7 @@ asked.write_text("x" * (times + 1))
 """
     write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": log})
 
-    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False, origin="modal.exception"))
+    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False))
 
     for trial in trials:
         error, _, reason = trial.error.partition("\nThe end of the build log:\n")
@@ -190,7 +185,7 @@ asked.write_text("x" * (times + 1))
 async def test_a_trial_whose_build_log_modal_does_not_give_has_only_the_error(run, tmp_path):
     write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": "raise SystemExit('no token')"})
 
-    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False, origin="modal.exception"))
+    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False))
 
     assert {trial.error for trial in trials} == {f"ImageBuildError: {UNBUILT}"}
 
