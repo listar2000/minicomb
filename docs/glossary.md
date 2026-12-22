@@ -38,7 +38,7 @@ Said of an [item](#item) whose pipeline returned. Checks pass, items are done.
 
 ## Endpoint
 
-A service that answers completion requests, such as Vercel AI Gateway or Amazon Bedrock.
+A service that answers completion requests, such as Vercel AI Gateway or Amazon Bedrock ([endpoints](endpoints/README.md)).
 
 ## Event
 
@@ -58,7 +58,7 @@ A separate copy of a [workspace](#workspace) that a pipeline makes with `fork`, 
 
 ## Harness
 
-The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code.
+The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code ([harnesses](harnesses/README.md)).
 
 ## Item
 
@@ -154,7 +154,7 @@ An isolated machine where commands run.
 
 ## Sandbox provider
 
-The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker or Modal.
+The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker or Modal ([sandboxes](sandboxes/README.md)).
 
 ## Saved call
 
