@@ -1,23 +1,22 @@
-# What a commit has to pass. CI runs the same on all files. The tools come from uv.lock, so everyone has the same version.
+# What a commit has to pass. CI runs the same. The tools come from uv.lock, so everyone has the same versions.
 # To add a rule, see docs/dev/style.md.
 repos:
   - repo: local
     hooks:
+      # Without file names, each looks at the whole folder: also at new files, and at the Python examples in the docs.
       - id: ruff-check
         name: Lint (ruff check)
         entry: uv run ruff check --fix
         language: system
-        types: [python]
-        require_serial: true
+        pass_filenames: false
       - id: ruff-format
         name: Format (ruff format)
         entry: uv run ruff format
         language: system
-        types: [python]
-        require_serial: true
+        pass_filenames: false
       - id: ty
         name: Types (ty check)
-        entry: uv run ty check
+        # Without the extras, ty would not find the packages that built-in plug-ins import.
+        entry: uv run --all-extras ty check
         language: system
-        types: [python]
         pass_filenames: false

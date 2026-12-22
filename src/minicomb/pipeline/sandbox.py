@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from minicomb.engine.context import plugin, retrying, settings, to_the_end
 from minicomb.errors import FileProblem, SettingsError, TransientError
-from minicomb.protocols import Sandbox, SandboxSpec
+from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 from minicomb.settings import SandboxSettings
 from minicomb.workspace import Workspace
 
@@ -90,7 +90,7 @@ async def _opened(name: str, spec: SandboxSpec, *, from_settings: bool) -> Async
             raise SettingsError(f"sandbox.{name}: `build` does not build: {problem.reason}") from problem
         raise
     try:
-        yield _RetryingSandbox(sandbox)  # ty: ignore[invalid-yield]
+        yield _RetryingSandbox(sandbox)
     finally:
         await _stop(sandbox)
 
@@ -100,14 +100,29 @@ class _RetryingSandbox:
 
     def __init__(self, sandbox: Sandbox) -> None:
         self._sandbox = sandbox
-        self.exec = sandbox.exec
-        self.stop = sandbox.stop
+
+    async def exec(
+        self,
+        command: str,
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        stdin: str | None = None,
+        timeout_s: float | None = None,
+        on_output: Callable[[str], None] | None = None,
+    ) -> ExecResult:
+        return await self._sandbox.exec(
+            command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output
+        )
 
     async def upload(self, source: Path, target: str) -> None:
         await retrying(lambda: self._sandbox.upload(source, target))
 
     async def download(self, source: str, target: Path) -> None:
         await retrying(lambda: self._sandbox.download(source, target))
+
+    async def stop(self) -> None:
+        await self._sandbox.stop()
 
 
 async def _stop(sandbox: Sandbox) -> None:

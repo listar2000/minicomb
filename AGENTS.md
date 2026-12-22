@@ -21,7 +21,7 @@ The specification is the docstrings in `src/minicomb`, the user guides in `docs/
 | `uv run python scripts/progress.py` | Show how much of the core suite passes. |
 | `uv run python scripts/progress.py --against origin/main` | Also list core tests that you broke. |
 | `uv run pre-commit run --all-files` | Format, lint and check types, as CI does. |
-| `uv run pre-commit install` | Do the same before each commit, for the files in it. Once for each clone. |
+| `uv run pre-commit install` | Do the same before each commit. Run it once, in the main clone and not in a worktree. |
 
 Live tests in `tests/live` spend real money. Run them only when the person you work for has asked for it.
 

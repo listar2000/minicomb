@@ -39,7 +39,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ANN001", "ANN002", "ANN003", "ASYNC", "TID251"]
-ignore = ["ASYNC240"]  # Asking the disk about one path is quick enough for the event loop.
+ignore = ["ASYNC240"]  # It refuses every use of the disk, also a quick one. A reviewer has to notice the slow ones.
 
 [tool.ruff.lint.per-file-ignores]
 "examples/**" = ["ANN"]

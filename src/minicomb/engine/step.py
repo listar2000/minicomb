@@ -32,6 +32,7 @@ class Step:
         if not inspect.iscoroutinefunction(function):
             raise TypeError(f"a step has to be a function made with `async def`, and {function} is not")
         update_wrapper(self, function)
+        # `def` gives it a name, but a callable need not have one.
         self.name = function.__name__  # ty: ignore[missing-attribute]
         self.needs = needs
         self.makes = makes
