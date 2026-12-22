@@ -164,7 +164,7 @@ async def _run_harbor(folder: Path, variables: Mapping[str, str]) -> int:
             env={
                 **variables,
                 "HARBOR_TELEMETRY": "off",
-                # Harbor and LiteLLM would add the variables of a `.env` file that they find.
+                # Harbor and LiteLLM would add the variables of a `.env` file that they find. Needs python-dotenv 1.2.
                 "PYTHON_DOTENV_DISABLED": "1",
                 # So that a solver's `package.module:Class` is found where minicomb finds its own plug-ins.
                 "PYTHONPATH": os.pathsep.join(map(os.path.abspath, sys.path)),
@@ -249,9 +249,19 @@ def _is_of_the_platform(fault: Mapping[str, str]) -> bool:
 
 def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
     """What an agent used in all its steps. A number that Harbor does not know for one of them is unknown."""
-    totals = []
-    for name in ("n_input_tokens", "n_output_tokens", "cost_usd"):
-        numbers: list[Any] = [step.get(name) for step in steps]
-        totals.append(None if None in numbers else sum(numbers))
-    input_tokens, output_tokens, cost_usd = totals
-    return None if input_tokens is None or output_tokens is None else Usage(input_tokens, output_tokens, cost_usd)
+
+    def total(numbers: Sequence[Any]) -> Any:
+        return None if None in numbers else sum(numbers)
+
+    input_tokens = total([step.get("n_input_tokens") for step in steps])
+    output_tokens = total([step.get("n_output_tokens") for step in steps])
+    if input_tokens is None or output_tokens is None:
+        return None
+    return Usage(input_tokens, output_tokens, total([_cost(step) for step in steps]))
+
+
+def _cost(step: Mapping[str, Any]) -> float | None:
+    # Some agents, such as mini-swe-agent, report 0 when they do not know the model's price.
+    used_tokens = step["n_input_tokens"] or step["n_output_tokens"]
+    cost = step.get("cost_usd")
+    return None if cost == 0 and used_tokens else cost

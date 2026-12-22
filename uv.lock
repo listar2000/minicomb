@@ -1713,7 +1713,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "modal", marker = "extra == 'modal'", specifier = ">=1.7.1" },
-    { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "python-dotenv", specifier = ">=1.2" },
     { name = "rich", specifier = ">=13.7" },
 ]
 provides-extras = ["modal", "harbor"]

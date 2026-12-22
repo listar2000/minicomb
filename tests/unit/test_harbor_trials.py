@@ -254,12 +254,25 @@ async def test_a_sandbox_that_harbor_forgot_is_stopped_whatever_the_outcome(run,
     [
         (SPENT, None, Usage(500, 90, 0.5)),
         (spent(500, 90, None), None, Usage(500, 90, None)),
+        (spent(500, 90, 0), None, Usage(500, 90, None)),
+        (spent(0, 0, 0), None, Usage(0, 0, 0)),
         (spent(None, None, None), None, None),
         (None, [SPENT, spent(20, 10, 0.25)], Usage(520, 100, 0.75)),
         (None, [SPENT, spent(20, 10, None)], Usage(520, 100, None)),
+        (None, [SPENT, spent(20, 10, 0)], Usage(520, 100, None)),
         (None, [SPENT, spent(None, None, None)], None),
     ],
-    ids=["all", "no cost", "nothing", "steps", "steps, one without a cost", "steps, one without anything"],
+    ids=[
+        "all",
+        "no cost",
+        "a price that the solver does not know",
+        "no tokens",
+        "nothing",
+        "steps",
+        "steps, one without a cost",
+        "steps, one without a known price",
+        "steps, one without anything",
+    ],
 )
 async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, agent, steps, usage):
     for trial in await run(result({"reward": 1}, agent=agent, steps=steps)):

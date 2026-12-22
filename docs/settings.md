@@ -72,7 +72,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 
 `terminus-2` runs on your machine and works in the task's sandbox from there. Most other Harbor agents, such as `claude-code`, are installed in that sandbox and need the key there, so the solver could read it. With `docker`, the key is then also in the list of processes of your machine while a command of the agent runs. If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, it could not install one.
 
-`environment` in the options of `[trials]` can be `modal`, or any type of Harbor environment that needs no key, such as `docker`. Other services do not work, because Harbor takes their keys only from environment variables, where a task could read them.
+`environment` in the options of `[trials]` can be `modal`, or any type of Harbor environment that needs no key, such as `docker`. Other services do not work, because Harbor takes their keys only from environment variables, where a task could read them. Variables for a proxy, such as `HTTPS_PROXY`, are not passed on to Harbor either, because they can hold a password.
 
 ## Keys
 
