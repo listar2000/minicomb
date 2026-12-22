@@ -182,6 +182,24 @@ async def test_results_hold_only_what_the_pipeline_makes_and_only_for_items_that
     assert open_record(world.out).item("pond").results is None
 
 
+async def test_without_makes_results_hold_every_file_but_nothing_from_outside(world, tmp_path):
+    (tmp_path / "secret.md").write_text("not for the results")
+
+    @step
+    async def pipeline(ws):
+        ws.write("page.md", "heron")
+        ws.write(".index/birds", "1")
+        (ws.path / "out.md").symlink_to(tmp_path / "secret.md")
+
+    await world.run_one(pipeline)
+    [results] = (world.out / "results").iterdir()
+    assert sorted(path.relative_to(results).as_posix() for path in results.rglob("*")) == [
+        ".index",
+        ".index/birds",
+        "page.md",
+    ]
+
+
 async def test_a_call_can_be_saved_when_its_workspace_holds_a_pipe(world):
     async def nothing(start):
         return None

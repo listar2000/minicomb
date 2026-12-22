@@ -25,7 +25,7 @@ async def outline(ws, sections=4): ...
 
 A step works on a private copy. If it raises, the workspace stays as it was. So a workspace never holds half a step's work.
 
-`needs` and `makes` are the files that must be there before and after. A step can take other arguments and return a value. Both must be made of JSON values, tuples, workspaces, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Anything else raises `TypeError`, and so does what would come back from the record as something else, such as an enum. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. The value that the pipeline returns is shown for each item by `minicomb show`, so a small dictionary works well.
+`needs` and `makes` are the files that must be there before and after. What the pipeline's own step `makes` is also what the run delivers, in [`results/`](record.md). A step can take other arguments and return a value. Both must be made of JSON values, tuples, workspaces, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Anything else raises `TypeError`, and so does what would come back from the record as something else, such as an enum. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. The value that the pipeline returns is shown for each item by `minicomb show`, so a small dictionary works well.
 
 Two steps cannot change one workspace at the same time. To run steps at once, give each a fork:
 

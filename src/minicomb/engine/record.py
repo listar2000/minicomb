@@ -211,9 +211,10 @@ class ItemWriter:
             elif forgiven:
                 call = replace(call, outcome="cut off", until_again=False, problems=(), rejection=None, result=None)
                 _write_json(call.folder / "call.json", _as_json(call))
-        shutil.rmtree(self._results, ignore_errors=True)
-        # Last, so that an item that was not made ready still counts as ended.
+        # Not before the rest, so that an item that was not made ready still counts as ended.
         (self._folder / "outcome.json").unlink(missing_ok=True)
+        # And these after it, so that no item counts as done without them.
+        shutil.rmtree(self._results, ignore_errors=True)
 
     def start(self, files: Workspace, copies: Path) -> None:
         """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`."""
@@ -283,20 +284,21 @@ class ItemWriter:
             new.rename(workspace)
             shutil.rmtree(old, ignore_errors=True)
 
-    def deliver(self, patterns: Sequence[str]) -> None:
-        """Copy the files that match `patterns` from `workspace/` to `results/<id>/`, or all files if there are none."""
-        new = self._folder / ".new-results"
+    def prepare_results(self, patterns: Sequence[str]) -> None:
+        """Copy the files in `workspace/` that match `patterns`, or all of them without any, for `end` to deliver."""
+        new = self._folder / _NEW_RESULTS
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir()
-        Workspace(new).adopt(Workspace(self._folder / "workspace"), *patterns)
-        shutil.rmtree(self._results, ignore_errors=True)
-        self._results.parent.mkdir(exist_ok=True)
-        new.rename(self._results)
+        # With a pattern, no link arrives that leads out of the workspace.
+        Workspace(new).adopt(Workspace(self._folder / "workspace"), *(patterns or ["**"]))
 
     def end(self, status: Status, reason: str | None, problems: Sequence[str], value: Any) -> None:
-        """`value` is what `readable` gives."""
-        if status != "done":
-            shutil.rmtree(self._results, ignore_errors=True)  # A run that crashed may have left them.
+        """`value` is what `readable` gives. An item that is done needs `prepare_results` first."""
+        new = self._folder / _NEW_RESULTS
+        if status == "done":
+            self._results.parent.mkdir(exist_ok=True)
+            new.rename(self._results)
+        shutil.rmtree(new, ignore_errors=True)
         ended = {"status": status, "reason": reason, "problems": problems, "value": value}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
 
@@ -384,6 +386,7 @@ def steps_in(path: str) -> set[str]:
 
 
 _NEXT = ".new-workspace"
+_NEW_RESULTS = ".new-results"
 
 
 def _lock(file: BinaryIO, kind: int) -> bool:

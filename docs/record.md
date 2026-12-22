@@ -15,7 +15,7 @@ runs/june/
 
 You can rely on `results/<id>/`, `items/<id>/workspace/`, `items/<id>/outcome.json` and `events.jsonl`. Other files may change between versions. In Python, `minicomb.engine.record.open_record` reads all of it.
 
-`results/<id>/` holds the files that match the `makes` of the pipeline's own step, or all of them if it has none. It is a copy, so `results/` is all you need to pass on. An item that is rejected, failed or running again has no folder there.
+`results/<id>/` holds the files that match the `makes` of the pipeline's own step, or all of them if it has none. It is a copy, so `results/` is all you need to pass on. A link to a file arrives as that file. A link to a folder, or out of the workspace, is left out. Only an item that is done has a folder there. (If the run crashes in the moment when an item ends, the folder may come without the `done`, until the item runs again.)
 
 `workspace/` follows every step on the item's own files, inner ones too, but not steps on forks. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
