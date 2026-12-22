@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 dependencies = ["httpx>=0.27", "jsonschema>=4.21", "python-dotenv>=1.0", "rich>=13.7"]
 
 [project.optional-dependencies]
-modal = ["modal>=1.5"]
+modal = ["modal>=1.7.1"]
 harbor = ["harbor[modal]>=0.24"]
 
 [project.scripts]

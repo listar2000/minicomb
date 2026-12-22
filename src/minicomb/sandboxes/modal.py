@@ -1,4 +1,8 @@
-"""The `modal` sandbox provider: Modal sandboxes. It needs the `modal` extra."""
+"""The `modal` sandbox provider: Modal sandboxes, in an app called `minicomb`.
+
+It needs the `modal` extra, and a token: from `modal token new`, or in `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Modal
+allows a lifetime of up to 24 hours.
+"""
 
 from __future__ import annotations
 
@@ -35,9 +39,6 @@ from modal.types import SandboxState
 from minicomb.errors import FileProblem, MinicombError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
-APP = "minicomb"
-"""The Modal app that the sandboxes belong to."""
-
 TRANSIENT = (
     ServiceError,
     InternalError,
@@ -67,15 +68,16 @@ UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -
 PACK = 'cd "$1" || exit 3; tar -cf - .'
 
 PIECE = 8 * 1024 * 1024
-KILL_LIMIT_S = 30
-LOG_LIMIT_S = 30
+LIMIT_S = 30
+"""How long to wait for something that takes Modal a few seconds at most."""
 LOG_END = "Terminating task due to error"
+"""How the last line of the log of a failed build begins."""
 
 
 class ModalProvider:
     async def create(self, spec: SandboxSpec) -> Sandbox:
         with _modal_errors():
-            app = await modal.App.lookup.aio(APP, create_if_missing=True)
+            app = await modal.App.lookup.aio("minicomb", create_if_missing=True)
             image = await _build(spec, app)
             creating = asyncio.ensure_future(
                 modal.Sandbox.create.aio(
@@ -101,9 +103,9 @@ class ModalProvider:
 
 
 async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
-    """Stop a sandbox that nobody will use. Modal may still be starting it."""
+    """Stop a sandbox that nobody will use. Modal may still be starting it. If this fails, its lifetime ends it."""
     with suppress(Exception):
-        sandbox = await asyncio.wait_for(creating, KILL_LIMIT_S)
+        sandbox = await asyncio.wait_for(creating, LIMIT_S)
         await sandbox.terminate.aio()
 
 
@@ -111,7 +113,7 @@ async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
     if spec.build:
         dockerfile = spec.build / "Dockerfile"
         if not dockerfile.is_file() or not dockerfile.resolve().is_relative_to(spec.build.resolve()):
-            raise FileProblem("There is no Dockerfile in the folder to build.")
+            raise FileProblem("The folder to build has no Dockerfile of its own.")
         image = modal.Image.from_dockerfile(dockerfile, context_dir=spec.build)
     else:
         assert spec.image
@@ -121,6 +123,7 @@ async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
     try:
         return await image.build.aio(app)
     except ImageBuildError as error:
+        # Only the text tells a build that Modal stopped from one that failed.
         if "external shut-down" in str(error):
             raise TransientError(f"Modal: {error}") from error
         log = await _build_log(image)
@@ -135,7 +138,7 @@ async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
 
 async def _build_log(image: modal.Image) -> str:
     """The end of the log of a build that failed. Its last lines reach Modal's log some seconds after the failure."""
-    deadline = time.monotonic() + LOG_LIMIT_S
+    deadline = time.monotonic() + LIMIT_S
     while True:
         log = "".join([entry.message async for entry in image.logs.tail.aio()])
         if LOG_END in log or time.monotonic() > deadline:
@@ -158,6 +161,8 @@ class ModalSandbox:
         timeout_s: float | None = None,
         on_output: Callable[[str], None] | None = None,
     ) -> ExecResult:
+        if "\0" in command:
+            raise ValueError("A command cannot contain a NUL character.")
         pieces: list[str] = []
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
@@ -174,7 +179,7 @@ class ModalSandbox:
 
     async def upload(self, source: Path, target: str) -> None:
         with tempfile.TemporaryFile() as archive:
-            await _in_thread(_pack, source, archive)
+            await _in_thread(lambda: _pack(source, archive))
             exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
         if exit_code:
             raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
@@ -185,7 +190,7 @@ class ModalSandbox:
             # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
             if exit_code > 1:
                 raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
-            await _in_thread(_unpack, archive, target)
+            await _in_thread(lambda: _unpack(archive, target))
 
     async def stop(self) -> None:
         with _modal_errors():
@@ -209,13 +214,16 @@ class ModalSandbox:
             process = await self._sandbox.exec.aio(
                 "bash", "-c", script, "bash", argument, workdir=cwd, env={**(env or {}), MARK: mark}, text=False
             )
-            async with asyncio.TaskGroup() as group:
-                feeding = group.create_task(_feed(process, given))
-                errors = group.create_task(process.stderr.read.aio())
-                async for piece in process.stdout:
-                    receive(piece)
-                exit_code = await process.wait.aio()
-                feeding.cancel()
+            try:
+                async with asyncio.TaskGroup() as group:
+                    feeding = group.create_task(_feed(process, given))
+                    errors = group.create_task(process.stderr.read.aio())
+                    async for piece in process.stdout:
+                        receive(piece)
+                    exit_code = await process.wait.aio()
+                    feeding.cancel()
+            except ExceptionGroup as failed:
+                raise failed.exceptions[0] from None
             return exit_code, errors.result()
 
         limit = self._ends_at + 60 - time.monotonic() if timeout_s is None else timeout_s
@@ -240,22 +248,23 @@ class ModalSandbox:
                 command.cancel()
 
     async def _kill(self, mark: str, command: asyncio.Task[tuple[int, bytes]]) -> None:
-        """Kill everything a command started, and wait for it to end.
+        """Kill a command and everything it started.
 
-        Modal may still be starting the command, so one look may come too early.
+        Modal may still be starting it, so only a look after its end is sure to find everything.
         """
-        async with asyncio.timeout(KILL_LIMIT_S):
-            while True:
+        async with asyncio.timeout(LIMIT_S):
+            ended = False
+            while not ended:
+                ended = command.done()
                 killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", mark, timeout=10)
                 await killing.wait.aio()
-                if (await asyncio.wait({command}, timeout=1))[0]:
-                    return
+                await asyncio.wait({command}, timeout=1)
 
     async def _check_running(self) -> None:
         """Raise if the sandbox has ended, which looks as if somebody had killed the command."""
         status = await self._sandbox.status.aio()
         if status.state in (SandboxState.TERMINATING, SandboxState.TERMINATED):
-            raise MinicombError(f"The Modal sandbox has ended: {status.message}")
+            raise MinicombError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
 
 
 @contextmanager
@@ -264,7 +273,7 @@ def _modal_errors() -> Iterator[None]:
     try:
         yield
     except TRANSIENT as error:
-        raise TransientError(f"Modal: {error or type(error).__name__}") from error
+        raise TransientError(f"Modal: {str(error) or type(error).__name__}") from error
 
 
 async def _feed(process: ContainerProcess[bytes], given: BinaryIO) -> None:
@@ -278,9 +287,9 @@ async def _feed(process: ContainerProcess[bytes], given: BinaryIO) -> None:
         await process.stdin.drain.aio()
 
 
-async def _in_thread[**P](function: Callable[P, None], *args: P.args, **kwargs: P.kwargs) -> None:
+async def _in_thread(work: Callable[[], None]) -> None:
     """As `asyncio.to_thread`, but a cancelled call ends only when the thread has, so it cannot go on writing files."""
-    working = asyncio.ensure_future(asyncio.to_thread(function, *args, **kwargs))
+    working = asyncio.ensure_future(asyncio.to_thread(work))
     try:
         await asyncio.shield(working)
     finally:
@@ -302,8 +311,8 @@ def _pack(source: Path, archive: BinaryIO) -> None:
 def _unpack(archive: BinaryIO, target: Path) -> None:
     """Make `target` equal the folder in `archive`.
 
-    An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and links are made
-    last, when nothing is left to write through them. They may point anywhere.
+    An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and the links, which
+    may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link.
     """
     target.mkdir(parents=True, exist_ok=True)
     for path in target.iterdir():
@@ -320,13 +329,13 @@ def _unpack(archive: BinaryIO, target: Path) -> None:
             if name.startswith("/") or ".." in PurePosixPath(name).parts:
                 raise MinicombError(f"The sandbox sent a file that lies outside the folder: {name}")
             path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             content = members[member.linkname] if member.islnk() else member
             if content.isdir():
-                path.mkdir(parents=True, exist_ok=True)
+                path.mkdir(exist_ok=True)
             elif content.issym():
                 links[path] = content.linkname
             elif content.isfile() and (opened := tar.extractfile(content)):
-                path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("xb") as file:
                     shutil.copyfileobj(opened, file)
                 path.chmod(member.mode & 0o777)
