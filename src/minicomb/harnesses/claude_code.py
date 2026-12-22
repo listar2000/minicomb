@@ -228,6 +228,8 @@ def _environment(agent: AgentSettings, endpoint: Endpoint) -> dict[str, str]:
         "CLAUDE_CODE_MAX_RETRIES": "3",
         # A turn would wait for a server that the agent left running.
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        # It would keep notes in the home folder, and every later chat in the sandbox would be told of them.
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     }
 

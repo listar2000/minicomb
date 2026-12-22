@@ -307,6 +307,14 @@ async def test_files_in_the_workspace_do_not_configure_the_program(program):
     assert "--setting-sources user " in program.read("command-line"), "neither project nor local"
 
 
+async def test_the_program_keeps_no_notes_that_another_chat_would_read(program):
+    program.will_print(result())
+
+    await (await open_chat(program)).turn("Look.", on_event=ignore)
+
+    assert "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1" in program.read("environment").splitlines()
+
+
 async def test_an_error_never_shows_a_part_of_the_key(program):
     after = "y" * 995
     program.will(f"echo '{KEY}{after}' >&2; exit 1")
