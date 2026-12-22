@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from minicomb.engine.call import Call, Run, in_thread, unwrapped
 from minicomb.engine.events import Event, RunState, Status
-from minicomb.engine.plugins import Plugins, key_of, keys_to_pass
+from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.record import Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
@@ -70,15 +70,15 @@ async def run_pipeline(
 
     Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of an endpoint or
-    a variable in an agent's `pass_env` is not set, or when `out` holds the record of another pipeline or belongs to a
-    live run. On cancellation, stop every sandbox and end the record.
+    a variable in a `pass_env` is not set, or when `out` holds the record of another pipeline or belongs to a live run.
+    On cancellation, stop every sandbox that a plug-in of minicomb made, tell the trial runner to stop, and end the
+    record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only)
     redone = await in_thread(_items_that_called, redo, out)
     keys = [key_of(endpoint) for endpoint in settings.endpoints.values()]
-    passed = keys_to_pass(settings)
-    record = RecordWriter(out, Secrets(key for key in (*keys, *passed.values()) if key))
-    run = Run(settings, plugins, record, on_event, passed)
+    record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
+    run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
 
     def make_ready() -> list[str]:
@@ -200,7 +200,6 @@ def _prepare(
         raise SettingsError(f"the settings' [pipeline] does not fit {pipeline.name}: {error}") from error
     for endpoint in settings.endpoints.values():
         key_of(endpoint)
-    keys_to_pass(settings)
     plugins = Plugins(settings)
     for name in settings.sandboxes:
         plugins.get("sandbox", name)
