@@ -29,4 +29,6 @@ A harness decides where the key goes. `basic` runs its loop on your machine, so 
 
 To `claude-code`, the files in the workspace are only files, as they are to `basic`. It uses no settings, hooks, MCP servers, skills or `CLAUDE.md` from there, because a workspace may come from anywhere, and those could send the key away. Put what the agent should know in the pipeline's prompt. It ignores such files in the sandbox's home folder too, because an earlier agent may have written them. Only settings for the whole system, in `/etc/claude-code`, still count. Agents in one sandbox share all its files, so a reviewer that must be fully independent needs a sandbox of its own. If the workspace is a Git repository, Claude Code also tells the model its status and its latest commits.
 
+`docker` runs containers with the `docker` command of your machine. Its images need bash, and commands run as root, whatever user the image names. It builds a Dockerfile with a network, also for a sandbox that has none.
+
 `tests/live/test_sandbox.py` checks any sandbox provider against the protocol. Run it on yours first.
