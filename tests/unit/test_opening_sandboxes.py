@@ -42,6 +42,15 @@ async def test_an_upload_and_a_download_are_retried_but_a_command_is_not(world, 
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
 
 
+async def test_a_command_in_a_sandbox_of_the_pipeline_has_a_limit(world):
+    @step
+    async def pipeline(ws):
+        async with open_sandbox() as sandbox:
+            return (await sandbox.exec("sleep 5", timeout_s=0.1)).exit_code
+
+    assert (await world.run_one(pipeline)).value == 124
+
+
 class Stops:
     """What happens when a sandbox is stopped. Each stop takes a moment, and the first ones may go wrong."""
 
