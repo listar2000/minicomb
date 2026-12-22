@@ -470,7 +470,7 @@ def _write_json(path: Path, value: Any) -> None:
 
 
 def _message(told: dict[str, Any]) -> Message:
-    return Message(told["role"], told["text"])
+    return Message(told["role"], told["text"])  # A record from an earlier version has more fields.
 
 
 def _class_name(value: object) -> str:
