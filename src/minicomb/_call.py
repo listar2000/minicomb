@@ -269,9 +269,7 @@ class Call:
                 for task in running:
                     if task.cancelling() <= self.tasks[task]:  # A second time would interrupt it while it cleans up.
                         task.cancel()
-                _, stuck = await asyncio.wait(running, timeout=_CLOSE_LIMIT_S)
-                for task in stuck:
-                    self.tasks[task] = task.cancelling()  # So that it is cancelled again.
+                await asyncio.wait(running)
             elif self.closers:
                 try:
                     async with asyncio.timeout(_CLOSE_LIMIT_S):
@@ -326,8 +324,7 @@ _current: ContextVar[Call | None] = ContextVar("minicomb_call", default=None)
 _text: ContextVar[_Text] = ContextVar("minicomb_text")
 
 _CLOSE_LIMIT_S = 120
-"""How long closing one thing may take, or a call that was cancelled. A sandbox provider that never answers would
-otherwise keep a run from ending."""
+"""How long closing one thing may take. A sandbox provider that never answers would otherwise keep a run from ending."""
 
 
 def current_call() -> Call:

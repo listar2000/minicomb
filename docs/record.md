@@ -48,6 +48,8 @@ Five limits follow:
 - Minicomb reads the source of a step or check when Python defines it. If it is defined inside a function, that happens during the run, so do not edit the file until the run has ended.
 - A value from the record is a copy. An object that was in it twice is there as two.
 
+`sys.exit` in a step or a check fails its item. In a task of your own that is neither, it ends the run, with that exit code, even while items still wait.
+
 A run that is killed leaves its private copies in the system's temporary folder, in folders called `minicomb-...`. Delete them yourself.
 
 A record is as trusted as code, because resuming imports the modules it names. Do not resume a record from someone whose code you would not run.

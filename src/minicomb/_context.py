@@ -193,7 +193,7 @@ def _was_given_up(error: BaseException | None, handled: BaseException | None) ->
     while error and error is not handled:
         if error in _given_up:
             return True
-        error = error.__cause__ or error.__context__
+        error = error.__context__
     return False
 
 
