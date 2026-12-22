@@ -133,3 +133,22 @@ def test_items_that_were_cut_off_wait_to_run_again():
 
     died = fold([*started("a", "b"), event("run_started", pipeline="pipe", items=["a"], only=["a"])])
     assert died.count("running") == 0, "no process works on b any more"
+
+
+def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():
+    def usage(item: str, cost_usd: float | None) -> Event:
+        return event("usage", item, "pipe", input_tokens=100, output_tokens=20, cost_usd=cost_usd)
+
+    state = fold([*started("a", "b"), usage("a", 0.25), usage("b", 0.5)])
+    assert not state.some_cost_unknown
+
+    state.apply(usage("a", None))
+    state.apply(usage("a", 0.25))
+    assert (state.items["a"].cost_usd, state.items["a"].some_cost_unknown) == (0.5, True)
+    assert not state.items["b"].some_cost_unknown
+    assert (state.cost_usd, state.some_cost_unknown) == (1.0, True)
+
+    for again in started("a", "b"):
+        state.apply(again)
+    assert state.items["a"].some_cost_unknown, "what was spent stays, and so does what is not known about it"
+    assert not state.items["b"].some_cost_unknown
