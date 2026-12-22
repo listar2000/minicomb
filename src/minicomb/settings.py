@@ -5,10 +5,11 @@ from __future__ import annotations
 import difflib
 import importlib
 import inspect
+import operator
 import tomllib
 from collections.abc import Callable, Collection, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, get_args, get_type_hints
@@ -59,18 +60,21 @@ _IN_WORDS = {
     list: "an array",
 }
 
+_LIMITS = {"at least": operator.ge, "above": operator.gt}
+"""The limits that a number's field can have in its `metadata`."""
+
 
 @dataclass(frozen=True)
 class RunSettings:
-    at_once: int = 4
+    at_once: int = field(default=4, metadata={"at least": 1})
     """How many items run at the same time."""
-    attempts: int = 3
+    attempts: int = field(default=3, metadata={"at least": 1})
     """How many attempts a loop gets, unless the call says otherwise."""
-    retries: int = 3
+    retries: int = field(default=3, metadata={"at least": 0})
     """How often an operation is tried again after a transient error."""
-    retry_wait_s: float = 5
+    retry_wait_s: float = field(default=5, metadata={"at least": 0})
     """The wait before the first retry. Each later wait is twice as long."""
-    item_timeout_s: float | None = None
+    item_timeout_s: float | None = field(default=None, metadata={"above": 0})
 
 
 @dataclass(frozen=True)
@@ -88,10 +92,10 @@ class SandboxSettings:
     use: str = "docker"
     image: str | None = "python:3.12"
     build: Path | None = None
-    cpus: float = 2
-    memory_mb: int = 4096
+    cpus: float = field(default=2, metadata={"above": 0})
+    memory_mb: int = field(default=4096, metadata={"above": 0})
     network: bool = True
-    lifetime_s: float = 6 * 3600
+    lifetime_s: float = field(default=6 * 3600, metadata={"above": 0})
     """The provider stops a sandbox after this long, even in the middle of a loop."""
     options: Mapping[str, Any] = field(default_factory=dict)
 
@@ -103,7 +107,7 @@ class AgentSettings:
     model: str = ""
     endpoint: str = DEFAULT
     sandbox: str = DEFAULT
-    turn_timeout_s: float = 3600
+    turn_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer turn is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
 
@@ -152,9 +156,11 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     """Read `minicomb.toml`. `path` None gives the defaults.
 
     `overrides` maps a dotted key, such as `agent.writer.model`, to a value, read as TOML when it parses and as a
-    string otherwise. A name that has no table yet starts with a copy of `default`'s, with its overrides. An unknown
-    key, a wrong type or bad TOML raises `SettingsError` naming the key and the file, or `--set` for an override. A
+    string otherwise. A name that has no table yet starts with a copy of `default`'s, with its overrides. A
     relative `build` path is read from the settings file's folder.
+
+    An unknown key, a wrong type, a number outside its field's limit, a sandbox with both `image` and `build`, or bad
+    TOML raises `SettingsError` naming the key and the file, or `--set` for an override.
     """
     overrides = overrides or {}
     tables = _read_file(path) if path else {}
@@ -253,6 +259,10 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
             made[name] = kind(**{"name": name, **_fields(kind, table, where, folder)})
         return made
 
+    sandboxes = each(SandboxSettings, "sandbox")
+    for name, table in tables.get("sandbox", {}).items():
+        if "image" in table and "build" in table:
+            raise SettingsError(f"{source}: sandbox.{name}: it has both image and build; choose one")
     endpoints = each(EndpointSettings, "endpoint")
     for name, endpoint in endpoints.items():
         # Other errors show this name, so make sure that it is not the key itself.
@@ -263,24 +273,28 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         agents=each(AgentSettings, "agent"),
         llms=each(LLMSettings, "llm"),
         endpoints=endpoints,
-        sandboxes=each(SandboxSettings, "sandbox"),
+        sandboxes=sandboxes,
         trials=one(TrialSettings, "trials"),
         pipeline=tables.get("pipeline", {}),
     )
 
 
 def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> dict[str, Any]:
-    """The arguments for the dataclass `kind`, after checking the keys and types in `table` against its fields."""
+    """The arguments for the dataclass `kind`, after checking `table` against its fields: the keys, types and limits."""
+    limits = {each.name: each.metadata for each in fields(kind)}
     types = get_type_hints(kind)
     types.pop("name", None)  # It is in the table's header, so it is not a key.
-    fields = {}
+    arguments = {}
     for key, value in table.items():
         if key not in types:
             raise SettingsError(f'{where}: no such key "{key}"; {_instead(key, types)}')
         wanted = get_args(types[key]) if isinstance(types[key], UnionType) else (types[key],)
         _check_type(value, [accepted for part in wanted for accepted in _FROM_TOML[part]], f"{where}.{key}")
-        fields[key] = folder / value if Path in wanted else value
-    return fields
+        for limit, number in limits[key].items():
+            if not _LIMITS[limit](value, number):
+                raise SettingsError(f"{where}.{key}: must be {limit} {number}")
+        arguments[key] = folder / value if Path in wanted else value
+    return arguments
 
 
 def _check_type(value: Any, accepted: Collection[type], where: str) -> None:

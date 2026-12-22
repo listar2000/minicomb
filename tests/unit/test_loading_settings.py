@@ -30,6 +30,10 @@ def load(tmp_path):
         ('[agent.writer]\nname = "editor"', "model"),
         ('[agent]\nmodel = "some/model"', "[agent.default]"),
         ("[run]\nat_once = true", "a whole number"),
+        ("[run]\nat_once = 0", "at least 1"),
+        ("[run]\nretries = -1", "at least 0"),
+        ("[sandbox.default]\ncpus = 0", "above 0"),
+        ('[sandbox.default]\nimage = "debian:12"\nbuild = "images/tools"', "choose one"),
     ],
 )
 def test_a_mistake_says_what_would_work(load, text, would_work):

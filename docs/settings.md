@@ -53,7 +53,7 @@ A table does not inherit from `default`: `[agent.judge]` above has the built-in 
 
 `--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`.
 
-An unknown key is an error, so a spelling mistake cannot be ignored.
+An unknown key is an error, so a spelling mistake cannot be ignored. So is a number that cannot work, such as `at_once = 0`, and a sandbox table with both `image` and `build`.
 
 ## Solvers
 
