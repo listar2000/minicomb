@@ -42,12 +42,21 @@ def ignore(event: TurnEvent) -> None:
 
 
 async def test_a_command_that_takes_too_long_is_stopped_and_the_model_gets_what_it_printed(tmp_path, monkeypatch):
-    monkeypatch.setattr(basic, "COMMAND_S", 0.3)
-    slow = ToolCall("call-1", "bash", {"command": "echo started; sleep 20"})
+    # Time stands still until the command has printed something, however slowly it starts.
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+    slow = ToolCall("call-1", "bash", {"command": "echo started; touch printed; sleep 20"})
     model = Model(Completion("", (slow,)), Completion("Done."))
     chat = await open_chat(tmp_path, model)
 
-    await chat.turn("Go.", on_event=ignore)
+    turn = asyncio.create_task(chat.turn("Go.", on_event=ignore))
+    while not (tmp_path / "workspace" / "printed").exists():
+        await asyncio.sleep(0)
+    while not turn.done():
+        now += basic.COMMAND_S
+        await asyncio.sleep(0)
+    await turn
 
     answer = model.requests[1].messages[-1].text
     assert "started" in answer
