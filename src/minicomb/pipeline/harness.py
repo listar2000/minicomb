@@ -22,11 +22,7 @@ STOPPING = f"{MEMORY}.stopping"
 
 SETUP = """\
 set -euo pipefail
-if ! command -v curl > /dev/null; then
-    if command -v apk > /dev/null; then apk add --no-cache curl
-    else apt-get update && apt-get install -y curl ca-certificates
-    fi
-fi
+command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; }
 """
 
 STOP = f"""\
