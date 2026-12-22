@@ -8,7 +8,7 @@ use = "sail"
 image = "python:3.12"
 ```
 
-It needs the extra `sail`, so write `minicomb[sail]` in the [install command](../../README.md#a-first-run). It also needs a key: put it in `.env` as `SAIL_API_KEY`, or run `sail auth login`.
+It needs the extra `sail`, so write `minicomb[sail]` in the [install command](../../README.md#a-first-run). It also needs a key: put it in `.env` as `SAIL_API_KEY`, or run `uvx sail auth login`.
 
 - **The image** has to be based on Debian or Ubuntu, and to come from Docker Hub, GitHub or another [registry that Sail supports](https://docs.sailresearch.com/sailboxes-images). Sail adds a few programs to it, such as `git`, `curl` and `python3`.
 - **A tag keeps its first version.** Sail remembers which image `me/tools:latest` was when your account first used it. So give a new version of your image a new tag.

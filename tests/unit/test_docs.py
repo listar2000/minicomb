@@ -11,6 +11,7 @@ from threading import Thread
 import pytest
 
 from minicomb import Agent, MinicombError, TransientError, step
+from minicomb.cli import main
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import load_plugin
 
@@ -51,6 +52,21 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
             if not target.exists() or (heading and heading not in headings(target)):
                 broken.append(f"{page.relative_to(ROOT)}: {link}")
     assert not broken
+
+
+def test_the_pipelines_and_the_settings_in_the_readme_start(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "a-key-for-this-test")
+    blocks = re.findall(r"^```(python|toml)\n(.+?)^```", (ROOT / "README.md").read_text(), re.MULTILINE | re.DOTALL)
+    [settings] = [text for language, text in blocks if language == "toml"]
+    Path("minicomb.toml").write_text(settings)
+    Path("items/lisbon").mkdir(parents=True)
+    pipelines = [text for language, text in blocks if language == "python"]
+    assert pipelines
+    for n, pipeline in enumerate(pipelines):
+        Path(f"readme_{n}.py").write_text(pipeline)
+        [name] = re.findall(r"^@step.*\nasync def (\w+)", pipeline, re.MULTILINE)
+        assert main(["run", f"readme_{n}.py:{name}", "items", "--dry"]) == 0, capsys.readouterr()
 
 
 MINI = """#!/usr/bin/env python3
