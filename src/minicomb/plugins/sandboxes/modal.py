@@ -183,7 +183,8 @@ async def _set_up(image: modal.Image, script: str, app: modal.App) -> modal.Imag
         Path(folder, "minicomb-setup.sh").write_text(script)
         image = image.dockerfile_commands(
             "COPY minicomb-setup.sh /",
-            "RUN bash /minicomb-setup.sh && rm /minicomb-setup.sh",
+            # As one stream, so that an error stays at the end of the log.
+            "RUN bash /minicomb-setup.sh 2>&1 && rm /minicomb-setup.sh",
             context_dir=folder,
         )
         return await _built(image, app, TransientError, "The setup of the sandbox failed.")
