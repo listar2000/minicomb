@@ -1,7 +1,6 @@
 """The `docker` sandbox provider: containers on this machine, through the `docker` command.
 
-Commands run as root, whatever user the image names, so that they can change the files that `upload` brings. The image
-needs bash. A Dockerfile is built with a network, also when the sandbox has none.
+The image needs bash. A Dockerfile is built with a network, also when the sandbox has none.
 """
 
 from __future__ import annotations
@@ -10,6 +9,7 @@ import asyncio
 import codecs
 import math
 import os
+import re
 import shutil
 import signal
 import tarfile
@@ -65,8 +65,6 @@ PASSING = (
 STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
 
-# The scripts get their arguments as $0 and $1.
-
 # The first process of a container. When it ends, so does everything else, and Docker removes the container. That needs
 # no minicomb. It ignores SIGTERM, so an agent that runs `pkill sleep` keeps its sandbox.
 LIVE = "trap '' TERM; exec sleep \"$0\""
@@ -74,15 +72,27 @@ LIVE = "trap '' TERM; exec sleep \"$0\""
 SHELL = ("/sbin/docker-init", "-s", "--", "bash", "-c")
 """Runs a script in a container. `docker run --init` puts `docker-init` there, and KILL says what it is for."""
 
-# Runs the command $0. Its variables arrive under other names, because the `docker` command gets them too, and HOME or
-# DOCKER_HOST would change what that does. The first $1 is the mark that KILL looks for.
-RUN = """
-while set -- "${!MINICOMB_ENV_@}"; [[ $1 ]]; do
-    export "${1#MINICOMB_ENV_}=${!1}"
-    unset "$1"
-done
-exec "$BASH" -c "$0"
-"""
+VARIABLE = "MINICOMB_ENV_"
+"""What the names of a command's variables begin with on their way to RUN. The `docker` command gets them too, and HOME
+or DOCKER_HOST would change what that does."""
+
+# Reads a command up to a NUL and runs it. What follows is the command's own input. As an argument, a command could not
+# be longer than ARGUMENT, and one with `pkill -f` would find its own text in the list of processes and kill itself.
+# This is one line, so that bash counts the lines of the command from 1 in its messages. Its $1 is a mark for KILL.
+RUN = (
+    'IFS= read -rd ""; set -- "$REPLY" "${!MINICOMB_ENV_@}"; unset REPLY; '
+    'while [[ $2 ]]; do export "${2#MINICOMB_ENV_}=${!2}"; unset "$2"; set -- "$1" "${@:3}"; done; '
+    'eval "set --; $1"'
+)
+
+ARGUMENT = 128 * 1024
+"""How many bytes Linux takes in one argument or variable, with the NUL that ends it."""
+
+OF_BASH = re.compile(
+    "_|UID|EUID|PPID|GROUPS|S?RANDOM|SECONDS|EPOCH(SECONDS|REALTIME)|LINENO|HISTCMD|DIRSTACK|FUNCNAME|SHELLOPTS"
+    "|BASH(OPTS|PID|_(ALIASES|ARG[CV]|CMDS|COMMAND|LINENO|SOURCE|VERSINFO))"
+)
+"""The variables that bash sets itself, so a command would not see the value it was given."""
 
 # Kills the command whose RUN got the mark $0, and all that it started. Ending `docker exec` would leave them running.
 # A process that loses its parent becomes a child of the command's `docker-init -s`, even in a session of its own. So
@@ -93,7 +103,9 @@ exec 2> /dev/null
 find_children() {
     children=()
     for stat in /proc/[0-9]*/stat; do
-        read -r line < "$stat" || continue
+        line=
+        read -rd '' line < "$stat"  # to the end, because a name may hold a newline
+        [[ $line ]] || continue
         after_name=(${line##*) })
         [[ ${after_name[0]} == Z || ${after_name[1]} != "$1" ]] || children+=("${line%% *}")
     done
@@ -112,7 +124,10 @@ done
 EMPTY = """
 shopt -s dotglob nullglob
 [[ -d $0 && ! -L $0 ]] || rm -rf -- "$0"
-mkdir -p -- "$0" && rm -rf -- "$0"/*
+mkdir -p -- "$0" || exit
+entries=("$0"/*)
+# In parts, because the names of all could be too long for one `rm`.
+for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}" || exit; done
 """
 
 
@@ -147,6 +162,7 @@ class DockerSandbox:
     def __init__(self, name: str, spec: SandboxSpec) -> None:
         self._name = name
         self._spec = spec
+        self._variables = _variables(spec.env)
 
     async def exec(
         self,
@@ -158,17 +174,18 @@ class DockerSandbox:
         timeout_s: float | None = None,
         on_output: Callable[[str], None] | None = None,
     ) -> ExecResult:
-        mark = uuid4().hex
-        variables = {f"MINICOMB_ENV_{name}": value for name, value in {**self._spec.env, **(env or {})}.items()}
+        if "\0" in command:
+            raise ValueError("a command cannot contain a NUL character")
+        variables = {**self._variables, **_variables(env or {})}
         # Without a value, so that a secret does not show in this machine's list of processes.
         options = [word for name in variables for word in ("--env", name)]
         if cwd is not None:
             options += ["--workdir", cwd]
-        if stdin is not None:
-            options.append("--interactive")
-        arguments = ["exec", *options, self._name, *SHELL, RUN, command, mark]
+        mark = uuid4().hex
+        arguments = ["exec", "--interactive", *options, self._name, *SHELL, RUN, "bash", mark]
+        given = f"{command}\0{stdin or ''}"
         running = asyncio.create_task(
-            _docker(*arguments, env=variables, stdin=stdin, on_output=on_output, limit_s=None)
+            _docker(*arguments, env=variables, stdin=given, on_output=on_output, limit_s=None)
         )
         try:
             async with asyncio.timeout(timeout_s):
@@ -185,12 +202,14 @@ class DockerSandbox:
         return result
 
     async def upload(self, source: Path, target: str) -> None:
+        _check_absolute(target)
         with tempfile.TemporaryFile() as archive:
             await _to_the_end(asyncio.to_thread(_pack, source, target, archive))
             await _checked("exec", self._name, "bash", "-c", EMPTY, target)
             await _checked("cp", "-", f"{self._name}:/", stdin=archive, limit_s=self._spec.lifetime_s)
 
     async def download(self, source: str, target: Path) -> None:
+        _check_absolute(source)
         with tempfile.TemporaryFile() as archive:
             copied = await _docker("cp", f"{self._name}:{source}/.", "-", stdout=archive, limit_s=self._spec.lifetime_s)
             if copied.exit_code:
@@ -229,6 +248,21 @@ class DockerSandbox:
         if state.stdout.strip() != "true":
             reason = state.stderr.strip() or "its lifetime_s may be too short"
             raise TransientError(f"the sandbox ended while a command ran in it: {reason}")
+
+
+def _variables(env: Mapping[str, str]) -> dict[str, str]:
+    """`env` with the names that RUN expects."""
+    for name, value in env.items():
+        if not (name.isascii() and name.isidentifier()) or OF_BASH.fullmatch(name):
+            raise ValueError(f'a command cannot get an environment variable called "{name}", because of bash')
+        if len(f"{VARIABLE}{name}={value}".encode()) >= ARGUMENT:
+            raise ValueError(f"the environment variable {name} is longer than 128 KB; pass it as `stdin` or in a file")
+    return {f"{VARIABLE}{name}": value for name, value in env.items()}
+
+
+def _check_absolute(folder: str) -> None:
+    if not folder.startswith("/"):
+        raise ValueError(f'the path of a folder in a sandbox has to be absolute, and "{folder}" is not')
 
 
 async def _start(image: str, name: str, spec: SandboxSpec) -> None:
@@ -401,10 +435,15 @@ def _error(said: str) -> MinicombError:
 
 
 async def _to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
-    """Wait for `work` to end even when cancelled, and pass the cancellation on afterwards."""
+    """Wait for `work` to end, however often this is cancelled, and pass the cancellation on afterwards."""
     task = asyncio.create_task(work)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await asyncio.wait([task])
-        raise
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        task.exception()  # Python logs an exception that nobody looked at.
+        raise asyncio.CancelledError
+    return task.result()

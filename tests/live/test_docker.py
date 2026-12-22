@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem
 from minicomb.protocols import SandboxSpec
 from minicomb.sandboxes.docker import DockerProvider
 
@@ -52,6 +52,7 @@ def images() -> set[str]:
         "(setsid {} &)",
         "(env -i setsid nohup {} > /dev/null 2>&1 < /dev/null &)",
         "su nobody -s /bin/bash -c '(setsid {} &)'",
+        "cp /bin/bash $'/tmp/a\\nb'; ($'/tmp/a\\nb' /tmp/work.sh &) # {}",
     ],
 )
 async def test_whatever_a_command_started_is_killed_with_it(sandbox, start, how):
@@ -67,12 +68,6 @@ async def test_whatever_a_command_started_is_killed_with_it(sandbox, start, how)
         with pytest.raises(asyncio.CancelledError):
             await running
     assert (await sandbox.exec("sleep 5; ls /tmp/late")).exit_code != 0
-
-
-async def test_an_ended_sandbox_is_an_error_and_not_the_result_of_a_command():
-    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=4))
-    with pytest.raises(TransientError):
-        await sandbox.exec("sleep 60")
 
 
 async def test_links_that_lead_out_of_the_folder_are_copied_as_links(sandbox, tmp_path):

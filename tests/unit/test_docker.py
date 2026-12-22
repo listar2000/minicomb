@@ -1,5 +1,6 @@
 """What the Docker provider does with Docker's answers. A script stands in for the `docker` command."""
 
+import asyncio
 import io
 import os
 import tarfile
@@ -110,12 +111,81 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     assert type(caught.value) is expected
 
 
-async def test_a_secret_does_not_show_in_the_list_of_processes(docker, tmp_path):
-    docker(f"echo \"$@\" > '{tmp_path}/arguments'; cat; env")
-    sandbox = DockerSandbox("nest", SandboxSpec(env={"SONG": "chirp"}))
-    result = await sandbox.exec("sing", env={"KEY": "warble"}, stdin="trill\n")
-    assert all(secret in result.stdout for secret in ("chirp", "warble", "trill")), "Docker got them another way"
+RUN_HERE = """
+[[ $1 == exec ]] || { echo true; exit; }
+while [[ $# -gt 0 && $1 != -- ]]; do shift; done
+exec "${@:2}"
+"""
+"""Runs a command for a container as a process of this machine, and says that the container is running."""
 
-    arguments = (tmp_path / "arguments").read_text()
-    assert "sing" in arguments
-    assert not any(secret in arguments for secret in ("chirp", "warble", "trill"))
+
+async def test_neither_a_command_nor_a_secret_shows_in_the_list_of_processes(docker, tmp_path):
+    docker(f"echo \"$*\" >> '{tmp_path}/arguments'\n{RUN_HERE}")
+    sandbox = DockerSandbox("nest", SandboxSpec(env={"SONG": "chirp"}))
+    command = "echo $SONG $KEY; cat; ps -ww -o args= -p $$; : whistle"
+    result = await sandbox.exec(command, env={"KEY": "warble"}, stdin="trill\n")
+    given, in_container = result.stdout.split("trill\n")
+    assert given == "chirp warble\n"
+    # A command that is listed also ends itself when it runs `pkill -f` with a word of its own.
+    for shown in (in_container, (tmp_path / "arguments").read_text()):
+        assert "bash -c" in shown
+        assert not any(word in shown for word in ("chirp", "warble", "whistle"))
+
+
+async def test_a_command_may_be_longer_than_an_argument(docker):
+    docker(RUN_HERE)
+    result = await DockerSandbox("nest", SandboxSpec()).exec(f"wc -c << 'END'\n{'x' * 200_000}\nEND\n")
+    assert (result.exit_code, result.stdout.strip()) == (0, "200001")
+
+
+async def test_an_error_of_bash_gives_the_line_of_the_command(docker):
+    docker(RUN_HERE)
+    result = await DockerSandbox("nest", SandboxSpec()).exec("true\nwhistle-a-song", env={"SONG": "chirp"})
+    assert (result.exit_code, result.stderr) == (127, "bash: line 2: whistle-a-song: command not found\n")
+
+
+@pytest.mark.parametrize("cancellations", [1, 2, 3])
+async def test_no_container_is_left_however_often_creating_it_is_cancelled(docker, tmp_path, cancellations):
+    container = tmp_path / "container"
+    # Docker goes on making a container when the `docker` command that asked for it is killed.
+    docker(f"""
+        case $1 in
+            run)
+                set -m
+                (touch '{container}.starting'; sleep 0.3; touch '{container}') &> /dev/null &
+                wait ;;
+            rm) rm '{container}' 2> /dev/null || {{ echo 'No such container' >&2; exit 1; }} ;;
+        esac
+    """)
+    creating = asyncio.create_task(DockerProvider().create(SandboxSpec(image="nest")))
+    while not Path(f"{container}.starting").exists():
+        await asyncio.sleep(0.01)
+    for _ in range(cancellations):
+        creating.cancel()
+        await asyncio.sleep(0.02)
+    with pytest.raises(asyncio.CancelledError):
+        await creating
+    await asyncio.sleep(0.4)
+    assert not container.exists()
+
+
+async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
+    docker(f"echo $1 >> '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
+    with pytest.raises(MinicombError, match="no bash"):
+        await DockerProvider().create(SandboxSpec(image="nest"))
+    assert (tmp_path / "calls").read_text().split() == ["image", "run", "exec", "rm"]
+
+
+async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_path):
+    docker(f"[[ $1 != run ]] || echo \"$*\" > '{tmp_path}/run'")
+    await DockerProvider().create(SandboxSpec(image="nest", lifetime_s=77))
+    told = (tmp_path / "run").read_text()
+    assert " --rm " in told
+    assert told.endswith('exec sleep "$0" 77\n')
+
+
+@pytest.mark.parametrize("env", [{"MY-BIRD": "wren"}, {"UID": "7"}, {"SONG": "x" * 200_000}])
+async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env):
+    docker(RUN_HERE)
+    with pytest.raises(ValueError, match=next(iter(env))):
+        await DockerSandbox("nest", SandboxSpec()).exec("env", env=env)
