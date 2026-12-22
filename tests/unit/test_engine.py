@@ -462,13 +462,18 @@ async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(wo
     assert "(test_engine.py:" in (await world.run_one(pipe)).reason, "not on a file of minicomb"
 
 
-def test_a_function_with_some_arguments_set_is_refused_with_what_would_work():
-    async def draft(ws, bird): ...
+@pytest.mark.parametrize("named", [False, True])
+def test_a_function_with_some_arguments_set_is_refused_with_what_would_work(named):
+    async def draft(ws, bird="heron"): ...
 
-    with pytest.raises(TypeError, match=r"a step has to be a function made with `async def`, and functools\.partial"):
-        step(functools.partial(draft, bird="wren"))
+    wren = functools.partial(draft, bird="wren")
+    if named:  # A later run would take it for `draft`, and not notice another bird.
+        functools.update_wrapper(wren, draft)
+
+    with pytest.raises(TypeError, match=r"a step has to be a function .* pass them when you call the step"):
+        step(wren)
     with pytest.raises(TypeError, match=r"a check has to be a function .* use `bind`"):
-        check(functools.partial(draft, bird="wren"))
+        check(wren)
 
 
 def test_a_solver_may_be_an_agent_that_only_harbor_knows():

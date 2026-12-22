@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from functools import update_wrapper
+from functools import partial, update_wrapper
 from typing import Any, overload
 
 from minicomb.engine.call import Start, current_call, in_thread
@@ -29,9 +29,13 @@ class Step:
     makes: tuple[str, ...]
 
     def __init__(self, function: StepFunction, *, needs: tuple[str, ...], makes: tuple[str, ...]) -> None:
-        name = getattr(function, "__name__", None)  # A `functools.partial` has none.
-        if name is None or not inspect.iscoroutinefunction(function):
-            raise TypeError(f"a step has to be a function made with `async def`, and {function} is not")
+        name = getattr(function, "__name__", None)
+        # A later run would not notice that the arguments in a `partial` changed.
+        if name is None or isinstance(function, partial) or not inspect.iscoroutinefunction(function):
+            raise TypeError(
+                f"a step has to be a function made with `async def`, and {function} is not. To set some of its "
+                "arguments, pass them when you call the step."
+            )
         update_wrapper(self, function)
         self.name = name
         self.needs = needs

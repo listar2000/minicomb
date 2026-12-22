@@ -169,8 +169,8 @@ def check(function=None, /, *, keeps=()):
     """
 
     def make(function: Callable[..., Any], /) -> Check:
-        name = getattr(function, "__name__", None)  # A `functools.partial` has none.
-        if name is None:
+        name = getattr(function, "__name__", None)
+        if name is None or isinstance(function, partial):
             raise TypeError(
                 f"a check has to be a function made with `def` or `async def`, and {function} is not. To set some of "
                 "its arguments, use `bind` on the check."
