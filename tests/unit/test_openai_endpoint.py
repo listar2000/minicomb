@@ -37,6 +37,7 @@ class Clock:
         self._waiting.clear()
         await self._waiting.wait()
         self._now += seconds
+        await asyncio.sleep(0)  # so that a limit that has now passed ends the wait before anything else happens
 
 
 @asynccontextmanager

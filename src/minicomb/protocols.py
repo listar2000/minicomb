@@ -83,7 +83,8 @@ class Sandbox(Protocol):
         belong in `env` or `stdin`, never in `command`.
 
         The call returns soon after the command itself has ended, even if a process that it left in the background
-        holds the output open. That process goes on running, and what it still prints may be lost.
+        holds the output open. That process goes on running, but what it still prints may be lost, and printing may end
+        it. So its output must go to a file if it is to go on.
 
         Minicomb never retries this call itself, because the command may have done half its work.
         """

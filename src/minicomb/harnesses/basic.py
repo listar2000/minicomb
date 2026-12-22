@@ -42,7 +42,8 @@ BASH = Tool(
     f"Run a command in a new bash shell in {WORKSPACE}, and get its output and exit code. Files stay for the next "
     "command, but `cd` and variables do not. There is no keyboard, so a command cannot ask for input. It is stopped "
     f"after {COMMAND_S // 60} minutes. Start anything longer with `command > log 2>&1 &` and look at the log later. "
-    "Without both redirections, what it prints may be lost. Very long output comes with its middle cut out.",
+    "Without both redirections, what it prints may be lost, and printing may end it. Very long output comes with its "
+    "middle cut out.",
     {
         "type": "object",
         "properties": {"command": {"type": "string", "description": "The command, or a script of several lines."}},
