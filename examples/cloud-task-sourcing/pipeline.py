@@ -5,7 +5,7 @@ from pathlib import Path
 
 from checks import each_quote_is_in_its_source, only_uses_what_works
 
-from minicomb import Agent, Reject, Rubric, json_matches, step
+from minicomb import Agent, Reject, Rubric, json_matches, step, unchanged
 
 HERE = Path(__file__).parent
 
@@ -14,7 +14,7 @@ researcher = Agent("researcher")
 worth_building = Rubric(
     Agent("judge"),
     {
-        "clear": "Someone who knows the services, but not this failure, can follow `story` from cause to damage.",
+        "clear": "README.md and `story` agree, and someone new to this failure can follow it from cause to damage.",
         "true": "Each quote says what its step says. Whatever the sources leave open is in `open_questions`.",
         "hard": "A good engineer might really try `first_fix`, and the idea shows the moment at which it fails.",
         "buildable": "A colleague could build the task from idea.json alone, with the services in emulator.json.",
@@ -24,7 +24,7 @@ worth_building = Rubric(
     points=4,
     minimum_each=2,
     minimum_total=14,
-    reading=["idea.json", "sources/", "seed.json", "emulator.json"],
+    reading=["idea.json", "README.md", "sources/", "seed.json", "emulator.json"],
 )
 
 
@@ -41,6 +41,7 @@ async def find_task(ws) -> dict:
         (HERE / "research.md").read_text(),
         makes=["idea.json", "README.md", "sources/"],
         until=[
+            unchanged(ws, "seed.json", "emulator.json"),
             json_matches("idea.json", json.loads(ws.read("idea.schema.json"))),
             each_quote_is_in_its_source,
             only_uses_what_works,

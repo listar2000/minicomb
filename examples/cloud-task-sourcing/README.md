@@ -20,14 +20,15 @@ To use another model, endpoint or sandbox, change [`minicomb.toml`](minicomb.tom
 
 ## How it works
 
-One agent does the research, as [`research.md`](research.md) tells it. After each attempt, these run in order, and what they find is the agent's next message:
+One agent does the research, as [`research.md`](research.md) tells it. It has five attempts. After each one, these run in order, and what they find is the agent's next message:
 
-1. `idea.json` has the format in [`idea.schema.json`](idea.schema.json).
-2. Each quote in it is in the source it names, and each source is quoted.
-3. The task uses only what works in the emulator, as [`emulator.json`](emulator.json) lists it.
-4. A judge scores the idea on five criteria. It needs 14 of 20 points, and at least 2 for each.
+1. The files that the agent was given are as they were, because the later checks rely on them.
+2. `idea.json` has the format in [`idea.schema.json`](idea.schema.json).
+3. Each quote in it is in the source it names, and each source has its address and is quoted.
+4. The task uses only what works in the emulator, as [`emulator.json`](emulator.json) lists it.
+5. A judge scores the idea on five criteria. It needs 14 of 20 points, and at least 2 for each.
 
-The first three cost nothing and are never wrong, so they come first. The judge then has no need to check quotes, and can think about whether the task is worth building.
+The first four are code and cost nothing, so the judge reads only what passed them. They compare a quote with the copy that the agent saved, not with the page itself. Open the addresses in `sources/` before you build on an idea.
 
 ## Ask your own question
 

@@ -11,12 +11,16 @@ def each_quote_is_in_its_source(ws: Workspace):
         name, quote = part["source"], part["quote"]
         if name not in sources:
             yield f"idea.json: step {number} of the story names {name}, which is not a file in sources/"
+        elif len(_words(quote)) < 20:
+            yield f"idea.json: the quote in step {number} of the story needs at least 20 characters"
         elif _words(quote) not in _words(ws.read(name)):
             yield f"idea.json: step {number} of the story quotes {quote[:80]!r}, which is not in {name}"
         used.add(name)
     for name in sources:
         if name not in used:
             yield f"{name} is not quoted anywhere; quote it, or delete it"
+        if not ws.read(name).startswith(("https://", "http://")):
+            yield f"{name} has to start with the address it comes from"
 
 
 def _words(text: str) -> str:

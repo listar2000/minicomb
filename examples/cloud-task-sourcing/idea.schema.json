@@ -16,7 +16,7 @@
         "properties": {
           "happens": {"type": "string", "description": "Who does what, and what is different afterwards."},
           "source": {"type": "string", "description": "The file that shows it, such as sources/issue-12.md."},
-          "quote": {"type": "string", "minLength": 20, "description": "The passage, copied exactly."}
+          "quote": {"type": "string", "description": "The passage, copied exactly, with at least 20 characters."}
         }
       }
     },

@@ -2,7 +2,7 @@
   "name": "LocalStack",
   "documentation": "https://docs.localstack.cloud/aws/services/",
   "features": {
-    "sqs": {"works": true, "note": "Standard and FIFO queues. A new retention period does not change messages that are already in the queue."},
+    "sqs": {"works": true, "note": "Standard and FIFO queues. Messages outlive their retention period, unless LocalStack was started with SQS_ENABLE_MESSAGE_RETENTION_PERIOD=1."},
     "sns": {"works": true, "note": "Topics and subscriptions. Filter policies cannot use the cidr operator."},
     "s3": {"works": true, "note": "Buckets and objects. By default, every caller may do everything."},
     "dynamodb": {"works": true, "note": "Tables and streams. Of global tables, only version 2019."},
