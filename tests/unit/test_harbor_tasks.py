@@ -35,17 +35,20 @@ async def problems_in(world: World, tasks, check) -> list[list[str]]:
         ({"task.toml": '[agent]\ntimeout_sec = "a minute"\n[verifier]\ntimeout_sec = "two"\n'}, "verifier.timeout_sec"),
         ({"task.toml": '[task]\nname = "wading-bird"\n'}, "org/name"),
         ({"tests/.harborignore": "*.sh\n"}, "tests/test.sh"),
+        ({"task.toml": '[environment]\nos = "windows"\n'}, "tests/test.bat"),
         ({"instruction.md": "\n"}, "instruction.md"),
     ],
-    ids=["unknown key", "wrong types", "bad name", "ignored tests", "empty instruction"],
+    ids=["unknown key", "wrong types", "bad name", "ignored tests", "other system", "empty instruction"],
 )
 async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     pytest.importorskip("harbor")
 
-    good, bad = await problems_in(world, [TASK, {**TASK, **change}], harbor.valid)
+    changed = {**TASK, **change}
+    good, bad, again = await problems_in(world, [TASK, changed, changed], harbor.valid)
 
     assert good == []
     assert told in " ".join(bad)
+    assert bad == again, "`patience` has to see that a problem repeats"
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):

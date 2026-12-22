@@ -7,7 +7,7 @@ import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
-from importlib.util import find_spec
+from importlib.metadata import distributions
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -131,7 +131,8 @@ def valid(ws: Workspace) -> Iterator[str]:
     except tomllib.TOMLDecodeError as error:
         yield f"task.toml does not parse: {error}"
         return
-    if find_spec("harbor"):
+    # An import could find a folder of tasks named `harbor` instead of the package.
+    if any(distributions(name="harbor")):
         wrong = _wrong_settings(config)
         yield from wrong
         if not missing and not wrong:
@@ -161,7 +162,9 @@ def _refused(ws: Workspace) -> Iterator[str]:
     try:
         Task(ws.path)
     except (OSError, ValueError, RuntimeError) as error:
-        yield f"Harbor does not accept the task: {error}".replace(f"{ws.path.resolve()}/", "")
+        # The path of this private copy means nothing to an agent, and differs each time.
+        folder = str(ws.path.resolve())
+        yield f"Harbor does not accept the task: {error}".replace(f"{folder}/", "").replace(folder, ".")
 
 
 @check
