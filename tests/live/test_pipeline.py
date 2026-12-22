@@ -18,16 +18,16 @@ from minicomb import LLM, Agent, Rubric, check, step
 @check
 def ends_as_agreed(ws):
     """Its rule is not in the prompt, so the agent learns it from the problem."""
-    lines = ws.read("brief.md").strip().splitlines()
+    lines = ws.read("plan.md").strip().splitlines()
     if lines[-1] != "END":
-        yield f"The last line of brief.md is {lines[-1]!r}. It has to be END."
+        yield f"The last line of plan.md is {lines[-1]!r}. It has to be END."
 
-on_topic = Rubric(LLM("editor"), {"topic": "brief.md is about the topic in input.json."})
+complete = Rubric(LLM("editor"), {"complete": "plan.md mentions every stop in trip.json."})
 
-@step(needs="input.json", makes="brief.md")
-async def brief(ws):
+@step(needs="trip.json", makes="plan.md")
+async def day_plan(ws):
     work = await Agent("writer").work(
-        ws, "Write brief.md: two plain sentences about the topic in input.json.", until=[ends_as_agreed, on_topic]
+        ws, "Write plan.md: two plain sentences on a day at the stops in trip.json.", until=[ends_as_agreed, complete]
     )
     return {"attempts": work.attempts}
 '''
@@ -38,8 +38,8 @@ def test_a_pipeline_runs_and_resumes_from_the_command_line(tmp_path, monkeypatch
     write_files(
         tmp_path,
         {
-            "brief.py": PIPELINE,
-            "items/rain/input.json": {"topic": "why it rains"},
+            "trips.py": PIPELINE,
+            "items/bonn/trip.json": {"stops": ["the river", "the market"]},
             "minicomb.toml": f"""
 [endpoint.default]
 url = "{OPENROUTER_URL}"
@@ -57,12 +57,12 @@ model = "{os.environ[MODEL]}"
 """,
         },
     )
-    command = ["run", "brief.py:brief", "items", "--out", "june"]
+    command = ["run", "trips.py:day_plan", "items", "--out", "june"]
 
     assert main(command) == 0, capsys.readouterr().out
     record = open_record(Path("june"))
-    item = record.item("rain")
-    assert "rain" in item.workspace.read("brief.md").lower()
+    item = record.item("bonn")
+    assert "river" in item.workspace.read("plan.md").lower()
     assert item.value["attempts"] >= 2
     spent = record.state().cost_usd
     assert spent > 0
@@ -70,7 +70,7 @@ model = "{os.environ[MODEL]}"
     assert main(command) == 0
     assert open_record(Path("june")).state().cost_usd == spent, "nothing is done again"
 
-    main(["show", "june", "rain"])
+    main(["show", "june", "bonn"])
     assert "attempts" in capsys.readouterr().out
 
     key = os.environ[OPENROUTER_KEY].encode()

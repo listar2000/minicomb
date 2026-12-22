@@ -13,4 +13,4 @@ description: Write a commit message or a pull request title for minicomb.
 
 Follow `docs/dev/writing.md` for the form and the tone. Read the staged diff first, and write about that diff only. Leave the body out when the title says it all.
 
-The repository is public. Do not name private codebases, people, or internal systems.
+The repository is public. Never include a key, or anything that is not already public.

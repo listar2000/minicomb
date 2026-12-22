@@ -14,18 +14,18 @@ def event(kind: Any, at: float = 0, item: str | None = None, step: str | None = 
 def test_items_go_from_waiting_to_how_they_ended():
     state = fold(
         [
-            event("run_started", 100, pipeline="hard_task", items=["a", "b", "c", "d", "e"], only=[]),
+            event("run_started", 100, pipeline="field_guide", items=["a", "b", "c", "d", "e"], only=[]),
             event("item_started", 101, "a"),
             event("item_started", 102, "b"),
             event("item_started", 103, "c"),
             event("item_started", 104, "d"),
             event("item_ended", 110, "a", status="done", reason=None),
-            event("item_ended", 120, "b", status="rejected", reason="still too easy"),
+            event("item_ended", 120, "b", status="rejected", reason="still too vague"),
             event("item_ended", 130, "c", status="failed", reason="the endpoint stayed down"),
         ]
     )
 
-    assert state.pipeline == "hard_task"
+    assert state.pipeline == "field_guide"
     assert {id: item.status for id, item in state.items.items()} == {
         "a": "done",
         "b": "rejected",
@@ -33,7 +33,7 @@ def test_items_go_from_waiting_to_how_they_ended():
         "d": "running",
         "e": "waiting",
     }
-    assert state.items["b"].reason == "still too easy"
+    assert state.items["b"].reason == "still too vague"
     assert (state.items["a"].started_at, state.items["a"].ended_at) == (101, 110)
     assert (state.items["d"].started_at, state.items["d"].ended_at) == (104, None)
     assert (state.started_at, state.ended_at) == (100, None)
@@ -84,12 +84,12 @@ def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_turn():
     assert item.text == "".join(written)[-2000:]
     assert item.reused == 1
 
-    state.apply(event("checks_ended", item="a", step="pipe/draft", passed=False, problems=["brief.md is missing"]))
+    state.apply(event("checks_ended", item="a", step="pipe/draft", passed=False, problems=["plan.md is missing"]))
     state.apply(event("attempt_started", item="a", step="pipe/draft", attempt=2, attempts=3, agent="writer"))
     state.apply(event("turn_started", item="a", step="pipe/draft", agent="writer"))
     state.apply(event("text", item="a", step="pipe/draft", text="Again."))
     assert (item.attempt, item.attempts, item.text) == (2, 3, "Again.")
-    assert item.problems == ("brief.md is missing",), "the agent is working on them"
+    assert item.problems == ("plan.md is missing",), "the agent is working on them"
 
     state.apply(event("checks_ended", item="a", step="pipe/draft", passed=True, problems=[]))
     state.apply(event("step_ended", item="a", step="pipe/draft", outcome="done"))
@@ -145,7 +145,7 @@ def test_a_resumed_run_starts_the_items_it_names_again_and_keeps_what_was_spent(
             event("attempt_started", 103, "b", "pipe", attempt=2, attempts=3, agent="writer"),
             event("text", 104, "b", "pipe", text="Working."),
             event("usage", 105, "b", "pipe", input_tokens=100, output_tokens=20, cost_usd=0.25),
-            event("checks_ended", 106, "b", "pipe", passed=False, problems=["brief.md is missing"]),
+            event("checks_ended", 106, "b", "pipe", passed=False, problems=["plan.md is missing"]),
             event("retry_started", 107, "b", "pipe", retry=1, retries=3, wait_s=5, error="overloaded"),
             event("item_ended", 108, "b", status="failed", reason="overloaded"),
             event("run_ended", 109),

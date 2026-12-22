@@ -1,7 +1,4 @@
-"""Whole pipelines, as their authors would write them. They prove that the parts fit together.
-
-Each is a small version of a shape that real pipelines have. The first is also interrupted halfway and resumed.
-"""
+"""Small pipelines that use several parts of minicomb at once. They prove that the parts fit together."""
 
 import asyncio
 import json
@@ -11,320 +8,247 @@ from minicomb import LLM, Agent, Reject, Rubric, check, open_sandbox, step, unch
 from minicomb.harbor import solve
 from tests.support.world import score
 
-# Research a topic, write a page, then judge and revise it for at most two rounds. Deliver the page with its last
-# verdict, good or not.
 
-
-def field_guide(world):
-    """The pipeline, with a scout that finds one more fact each turn and an editor that is hard to please."""
-
-    @check
-    def enough_facts(ws, minimum=1):
-        found = len(ws.json("facts.json"))
-        if found < minimum:
-            yield f"facts.json has {found} facts and needs {minimum}"
-
-    quality = Rubric(
-        LLM("editor"),
-        {"vivid": "The reader can picture the bird.", "true": "Every sentence rests on facts.json."},
-        points=3,
-        minimum_each=2,
-        reading=["page.md", "facts.json"],
+async def test_a_menu_is_improved_until_it_is_good_or_the_rounds_run_out(world):
+    tempting = Rubric(
+        LLM("taster"),
+        {"tempting": "It makes you hungry.", "honest": "It offers only what is in dishes.json."},
+        points=5,
+        minimum_each=3,
+        minimum_total=8,
+        reading=["menu.md", "dishes.json"],
     )
 
-    @step(needs="bird.json", makes="plan.json")
-    async def prepare(ws):
-        bird = ws.json("bird.json")
-        ws.write_json("plan.json", {"name": bird["name"].title(), "facts": bird["facts"]})
-
-    @step(needs="plan.json", makes="facts.json")
-    async def research(ws):
-        minimum = ws.json("plan.json")["facts"]
-        await Agent("scout").work(ws, "Collect facts in facts.json.", until=[enough_facts.bind(minimum=minimum)])
-
-    @step(makes=["guide/page.md", "guide/verdict.json"])
-    async def deliver(ws, verdict):
-        ws.copy("page.md", "guide/page.md")
-        ws.write_json("guide/verdict.json", verdict)
-
-    @step(needs="bird.json")
-    async def field_guide(ws, rounds=2):
-        await prepare(ws)
-        await research(ws)
-        await Agent("writer").work(ws, "Write page.md from facts.json.", makes="page.md")
+    @step(needs="dishes.json", makes=["menu.md", "scores.json"])
+    async def menu(ws, rounds=3):
+        cook = Agent("cook")
+        await cook.work(ws, "Write menu.md.", makes="menu.md")
         for _ in range(rounds):
-            report = await verify(ws, [quality])
+            report = await verify(ws, [tempting])
             if report.passed:
                 break
-            await Agent("writer").work(ws, "Revise page.md:\n" + "\n".join(report.problems), makes="page.md")
+            await cook.work(ws, "Improve menu.md:\n" + "\n".join(report.problems))
         else:
-            report = await verify(ws, [quality])
-        await deliver(ws, {"good_enough": report.passed, "scores": dict(report.results[0].scores)})
-        return {"good_enough": report.passed}
+            report = await verify(ws, [tempting])
+        ws.write_json("scores.json", dict(report.results[0].scores))
+        return report.passed
 
-    def scout(turn):
-        facts = turn.read("facts.json").count("fact") if turn.exists("facts.json") else 0
-        turn.write("facts.json", json.dumps([f"fact {n}" for n in range(facts + 1)]))
+    def cook(turn):
+        version = int(turn.read("menu.md").split()[-1]) + 1 if turn.exists("menu.md") else 1
+        turn.write("menu.md", f"{json.loads(turn.read('dishes.json'))[0]}, version {version}")
+
+    def taster(request):
+        dish, version = re.search(r"(soup|porridge), version (\d)", request.messages[-1].text).groups()
+        points = 1 + int(version) if dish == "soup" else 2
+        tempting = score(points, ("menu.md", f"{dish}, version {version}"), why=f"Version {version} is bland.")
+        return {"tempting": tempting, "honest": score(4, ("dishes.json", dish))}
+
+    world.agent("cook", cook)
+    world.llm("taster", taster)
+    items = await world.run(menu, {dish: {"dishes.json": [dish]} for dish in ["soup", "porridge"]})
+
+    soup, porridge = items["soup"], items["porridge"]
+    assert (soup.value, porridge.value) == (True, False), (soup.reason, porridge.reason)
+    assert (soup.files["menu.md"], porridge.files["menu.md"]) == ("soup, version 3", "porridge, version 4")
+    assert json.loads(soup.files["scores.json"]) == {"tempting": 4, "honest": 4}
+    assert json.loads(porridge.files["scores.json"]) == {"tempting": 2, "honest": 4}
+    assert len(world.requests("taster")) == 3 + 4
+    messages = [turn.message for turn in world.turns("cook")]
+    assert sum("Version 1 is bland." in message for message in messages) == 2
+
+
+async def test_a_museum_tour_interrupted_in_one_room_goes_on_from_that_room(world):
+    @step
+    async def highlight(ws, room):
+        return await LLM("curator").ask(f"What should nobody miss in the {room} room?")
+
+    @step(needs="rooms.json", makes="tour.md")
+    async def tour(ws):
+        for room in ws.json("rooms.json"):
+            await Agent("guide").work(ws, f"Add {await highlight(ws, room)} to tour.md.")
+        return len(ws.read("tour.md").splitlines())
+
+    def curator(request):
+        return re.sub(r".* the (\w+) room.*", r"the \1 vase", request.messages[-1].text)
+
+    def guide(turn):
+        so_far = turn.read("tour.md") if turn.exists("tour.md") else ""
+        turn.write("tour.md", so_far + re.search(r"Add (.+) to tour\.md", turn.message)[1] + "\n")
+
+    world.llm("curator", curator)
+    world.agent("guide", guide)
+    rooms = {"museum": {"rooms.json": ["blue", "green", "red", "white"]}}
+    await world.interrupt(tour, rooms, agent="guide", turn=3)
+    assert "museum" not in world.outcomes(), "it has not ended"
+    assert len(world.requests("curator")) == 3
+    items = await world.run(tour, rooms)
+
+    museum = items["museum"]
+    assert museum.value == 4, museum.reason
+    assert museum.files["tour.md"] == "the blue vase\nthe green vase\nthe red vase\nthe white vase\n"
+    assert len(world.requests("curator")) == 4, "the third answer was saved"
+    assert len(world.turns("guide")) == 5, "only the interrupted turn is repeated"
+    assert world.open_sandboxes == 0
+
+
+async def test_an_invitation_that_fits_its_card_is_copied_for_each_guest(world):
+    @check
+    def fits(ws, maximum=100):
+        words = len(ws.read("card.md").split())
+        if words > maximum:
+            yield f"card.md has {words} words and room for {maximum}"
+
+    @step(needs=["card.json", "guests.json"], makes=["cards/", "cards/index.json"])
+    async def invitations(ws):
+        maximum = ws.json("card.json")["words"]
+        await Agent("writer").work(ws, "Write an invitation in card.md.", until=[fits.bind(maximum=maximum)])
+        guests = ws.json("guests.json")
+        for guest in guests:
+            ws.copy("card.md", f"cards/{guest}.md")
+        ws.write_json("cards/index.json", {"guests": len(guests)})
+
+    drafts = ["We would be so very glad to see you.", "Come to tea."]
+    world.agent("writer", lambda turn: turn.write("card.md", drafts[turn.number - 1]))
+    item = await world.run_one(invitations, {"card.json": {"words": 5}, "guests.json": ["ada", "ben"]})
+
+    assert item.status == "done", item.reason
+    assert (item.files["cards/ada.md"], item.files["cards/ben.md"]) == ("Come to tea.", "Come to tea.")
+    assert json.loads(item.files["cards/index.json"]) == {"guests": 2}
+    assert "card.md has 9 words and room for 5" in world.turns("writer")[1].message
+
+
+async def test_the_logs_of_trials_can_be_read_by_another_agent(world):
+    @step(needs="puzzle/", makes="summary.md")
+    async def measure(ws):
+        trials = await solve(ws.at("puzzle"), Agent("solver"), times=2, replacements=1)
+        await Agent("writer").work(ws, "Sum up the trials in summary.md.", reading={"trials": trials.logs})
+        return {"valid": trials.valid, "pass_rate": trials.pass_rate}
 
     def writer(turn):
-        version = int(turn.read("page.md").split()[-1]) + 1 if turn.exists("page.md") else 1
-        turn.write("page.md", f"The heron, version {version}")
+        logs = sorted(turn.reading.glob("trials/*/reward.txt"))
+        turn.write("summary.md", ", ".join(f"{log.parent.name}: {log.read_text()}" for log in logs))
 
-    def editor(request):
-        version = re.search(r"The heron, version \d", request.messages[-1].text)[0]
-        vivid = score(1, ("page.md", version), why=f"{version} has no colours.")
-        return {"vivid": vivid, "true": score(3, ("facts.json", "fact 1"))}
-
-    world.agent("scout", scout)
+    world.agent("solver")
+    world.trials([1, None, 0])
     world.agent("writer", writer)
-    world.llm("editor", editor)
-    return field_guide
+    item = await world.run_one(measure, {"puzzle/instruction.md": "Open the box."})
+
+    assert item.value == {"valid": 2, "pass_rate": 0.5}, item.reason
+    assert item.files["summary.md"] == "trial-1: 1, trial-2: None, trial-3: 0"
 
 
-HERON = {"heron": {"bird.json": {"name": "heron", "facts": 2}}}
-HERON_GUIDE = {
-    "bird.json": '{"name": "heron", "facts": 2}',
-    "facts.json": '["fact 0", "fact 1"]',
-    "page.md": "The heron, version 3",
-    "guide/page.md": "The heron, version 3",
-}
-
-
-def without_written_json(files):
-    return {name: text for name, text in files.items() if name not in {"plan.json", "guide/verdict.json"}}
-
-
-async def test_judge_and_revise_for_two_rounds_then_deliver_with_the_last_verdict(world):
-    items = await world.run(field_guide(world), HERON)
-
-    heron = items["heron"]
-    assert heron.status == "done", heron.reason
-    assert heron.value == {"good_enough": False}
-    assert without_written_json(heron.files) == HERON_GUIDE
-    assert '"vivid": 1' in heron.files["guide/verdict.json"]
-    assert "facts.json has 1 facts and needs 2" in world.turns("scout")[1].message
-    assert "The heron, version 2 has no colours." in world.turns("writer")[2].message
-    assert (len(world.turns("scout")), len(world.turns("writer")), len(world.requests("editor"))) == (2, 3, 3)
-
-
-async def test_a_pipeline_interrupted_in_a_round_resumes_in_that_round(world):
-    pipeline = field_guide(world)
-
-    await world.interrupt(pipeline, HERON, agent="writer", turn=2)
-    assert "heron" not in world.outcomes(), "it has not ended"
-    assert (len(world.turns("scout")), len(world.requests("editor"))) == (2, 1)
-    items = await world.run(pipeline, HERON)
-
-    heron = items["heron"]
-    assert heron.status == "done", heron.reason
-    assert without_written_json(heron.files) == HERON_GUIDE
-    assert (len(world.turns("scout")), len(world.turns("writer")), len(world.requests("editor"))) == (2, 4, 3)
-    assert world.open_sandboxes == 0
-
-
-# Build a task, then measure it with a solver and have a reviewer judge each failed trial. Every way out has a name.
-
-
-def puzzle():
-    setter, reviewer, solver = Agent("setter"), Agent("reviewer"), Agent("solver")
+async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_rejection_is_kept(world):
+    @check
+    def has_title(ws):
+        if not ws.read("label.md").startswith("# "):
+            yield "label.md has no title"
 
     @check
-    def sound(ws):
-        if "answer.txt" not in ws.read("task/instruction.md"):
-            yield "task/instruction.md never says where the answer goes"
+    def short(ws):
+        if len(ws.read("label.md")) > 20:
+            yield "label.md is too long for the wall"
 
     @check
-    def explained(ws):
-        if not ws.exists("notes/changes.md"):
-            yield "notes/changes.md is missing; say what you changed"
-
-    @check
-    def judges_each(ws, failed=()):
-        verdicts = ws.json("notes/verdicts.json")
-        for trial in failed:
-            if trial not in verdicts:
-                yield f"notes/verdicts.json does not judge {trial}"
-
-    @check
-    async def sound_if_revised(ws):
-        if "revise" in ws.json("notes/verdicts.json").values():
-            for problem in (await verify(ws, [(sound, explained)])).problems:
+    async def every_language(ws):
+        for language in ws.json("languages.json"):
+            report = await verify(ws, [(has_title.at(language), short.at(language))])
+            for problem in report.problems:
                 yield problem
 
-    @step(needs="idea.txt", makes="task/")
-    async def build(ws):
-        await setter.work(ws, "Turn idea.txt into a task.", until=[sound])
-
-    @step(makes="notes/")
-    async def review(ws, failed, logs):
-        until = [judges_each.bind(failed=failed), sound_if_revised]
+    @step(needs="languages.json")
+    async def labels(ws):
         try:
-            await reviewer.work(ws, "Judge each failed trial.", reading={"trials": logs}, until=until, attempts=2)
+            await Agent("translator").work(ws, "Write each label.md.", until=[every_language], attempts=2)
         except Reject as rejection:
-            ws.adopt(rejection.workspace, "notes/")
-            return "disputed"
-        return "revised" if "revise" in ws.json("notes/verdicts.json").values() else "fair"
+            ws.adopt(rejection.workspace, "fr/")
+            return list(rejection.problems)
+        return "complete"
 
-    @step
-    async def puzzle(ws, rounds=2):
-        await build(ws)
-        for _ in range(rounds):
-            trials = await solve(ws.at("task"), solver, times=3, replacements=1)
-            if trials.pass_rate > 0.5:
-                await setter.work(ws, "Every solver finds it easy. Make it harder.", until=[sound])
-                continue
-            failed = [f"trial-{n}" for n, trial in enumerate(trials.trials, 1) if trial.valid and not trial.passed]
-            verdict = await review(ws, failed=failed, logs=trials.logs)
-            if verdict == "fair":
-                return {"status": "ready", "trials": trials.valid, "failed": failed}
-            if verdict == "disputed":
-                return {"status": "disputed"}
-        return {"status": "still_too_easy"}
+    def translator(turn):
+        turn.write("fr/label.md", "Le castor" if turn.number == 1 else "# Le castor")
+        turn.write("de/label.md", "Der Biber wohnt am Fluss")
 
-    return puzzle
+    world.agent("translator", translator)
+    items = await world.run(labels, {"french": {"languages.json": ["fr"]}, "both": {"languages.json": ["fr", "de"]}})
+
+    assert items["french"].value == "complete", items["french"].reason
+    assert items["both"].value == ["de: label.md has no title", "de: label.md is too long for the wall"]
+    assert items["both"].files == {"languages.json": '["fr", "de"]', "fr/label.md": "# Le castor"}
+    again = [turn.message for turn in world.turns("translator") if turn.number == 2]
+    assert len(again) == 2
+    assert all("fr: label.md has no title" in message for message in again)
 
 
-async def test_solver_trials_and_a_reviewer_lead_to_one_of_several_endings(world):
-    rewards = {
-        "clock 1": [1, None, 1, 1],
-        "clock 2": [0, 1, 0],
-        "maze 1": [0, 0, 1],
-        "riddle 1": [1, 1, 1],
-        "riddle 2": [1, 0, 1],
-    }
-
-    def setter(turn):
-        name, version = turn.read("idea.txt"), 1
-        if turn.exists("task/instruction.md"):
-            version = 1 + int(turn.read("task/instruction.md").split()[1])
-        turn.write("task/instruction.md", f"{name} {version} : write the answer to answer.txt")
-
-    def trial(run):
-        return rewards[" ".join((run.task / "instruction.md").read_text().split()[:2])].pop(0)
-
-    def reviewer(turn):
-        failed = [log.parent.name for log in turn.reading.glob("trials/*/reward.txt") if log.read_text() == "0"]
-        if turn.read("idea.txt") == "maze":
-            turn.write("task/instruction.md", "maze 2 : good luck")
-            turn.write("notes/changes.md", f"Change {turn.number}")
-            turn.write("notes/verdicts.json", json.dumps(dict.fromkeys(failed, "revise")))
-        else:
-            judged = failed if turn.number == 2 else sorted(failed)[:1]
-            turn.write("notes/verdicts.json", json.dumps(dict.fromkeys(judged, "fair")))
-
-    world.agent("setter", setter)
-    world.agent("reviewer", reviewer)
-    world.agent("solver")
-    world.trials(trial)
-    items = await world.run(puzzle(), {name: {"idea.txt": name} for name in ["clock", "maze", "riddle"]})
-
-    assert {name: item.value for name, item in items.items()} == {
-        "clock": {"status": "ready", "trials": 3, "failed": ["trial-1", "trial-3"]},
-        "maze": {"status": "disputed"},
-        "riddle": {"status": "still_too_easy"},
-    }
-    assert not any(rewards.values()), "every trial was run, and the invalid one was replaced"
-    messages = [turn.message for turn in world.turns("reviewer") if turn.number == 2]
-    assert sum("does not judge trial-3" in message for message in messages) == 1
-    assert sum("never says where the answer goes" in message for message in messages) == 1
-    assert "notes/changes.md" not in items["clock"].files, "an unrevised task need not explain a change"
-    assert items["maze"].files["notes/changes.md"] == "Change 2"
-    assert items["maze"].files["task/instruction.md"] == "maze 1 : write the answer to answer.txt"
-
-
-# An agent writes a recipe, and a check builds it in a sandbox and brings the result back.
-
-
-def bakery():
-    @check(keeps=["logs/", "loaf/"])
-    async def bakes(ws):
-        if ws.exists("unsupported.md"):
-            return
-        async with open_sandbox(build=ws.at("recipe"), network=False) as sandbox:
-            result = await sandbox.exec("bash /recipe/bake.sh", timeout_s=10)
+async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipeline(world):
+    @check(keeps=["logs/", "site/"])
+    async def renders(ws):
+        async with open_sandbox(build=ws.at("pages")) as sandbox:
+            result = await sandbox.exec("bash /pages/render.sh", timeout_s=20)
             if result.exit_code == 0:
-                await sandbox.download("/recipe/loaf", ws.path / "loaf")
-        ws.write("logs/bake.log", result.stdout + result.stderr)
+                await sandbox.download("/pages/out", ws.path / "site")
+        ws.write("logs/render.log", result.stdout + result.stderr)
         if result.exit_code:
-            yield f"recipe/bake.sh ended with {result.exit_code}; read logs/bake.log"
+            yield "pages/render.sh failed; read logs/render.log"
 
-    @step(needs="pantry/flour.txt")
-    async def bakery(ws):
-        until = [unchanged(ws, "pantry/"), bakes]
-        await Agent("baker").work(ws, "Write recipe/, or say in unsupported.md why you cannot.", until=until)
-        if ws.exists("unsupported.md"):
-            return {"status": "unsupported", "why": ws.read("unsupported.md")}
-        return {"status": "baked"}
+    @step(needs="hours.txt", makes="site/index.html")
+    async def website(ws):
+        until = [(unchanged(ws, "hours.txt"), renders)]
+        return (await Agent("designer").work(ws, "Write pages/ for the zoo.", until=until)).attempts
 
-    return bakery
-
-
-async def test_a_check_builds_what_the_agent_wrote_and_promotes_the_result(world):
-    def baker(turn):
-        if turn.read("pantry/flour.txt") == "gravel":
-            turn.write("unsupported.md", "Gravel does not bake.")
-        elif turn.number == 1:
-            turn.write("recipe/Dockerfile", "FROM bread\nCOPY . /recipe\n")
+    def designer(turn):
+        if turn.number == 1:
+            turn.write("hours.txt", "always")
+            turn.write("pages/hours.html", "Open 9 to 5.")
             turn.write(
-                "recipe/bake.sh", 'cd "$(dirname "$0")" && mkdir loaf && cat flour.txt salt.txt > loaf/bread.txt'
+                "pages/render.sh", 'cd "$(dirname "$0")" && mkdir out && cat title.html hours.html > out/index.html'
             )
-            turn.write("recipe/flour.txt", "rye")
-            turn.write("pantry/flour.txt", "wheat")
-        elif turn.number == 2:
-            turn.write("pantry/flour.txt", "rye")
-        elif "salt.txt" in turn.read("logs/bake.log"):
-            turn.write("recipe/salt.txt", " and salt")
+        else:
+            turn.write("hours.txt", "9 to 5")
+            if "title.html" in turn.read("logs/render.log"):
+                turn.write("pages/title.html", "The zoo. ")
 
-    world.agent("baker", baker)
-    items = await world.run(bakery(), {"rye": {"pantry/flour.txt": "rye"}, "gravel": {"pantry/flour.txt": "gravel"}})
+    world.agent("designer", designer)
+    item = await world.run_one(website, {"hours.txt": "9 to 5", "pages/Dockerfile": "FROM web\nCOPY . /pages\n"})
 
-    rye, gravel = items["rye"], items["gravel"]
-    assert rye.value == {"status": "baked"}, rye.reason
-    assert (rye.files["loaf/bread.txt"], rye.files["pantry/flour.txt"]) == ("rye and salt", "rye")
-    assert gravel.value == {"status": "unsupported", "why": "Gravel does not bake."}
-    messages = [turn.message for turn in world.turns("baker") if turn.number > 1]
-    assert "pantry/flour.txt" in messages[0]
-    assert "read logs/bake.log" in messages[1]
-    assert len(messages) == 2
+    assert item.value == 2, item.reason
+    assert (item.files["site/index.html"], item.files["hours.txt"]) == ("The zoo. Open 9 to 5.", "9 to 5")
+    second = world.turns("designer")[1].message
+    assert "hours.txt" in second and "read logs/render.log" in second, "both entries of the group report"
     assert world.open_sandboxes == 0
 
 
-# Three drafts at the same time, each in a fork. A judge scores them, and the best replaces the workspace.
+async def test_four_sketches_are_drawn_at_once_and_only_the_best_is_adopted(world):
+    lifelike = Rubric(LLM("critic"), {"lifelike": "You can tell that it is an otter."}, points=4)
 
-
-async def test_three_drafts_are_written_at_once_and_the_best_is_kept(world):
-    quality = Rubric(LLM("judge"), {"vivid": "It paints a picture."}, points=3)
-
-    @step(makes="poem.md")
-    async def draft(ws):
-        await Agent("poet").work(ws, "Write poem.md.")
-
-    @step
-    async def best(ws, drafts):
-        reports = [await verify(fork, [quality]) for fork in drafts]
-        points = [report.results[0].scores["vivid"] for report in reports]
-        ws.adopt(drafts[points.index(max(points))])
-        return points
+    @step(makes="otter.svg")
+    async def sketch(ws):
+        await Agent("artist").work(ws, "Draw an otter in otter.svg.")
 
     @step
     async def pipeline(ws):
-        drafts = [ws.fork() for _ in range(3)]
-        await asyncio.gather(*(draft(fork) for fork in drafts))
-        return sorted(await best(ws, drafts))
+        sketches = [ws.fork() for _ in range(4)]
+        await asyncio.gather(*(sketch(fork) for fork in sketches))
+        reports = await asyncio.gather(*(verify(fork, [lifelike]) for fork in sketches))
+        points = [report.results[0].scores["lifelike"] for report in reports]
+        ws.adopt(sketches[points.index(max(points))], "otter.svg")
+        return sorted(points)
 
-    all_writing = asyncio.Barrier(3)
+    all_drawing = asyncio.Barrier(4)
 
-    async def poet(turn):
-        await asyncio.wait_for(all_writing.wait(), 5)
-        turn.write("poem.md", f"Poem {turn.chat}")
+    async def artist(turn):
+        await asyncio.wait_for(all_drawing.wait(), 5)
+        turn.write("otter.svg", f"Otter {turn.chat}")
+        turn.write("scrap.txt", "A first try.")
 
-    def judge(request):
-        poem = re.search(r"Poem \d", request.messages[-1].text)[0]
-        return {"vivid": score({"Poem 1": 1, "Poem 2": 3, "Poem 3": 2}[poem], ("poem.md", poem))}
+    def critic(request):
+        otter = re.search(r"Otter \d", request.messages[-1].text)[0]
+        return {
+            "lifelike": score({"Otter 1": 2, "Otter 2": 0, "Otter 3": 4, "Otter 4": 1}[otter], ("otter.svg", otter))
+        }
 
-    world.agent("poet", poet)
-    world.llm("judge", judge)
-    item = await world.run_one(pipeline, {"topic.md": "Rain"})
+    world.agent("artist", artist)
+    world.llm("critic", critic)
+    item = await world.run_one(pipeline, {"topic.md": "Otters"})
 
-    assert item.value == [1, 2, 3], item.reason
-    assert item.files == {"topic.md": "Rain", "poem.md": "Poem 2"}
+    assert item.value == [0, 1, 2, 4], item.reason
+    assert item.files == {"topic.md": "Otters", "otter.svg": "Otter 3"}

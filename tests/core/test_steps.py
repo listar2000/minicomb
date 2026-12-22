@@ -53,14 +53,14 @@ async def test_a_step_that_raises_leaves_the_workspace_as_it_was(world):
 async def test_a_step_does_not_start_without_what_it_needs(world):
     started = []
 
-    @step(needs=["input.json", "data/"])
-    async def research(ws):
+    @step(needs=["trip.json", "maps/"])
+    async def plan(ws):
         started.append(True)
 
-    item = await world.run_one(research, {"input.json": {}})
+    item = await world.run_one(plan, {"trip.json": {}})
 
     assert item.status == "rejected"
-    assert "data/" in item.reason
+    assert "maps/" in item.reason
     assert not started
 
 

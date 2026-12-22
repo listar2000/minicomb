@@ -11,7 +11,7 @@ branch → pull request → CI and reviewer → fixes → both pass → author m
 1. Branch from the latest `main`. Name the branch `<area>/<what-it-does>`.
 2. Make one change. If you find something else to fix, note it, or make another pull request.
 3. Before you open the pull request, run the formatter, the linter, the type checker, your tests, and `scripts/progress.py --against origin/main`. Read your own diff once as if someone else wrote it.
-4. Search the diff and the messages for anything private: keys, and names or details from a codebase that is not public.
+4. Search the diff and the messages for keys. Never include anything that is not already public.
 5. Open the pull request with the template. Fill in every section, and keep it short.
 6. Ask for a review from an agent that has not worked on the change. Give it the pull request's number and the [reviewer's instructions](../../.agents/skills/review-branch/SKILL.md), and nothing else. Do not explain or defend the change: if the diff and its description don't make sense alone, that is a finding.
 
@@ -24,7 +24,7 @@ The reviewer is an agent, and never the one that wrote the change. It reads the 
 It asks, in this order:
 
 1. **Is it right?** Does it do what the specification says, also when something fails, is cancelled, or happens twice? Would a test catch it if it broke?
-2. **Is it safe?** No keys, nothing private, no sandbox left running, no path that escapes a workspace.
+2. **Is it safe?** No keys, nothing that is not already public, no sandbox left running, no path that escapes a workspace.
 3. **Does it belong?** Do the [boundaries](architecture.md#boundaries) hold? Could a pipeline do this itself? Is there an option, class or layer that has no use today?
 4. **Is it as simple as it can be?** What could be deleted? Is there a second way to do something that already has one?
 5. **Are the tests worth having?** Do they follow [testing](testing.md)? Has the core suite been bent?

@@ -124,9 +124,9 @@ def wait_for_start(run: subprocess.Popen[str]) -> None:
 def test_run_does_each_item_with_the_pipelines_arguments_and_keeps_the_results():
     items("a", "b")
     pipe = pipeline("""
-@step(needs="name.txt", makes="brief.md")
+@step(needs="name.txt", makes="page.md")
 async def pipe(ws, tone="plain", times=1):
-    ws.write("brief.md", f"{tone} {ws.read('name.txt')}." * times)
+    ws.write("page.md", f"{tone} {ws.read('name.txt')}." * times)
     return {"times": times}
 """)
 
@@ -136,9 +136,9 @@ async def pipe(ws, tone="plain", times=1):
 
     assert code == 0
     record = open_record(Path("runs/june"))
-    assert [record.item(id).workspace.read("brief.md") for id in ("a", "b")] == ["dry a.dry a.", "dry b.dry b."]
+    assert [record.item(id).workspace.read("page.md") for id in ("a", "b")] == ["dry a.dry a.", "dry b.dry b."]
     assert record.item("a").value == {"times": 2}
-    assert not Path("items/a/brief.md").exists(), "the items are never changed"
+    assert not Path("items/a/page.md").exists(), "the items are never changed"
 
     alone = pipeline("""
 @step
@@ -191,9 +191,9 @@ async def pipe(ws):
     name = ws.read("name.txt")
     note(name)
     if name == "bad" and not Path("fixed").exists():
-        raise Reject("nothing to cite")
+        raise Reject("the topic is taken")
     if name == "broken" and not Path("fixed").exists():
-        raise KeyError("region")
+        raise KeyError("habitat")
 """)
     command = ("run", pipe, "items", "--out", "june")
 
@@ -215,7 +215,7 @@ def test_only_runs_the_items_it_names():
 async def pipe(ws):
     note(ws.read("name.txt"))
     if ws.read("name.txt") == "b":
-        raise Reject("nothing to cite")
+        raise Reject("the topic is taken")
 """)
     command = ("run", pipe, "items", "--out", "june")
 
@@ -256,7 +256,7 @@ async def pipe(ws):
 
 
 def test_dry_checks_everything_and_starts_nothing(world, monkeypatch, capsys):
-    items("s3-lifecycle", "sqs-replay")
+    items("otter", "kestrel")
     pipe = pipeline("""
 @step
 async def pipe(ws):
@@ -267,7 +267,7 @@ async def pipe(ws):
     assert minicomb("run", pipe, "items", "--dry") == 0
     assert minicomb(*command, "--at-once", "7") == 0
     ready = capsys.readouterr().out
-    for part in ("pipe", "s3-lifecycle", "sqs-replay"):
+    for part in ("pipe", "otter", "kestrel"):
         assert part in ready
     assert re.search(r"at_once\W+7\b", ready)
 
@@ -284,11 +284,11 @@ async def pipe(ws):
 
 
 def test_without_a_terminal_run_prints_a_plain_line_for_each_change(world, capsys):
-    items("s3-lifecycle")
+    items("otter")
     pipe = pipeline("""
 @step
 async def draft(ws):
-    await Agent("writer").work(ws, "Write brief.md.", makes="brief.md")
+    await Agent("writer").work(ws, "Write page.md.", makes="page.md")
 
 @step
 async def pipe(ws):
@@ -300,7 +300,7 @@ async def pipe(ws):
         if errors:
             raise errors.pop()
         if turn.number == 2:
-            turn.write("brief.md", "Rain.")
+            turn.write("page.md", "Rain.")
 
     world.agent("writer", writer)
 
@@ -308,7 +308,7 @@ async def pipe(ws):
 
     output = capsys.readouterr().out
     assert "\x1b" not in output, "no colours and no moving of the cursor"
-    lines = [line for line in output.splitlines() if "s3-lifecycle" in line]
+    lines = [line for line in output.splitlines() if "otter" in line]
     for change in (
         r"\brunning\b",
         r"\bdraft\b",
@@ -324,13 +324,13 @@ WAITING = """
 @step
 async def pipe(ws):
     note("started")
-    while not Path("gate").exists():
+    while not Path("go-on").exists():
         await asyncio.sleep(0.02)
 """
 
 
 def test_watch_follows_a_run_from_another_terminal_until_it_ends():
-    items("s3-lifecycle")
+    items("otter")
     run = start("run", pipeline(WAITING), "items", "--out", "june")
     try:
         wait_for_start(run)
@@ -338,11 +338,11 @@ def test_watch_follows_a_run_from_another_terminal_until_it_ends():
         try:
             assert watch.stdout
             shown = ""
-            while "s3-lifecycle" not in shown:
+            while "otter" not in shown:
                 line = watch.stdout.readline()
                 assert line, f"watch ended before the run did:\n{shown}"
                 shown += line
-            Path("gate").touch()
+            Path("go-on").touch()
             shown += watch.communicate(timeout=10)[0]
             assert watch.returncode == 0
             assert re.search(r"\bdone\b", shown)
@@ -368,27 +368,27 @@ def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
     assert "Traceback" not in output
     assert not open_record(Path("june")).live
 
-    Path("gate").touch()
+    Path("go-on").touch()
     assert minicomb("run", pipe, "items", "--out", "june") == 0
     assert calls() == ["started", "started"]
 
 
 def test_show_tells_how_the_run_and_each_item_went(capsys):
-    items("rfc-9110", "s3-lifecycle")
+    items("heron", "otter")
     pipe = pipeline("""
 @check
-def cites_an_rfc(ws):
-    if "rfc" not in ws.read("name.txt"):
-        yield "brief.md never cites an RFC"
+def about_a_bird(ws):
+    if ws.read("name.txt") != "heron":
+        yield "page.md is not about a bird"
 
 @step
 async def draft(ws):
-    ws.write("brief.md", "Rain.")
+    ws.write("page.md", "Rain.")
 
 @step
 async def pipe(ws):
     await draft(ws)
-    (await verify(ws, [cites_an_rfc])).require()
+    (await verify(ws, [about_a_bird])).require()
     return {"words": 271}
 """)
     assert minicomb("run", pipe, "items", "--out", "june") == 1
@@ -401,21 +401,21 @@ async def pipe(ws):
     run = shown()
     assert re.search(r"\b1 done\b", run)
     assert re.search(r"\b1 rejected\b", run)
-    assert "s3-lifecycle" in run
+    assert "otter" in run
 
-    done = shown("rfc-9110")
-    for part in ("done", "draft", "271", "june/items/rfc-9110"):
+    done = shown("heron")
+    for part in ("done", "draft", "271", "june/items/heron"):
         assert part in done
 
-    rejected = shown("s3-lifecycle")
-    for part in ("rejected", "draft", "brief.md never cites an RFC", "june/items/s3-lifecycle"):
+    rejected = shown("otter")
+    for part in ("rejected", "draft", "page.md is not about a bird", "june/items/otter"):
         assert part in rejected
 
     assert minicomb("watch", "june") == 1, "the run has ended, and one item is not done"
     capsys.readouterr()
     assert minicomb("show", "june", "nobody") == 2
     captured = capsys.readouterr()
-    assert "rfc-9110" in captured.out + captured.err, "it names the items there are"
+    assert "heron" in captured.out + captured.err, "it names the items there are"
 
 
 def test_keys_are_read_from_the_env_file_beside_the_settings_and_real_variables_win(world, monkeypatch):

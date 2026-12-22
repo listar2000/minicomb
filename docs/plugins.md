@@ -13,11 +13,11 @@ To use your own, name it in the settings:
 
 ```toml
 [sandbox.default]
-use = "my_package.firecracker:Provider"
-options = { region = "eu" }
+use = "my_package.machines:Provider"
+options = { size = "small" }
 ```
 
-Minicomb calls `Provider(region="eu")` once in each run. An endpoint also gets `url` and `key`. A harness gets nothing here: it finds the agent's `options` in its settings, and passes them on to the model.
+Minicomb calls `Provider(size="small")` once in each run. An endpoint also gets `url` and `key`. A harness gets nothing here: it finds the agent's `options` in its settings, and passes them on to the model.
 
 Raise `TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
 

@@ -2,21 +2,21 @@
 
 The one name we use for each concept, in code, docs, commit messages, pull requests and conversation.
 
-An entry says what a term means and links to where it is explained. **Not** lists words to avoid for that thing. If you need a concept that has no entry, add one in the same change.
+An entry says what a term means and links to where it is explained. **Not** names another term that it is easily confused with. If you need a concept that has no entry, add one in the same change.
 
 ## Writing a pipeline
 
 ### Pipeline
 
-The [step](#step) that a [run](#run) calls for each [item](#item). **Not** workflow, flow, graph.
+The [step](#step) that a [run](#run) calls for each [item](#item).
 
 ### Step
 
-An async function over a [workspace](#workspace), marked `@step`. Steps call other steps ([steps](pipelines.md#steps)). **Not** stage, phase, node, transform, job.
+An async function over a [workspace](#workspace), marked `@step`. Steps call other steps ([steps](pipelines.md#steps)). **Not** a [round](#round), which may call several steps.
 
 ### Workspace
 
-The folder a [step](#step) works on, and the `Workspace` object that reads and writes it ([workspaces](pipelines.md#workspaces)). **Not** artifact, directory, filesystem.
+The folder a [step](#step) works on, and the `Workspace` object that reads and writes it ([workspaces](pipelines.md#workspaces)).
 
 ### Pattern
 
@@ -32,7 +32,7 @@ A separate copy of a [workspace](#workspace) that a pipeline makes with `fork`, 
 
 ### Agent
 
-A [model](#model) that works in a [sandbox](#sandbox) through a [harness](#harness), written `Agent("name")`. **Not** worker, author. A role such as writer or reviewer is the agent's name.
+A [model](#model) that works in a [sandbox](#sandbox) through a [harness](#harness), written `Agent("name")`. A role such as writer or reviewer is the agent's name.
 
 ### LLM
 
@@ -40,11 +40,11 @@ A [model](#model) called without a sandbox, written `LLM("name")`. It reads and 
 
 ### Loop
 
-A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [checks](#check) pass ([loops](pipelines.md#loops)). A Python `for` around steps is a **round**, not a loop.
+A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [checks](#check) pass ([loops](pipelines.md#loops)). **Not** a Python `for` around steps, which makes [rounds](#round).
 
 ### Attempt
 
-One [turn](#turn) in a [loop](#loop) and the [checks](#check) that follow it. **Not** try, iteration. See [retry](#retry), which is different.
+One [turn](#turn) in a [loop](#loop) and the [checks](#check) that follow it. **Not** a [retry](#retry), which repeats an operation after a transient error.
 
 ### Round
 
@@ -52,7 +52,7 @@ One pass through a `for` or `while` that a [pipeline](#pipeline) writes itself, 
 
 ### Chat
 
-A conversation with an [agent](#agent) or an [LLM](#llm), which remembers its earlier [turns](#turn). **Not** session, thread.
+A conversation with an [agent](#agent) or an [LLM](#llm), which remembers its earlier [turns](#turn).
 
 ### Turn
 
@@ -60,7 +60,7 @@ One message to an [agent](#agent), and everything it does until it stops.
 
 ### Check
 
-Code that judges a [workspace](#workspace) and yields each [problem](#problem) it finds, marked `@check` ([checks](pipelines.md#checks)). **Not** constraint, validator, gate, test. A test is a test of minicomb's own code, or part of a Harbor [task](#task).
+Code that judges a [workspace](#workspace) and yields each [problem](#problem) it finds, marked `@check` ([checks](pipelines.md#checks)). A test is a test of minicomb's own code, or part of a Harbor [task](#task).
 
 ### Check group
 
@@ -68,7 +68,7 @@ Code that judges a [workspace](#workspace) and yields each [problem](#problem) i
 
 ### Problem
 
-One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wrong with the files. **Not** feedback, finding, violation, issue. An error is a fault in code or a service, not in the files.
+One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wrong with the files. **Not** an error, which is a fault in code or a service.
 
 ### Rubric
 
@@ -84,7 +84,7 @@ A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes f
 
 ### Judge
 
-The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric). **Not** reviewer, which is who reviews a pull request.
+The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric). **Not** a [reviewer](#reviewer), which reviews pull requests.
 
 ### Evidence
 
@@ -102,7 +102,7 @@ One use of a [record](#record) by `minicomb run`: a [pipeline](#pipeline) called
 
 ### Item
 
-One unit of input: a folder, copied to become a [workspace](#workspace). Its folder's name is its ID. **Not** task, sample, seed, input.
+One unit of input: a folder, copied to become a [workspace](#workspace). Its folder's name is its ID. **Not** a [task](#task), which is always a Harbor task.
 
 ### Status
 
@@ -110,15 +110,15 @@ Where an item stands: `waiting`, `running`, `done`, `rejected` or `failed`.
 
 ### Done
 
-Said of an [item](#item) whose pipeline returned. **Not** passed, succeeded, accepted. Checks pass, items are done.
+Said of an [item](#item) whose pipeline returned. Checks pass, items are done.
 
 ### Rejected
 
-Said of an [item](#item) that was given up because its content was not good enough. A **rejection** is the `Reject` that says so. **Not** failed.
+Said of an [item](#item) that was given up because its content was not good enough. A **rejection** is the `Reject` that says so. **Not** [failed](#failed).
 
 ### Failed
 
-Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting, or a service that stayed down. **Not** rejected.
+Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting, or a service that stayed down. **Not** [rejected](#rejected).
 
 ### Retry
 
@@ -130,11 +130,11 @@ An error from outside the pipeline that may not happen again, such as a rate lim
 
 ### Record
 
-The folder that holds everything a [run](#run) did ([record](record.md)). **Not** dataset, log, output folder.
+The folder that holds everything a [run](#run) did ([record](record.md)).
 
 ### Saved call
 
-A finished call kept in the [record](#record). Resuming reuses it if nothing it depends on has changed ([resuming](record.md#resuming)). **Not** cache, checkpoint.
+A finished call kept in the [record](#record). Resuming reuses it if nothing it depends on has changed ([resuming](record.md#resuming)).
 
 ### Event
 
@@ -148,7 +148,7 @@ What the [events](#event) so far add up to: each item's status, steps, attempt a
 
 ### Settings
 
-`minicomb.toml`, and the `--set` options that override it ([settings](settings.md)). **Not** config, profile.
+`minicomb.toml`, and the `--set` options that override it ([settings](settings.md)).
 
 ### Plug-in
 
@@ -156,15 +156,15 @@ A class that connects minicomb to something outside it: a [harness](#harness), [
 
 ### Harness
 
-The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code. **Not** agent, runtime.
+The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code.
 
 ### Sandbox
 
-An isolated machine where commands run. **Not** container, box, environment.
+An isolated machine where commands run.
 
 ### Sandbox provider
 
-The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker or Modal. **Not** backend, venue. Not "provider" alone.
+The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker or Modal.
 
 ### Model
 
@@ -172,7 +172,7 @@ An AI model, by the ID its [endpoint](#endpoint) uses.
 
 ### Endpoint
 
-A service that answers completion requests, such as OpenRouter. **Not** gateway, model provider, API.
+A service that answers completion requests, such as OpenRouter.
 
 ### Trial runner
 
@@ -182,7 +182,7 @@ The [plug-in](#plug-in) that runs [trials](#trial).
 
 ### Task
 
-A Harbor task: an instruction, an environment, a solution and tests. **Not** for an [item](#item) or a piece of work.
+A Harbor task: an instruction, an environment, a solution and tests. **Not** an [item](#item), which is what a pipeline runs on.
 
 ### Solver
 
@@ -190,7 +190,7 @@ The [agent](#agent) that tries a [task](#task).
 
 ### Trial
 
-One graded try at a [task](#task), in a new sandbox, by a [solver](#solver) or with the task's own solution. It is **valid** if it got a reward. **Not** attempt, run, probe.
+One graded try at a [task](#task), in a new sandbox, by a [solver](#solver) or with the task's own solution. It is **valid** if it got a reward. **Not** an [attempt](#attempt), which is part of a loop.
 
 ## Building minicomb
 
@@ -213,7 +213,3 @@ A part of the implementation that one agent builds ([plan](dev/plan.md)).
 ### Reviewer
 
 The agent that reviews a pull request without having written it ([review](dev/review.md)).
-
-### Port
-
-A pipeline rewritten for minicomb from another framework. It keeps the steps and conditions, not the code.

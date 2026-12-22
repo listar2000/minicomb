@@ -210,14 +210,14 @@ def test_a_relative_build_folder_starts_at_the_settings_file(tmp_path, monkeypat
 
 
 def test_a_plugin_is_named_by_a_built_in_name_or_by_module_and_attribute(tmp_path, monkeypatch):
-    (tmp_path / "firecracker_plugin.py").write_text(
+    (tmp_path / "machines_plugin.py").write_text(
         "class Provider:\n    def __init__(self, region):\n        self.region = region\n"
     )
     monkeypatch.syspath_prepend(tmp_path)
 
     assert isinstance(load_plugin("harness", "basic", {}), BasicHarness)
     assert isinstance(load_plugin("endpoint", "openai", {"url": "http://localhost/v1", "key": "k"}), OpenAIEndpoint)
-    assert load_plugin("sandbox", "firecracker_plugin:Provider", {"region": "eu"}).region == "eu"
+    assert load_plugin("sandbox", "machines_plugin:Provider", {"region": "eu"}).region == "eu"
 
 
 def test_a_mistake_in_a_plugins_name_or_options_is_an_error_that_says_what_would_work(tmp_path, monkeypatch):

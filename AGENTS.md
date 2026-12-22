@@ -28,7 +28,7 @@ Live tests in `tests/live` spend real money. Run them only when the person you w
 
 ## Rules
 
-- **This repository is public.** A pushed branch, commit message or pull request can be read by anyone at once. Never bring in code, prompts, data, names or internal details from a private codebase. Describe what is needed in general terms instead.
+- **This repository is public.** A pushed branch, commit message or pull request can be read by anyone at once. Never include anything that is not already public.
 - **Never commit or print a key.** Keys live in `.env`, which Git ignores. You may look at its variable names, not its values.
 - **Never edit a core test to make it pass.** [Testing](docs/dev/testing.md#the-core-suite) says what to do when one is wrong.
 - **Work on a branch, one change in each pull request.** [Review](docs/dev/review.md) says how a change gets from there to `main`.
@@ -37,7 +37,7 @@ Live tests in `tests/live` spend real money. Run them only when the person you w
 ## Guides
 
 - [Architecture](docs/dev/architecture.md): where code goes, and what may depend on what.
-- [Style](docs/dev/style.md): how we write code, and the habits we avoid.
+- [Style](docs/dev/style.md): how we write code.
 - [Testing](docs/dev/testing.md): the three suites, and when a test is worth having.
 - [Writing](docs/dev/writing.md): docs, comments, commit messages.
 - [Review](docs/dev/review.md): pull requests, the independent reviewer, and merging.

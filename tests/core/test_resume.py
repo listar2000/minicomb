@@ -194,26 +194,26 @@ async def test_a_rejection_that_was_caught_is_raised_again(world):
     bug = Bug()
 
     @check
-    def fair(ws):
-        yield "the review is unfair"
+    def rhymes(ws):
+        yield "draft.md does not rhyme"
 
     @step
     async def pipeline(ws):
         try:
-            await Agent("critic").work(ws, "Review.", until=[fair], attempts=2)
+            await Agent("poet").work(ws, "Write a poem in draft.md.", until=[rhymes], attempts=2)
         except Reject as rejection:
-            ws.adopt(rejection.workspace, "notes/")
+            ws.adopt(rejection.workspace, "draft.md")
             problems = list(rejection.problems)
         bug.strike()
         return problems
 
-    world.agent("critic", lambda turn: turn.write("notes/review.md", f"Review {turn.number}"))
+    world.agent("poet", lambda turn: turn.write("draft.md", f"Poem {turn.number}"))
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
-    assert item.value == ["the review is unfair"], item.reason
-    assert item.files == {"notes/review.md": "Review 2"}
-    assert len(world.turns("critic")) == 2
+    assert item.value == ["draft.md does not rhyme"], item.reason
+    assert item.files == {"draft.md": "Poem 2"}
+    assert len(world.turns("poet")) == 2
 
 
 async def test_an_item_that_ended_runs_again_only_if_asked_and_goes_on_from_its_last_attempt(world):
@@ -324,21 +324,21 @@ async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
         return [] if ready else ["the site does not answer"]
 
     @step
-    async def fetch(ws):
-        ran.append("fetch")
+    async def visit(ws):
+        ran.append("visit")
         if not ready:
-            raise Reject("the source is not public yet")
+            raise Reject("the museum is closed today")
 
     @step
     async def pipeline(ws):
         await verify(ws, [linked])
-        if ws.exists("source"):
-            await fetch(ws)
+        if ws.exists("ticket"):
+            await visit(ws)
         else:
             (await verify(ws, [published])).require()
 
     world.limits["at_once"] = 1
-    items = {"page": {}, "fetched": {"source": ""}}
+    items = {"page": {}, "trip": {"ticket": ""}}
     first = await world.run(pipeline, items)
     assert {item.status for item in first.values()} == {"rejected"}
     ran.clear()
@@ -346,7 +346,7 @@ async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
     second = await world.run(pipeline, items, again=["rejected"])
 
     assert {item.status for item in second.values()} == {"done"}
-    assert sorted(ran) == ["fetch", "published"], "what passed is not checked again"
+    assert sorted(ran) == ["published", "visit"], "what passed is not checked again"
 
 
 @dataclass(frozen=True)

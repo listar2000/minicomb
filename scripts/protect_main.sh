@@ -24,7 +24,7 @@ if [ -n "$id" ]; then
   path="$path/$id"
 fi
 
-# No `bypass_actors`, because the agents use an administrator's account and the rules have to hold for them.
+# No `bypass_actors`: the rules hold for everyone.
 # Integration 15368 is GitHub Actions, so nobody can set the first three statuses by hand. The reviewer sets `review`.
 # The branch need not be up to date with main: with many pull requests open, each merge would send all the others back
 # for an update and a new review.

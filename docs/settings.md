@@ -13,7 +13,7 @@ retry_wait_s = 5       # wait before the first; each later wait is twice as long
 item_timeout_s = 7200  # an item that takes longer fails; no limit by default
 
 [pipeline]             # arguments of the pipeline
-rounds = 2
+rounds = 3
 
 [endpoint.default]
 use = "openai"         # any OpenAI-compatible API

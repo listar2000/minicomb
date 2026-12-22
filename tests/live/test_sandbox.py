@@ -145,13 +145,13 @@ async def test_the_network_can_be_turned_off(provider):
 
 
 async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
-    (tmp_path / "recipe.txt").write_text("rain\n")
+    (tmp_path / "words.txt").write_text("rain\n")
     (tmp_path / "Dockerfile").write_text(
-        f"FROM {IMAGE}\nCOPY recipe.txt /srv/recipe.txt\nRUN tr a-z A-Z < /srv/recipe.txt > /srv/built.txt\n"
+        f"FROM {IMAGE}\nCOPY words.txt /srv/words.txt\nRUN tr a-z A-Z < /srv/words.txt > /srv/built.txt\n"
     )
     sandbox = await provider.create(SandboxSpec(build=tmp_path, lifetime_s=300))
     try:
-        assert (await sandbox.exec("cat /srv/recipe.txt /srv/built.txt")).stdout == "rain\nRAIN\n"
+        assert (await sandbox.exec("cat /srv/words.txt /srv/built.txt")).stdout == "rain\nRAIN\n"
     finally:
         await sandbox.stop()
 

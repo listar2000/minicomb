@@ -110,7 +110,7 @@ class FakeSandbox:
     """A temporary folder that stands for a sandbox's root. Commands run in it as local bash processes.
 
     In a command, an absolute path is read from that root when its first folder exists there, so
-    `bash /recipe/build.sh` works. Inside a script file it is not, so scripts in tests use relative paths.
+    `bash /site/build.sh` works. Inside a script file it is not, so scripts in tests use relative paths.
     """
 
     def __init__(self, spec: SandboxSpec, root: Path) -> None:

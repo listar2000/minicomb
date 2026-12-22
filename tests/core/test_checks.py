@@ -75,15 +75,15 @@ async def test_a_check_may_yield_return_or_be_async(world):
 
 async def test_a_file_a_check_cannot_read_is_a_problem_like_any_other(world):
     @check
-    def cites_sources(ws):
+    def visits_every_stop(ws):
         yield "the title is too long"
-        yield from (f"{source} is not cited" for source in ws.json("sources.json"))
+        yield from (f"{stop} is not visited" for stop in ws.json("stops.json"))
 
-    report, _ = await report_on(world, {"sources.json": "[oops"}, [cites_sources])
+    report, _ = await report_on(world, {"stops.json": "[oops"}, [visits_every_stop])
 
     first, second = report.problems
     assert first == "the title is too long"
-    assert "sources.json" in second
+    assert "stops.json" in second
 
 
 async def test_a_check_that_raises_ends_the_item_and_the_agent_is_not_asked_again(world):
@@ -230,20 +230,22 @@ async def test_unchanged_finds_every_edit_addition_and_removal(world):
 
     @step
     async def pipeline(ws):
-        pinned = unchanged(ws, "seed/")
+        pinned = unchanged(ws, "fixed/")
         ws.write("draft.md", "This may change.")
         reports.append(await verify(ws, [pinned]))
-        ws.write("seed/edited.txt", "New.")
-        ws.write("seed/added.txt", "New.")
-        ws.remove("seed/removed.txt")
+        ws.write("fixed/edited.txt", "New.")
+        ws.write("fixed/added.txt", "New.")
+        ws.remove("fixed/removed.txt")
         reports.append(await verify(ws, [pinned]))
 
-    await world.run_one(pipeline, {"seed/edited.txt": "", "seed/removed.txt": "", "seed/kept.txt": "", "draft.md": ""})
+    await world.run_one(
+        pipeline, {"fixed/edited.txt": "", "fixed/removed.txt": "", "fixed/kept.txt": "", "draft.md": ""}
+    )
 
     before, after = reports
     assert before.passed
     told = "\n".join(after.problems)
-    assert all(f"seed/{name}.txt" in told for name in ["edited", "added", "removed"])
+    assert all(f"fixed/{name}.txt" in told for name in ["edited", "added", "removed"])
     assert "kept.txt" not in told
 
 
@@ -285,8 +287,8 @@ async def test_a_check_that_a_service_lets_down_runs_again_from_the_start(world)
 async def test_a_check_can_build_and_run_things_in_a_sandbox_that_is_always_stopped(world):
     @check
     async def builds(ws):
-        async with open_sandbox(build=ws.at("recipe"), network=False, env={"SIZE": "9"}) as sandbox:
-            result = await sandbox.exec("bash /recipe/build.sh")
+        async with open_sandbox(build=ws.at("site"), network=False, env={"SIZE": "9"}) as sandbox:
+            result = await sandbox.exec("bash /site/build.sh")
             if ws.exists("crash"):
                 raise ValueError("a bug")
         yield f"{result.exit_code} {result.stdout}"
@@ -295,11 +297,9 @@ async def test_a_check_can_build_and_run_things_in_a_sandbox_that_is_always_stop
     async def pipeline(ws):
         return (await verify(ws, [builds])).problems
 
-    recipe = {"recipe/Dockerfile": "COPY . /recipe", "recipe/build.sh": "echo $SIZE; exit 4"}
-    unbuildable = {"recipe/Dockerfile": "COPY nowhere /recipe"}
-    items = await world.run(
-        pipeline, {"works": recipe, "crashes": {**recipe, "crash": ""}, "does-not-build": unbuildable}
-    )
+    site = {"site/Dockerfile": "COPY . /site", "site/build.sh": "echo $SIZE; exit 4"}
+    unbuildable = {"site/Dockerfile": "COPY nowhere /site"}
+    items = await world.run(pipeline, {"works": site, "crashes": {**site, "crash": ""}, "does-not-build": unbuildable})
 
     assert items["works"].value == ["4 9\n"], items["works"].reason
     assert items["crashes"].status == "failed"

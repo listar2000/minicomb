@@ -156,7 +156,7 @@ async def test_no_key_is_ever_written_to_the_record(world):
         assert ws.read("draft.md") == "key = [secret]", "the pipeline sees what a resumed run would see"
         await LLM("editor").ask(f"Is {KEY} a key?")
         report = await verify(ws, [leaks])
-        ws.write_json("report.json", report.as_json())
+        ws.write_json("scores.json", report.as_json())
         await publish(ws, KEY)
 
     @step

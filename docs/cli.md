@@ -31,15 +31,15 @@ Shows how a run went. With an item, shows its steps, the problems that stopped i
 ## The display
 
 ```text
-hard_task                         12 items   0:14:05   1.2M tokens   $3.41
+field_guide                       12 items   0:14:05   1.2M tokens   $3.41
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╸━━━━━━━━━━━━━━━━  7 / 12
 5 done   1 rejected   1 failed   3 running   2 waiting
 
-⠹ s3-lifecycle   hard_task/draft    attempt 2/3   4:10   $0.31
-    I'll fix the verifier so that it compares the restored object…
-⠹ sqs-replay     hard_task/harden   attempt 1/3   9:42   $0.88
+⠹ heron     field_guide/draft    attempt 2/3   4:10   $0.31
+    I'll rewrite the opening so that it names the habitat…
+⠹ kestrel   field_guide/revise   attempt 1/3   9:42   $0.88
     retry 1: endpoint overloaded
-✗ dynamo-ttl     rejected   still too easy after three rounds
+✗ otter     rejected   still too vague after three rounds
 ```
 
 It always shows, for the run, the number of items with each status, the time, the tokens and the cost. For each running item it shows its step, attempt and time, and either the last line the agent wrote or the error being retried. It lists why each item was rejected or failed. Control characters in what an agent writes are left out, so it cannot change your terminal.

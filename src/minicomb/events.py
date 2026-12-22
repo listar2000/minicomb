@@ -36,7 +36,7 @@ class Event:
     """Seconds since the Unix epoch."""
     item: str | None = None
     step: str | None = None
-    """The names of the steps around it, outermost first, such as `hard_task/draft`. A second call of the same step
+    """The names of the steps around it, outermost first, such as `field_guide/draft`. A second call of the same step
     within the same parent is `draft#2`."""
     data: Mapping[str, Any] = field(default_factory=dict)
 

@@ -4,7 +4,7 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
 
     async def test_the_writer_writes(world):
         def writer(turn):                     # `turn` is an AgentTurn
-            turn.write("brief.md", "Rain.")   # it edits real files
+            turn.write("plan.md", "Swim.")    # it edits real files
             return "I wrote it."              # its reply; raise to fail the turn
 
         world.agent("writer", writer)
@@ -12,11 +12,11 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
 
         @step                                 # inside the test, because `@step` raises until minicomb exists
         async def pipeline(ws):
-            await Agent("writer").work(ws, "Write brief.md.")
+            await Agent("writer").work(ws, "Write plan.md.")
 
-        item = await world.run_one(pipeline, {"input.json": {"topic": "rain"}})
+        item = await world.run_one(pipeline, {"trip.json": {"stops": ["the lake"]}})
         assert item.status == "done"
-        assert item.files["brief.md"] == "Rain."
+        assert item.files["plan.md"] == "Swim."
         assert len(world.turns("writer")) == 1
 
 `world.run` does the same for several items. Calling either again resumes the run. The `world` fixture is in

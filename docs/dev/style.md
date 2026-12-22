@@ -1,12 +1,12 @@
 # Style
 
-How we write code in minicomb. Existing code that breaks a rule is a thing to fix, not a precedent.
+How we write code in minicomb. Fix code that breaks a rule. Do not copy it.
 
-Frameworks like this one usually go bad in the same way: each new pipeline adds an option, a special case and a wrapper, and nothing is ever taken out. Most of the rules below are there to stop that.
+Minicomb stays useful by staying small. Most of the rules below are there for that.
 
 ## Keep it small
 
-- **No special case for one pipeline.** Code in `src/` never mentions or assumes a particular pipeline, model or dataset.
+- **No special case for one pipeline.** Code in `src/` never mentions or assumes a particular pipeline or model.
 - **No option without a use today.** A new parameter, setting, class or hook needs a caller in the same pull request. "Someone may want it" is not a caller.
 - **One way to do each thing.** Before you add a second way, remove the first.
 - **Replace, don't wrap.** When something is wrong, change it. Do not put a layer around it. We have no users to protect from a changed interface yet, so there are no compatibility paths, aliases or deprecated names.
@@ -16,7 +16,7 @@ Frameworks like this one usually go bad in the same way: each new pipeline adds 
 ## Keep it plain
 
 - **Functions first.** Use a class when there is state to hold. Do not use inheritance to share code. Protocols are for plug-ins.
-- **Pass what is needed.** No service bags, no `**kwargs` passed through layers, no attributes set on someone else's object, no patching of libraries.
+- **Pass what is needed,** as named arguments. A function's signature shows everything it uses, so do not forward `**kwargs`.
 - **One module, one job.** When a module passes about 400 lines, ask whether it still has one job. When a function needs section comments, split it.
 - **Put decisions where they can be tested on plain values,** and leave files, processes and the network at the edges.
 - **Types say what is true.** Use a dataclass for a value with parts, a `Literal` for a fixed set, and never a dictionary whose keys are only known by reading other code.

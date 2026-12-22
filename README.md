@@ -14,28 +14,28 @@ editor = LLM("editor")
 
 
 @check
-def cites_sources(ws):
-    brief = ws.read("brief.md")
-    for source in ws.json("input.json")["sources"]:
-        if source not in brief:
-            yield f"brief.md never cites {source}"
+def visits_every_stop(ws):
+    plan = ws.read("plan.md")
+    for stop in ws.json("trip.json")["stops"]:
+        if stop not in plan:
+            yield f"plan.md never mentions {stop}"
 
 
-useful = Rubric(
+pleasant = Rubric(
     editor,
     {
-        "clear": "A customer knows what changed.",
-        "actionable": "A customer knows what to do next.",
+        "clear": "A visitor can follow it.",
+        "realistic": "Each day fits in a day.",
     },
 )
 
 
-@step(needs="input.json", makes="brief.md")
-async def release_brief(ws):
+@step(needs="trip.json", makes="plan.md")
+async def day_plan(ws):
     await writer.work(
         ws,
-        "Turn input.json into a one-page brief.md.",
-        until=[cites_sources, useful],
+        "Plan the trip in trip.json day by day, in plan.md.",
+        until=[visits_every_stop, pleasant],
     )
 ```
 
@@ -61,7 +61,7 @@ model = "your/model"
 Run it on every folder in `items/`, watch it, and see what happened:
 
 ```sh
-minicomb run brief.py:release_brief items/ --out runs/june
+minicomb run trips.py:day_plan items/ --out runs/june
 minicomb watch runs/june
 minicomb show runs/june
 ```
