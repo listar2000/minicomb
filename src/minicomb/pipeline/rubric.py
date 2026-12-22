@@ -40,8 +40,9 @@ class Rubric:
 
     The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes
     when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every
-    criterion needs full points. When it fails, each criterion below full points is a problem. Once the
-    judge has answered, the `CheckResult` has the points and the reasons, also when the rubric passes.
+    criterion needs full points. When it fails, each criterion below full points is a problem, with the judge's
+    reason and the passages it quoted. Once the judge has answered, the `CheckResult` has the points and the reasons,
+    also when the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 
@@ -107,12 +108,7 @@ class Rubric:
         reasons = {criterion: verdict[criterion]["why"] for criterion in self._criteria}
         if min(scores.values()) >= self._minimum_each and sum(scores.values()) >= self._minimum_total:
             return CheckResult(self.name, True, scores=scores, reasons=reasons)
-        problems = [
-            f'{criterion}: {points} of {self._points} points for "{self._criteria[criterion]}" ' + reasons[criterion]
-            for criterion, points in scores.items()
-            if points < self._points
-        ]
-        return self._failed(problems, scores, reasons)
+        return self._failed(await in_thread(self._problems, verdict, given), scores, reasons)
 
     def at(self, folder: str) -> Rubric:
         moved = copy.copy(self)
@@ -127,6 +123,19 @@ class Rubric:
     ) -> CheckResult:
         place = "" if self._folder == "." else f"{self._folder}: "
         return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores, reasons)
+
+    def _problems(self, verdict: Mapping[str, Any], given: Workspace) -> list[str]:
+        """One for each criterion below full points."""
+        problems = []
+        for criterion, meaning in self._criteria.items():
+            score = verdict[criterion]
+            if score["points"] < self._points:
+                problem = f'{criterion}: {score["points"]} of {self._points} points for "{meaning}" {score["why"]}'
+                right = [quote for quote in score["quotes"] if not _mistake(quote, given)]
+                quotes = [f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right]
+                # Without them, the agent has to guess which places the judge means.
+                problems.append(f"{problem} The judge quotes {'; '.join(quotes)}" if quotes else problem)
+        return problems
 
     def _gather(self, ws: Workspace) -> tuple[Workspace, list[str]]:
         """The files that the judge gets, and a problem for each pattern in `reading` that matches nothing."""
