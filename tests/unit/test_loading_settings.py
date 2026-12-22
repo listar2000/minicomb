@@ -2,6 +2,7 @@
 
 import sys
 import traceback
+from pathlib import Path
 
 import pytest
 
@@ -118,3 +119,14 @@ def test_a_built_in_plugin_without_its_extra_says_what_to_install(monkeypatch):
 
     with pytest.raises(SettingsError, match=r"minicomb\[modal\]"):
         load_plugin("sandbox", "modal", {})
+
+
+def test_a_build_folder_is_the_same_wherever_the_current_folder_is_later(load, tmp_path, monkeypatch):
+    load('[sandbox.default]\nbuild = "image"')
+    (tmp_path / "image").mkdir()
+    monkeypatch.chdir(tmp_path)
+    settings = load_settings(Path("minicomb.toml"))  # As `minicomb run` reads it.
+    monkeypatch.chdir("/")
+
+    build = settings.sandbox("default").build
+    assert build and build.is_dir()

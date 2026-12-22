@@ -1,12 +1,14 @@
 """Steps, runs and resuming: details that the core suite does not reach."""
 
 import asyncio
+import contextlib
 import os
 import resource
 import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -269,6 +271,29 @@ async def test_nothing_that_one_item_does_ends_the_others(world):
     assert "sys.exit(0)" in items["a"].reason
     assert "digits" in items["b"].reason
     assert (items["c"].reason, items["c"].problems) == ("no such bird", ["no such bird"])
+
+
+async def test_an_item_that_changes_the_current_folder_for_a_moment_harms_no_other(world, monkeypatch):
+    moved, last_ran = asyncio.Event(), asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        match ws.read("bird.md"):
+            case "heron":
+                with contextlib.chdir(ws.path):  # As for a tool that works only on the current folder.
+                    moved.set()
+                    await asyncio.wait_for(last_ran.wait(), 2)
+            case "owl":
+                await moved.wait()
+            case "wren":  # It starts when the owl has ended, so while the heron is still elsewhere.
+                last_ran.set()
+
+    monkeypatch.chdir(world.folder)
+    world.items, world.out = Path("items"), Path("record")  # As one types them.
+    world.limits["at_once"] = 2
+    items = await world.run(pipeline, {bird: {"bird.md": bird} for bird in ("heron", "owl", "wren")})
+
+    assert [item.status for item in items.values()] == ["done"] * 3, items
 
 
 async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):

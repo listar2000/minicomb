@@ -331,6 +331,7 @@ class RecordWriter:
         content = (self.path / "events.jsonl").read_bytes()
         self._events.truncate(content.rfind(b"\n") + 1)  # A crash may have cut the last line short.
         self.state = Record(self.path).state()
+        self.path = self.path.absolute()  # A step may change the current folder. The errors above name it as typed.
 
     def describe(self, pipeline: str, settings: Settings, items: Collection[str]) -> None:
         known = sorted({*self.state.items, *items})

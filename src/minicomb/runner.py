@@ -212,7 +212,8 @@ def _item_folders(items: Path | None) -> dict[str, Path | None]:
     folders = sorted(path for path in items.iterdir() if path.is_dir() and not path.name.startswith("."))
     if not folders:
         raise SettingsError(f"{items} has no folders, and each item is one")
-    return {folder.name: folder for folder in folders}
+    # Absolute, because a step may change the current folder while other items run.
+    return {folder.name: folder.absolute() for folder in folders}
 
 
 def _items_that_called(steps: Collection[str], out: Path) -> set[str]:
