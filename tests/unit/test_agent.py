@@ -81,26 +81,60 @@ async def test_a_chat_never_ends_while_its_workspace_is_still_changing(world, mo
     assert item.value == [True, ["page.md"]], item.reason
 
 
-async def test_a_turn_that_is_sent_again_starts_from_the_same_files(world):
+async def test_a_turn_that_a_service_broke_off_goes_on_with_the_files_it_left(world):
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Add a line to log.md.")
+        await Agent("writer").work(ws, "Write three chapters.")
 
     def writer(turn):
-        turn.write("log.md", turn.read("log.md") + "Rain.\n")
-        if len(world.turns("writer")) == 1:
-            raise TransientError("the connection was lost")
+        for chapter in ("one.md", "two.md", "three.md"):
+            if not turn.exists(chapter):
+                turn.write(chapter, f"By try {len(world.turns('writer'))}")
+                if chapter != "three.md":
+                    raise TransientError("the service is overloaded")
 
     world.agent("writer", writer)
-    item = await world.run_one(pipeline, {"log.md": "Sun.\n"})
+    item = await world.run_one(pipeline)
 
-    assert item.files == {"log.md": "Sun.\nRain.\n"}, item.reason
+    assert item.files == {"one.md": "By try 1", "two.md": "By try 2", "three.md": "By try 3"}, item.reason
+    first, *others = [turn.message for turn in world.turns("writer")]
+    assert all(first in message and message != first for message in others), "it hears that this is not the first try"
+
+
+async def test_a_loop_goes_on_in_another_sandbox_when_its_own_has_ended(world):
+    @check
+    def has_an_end(ws):
+        if "The end." not in ws.read("story.md"):
+            yield "story.md has no end"
+
+    @step
+    async def pipeline(ws):
+        guide = ws.fork()
+        guide.write("style.md", "Be brief.")
+        await Agent("writer").work(ws, "Write story.md.", until=[has_an_end], reading={"guide": guide}, attempts=2)
+
+    async def writer(turn):
+        if len(world.turns("writer")) == 2:
+            await world.sandboxes[0].stop()
+            raise TransientError("the connection was lost")
+        before = turn.read("story.md") if turn.exists("story.md") else ""
+        turn.write("story.md", before + ("The end." if before else (turn.reading / "guide/style.md").read_text()))
+
+    world.agent("writer", writer)
+    item = await world.run_one(pipeline)
+
+    assert item.files == {"story.md": "Be brief.The end."}, item.reason
+    first, _, last = world.turns("writer")
+    assert last.chat != first.chat
+    assert "Write story.md." in last.message and "/reading/guide" in last.message, "it knows nothing of the first chat"
+    assert "story.md has no end" in last.message
+    assert world.open_sandboxes == 0
 
 
 async def test_problems_that_would_fill_the_chat_are_in_a_file_that_the_agent_can_read(world):
     @check
     def tests_pass(ws):
-        yield "Line of a long log.\n" * 5000 + f"{ws.read('state.txt')} is wrong."
+        yield "Not a text: \udce9.\n" * 5000 + f"{ws.read('state.txt')} is wrong."
 
     @step
     async def pipeline(ws):

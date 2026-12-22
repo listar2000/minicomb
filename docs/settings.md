@@ -26,7 +26,7 @@ image = "python:3.12"  # or build = "a/folder/with/a/Dockerfile"
 cpus = 2
 memory_mb = 4096
 network = true
-lifetime_s = 21600     # it is stopped after this long, so allow for your longest loop
+lifetime_s = 21600     # it is stopped after this long; a longer loop goes on in a new one, but in a new chat
 
 [agent.default]
 harness = "pi"         # or "claude-code"
