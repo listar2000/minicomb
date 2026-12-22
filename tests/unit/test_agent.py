@@ -8,7 +8,7 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, Workspace, check, step, verify
 from minicomb.engine.record import open_record
-from minicomb.protocols import Completion, ToolCall
+from minicomb.protocols import Completion, ToolCall, Usage
 from tests.support.fakes import FakeSandboxProvider
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
@@ -181,7 +181,8 @@ async def test_a_stopped_turn_in_a_chat_goes_back_and_keeps_its_edits(world):
 
 
 @pytest.mark.parametrize(
-    ("end", "costs"), [("time limit", [None]), ("failure", [None]), ("cancellation", [None]), ("refusal", [])]
+    ("end", "costs"),
+    [("time limit", [0.25, None]), ("failure", [0.25, None]), ("cancellation", [0.25, None]), ("refusal", [])],
 )
 async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(world, end, costs):
     @step
@@ -194,7 +195,7 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
         if end == "refusal":
             raise TransientError("rate limited")
         if request.messages[-1].role != "tool":
-            return Completion("", (ToolCall("call-1", "bash", {"command": "ls"}),))
+            return Completion("", (ToolCall("call-1", "bash", {"command": "ls"}),), Usage(100, 20, 0.25))
         if end == "failure":
             raise TransientError("the connection was lost")
         await asyncio.Event().wait()
@@ -206,6 +207,24 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
     assert item.status == "done", item.reason
     events = open_record(world.out).events()
     assert [event.data["cost_usd"] for event in events if event.kind == "usage"] == costs
+
+
+async def test_a_long_turn_shows_the_cost_of_each_request_as_it_goes_and_counts_none_twice(world):
+    @step
+    async def pipeline(ws):
+        await Agent("helper").chat(ws).say("Look around.")
+
+    async def model(request):
+        if request.messages[-1].role != "tool":
+            return Completion("", (ToolCall("call-1", "bash", {"command": "ls"}),), Usage(100, 20, 0.25))
+        return Completion("Done.", usage=Usage(150, 30, 0.5))
+
+    world.agent("helper", harness="basic", model="model/1")
+    world.llm("model", model)
+    await world.run_one(pipeline)
+
+    events = [event for event in open_record(world.out).events() if event.kind in ("usage", "tool")]
+    assert [event.data.get("cost_usd", "ls") for event in events] == [0.25, "ls", 0.5]
 
 
 @pytest.mark.parametrize("reply", ['```json\n{"size": 9}\n```', 'I measured it twice.\n\n```\n{"size": 9}\n```\nDone.'])

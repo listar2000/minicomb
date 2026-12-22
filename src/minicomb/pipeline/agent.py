@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Self
 
 from jsonschema.validators import validator_for
 
@@ -34,7 +34,7 @@ from minicomb.engine.context import (
 from minicomb.errors import MinicombError, Reject
 from minicomb.pipeline.checks import Checks, check, require_checks, verify
 from minicomb.pipeline.sandbox import open_sandbox
-from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, Usage
+from minicomb.protocols import READING, WORKSPACE, CompletionRequest, HarnessChat, Message, Sandbox, TurnEvent, Usage
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 type Reading = Mapping[str, Workspace | Path]
@@ -252,7 +252,7 @@ class _OpenAgent:
             try:
                 with _shown(self.name) as shown:
                     async with limit:
-                        ended = await self._chat.turn(message, on_event=lambda event: shown.add(event.kind, event.text))
+                        ended = await self._chat.turn(message, on_event=shown.add)
                     shown.usage = ended.usage
             except TimeoutError:
                 if not limit.expired():
@@ -296,7 +296,7 @@ class _OpenLLM:
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("endpoint", mine.endpoint).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
-                on_text=lambda text: shown.add("text", text),
+                on_text=lambda text: shown.add(TurnEvent("text", text)),
             )
             shown.usage = ended.usage
         exchange = _exchange(message, ended.text)
@@ -313,11 +313,18 @@ class _Shown:
     """What the display has been told about a turn."""
 
     began: bool = False
+    counted: bool = False
+    """Whether the harness reports what each request spent."""
     usage: Usage | None = None
+    """What the whole turn spent, once it has ended with a result."""
 
-    def add(self, kind: Literal["text", "tool"], text: str) -> None:
+    def add(self, event: TurnEvent) -> None:
         self.began = True
-        emit(kind, text=text)
+        if event.kind == "usage":
+            self.counted = True
+            emit("usage", **asdict(event.usage))
+        else:
+            emit(event.kind, text=event.text)
 
 
 @contextmanager
@@ -329,9 +336,11 @@ def _shown(name: str) -> Iterator[_Shown]:
     try:
         yield shown
     finally:
-        if shown.usage or shown.began:
-            # A turn that ends without a result has spent something unknown, so the run's cost must not look exact.
-            emit("usage", **asdict(shown.usage or Usage()))
+        if shown.usage is None and shown.began:
+            # It may have spent more than it reported, so the run's cost must not look exact.
+            emit("usage", **asdict(Usage()))
+        elif shown.usage and not shown.counted:
+            emit("usage", **asdict(shown.usage))
 
 
 @check
