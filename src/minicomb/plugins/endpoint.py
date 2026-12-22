@@ -124,7 +124,7 @@ class _Answer:
     text: str = ""
     thoughts: dict[str, str] = field(default_factory=dict)
     """What the model thought, by the name of the field that brought it."""
-    details: list[dict[str, Any]] = field(default_factory=list)
+    details: list[dict[str, Any]] | None = None
     """The same as a list of parts, from services that give one. A part may hold a signature or be encrypted."""
     calls: list[_Call] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
@@ -146,8 +146,10 @@ class _Answer:
             for name in ("reasoning_content", "reasoning"):
                 if isinstance(thought := delta.get(name), str):
                     self.thoughts[name] = self.thoughts.get(name, "") + thought
-            for piece in delta.get("reasoning_details") or ():
-                _add_detail(self.details, piece)
+            if isinstance(pieces := delta.get("reasoning_details"), list):
+                self.details = self.details or []
+                for piece in pieces:
+                    _add_detail(self.details, piece)
             for piece in delta.get("tool_calls") or ():
                 function = piece.get("function") or {}
                 index, id, name = piece.get("index"), piece.get("id") or "", function.get("name") or ""
@@ -173,21 +175,25 @@ class _Answer:
 
     def _reasoning(self) -> Mapping[str, Any] | None:
         """What the model thought, in one of the forms it came in. Only the list is sure to be complete."""
-        if self.details:
+        came: dict[str, Any] = {name: _whole(text) for name, text in self.thoughts.items()}
+        if self.details is not None:
             whole = [{n: _whole(v) if isinstance(v, str) else v for n, v in part.items()} for part in self.details]
-            return {"reasoning_details": whole}
-        return next(({name: _whole(text)} for name, text in self.thoughts.items() if text), None)
+            came = {"reasoning_details": whole, **came}
+        # An empty one is the last choice, but better than none: DeepSeek wants the field back also when it is empty.
+        return next(({name: value} for name, value in sorted(came.items(), key=lambda item: not item[1])), None)
 
 
 def _add_detail(details: list[dict[str, Any]], piece: Mapping[str, Any]) -> None:
     """Add a piece of the reasoning to the part it belongs to, or start a new part."""
     last = details[-1] if details else {}
-    if not details or any(last.get(name) != piece.get(name) for name in ("type", "index")):
+    # A signature ends its text, and what is encrypted comes whole. Some services give every part the same index.
+    ended = last.get("signature") or piece.get("type") == "reasoning.encrypted"
+    if ended or not details or any(last.get(name) != piece.get(name) for name in ("type", "index")):
         details.append(dict(piece))
         return
     for name, value in piece.items():
-        if name in ("text", "summary", "data") and value:
-            last[name] = (last.get(name) or "") + value
+        if name in ("text", "summary"):
+            last[name] = (last.get(name) or "") + (value or "")
         elif value is not None:
             last[name] = value
 

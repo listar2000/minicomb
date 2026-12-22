@@ -203,6 +203,7 @@ async def test_tool_calls_are_told_apart_when_a_service_marks_them_loosely(marks
     ("deltas", "back"),
     [
         ([{"reasoning_content": "Up \ud83d"}, {"reasoning_content": "\ude80"}], {"reasoning_content": "Up \U0001f680"}),
+        ([{"reasoning": "Two "}, {"reasoning": "steps.", "reasoning_details": []}], {"reasoning": "Two steps."}),
         (
             [
                 {"reasoning": "Two ", "reasoning_details": [{"type": "reasoning.text", "text": "Two ", "index": 0}]},
@@ -210,19 +211,24 @@ async def test_tool_calls_are_told_apart_when_a_service_marks_them_loosely(marks
                     "reasoning": "steps.",
                     "reasoning_details": [{"type": "reasoning.text", "text": "steps.", "index": 0}],
                 },
-                {"reasoning_details": [{"type": "reasoning.text", "signature": "abc", "index": 0}]},
-                {"reasoning_details": [{"type": "reasoning.encrypted", "data": "xyz", "index": 1}]},
+                {"reasoning_details": [{"type": "reasoning.text", "text": "", "signature": "abc", "index": 0}]},
+                {"reasoning_details": [{"type": "reasoning.text", "text": "Three.", "index": 0}]},
+                {"reasoning_details": [{"type": "reasoning.encrypted", "data": "uvw"}]},
+                {"reasoning_details": [{"type": "reasoning.encrypted", "data": "xyz"}]},
             ],
             {
                 "reasoning_details": [
                     {"type": "reasoning.text", "text": "Two steps.", "index": 0, "signature": "abc"},
-                    {"type": "reasoning.encrypted", "data": "xyz", "index": 1},
+                    {"type": "reasoning.text", "text": "Three.", "index": 0},
+                    {"type": "reasoning.encrypted", "data": "uvw"},
+                    {"type": "reasoning.encrypted", "data": "xyz"},
                 ]
             },
         ),
-        ([{"reasoning": None, "reasoning_details": []}], {}),
+        ([{"reasoning": None, "reasoning_details": []}], {"reasoning_details": []}),
+        ([{"reasoning": None}], {}),
     ],
-    ids=["text", "parts", "none"],
+    ids=["content", "text", "parts", "empty", "none"],
 )
 async def test_what_a_model_thought_goes_back_in_the_form_it_came(deltas, back):
     chunks = [{"choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas]

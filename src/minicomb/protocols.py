@@ -170,8 +170,8 @@ class Completion:
     cut: bool = False
     """Whether the model stopped only because it reached its output limit."""
     reasoning: Mapping[str, Any] | None = None
-    """What the model thought, in a form that only the endpoint knows. Send it back in the message of this completion.
-    A model that uses tools goes on from it, and without it thinks everything through again after each result."""
+    """What the model thought, in a form that only the endpoint knows. When the model uses tools, send it back in the
+    message of this completion. Without it, the model thinks everything through again after each result."""
 
 
 @runtime_checkable
