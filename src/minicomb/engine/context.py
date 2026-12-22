@@ -13,7 +13,8 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
+from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
 
@@ -131,6 +132,22 @@ def changing(ws: Workspace) -> Iterator[None]:
         yield
     finally:
         busy.remove(path)
+
+
+@asynccontextmanager
+async def kept_folder(group: str, name: str) -> AsyncIterator[Path]:
+    """A new folder in the record, such as `harbor/<item>-<name>-1`, for what another program writes in this block.
+
+    So a person can look at it while the program runs, and also when the call is not saved. Nothing deletes it. Keys
+    in it are replaced at the end of the block, so a crash can leave them there.
+    """
+    call = current_call()
+    folder = await in_thread(call.item.new_folder, group, name)
+    try:
+        yield folder
+    finally:
+        with suppress(PermissionError):  # Docker leaves files that belong to root when the program was killed.
+            await in_thread(call.run.record.secrets.clean_files, folder)
 
 
 @asynccontextmanager

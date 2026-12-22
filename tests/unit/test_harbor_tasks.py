@@ -9,7 +9,7 @@ from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.harbor import solution_fails, solve
 from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
-from tests.support.world import World
+from tests.support.world import World, read_files
 
 TASK = {
     "task.toml": 'schema_version = "1.4"\n',
@@ -120,6 +120,26 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
 
     assert told == [["1.0", "None", "0.0"]] * 2
     assert len(world.trial_runs) == 3
+
+
+async def test_every_trial_stays_in_the_record_even_if_its_call_is_not_saved(world):
+    world.agent("solver")
+    world.trials([1.0, TransientError("the platform is full"), None])
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [harbor.oracle_passes])
+        await solve(ws, Agent("solver"), times=1)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "failed"
+    kept = {path.name: read_files(path) for path in (world.out / "harbor").iterdir()}
+    assert kept == {
+        "item-oracle_passes-1": {"fake-1/reward.txt": "1.0"},
+        "item-solver-1": {},
+        "item-solver-2": {"fake-3/reward.txt": "None"},
+    }
 
 
 async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_was(world):

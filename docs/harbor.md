@@ -72,6 +72,20 @@ Harbor's `pi`, which is not minicomb's harness of that name, has to know the kin
 
 If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, it could not install one.
 
+## Looking into trials
+
+Harbor writes in the record while it works. So you can look into every trial at once, also one that a check such as `oracle_passes` ran, and one of a run that failed or that you stopped. Harbor's own web page shows them:
+
+```sh
+uvx harbor view runs/june/harbor
+```
+
+It lists each time that Harbor ran, under the name of the item and of the solver or the check, such as `lisbon-solver-1`. There you see how many trials have ended, what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log.
+
+The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
+
+Keys in these files are replaced when Harbor has ended. If minicomb itself is killed before that, look for keys before you pass the record on.
+
 ## Cost
 
 The cost of a solver is what Harbor reports. Harbor does not know it for every agent and model, and then minicomb shows `$ ?`. It still counts the tokens. If `retry` repeated a trial, both are unknown for that `solve`, because Harbor deletes what it knew about the first try.

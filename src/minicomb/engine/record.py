@@ -325,6 +325,15 @@ class ItemWriter:
         ended = {"status": status, "reason": reason, "problems": problems, "value": value}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
 
+    def new_folder(self, group: str, name: str) -> Path:
+        """An empty folder in the folder `group` of the record, named after the item and `name`."""
+        for number in itertools.count(1):
+            folder = self._folder.parents[1] / group / f"{_file_name(self.id)}-{_file_name(name)}-{number}"
+            with suppress(FileExistsError):
+                folder.mkdir(parents=True)
+                return folder
+        raise AssertionError("the numbers never end")
+
     def owns(self, files: Workspace) -> bool:
         """Whether `files` is one of the item's private copies, and not a folder of the user's."""
         return files.path.is_relative_to(self._copies)

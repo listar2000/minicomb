@@ -47,21 +47,29 @@ class Secrets:
 
     def clean_files(self, folder: Path) -> None:
         """Replace the keys in the files below `folder`, in all names there, and in where links lead. No link is
-        followed."""
+        followed. Raise `PermissionError` after the rest is done when that is not allowed for one of them."""
         if not self._keys:
             return
+        refused = None
         for top, folders, files in os.walk(folder, topdown=False):
             for name in (*folders, *files):
-                path = Path(top, name)
-                if path.is_symlink():
-                    target = os.readlink(path)
-                    if target != self.clean(target):
-                        path.unlink()
-                        path.symlink_to(self.clean(target))
-                elif path.is_file() and self._is_in(path):
-                    self._clean_file(path)
-                if name != self.clean(name):
-                    path.rename(path.with_name(self.clean(name)))
+                try:
+                    self._clean_path(Path(top, name))
+                except PermissionError as error:
+                    refused = error
+        if refused:
+            raise refused
+
+    def _clean_path(self, path: Path) -> None:
+        if path.is_symlink():
+            target = os.readlink(path)
+            if target != self.clean(target):
+                path.unlink()
+                path.symlink_to(self.clean(target))
+        elif path.is_file() and self._is_in(path):
+            self._clean_file(path)
+        if path.name != self.clean(path.name):
+            path.rename(path.with_name(self.clean(path.name)))
 
     def _clean_file(self, path: Path) -> None:
         content, mode = path.read_bytes(), path.stat().st_mode

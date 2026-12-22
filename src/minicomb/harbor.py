@@ -11,7 +11,16 @@ from importlib.metadata import distributions
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from minicomb.engine.context import Start, agent_settings, emit, in_thread, plugin, retrying, saved_call
+from minicomb.engine.context import (
+    Start,
+    agent_settings,
+    emit,
+    in_thread,
+    kept_folder,
+    plugin,
+    retrying,
+    saved_call,
+)
 from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.checks import Check, check
@@ -51,6 +60,14 @@ async def solve(
     An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there
     are still fewer than `times` valid trials, raise `MinicombError`, or return what there is with `allow_fewer`.
     """
+    name = solver.name if solver else "solution"
+    return await _solve(ws, solver, name, times=times, replacements=replacements, allow_fewer=allow_fewer)
+
+
+async def _solve(
+    ws: Workspace, solver: Agent | None, name: str, *, times: int, replacements: int = 0, allow_fewer: bool = False
+) -> Trials:
+    """`name` is what the record calls the trials."""
     if solver and agent_settings(solver.name).pass_env:
         raise SettingsError(
             f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; name what Harbor "
@@ -58,7 +75,7 @@ async def solve(
         )
 
     async def body(start: Start | None) -> Trials:
-        trials = await _run_trials(ws, solver, times, replacements)
+        trials = await _run_trials(ws, solver, name, times, replacements)
         if trials.valid < times and not allow_fewer:
             errors = dict.fromkeys(_error(trial) for trial in trials.trials if not trial.valid)
             who = f"agent.{solver.name}" if solver else "the task's own solution"
@@ -83,7 +100,7 @@ async def solve(
     return replace(result, trials=tuple(trials))
 
 
-async def _run_trials(ws: Workspace, solver: Agent | None, times: int, replacements: int) -> Trials:
+async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int, replacements: int) -> Trials:
     settings = agent_settings(solver.name) if solver else None
     endpoint = plugin("endpoint", settings.endpoint) if settings else None
     runner = plugin("trials")
@@ -96,7 +113,8 @@ async def _run_trials(ws: Workspace, solver: Agent | None, times: int, replaceme
         copy = await in_thread(task.fork)
         spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
         try:
-            ran = await runner.run(copy.path, settings, endpoint, times=count, out=new_folder())
+            async with kept_folder("harbor", name) as out:
+                ran = await runner.run(copy.path, settings, endpoint, times=count, out=out)
             spent = [trial.usage or Usage() for trial in ran]
             return ran
         finally:
@@ -196,7 +214,7 @@ def _refused(ws: Workspace) -> Iterator[str]:
 @check
 async def oracle_passes(ws: Workspace) -> str | None:
     """The task's own solution earns the full reward."""
-    trial, printed = await _try_solution(ws)
+    trial, printed = await _try_solution(ws, "oracle_passes")
     if not trial.valid:
         return f"The task's own solution got no reward: {_error(trial)}{printed}"
     if not trial.passed:
@@ -207,7 +225,7 @@ async def oracle_passes(ws: Workspace) -> str | None:
 async def noop_fails(ws: Workspace) -> str | None:
     """A solution that does nothing earns less than the full reward, and the tests do grade it."""
     ws.write("solution/solve.sh", "#!/bin/sh\n")
-    return await _has_to_fail(ws, "A solution that does nothing")
+    return await _has_to_fail(ws, "noop_fails", "A solution that does nothing")
 
 
 def solution_fails(name: str, *, task: str = ".") -> Check:
@@ -226,11 +244,11 @@ async def _solution_fails(ws: Workspace, name: str, task: str) -> str | None:
         ws.copy(name, solution)
     else:
         return f"{name}/solve.sh is missing"
-    return await _has_to_fail(ws.at(task), f"The wrong solution {name}")
+    return await _has_to_fail(ws.at(task), "solution_fails", f"The wrong solution {name}")
 
 
-async def _has_to_fail(ws: Workspace, who: str) -> str | None:
-    trial, printed = await _try_solution(ws)
+async def _has_to_fail(ws: Workspace, name: str, who: str) -> str | None:
+    trial, printed = await _try_solution(ws, name)
     if not trial.valid:
         return (
             f"{who} got no reward. The tests have to give wrong work a reward below 1, and not stop before that. "
@@ -240,9 +258,9 @@ async def _has_to_fail(ws: Workspace, who: str) -> str | None:
         return f"{who} got the full reward, so the tests do not notice that the work is not done.{printed}"
 
 
-async def _try_solution(ws: Workspace) -> tuple[Trial, str]:
+async def _try_solution(ws: Workspace, name: str) -> tuple[Trial, str]:
     """One trial of the task's solution, and the end of what the solution and the tests printed."""
-    result = await solve(ws, None, times=1, allow_fewer=True)
+    result = await _solve(ws, None, name, times=1, allow_fewer=True)
     printed = ""
     for who, name in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt")):
         try:

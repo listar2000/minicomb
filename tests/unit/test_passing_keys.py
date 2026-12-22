@@ -197,7 +197,8 @@ class TellingTrials:
 
     async def run(self, task, solver, endpoint, *, times, out):
         told = f"{self._env[NAME]} and {endpoint.key}"
-        write_files(out / "trial", {"agent.log": told})
+        write_files(out, {"a-locked.log": "", "trial/agent.log": told, "z.log": told})
+        (out / "a-locked.log").chmod(0)  # As a file of root is, which Docker leaves when Harbor is killed.
         return [Trial(None, out / "trial", told)] * times
 
 
@@ -218,5 +219,6 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     [item] = world.outcomes().values()
     assert item.value == "[secret] and [secret]", item.reason
     assert item.files == {"told.txt": "[secret] and [secret]"}
-    written = [path for path in world.out.rglob("*") if path.is_file()]
+    written = [path for path in world.out.rglob("*") if path.is_file() and path.name != "a-locked.log"]
+    assert {"agent.log", "z.log"} <= {path.name for path in written}
     assert not [path for path in written if any(key in path.read_text() for key in (TOKEN, KEY, later))]
