@@ -59,7 +59,7 @@ When merging, leave links and comments that only concern the author's tools out 
 These need the maintainer's approval first:
 
 - a change to an existing core test or fake;
-- a change to `protocols.py`, or to a public name in `minicomb`, that other code builds on;
+- a change to `protocols.py`, or to a public name in `minicomb`, that other parts of minicomb build on;
 - a new dependency;
 - a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
 - anything that spends money or publishes a release.

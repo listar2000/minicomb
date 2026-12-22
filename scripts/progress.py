@@ -1,4 +1,4 @@
-"""Report the project's progress: how much of the core suite passes.
+"""Report how much of the core suite passes.
 
     uv run python scripts/progress.py
     uv run python scripts/progress.py --against origin/main
