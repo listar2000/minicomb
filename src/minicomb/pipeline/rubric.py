@@ -29,8 +29,8 @@ Answer with one JSON object that has an entry for every criterion, under its exa
 
 {"<criterion>": {"quotes": [{"file": "<name>", "text": "<passage>"}], "why": "<reason>", "points": <number>}, ...}
 
-- `quotes` are the passages that your points rest on. Copy each word for word and in one piece. A criterion that gets \
-points needs at least one.
+- `quotes` are the passages that your points rest on, and those that show what is wrong. Copy each word for word and \
+in one piece. A criterion that gets points needs at least one.
 - `why` is for whoever improves the files. If you do not give full points, say what is wrong, where it is, and what \
 would make it right."""
 
@@ -130,7 +130,7 @@ class Rubric:
         for criterion, meaning in self._criteria.items():
             score = verdict[criterion]
             if score["points"] < self._points:
-                problem = f'{criterion}: {score["points"]} of {self._points} points for "{meaning}" {score["why"]}'
+                problem = f'{criterion}: {int(score["points"])} of {self._points} points for "{meaning}" {score["why"]}'
                 right = [quote for quote in score["quotes"] if not _mistake(quote, given)]
                 quotes = [f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right]
                 # Without them, the agent has to guess which places the judge means.
