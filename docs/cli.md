@@ -70,10 +70,10 @@ field_guide   12 items                                   1.2M tokens     14:05  
 ! wren      failed     KeyError: 'habitat'
 ```
 
-It always shows the number of items with each status, and the time, the tokens and the cost of all runs of the record so far. For each running item it shows its innermost step, its attempt, its time and its cost. A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends. Below that is what it is doing: the end of what the agent is writing, the last tool it used, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
+It always shows the number of items with each status, and the time, the tokens and the cost of all runs of the record so far. For each running item it shows its innermost step, its attempt, its time and its cost. A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends. Below that is what it is doing: the end of what the agent is writing, the last tool it used, how many trials of a `solve` have ended, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
 
 A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
 
 Control characters in what an agent writes are left out, so it cannot change your terminal.
 
-When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, and for each retry. The same summary follows at the end.
+When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. The same summary follows at the end.

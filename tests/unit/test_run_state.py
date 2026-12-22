@@ -101,6 +101,21 @@ def test_problems_go_when_their_step_ends():
     assert state.items["a"].problems == (), "the pipeline caught the rejection, and the next agent has another task"
 
 
+def test_an_item_shows_the_trials_that_still_run():
+    state = fold([*started("a"), event("step_started", "a", "pipe")])
+    item = state.items["a"]
+
+    def trials(ended: int, of: int) -> Event:
+        return event("trials_ended", "a", "pipe", ended=ended, trials=of)
+
+    shown = []
+    for change in [trials(0, 2), trials(2, 2), trials(0, 0), trials(1, 3), event("step_ended", "a", "pipe")]:
+        state.apply(change)
+        shown.append((item.trials_ended, item.trials))
+
+    assert shown == [(0, 2), (2, 2), (0, 0), (1, 3), (0, 0)]
+
+
 def test_the_text_of_a_turn_that_is_retried_is_not_shown_twice():
     state = fold(
         [

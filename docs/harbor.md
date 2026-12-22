@@ -76,6 +76,8 @@ If the solver should have no network, write `network_mode = "no-network"` under 
 
 ## Looking into trials
 
+While a `solve` with several trials runs, the [display](cli.md#the-display) says how many of them have ended.
+
 Harbor writes in the record while it works. So you can look into every trial at once, also one that a check such as `oracle_passes` ran, and one of a run that failed or that you stopped. Harbor's own web page shows them:
 
 ```sh
