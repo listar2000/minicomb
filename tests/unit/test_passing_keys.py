@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
+from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import SettingsError
 from minicomb.harbor import solve
@@ -83,12 +84,12 @@ class SessionHarness(FakeHarness):
         chat: Any = await super().open(sandbox, agent, endpoint)
         entries = []
 
-        async def session():
+        async def read_session():
             printed = (await sandbox.exec(LOOK)).stdout
-            entries.append({"agent": agent.name, "printed": [printed], printed: None})
+            entries.append({"agent": agent.name, "printed": [printed, json.dumps(printed)], printed: None})
             return entries
 
-        chat.session = session
+        chat.read_session = read_session
         return chat
 
 
@@ -107,11 +108,11 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     item = await world.run_one(pipeline, {"page.md": "It rains."})
 
     assert item.status == "done", item.reason
-    files = sorted(world.out.glob("items/item/calls/*/sessions/*"))
-    assert [path.name for path in files] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
-    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in files]
-    assert deployer == [{"agent": "deployer", "printed": ["[secret]\n"], "[secret]\n": None}] * 2
-    assert judge == [{"agent": "judge", "printed": ["none\n"], "none\n": None}]
+    (call,) = open_record(world.out).item("item").calls
+    assert [path.name for path in call.sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
+    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in call.sessions]
+    assert deployer == [{"agent": "deployer", "printed": ["[secret]\n", '"[secret]\\n"'], "[secret]\n": None}] * 2
+    assert judge == [{"agent": "judge", "printed": ["none\n", '"none\\n"'], "none\n": None}]
 
 
 async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):

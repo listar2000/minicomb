@@ -45,6 +45,8 @@ class CallRecord:
     problems: tuple[str, ...]
     messages: tuple[Message, ...]
     """The chat, for a call that had one."""
+    sessions: tuple[Path, ...] = ()
+    """A file for each chat with an agent whose harness gives its session."""
 
 
 @dataclass(frozen=True)
@@ -169,7 +171,13 @@ class SavedCall:
         chat = self.folder / "chat.json"
         messages = json.loads(chat.read_bytes()) if chat.exists() else []
         return CallRecord(
-            self.name, self.step, self.outcome, self.files, tuple(self.problems), tuple(map(_message, messages))
+            self.name,
+            self.step,
+            self.outcome,
+            self.files,
+            tuple(self.problems),
+            tuple(map(_message, messages)),
+            tuple(sorted(self.folder.glob("sessions/*"), key=_number)),
         )
 
 

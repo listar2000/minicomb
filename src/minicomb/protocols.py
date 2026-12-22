@@ -238,12 +238,12 @@ class HarnessChat(Protocol):
 class KeepsSession(Protocol):
     """What a `HarnessChat` can do besides, so that the record shows how its agent worked."""
 
-    async def session(self) -> Sequence[Mapping[str, Any]]:
+    async def read_session(self) -> Sequence[Mapping[str, Any]]:
         """Everything in the chat so far: what the agent thought, each tool call and what came back.
 
         Each entry is a JSON value in the harness's own form. Minicomb asks after each turn, also one that was stopped,
-        and replaces the keys in all texts before it saves them. It cannot find a key in a text that is JSON itself if
-        that writes a character of the key in another way, so leave out such texts.
+        and replaces each key in the texts before it saves them. It finds only a whole key, so leave out what the
+        harness itself made of a text, such as a diff, where each line of a key has a sign in front.
         """
         ...
 

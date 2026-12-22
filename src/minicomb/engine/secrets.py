@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from collections.abc import Iterable, Mapping
@@ -17,8 +18,11 @@ class Secrets:
     """The keys of a run."""
 
     def __init__(self, keys: Iterable[str]) -> None:
+        given = {key for key in keys if len(key) >= _SHORTEST}
+        # In a file or a command that has JSON, a key with a line break or a quote looks different.
+        in_json = {json.dumps(key, ensure_ascii=ascii)[1:-1] for key in given for ascii in (True, False)}
         # The longest first, in case one is the start of another.
-        self._keys = sorted({key for key in keys if len(key) >= _SHORTEST}, key=len, reverse=True)
+        self._keys = sorted(given | in_json, key=len, reverse=True)
 
     def clean(self, value: Any) -> Any:
         """`value` with the keys in all its texts replaced. It is made of JSON values, tuples and mappings."""

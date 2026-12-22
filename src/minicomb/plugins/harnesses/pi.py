@@ -107,7 +107,7 @@ class _Chat:
                 self._session.unlink(missing_ok=True)
             raise
 
-    async def session(self) -> list[dict[str, Any]]:
+    async def read_session(self) -> list[dict[str, Any]]:
         return await asyncio.to_thread(_entries, self._session)
 
     async def close(self) -> None:
@@ -281,14 +281,16 @@ def _environment(folder: Path, agent: AgentSettings, endpoint: Endpoint) -> dict
 
 
 def _entries(session: Path) -> list[dict[str, Any]]:
-    """What Pi saved, without the signatures, which only the model's service reads. They may repeat the reasoning as
-    JSON in a text."""
+    """What Pi saved, without what repeats a text in another form: the diff of an edit, and the signature of the
+    reasoning. Minicomb could not find a key there."""
     entries = []
     for line in session.read_bytes().splitlines() if session.exists() else []:
         with suppress(ValueError):  # Pi was killed while it wrote the last one.
             entries.append(json.loads(line))
     for entry in entries:
-        content = entry.get("message", {}).get("content")
+        message = entry.get("message", {})
+        message.pop("details", None)  # Of a tool's result: the diff, and the end of a long output once more.
+        content = message.get("content")
         for block in content if isinstance(content, list) else []:
             for name in [name for name in block if name.endswith("Signature")]:
                 del block[name]

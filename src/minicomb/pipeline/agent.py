@@ -280,7 +280,7 @@ class _OpenAgent:
             self._knows_reading = True
             remember(*_exchange(message, reply.text))
             if isinstance(self._chat, KeepsSession):
-                keep_session(self, self.name, await self._chat.session())
+                keep_session(self, self.name, await self._chat.read_session())
             # Into a new folder, where no link that the agent left earlier can lead the download astray.
             left = Workspace(new_folder())
             await sandbox.download(WORKSPACE, left.path)
