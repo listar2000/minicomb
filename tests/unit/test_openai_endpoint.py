@@ -1,0 +1,151 @@
+"""Faults of a service that the core suite does not reach, against a local server that sends exactly these bytes."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+
+import minicomb.endpoint
+from minicomb import MinicombError, SettingsError, TransientError
+from minicomb.endpoint import OpenAIEndpoint
+from minicomb.protocols import Completion, CompletionRequest, Message, ToolCall
+
+KEY = "sk-secret-0123456789"
+JSON = "application/json"
+
+
+@asynccontextmanager
+async def service(
+    body: str, *, status: int = 200, kind: str = "text/event-stream", headers: str = "", then: str | None = None
+) -> AsyncIterator[tuple[OpenAIEndpoint, list[dict[str, Any]]]]:
+    """An endpoint whose service answers with `body`, and the requests it got.
+
+    With `then`, the service keeps the connection open and sends that again and again.
+    """
+    requests: list[dict[str, Any]] = []
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = (await reader.readuntil(b"\r\n\r\n")).decode().lower()
+        length = int(head.split("content-length: ")[1].split("\r\n")[0])
+        requests.append(json.loads(await reader.readexactly(length)))
+        writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\n{headers}Connection: close\r\n\r\n".encode())
+        writer.write(body.encode())
+        try:
+            while then is not None:
+                writer.write(then.encode())
+                await writer.drain()
+                await asyncio.sleep(0.02)
+        except ConnectionError:
+            pass  # The endpoint gave up, as it should.
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    try:
+        yield OpenAIEndpoint(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1", KEY), requests
+    finally:
+        server.close()
+
+
+async def ask(endpoint: OpenAIEndpoint, *messages: Message, on_text: Callable[[str], None] | None = None) -> Completion:
+    return await endpoint.complete(
+        CompletionRequest("some/model", messages or (Message("user", "Hi"),)), on_text=on_text
+    )
+
+
+def stream(*chunks: dict[str, Any], done: bool = True) -> str:
+    lines = [f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n" for chunk in chunks]
+    return "".join(lines) + ("data: [DONE]\n\n" if done else "")
+
+
+def chunk(content: str | None = None, finish: str | None = None) -> dict[str, Any]:
+    return {"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]}
+
+
+async def test_an_answer_that_stalls_on_an_open_connection_is_given_up(monkeypatch):
+    monkeypatch.setattr(minicomb.endpoint, "STALL_S", 0.2)
+
+    async with service(stream(chunk("I will"), done=False), then="") as (stalled, _):
+        with pytest.raises(TransientError, match="stalled"):
+            await ask(stalled)
+
+
+async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypatch):
+    monkeypatch.setattr(minicomb.endpoint, "STALL_S", 0.2)
+    monkeypatch.setattr(minicomb.endpoint, "ANSWER_S", 0.5)
+
+    async with service("", then=": PROCESSING\n\n") as (thinking, _):
+        with pytest.raises(TransientError, match="not finished"):
+            await ask(thinking)
+
+
+@pytest.mark.parametrize(
+    ("answer", "transient", "reason"),
+    [
+        ({"body": stream(chunk("Half"), done=False)}, True, "before it was complete"),
+        ({"body": stream(chunk("Half"))}, True, "before it was complete"),
+        ({"body": stream(chunk("Half", "error"))}, True, "before it was complete"),
+        ({"body": "data: <html>Bad gateway</html>\n\n"}, True, "Bad gateway"),
+        ({"body": stream({"error": {"code": "server_error", "message": "Lost it"}})}, True, "Lost it"),
+        ({"body": stream({"error": {"code": 400, "message": "Too long"}, "choices": []})}, False, "Too long"),
+        ({"body": stream(chunk("Half", "content_filter"))}, False, "content filter"),
+        ({"body": '{"error": {"code": 429, "message": "Slow down"}}', "kind": JSON}, True, "Slow down"),
+        ({"body": '{"error": {"code": 403, "message": "Flagged"}}', "kind": JSON}, False, "Flagged"),
+        ({"body": "<html>Welcome</html>", "kind": "text/html"}, False, "is the url right"),
+        ({"body": "<html>Time-out</html>", "kind": "text/html", "status": 524}, True, "Time-out"),
+        ({"body": "{}", "kind": JSON, "status": 402}, False, "402"),
+        ({"body": "{}", "kind": JSON, "status": 402, "headers": "Retry-After: 5\r\n"}, True, "402"),
+        (
+            {
+                "body": '{"error": {"message": "Provider returned error", "metadata": {"raw": "no such tool"}}}',
+                "kind": JSON,
+                "status": 400,
+            },
+            False,
+            "no such tool",
+        ),
+    ],
+)
+async def test_only_a_fault_that_may_go_away_is_transient(answer, transient, reason):
+    async with service(**answer) as (faulty, _):
+        with pytest.raises(MinicombError, match=reason) as error:
+            await ask(faulty)
+
+    assert isinstance(error.value, TransientError) == transient
+
+
+async def test_text_is_not_split_at_a_line_separator_inside_it():
+    pieces: list[str] = []
+
+    async with service(stream(chunk("one\u2028two\x85three", "stop"))) as (whole, _):
+        await ask(whole, on_text=pieces.append)
+
+    assert pieces == ["one\u2028two\x85three"]
+
+
+async def test_a_broken_tool_call_is_sent_back_as_an_object_that_shows_what_the_model_wrote():
+    broken = Message("assistant", "\n", (ToolCall("call_0", "bash", '{"command": "ec'),))
+    answered = Message("tool", "That was not JSON.", tool_call_id="call_0")
+
+    async with service(stream(chunk("Sorry.", "stop"))) as (strict, requests):
+        await ask(strict, Message("user", "Go."), broken, answered)
+
+    sent = requests[0]["messages"][1]
+    assert '{"command": "ec' in json.loads(sent["tool_calls"][0]["function"]["arguments"]).values()
+    assert sent["content"] is None, "some services refuse a blank text"
+
+
+@pytest.mark.parametrize("key", [f"{KEY}\n", f" {KEY}", f"{KEY}é"])
+def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(key):
+    with pytest.raises(SettingsError) as error:
+        OpenAIEndpoint("https://example.invalid/v1", key)
+
+    assert KEY not in str(error.value)
+
+
+@pytest.mark.parametrize("url", ["", "example.invalid/v1"])
+def test_a_url_without_a_scheme_is_a_mistake_in_the_settings(url):
+    with pytest.raises(SettingsError, match="https://"):
+        OpenAIEndpoint(url)
