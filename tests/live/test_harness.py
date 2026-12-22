@@ -124,7 +124,8 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
         await asyncio.sleep(0.2)
     turn.cancel()
     await asyncio.wait([turn])
-    assert (await agent.sandbox.exec("grep -l '^sleep' /proc/[0-9]*/cmdline")).exit_code, "nothing goes on running"
+    running = (await agent.sandbox.exec("cat /proc/[0-9]*/cmdline | tr '\\0' ' '")).stdout
+    assert "sleep 1000" not in running
 
     await agent.turn("Which birds?", says("Two."))
     last = json.dumps((await agent.requests())[-1])
