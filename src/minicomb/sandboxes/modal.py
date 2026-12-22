@@ -310,7 +310,8 @@ class ModalSandbox:
     async def _check_running(self) -> None:
         """Raise if the sandbox has ended. What failed may work in a new one."""
         with _modal_errors():
-            status = await self._sandbox.status.aio()
+            async with asyncio.timeout(LIMIT_S):
+                status = await self._sandbox.status.aio()
         if status.state in (SandboxState.TERMINATING, SandboxState.TERMINATED):
             raise TransientError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
 

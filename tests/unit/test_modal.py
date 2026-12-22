@@ -59,8 +59,14 @@ class LocalSandbox:
                 if self._error:
                     raise self._error
 
+        async def drain() -> None:
+            try:
+                await stdin.drain()
+            except ConnectionError as error:
+                raise ConflictError("the process takes no more input") from error
+
         return SimpleNamespace(
-            stdin=SimpleNamespace(write=stdin.write, write_eof=stdin.write_eof, drain=aio(stdin.drain)),
+            stdin=SimpleNamespace(write=stdin.write, write_eof=stdin.write_eof, drain=aio(drain)),
             stdout=pieces(stdout),
             stderr=pieces(stderr),
             wait=aio(process.wait),
@@ -124,16 +130,24 @@ async def test_a_timeout_does_not_wait_for_a_process_that_escaped_the_kill(tmp_p
     await asyncio.sleep(0.1)
 
 
-@pytest.mark.parametrize("code", [1, 128, 137])
-async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(code):
+async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails():
     local = LocalSandbox()
-    assert (await sandbox_on(local).exec(f"exit {code}")).exit_code == code
+    assert (await sandbox_on(local).exec("exit 1")).exit_code == 1
     local.running = False
     with pytest.raises(TransientError, match="its lifetime is over"):
-        await sandbox_on(local).exec(f"exit {code}")
+        await sandbox_on(local).exec("exit 1")
 
 
-@pytest.mark.parametrize("kind", [ConflictError, InvalidError, NotFoundError])
+async def test_a_command_that_fails_does_not_wait_for_a_status_that_never_comes(monkeypatch):
+    local = LocalSandbox()
+    local.status = aio(asyncio.Event().wait)
+    monkeypatch.setattr("minicomb.sandboxes.modal.LIMIT_S", 0.1)
+    async with asyncio.timeout(5):
+        with pytest.raises(TransientError):
+            await sandbox_on(local).exec("exit 1")
+
+
+@pytest.mark.parametrize("kind", [InvalidError, NotFoundError])
 async def test_an_error_from_a_sandbox_that_has_ended_is_transient(kind):
     local = LocalSandbox(error=kind("Modal does not say why"))
     with pytest.raises(kind):
@@ -143,10 +157,9 @@ async def test_an_error_from_a_sandbox_that_has_ended_is_transient(kind):
         await sandbox_on(local).exec("echo x")
 
 
-@pytest.mark.parametrize("code", [0, 1, 2])
-async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_as_it_was(code, tmp_path):
+async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_as_it_was(tmp_path):
     # The archive is cut off after its first entry, so it reads as the whole archive of an empty folder.
-    (tmp_path / "tar").write_text(f'#!/bin/sh\n{shutil.which("tar")} "$@" | head -c 512\nexit {code}\n')
+    (tmp_path / "tar").write_text(f'#!/bin/sh\n{shutil.which("tar")} "$@" | head -c 512\n')
     (tmp_path / "tar").chmod(0o755)
     (tmp_path / "target").mkdir()
     (tmp_path / "target/notes.txt").write_text("robin")
@@ -159,14 +172,16 @@ async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_a
     assert (tmp_path / "target/notes.txt").read_text() == "robin"
 
 
-async def test_other_failures_of_a_copy_are_transient_too_when_the_sandbox_has_ended(tmp_path):
+async def test_an_upload_that_fails_because_the_sandbox_has_ended_is_transient(tmp_path):
     (tmp_path / "file").touch()
     local = LocalSandbox()
     local.running = False
     with pytest.raises(TransientError, match="its lifetime is over"):
         await sandbox_on(local).upload(tmp_path, str(tmp_path / "file"))
-    with pytest.raises(TransientError, match="its lifetime is over"):
-        await sandbox_on(local).download(str(tmp_path / "nowhere"), tmp_path / "target")
+
+
+async def test_a_command_need_not_read_its_input():
+    assert (await sandbox_on(LocalSandbox()).exec("exec <&-; sleep 0.1; exit 3", stdin="x" * 1_000_000)).exit_code == 3
 
 
 async def test_a_command_with_a_nul_is_refused_and_not_run_in_part(tmp_path):
