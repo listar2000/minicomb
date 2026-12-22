@@ -91,8 +91,8 @@ print(json.dumps({"model": model, "printed": [printed, *once], printed: None}))
 class SessionHarness(FakeHarness):
     """Its agents have a session: what the variable was in the sandbox at each turn."""
 
-    run = f"""python3 -c '{TELL}' "$MODEL" "$({LOOK})" >> "$MEMORY/session.jsonl"\n{FakeHarness.run}"""
-    session = "*.jsonl"
+    run = f"""python3 -c '{TELL}' "$MODEL" "$({LOOK})" >> "$MEMORY/seen.jsonl"\n{FakeHarness.run}"""
+    session = "seen.jsonl"
 
 
 async def test_the_record_has_the_session_of_each_agent_without_keys(world, monkeypatch):

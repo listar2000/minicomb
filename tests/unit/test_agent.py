@@ -128,9 +128,6 @@ async def test_a_loop_goes_on_in_another_sandbox_when_its_own_is_lost(world, mon
     async def fail(*arguments):
         raise TransientError("the connection was lost")
 
-    async def read_session(chat):
-        return [{"a": "session"}]
-
     @check
     def has_an_end(ws):
         if lost_in == "check" and len(world.turns("writer")) == 1:
@@ -157,7 +154,6 @@ async def test_a_loop_goes_on_in_another_sandbox_when_its_own_is_lost(world, mon
         running.append(world.open_sandboxes)
         writer(turn)
 
-    monkeypatch.setattr(FakeHarnessChat, "read_session", read_session, raising=False)
     world.agent("writer", writer_who_looks)
     item = await world.run_one(pipeline)
 

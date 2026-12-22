@@ -228,7 +228,7 @@ class FakeSandboxProvider:
 class FakeHarness:
     """Runs a program that repeats its message, and then follows the script of the agent that the model is named after.
 
-    It counts the turns in `$MEMORY`, so an agent's script sees whether minicomb takes care of that folder.
+    It notes each turn in `$MEMORY`, so an agent's script sees whether minicomb takes care of that folder.
     """
 
     install = "true"
@@ -236,7 +236,7 @@ class FakeHarness:
 mkdir -p {READING}
 echo "$MODEL"; echo "$MEMORY"; pwd; cd {READING}; pwd
 cat; echo ."""
-    session: str | None = None
+    session = "turns.jsonl"
 
     def __init__(self) -> None:
         self._world = current
@@ -246,8 +246,10 @@ cat; echo ."""
         memory, workspace, reading = map(Path, folders)
         message = "\n".join([line async for line in output]).removesuffix("\n.").removesuffix(".")
         agent = model.split("/")[0]
-        number = len(list(memory.glob("turn-*"))) + 1
-        (memory / f"turn-{number}").touch()
+        with (memory / FakeHarness.session).open("a+") as turns:
+            turns.seek(0)
+            number = len(turns.readlines()) + 1
+            print(json.dumps({"turn": number, "message": message}), file=turns)
         turn = AgentTurn(agent, self._world.count_chat(agent, memory), number, message, workspace, reading)
         try:
             text = as_text(await self._world.take_turn(turn) or "Done.")
