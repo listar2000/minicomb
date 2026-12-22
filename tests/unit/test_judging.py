@@ -68,6 +68,22 @@ async def test_a_rubric_says_why_whether_or_not_it_passes(world, passes):
     assert item.value["results"][0]["reasons"] == {"clear": "Short.", "true": "Clouds can be fog."}
 
 
+async def test_a_criterion_can_have_a_minimum_of_its_own(world):
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false."}
+        rubric = Rubric(LLM("judge"), criteria, points=2, minimum_each={"true": 2})
+        return [(await verify(ws, [rubric])).passed for _ in range(2)]
+
+    quote = ("page.md", "Rain")
+    verdicts = [(0, 2), (2, 1)]
+    world.llm("judge", [{"clear": score(clear, quote), "true": score(true, quote)} for clear, true in verdicts])
+
+    assert (await world.run_one(pipeline, PAGE)).value == [True, False]
+    with pytest.raises(ValueError, match="fair"):
+        Rubric(LLM("judge"), {"clear": "A child can follow it."}, minimum_each={"fair": 1})
+
+
 async def test_a_problem_shows_the_passages_that_the_judge_means(world):
     @step
     async def pipeline(ws):

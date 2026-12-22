@@ -40,9 +40,9 @@ class Rubric:
 
     The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes
     when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every
-    criterion needs full points. When it fails, each criterion below full points is a problem, with the judge's
-    reason and the passages it quoted. Once the judge has answered, the `CheckResult` has the points and the reasons,
-    also when the rubric passes.
+    criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none.
+    When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it
+    quoted. Once the judge has answered, the `CheckResult` has the points and the reasons, also when the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 
@@ -69,18 +69,23 @@ class Rubric:
         name: str = "rubric",
         instruction: str = "",
         points: int = 1,
-        minimum_each: int | None = None,
+        minimum_each: int | Mapping[str, int] | None = None,
         minimum_total: int | None = None,
         reading: str | Sequence[str] = (),
     ) -> None:
-        """Raise `ValueError` for no criteria, for less than one point, or for a minimum that is negative or cannot be
-        reached."""
+        """Raise `ValueError` for no criteria, for less than one point, for a minimum that is negative or cannot be
+        reached, or for the minimum of a criterion that there is not."""
         if not criteria or points < 1:
             raise ValueError("a rubric needs at least one criterion and at least one point")
         if minimum_each is None:
             minimum_each = points if minimum_total is None else 0
-        if not 0 <= minimum_each <= points:
-            raise ValueError(f"minimum_each has to be from 0 to {points}, not {minimum_each}")
+        if not isinstance(minimum_each, int):
+            minimum_each = dict(minimum_each)
+            if unknown := minimum_each.keys() - criteria.keys():
+                raise ValueError(f"minimum_each names {min(unknown)}, which is not a criterion")
+        for minimum in [minimum_each] if isinstance(minimum_each, int) else minimum_each.values():
+            if not 0 <= minimum <= points:
+                raise ValueError(f"minimum_each has to be from 0 to {points}, not {minimum}")
         minimum_total = minimum_total or 0
         if not 0 <= minimum_total <= points * len(criteria):
             raise ValueError(f"minimum_total has to be from 0 to {points * len(criteria)}, not {minimum_total}")
@@ -106,7 +111,9 @@ class Rubric:
         verdict = await self._verdict(given)
         scores = {criterion: int(verdict[criterion]["points"]) for criterion in self._criteria}
         reasons = {criterion: verdict[criterion]["why"] for criterion in self._criteria}
-        if min(scores.values()) >= self._minimum_each and sum(scores.values()) >= self._minimum_total:
+        each = self._minimum_each
+        minimums = dict.fromkeys(self._criteria, each) if isinstance(each, int) else each
+        if all(scores[name] >= minimums[name] for name in minimums) and sum(scores.values()) >= self._minimum_total:
             return CheckResult(self.name, True, scores=scores, reasons=reasons)
         return self._failed(await in_thread(self._problems, verdict, given), scores, reasons)
 
