@@ -68,6 +68,22 @@ async def test_a_rubric_says_why_whether_or_not_it_passes(world, passes):
     assert item.value["results"][0]["reasons"] == {"clear": "Short.", "true": "Clouds can be fog."}
 
 
+async def test_a_problem_shows_the_passages_that_the_judge_means(world):
+    @step
+    async def pipeline(ws):
+        rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, points=3)
+        return list((await verify(ws, [rubric])).problems)
+
+    quotes = [("page.md", "Rain falls\nfrom"), ("page.md", "Rain is wet."), ("private.md", "Snow is cold.")]
+    world.llm("judge", lambda request: {"clear": score(1, *quotes, why="Rain rises first.")})
+    item = await world.run_one(pipeline, PAGE)
+
+    (problem,) = item.value
+    assert problem.endswith(
+        'Rain rises first. The judge quotes page.md: "Rain falls from"; private.md: "Snow is cold."'
+    )
+
+
 async def test_an_agent_judge_cannot_write_its_own_evidence(world):
     @step
     async def pipeline(ws):
