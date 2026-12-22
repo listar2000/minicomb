@@ -35,7 +35,7 @@ from minicomb.engine.context import (
     variables_for,
 )
 from minicomb.errors import MinicombError, Reject, TransientError
-from minicomb.pipeline.checks import Checks, check, require_checks, verify
+from minicomb.pipeline.checks import Checks, Report, check, require_checks, verify
 from minicomb.pipeline.sandbox import open_sandbox
 from minicomb.protocols import (
     READING,
@@ -80,6 +80,8 @@ class Work:
     """The agent's turns. It is 0 when `check_first` found nothing to do."""
     text: str
     """The agent's last message. It is empty when the files passed before the agent was asked anything."""
+    report: Report
+    """What the checks said last, with a rubric's points and reasons."""
 
 
 class Chat:
@@ -207,7 +209,7 @@ class Agent:
                     message = reply.unfinished
 
             await _replace(ws, files)
-            return Work(used, text)
+            return Work(used, text, report)
 
         with changing(ws):
             arguments = {
