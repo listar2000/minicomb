@@ -52,7 +52,7 @@ _FROM_TOML: Mapping[Any, tuple[type, ...]] = {
 }
 """The TOML types that a field takes, by the type in its dataclass. TOML cannot write None."""
 
-_IN_WORDS = {
+_IN_WORDS: Mapping[type, str] = {
     str: "a string",
     bool: "true or false",
     int: "a whole number",
@@ -318,7 +318,7 @@ def _check_variables(names: Sequence[Any], where: str) -> None:
 
 def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> dict[str, Any]:
     """The arguments for the dataclass `kind`, after checking `table` against its fields: the keys, types and limits."""
-    limits = {each.name: each.metadata for each in fields(kind)}
+    limits = {each.name: each.metadata for each in fields(kind)}  # ty: ignore[invalid-argument-type]
     types = get_type_hints(kind)
     types.pop("name", None)  # It is in the table's header, so it is not a key.
     arguments = {}

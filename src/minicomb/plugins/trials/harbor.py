@@ -221,7 +221,8 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     if len(rewards) > 1 and "reward" not in rewards:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
         return Trial(None, folder, error, usage)
-    return Trial(float(rewards.get("reward", next(iter(rewards.values())))), folder, usage=usage)
+    reward = rewards["reward"] if "reward" in rewards else next(iter(rewards.values()))
+    return Trial(float(reward), folder, usage=usage)
 
 
 async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:

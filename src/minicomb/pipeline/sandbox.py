@@ -90,7 +90,7 @@ async def _opened(name: str, spec: SandboxSpec, *, from_settings: bool) -> Async
             raise SettingsError(f"sandbox.{name}: `build` does not build: {problem.reason}") from problem
         raise
     try:
-        yield _RetryingSandbox(sandbox)
+        yield _RetryingSandbox(sandbox)  # ty: ignore[invalid-yield]
     finally:
         await _stop(sandbox)
 
