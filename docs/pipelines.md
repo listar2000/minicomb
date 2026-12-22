@@ -127,7 +127,13 @@ A rubric is a check that a model decides. The judge must quote the files, and mi
 
 ## Harbor tasks
 
-`minicomb.harbor` has checks for tasks (`valid`, `oracle_passes`, `noop_fails`, `solution_fails`), and `solve`, which measures how hard a task is:
+`minicomb.harbor` has checks for tasks, and `solve`, which measures how hard a task is.
+
+```python
+until = [valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]
+```
+
+`valid` only reads the files, so put it first. If the `harbor` extra is installed, it also finds what Harbor would refuse, and keys in `task.toml` that Harbor would ignore. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote.
 
 ```python
 trials = await solve(ws.at("task"), solver, times=4)
