@@ -57,4 +57,5 @@ async def test_a_solver_without_a_network_reaches_its_model_and_leaves_no_key_be
     [trial] = await runner.run(task, solver, OpenAIEndpoint(GATEWAY_URL, key), times=1, out=tmp_path / "out")
 
     assert trial.passed, trial.error
+    assert trial.usage and trial.usage.output_tokens
     assert not [p for p in tmp_path.rglob("*") if p.is_file() and key.encode() in p.read_bytes()]

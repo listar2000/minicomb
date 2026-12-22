@@ -19,7 +19,7 @@ from typing import Any
 import harbor  # noqa: F401  # It runs as a command, but without the extra this says so before the first trial.
 
 from minicomb.errors import SettingsError, TransientError
-from minicomb.protocols import Endpoint, Trial
+from minicomb.protocols import Endpoint, Trial, Usage
 from minicomb.settings import AgentSettings
 
 _PASSED_ON = {
@@ -31,6 +31,7 @@ _PASSED_ON = {
 _MODAL_SETTINGS = ("token_id", "token_secret", "environment", "server_url")
 _LABEL = "minicomb.trials"
 """The Modal tag that says which run of Harbor made a sandbox."""
+_NOTHING = Usage(cost_usd=0)
 _HOUR_S = 3600
 _LIMIT_S = 24 * _HOUR_S
 """Harbor limits each part of a trial itself, so this only ends a Harbor that hangs."""
@@ -59,7 +60,7 @@ class HarborRunner:
         folder = Path(tempfile.mkdtemp(prefix="harbor-", dir=out)).resolve()
         if links := _links_out(task):
             error = f"the task may not have links that lead out of its folder: {', '.join(links)}"
-            return [Trial(None, folder, error)] * times
+            return [Trial(None, folder, error, _NOTHING)] * times
 
         jobs = folder / "jobs"
         environment: dict[str, Any] = {"type": self._environment}
@@ -97,11 +98,11 @@ class HarborRunner:
             # Harbor makes this folder when it has accepted everything but the task.
             raise SettingsError(f"Harbor refused the settings of the trials or the solver: {printed}")
         if code:
-            return [Trial(None, folder, f"Harbor could not run the task: {printed}")] * times
+            return [Trial(None, folder, f"Harbor could not run the task: {printed}", _NOTHING)] * times
         results = sorted(jobs.glob("job/*/result.json"))
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
-        return [_read_trial(result.parent) for result in results]
+        return [_read_trial(result.parent, has_solver=solver is not None) for result in results]
 
 
 def _links_out(task: Path) -> list[str]:
@@ -216,7 +217,7 @@ def _hide(key: str, folder: Path) -> None:
                 path.write_bytes(content.replace(key.encode(), b"[secret]"))
 
 
-def _read_trial(folder: Path) -> Trial:
+def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     """Read Harbor's `result.json`. Harbor calls a reward invalid when, for example, the solver's service failed."""
     try:
         result = json.loads((folder / "result.json").read_text())
@@ -227,18 +228,30 @@ def _read_trial(folder: Path) -> Trial:
     error = "; ".join(f"{fault['exception_type']}: {fault['exception_message']}" for fault in faults)
     if any(_is_of_the_platform(fault) for fault in faults):
         raise TransientError(f"the platform failed during a trial: {error}")
+    # Harbor knows no numbers for the task's own solution, which uses no model.
+    usage = _usage([part["agent_result"] for part in parts if part["agent_result"]]) if has_solver else _NOTHING
     rewards = (result["verifier_result"] or {}).get("rewards") or {}
     if not result["reward_valid"]:
-        return Trial(None, folder, error or "the tests wrote no reward")
+        return Trial(None, folder, error or "the tests wrote no reward", usage)
     # Harbor does not notice every fault of the service: Claude Code tries a refused key again until its time is up.
     if any(part["exception_info"] and (part["agent_result"] or {}).get("n_output_tokens") == 0 for part in parts):
-        return Trial(None, folder, f"the solver's model never answered: {error}")
+        return Trial(None, folder, f"the solver's model never answered: {error}", usage)
     if len(rewards) > 1 and "reward" not in rewards:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
-        return Trial(None, folder, error)
-    return Trial(float(rewards.get("reward", next(iter(rewards.values())))), folder)
+        return Trial(None, folder, error, usage)
+    return Trial(float(rewards.get("reward", next(iter(rewards.values())))), folder, usage=usage)
 
 
 def _is_of_the_platform(fault: Mapping[str, str]) -> bool:
     # The message can hold what the solver's commands printed, such as a traceback of its own.
     return bool(_PLATFORM_FAULT.search(fault["exception_traceback"].replace(fault["exception_message"], "")))
+
+
+def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
+    """What an agent used in all its steps. A number that Harbor does not know for one of them is unknown."""
+    totals = []
+    for name in ("n_input_tokens", "n_output_tokens", "cost_usd"):
+        numbers: list[Any] = [step.get(name) for step in steps]
+        totals.append(None if None in numbers else sum(numbers))
+    input_tokens, output_tokens, cost_usd = totals
+    return None if input_tokens is None or output_tokens is None else Usage(input_tokens, output_tokens, cost_usd)

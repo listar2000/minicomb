@@ -12,7 +12,7 @@ import pytest
 
 from minicomb import SettingsError, TransientError
 from minicomb.endpoint import OpenAIEndpoint
-from minicomb.protocols import Trial
+from minicomb.protocols import Trial, Usage
 from minicomb.settings import AgentSettings
 from minicomb.trials.harbor import HarborRunner
 from tests.support.world import write_files
@@ -247,6 +247,23 @@ async def test_a_sandbox_that_harbor_forgot_is_stopped_whatever_the_outcome(run,
         assert [trial.reward for trial in await run(script, environment="modal")] == [1, 1]
 
     assert forgotten.running is not reachable
+
+
+@pytest.mark.parametrize(
+    ("agent", "steps", "usage"),
+    [
+        (SPENT, None, Usage(500, 90, 0.5)),
+        (spent(500, 90, None), None, Usage(500, 90, None)),
+        (spent(None, None, None), None, None),
+        (None, [SPENT, spent(20, 10, 0.25)], Usage(520, 100, 0.75)),
+        (None, [SPENT, spent(20, 10, None)], Usage(520, 100, None)),
+        (None, [SPENT, spent(None, None, None)], None),
+    ],
+    ids=["all", "no cost", "nothing", "steps", "steps, one without a cost", "steps, one without anything"],
+)
+async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, agent, steps, usage):
+    for trial in await run(result({"reward": 1}, agent=agent, steps=steps)):
+        assert trial.usage == usage
 
 
 async def test_settings_that_harbor_refuses_are_the_users_mistake(run):
