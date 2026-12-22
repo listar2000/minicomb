@@ -171,7 +171,7 @@ class Call:
             try:
                 result = await in_thread(self.saved.load)
             except LookupError:
-                pass  # A class or a function in the result is gone, so make the call again.
+                pass  # A class, a function or a folder in the result is gone, so make the call again.
             else:
                 self.publish("call_reused", name=self.name)
                 if isinstance(result, Reject):

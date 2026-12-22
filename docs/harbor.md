@@ -27,6 +27,8 @@ It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [ins
 
 `retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service. Without it, such a fault can cost the trial its reward, or even count as a failure of the solver.
 
+`artifacts` names files or folders in the solver's sandbox that Harbor keeps for each trial, in the trial's `artifacts/`. With `artifacts = ["/app"]`, for a task whose solver works in `/app`, you and your agents can see what each solver left there. Leave out what is large with `{ source = "/app", exclude = ["node_modules"] }`.
+
 Harbor stops its sandboxes, also when you cancel a run. It can miss one that Modal is still creating at that moment, and Modal lets that one run for a day. With `sandbox_idle_timeout_secs`, Modal stops a sandbox in which no command has run for that long, here half an hour.
 
 ## Keys

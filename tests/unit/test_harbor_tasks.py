@@ -1,5 +1,6 @@
 """What the core suite leaves out about checks and trials for Harbor tasks."""
 
+import shutil
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -104,6 +105,33 @@ async def test_a_problem_shows_how_long_output_ends_and_not_a_file_that_a_link_l
     assert "a private note" not in problem
 
 
+async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
+    def trial(run):
+        if run.number == 3:
+            return None
+        verifier = run.folder / ("steps/build/verifier" if run.number == 2 else "verifier")
+        verifier.mkdir(parents=True)
+        (verifier / "test-stdout.txt").write_text(f"output {run.number}")
+        if run.number == 1:
+            (run.folder / "exception.txt").write_text("Traceback:\nAgentTimeoutError: timed out after 60 seconds\n")
+        return float(run.number == 2)
+
+    world.agent("solver")
+    world.trials(trial)
+
+    @step
+    async def pipeline(ws):
+        trials = await solve(ws, Agent("solver"), times=3, allow_fewer=True)
+        return trials.logs.read("summary.md").split("\n## ")
+
+    summary, timed_out, passed, invalid = (await world.run_one(pipeline, TASK)).value
+
+    assert "1 of 3 trials passed" in summary
+    assert all(text in timed_out for text in ["trial-1", "failed", "timed out after 60 seconds", "output 1"])
+    assert all(text in passed for text in ["trial-2", "passed", "steps/build", "output 2"])
+    assert all(text in invalid for text in ["trial-3", "no reward", "the trial's sandbox died"])
+
+
 async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     world.agent("solver")
     world.trials([1.0, None, 0.0])
@@ -120,6 +148,34 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
 
     assert told == [["1.0", "None", "0.0"]] * 2
     assert len(world.trial_runs) == 3
+
+
+async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_without_it(world):
+    world.agent("solver")
+    world.trials([1.0])
+    told = []
+
+    @step
+    async def pipeline(ws):
+        trials = await solve(ws, Agent("solver"), times=1)
+        told.append(trials.logs.read("trial-1/reward.txt"))
+        # A change of the private copy does not reach the record.
+        trials.logs.write("trial-1/reward.txt", "changed")
+        assert len(told) == 3, "the first two runs stop here"
+
+    await world.run_one(pipeline, TASK)
+    kept = [path.relative_to(world.out).as_posix() for path in world.out.rglob("reward.txt")]
+    await world.run_one(pipeline, TASK)
+
+    assert kept == ["harbor/item-solver-1/fake-1/reward.txt"]
+    assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
+
+    shutil.rmtree(world.out / "harbor")
+    world.trials([0.0])
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "done", item.reason
+    assert told[2] == "0.0"
 
 
 async def test_every_trial_stays_in_the_record_even_if_its_call_is_not_saved(world):

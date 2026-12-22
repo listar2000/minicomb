@@ -21,7 +21,7 @@ from minicomb.engine.context import (
     retrying,
     saved_call,
 )
-from minicomb.errors import FileProblem, MinicombError, SettingsError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.checks import Check, check
 from minicomb.protocols import Trial, Usage
@@ -34,7 +34,7 @@ class Trials:
 
     trials: Sequence[Trial]
     logs: Workspace
-    """Each trial's `folder`, named `trial-1`, `trial-2` and so on. Pass it as `reading`."""
+    """`summary.md`, and each trial's `folder`, named `trial-1`, `trial-2` and so on. Pass it as `reading`."""
 
     @property
     def valid(self) -> int:
@@ -74,16 +74,17 @@ async def _solve(
             "needs in `pass_env` in [trials]"
         )
 
-    async def body(start: Start | None) -> Trials:
-        trials = await _run_trials(ws, solver, name, times, replacements)
-        if trials.valid < times and not allow_fewer:
-            errors = dict.fromkeys(_error(trial) for trial in trials.trials if not trial.valid)
+    async def body(start: Start | None) -> _Ran:
+        ran = await _run_trials(ws, solver, name, times, replacements)
+        valid = _valid(ran)
+        if valid < times and not allow_fewer:
+            errors = dict.fromkeys(_error(trial) for trial, _ in ran if not trial.valid)
             who = f"agent.{solver.name}" if solver else "the task's own solution"
             raise MinicombError(
-                f"only {trials.valid} of {len(trials.trials)} trials of {who} got a reward, and {times} have to. "
+                f"only {valid} of {len(ran)} trials of {who} got a reward, and {times} have to. "
                 f"The others: {'; '.join(errors)}"
             )
-        return trials
+        return ran
 
     arguments = {
         "solver": solver,
@@ -92,15 +93,27 @@ async def _solve(
         "replacements": replacements,
         "allow_fewer": allow_fewer,
     }
-    result = await saved_call(
-        "solve", ws, arguments, body, reuse=lambda trials: "always" if trials.valid >= times else "never"
+    ran = await saved_call(
+        "solve", ws, arguments, body, reuse=lambda ran: "always" if _valid(ran) >= times else "never"
     )
-    # The record keeps `logs`, but not the folders in which the trials ran.
-    trials = [replace(trial, folder=result.logs.path / _folder(n)) for n, trial in enumerate(result.trials, 1)]
-    return replace(result, trials=tuple(trials))
+    logs = Workspace(new_folder())
+    trials: list[Trial] = []
+    for n, (trial, files) in enumerate(ran, 1):
+        await in_thread(logs.copy, files.path, f"trial-{n}")
+        trials.append(replace(trial, folder=logs.path / f"trial-{n}"))
+    logs.write("summary.md", _summary(trials))
+    return Trials(tuple(trials), logs)
 
 
-async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int, replacements: int) -> Trials:
+type _Ran = Sequence[tuple[Trial, Workspace]]
+"""Trials with the folders that Harbor made for them. Those stay in the record, so a saved call only points to them."""
+
+
+def _valid(ran: _Ran) -> int:
+    return sum(trial.valid for trial, _ in ran)
+
+
+async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int, replacements: int) -> _Ran:
     settings = agent_settings(solver.name) if solver else None
     endpoint = plugin("endpoint", settings.endpoint) if settings else None
     runner = plugin("trials")
@@ -125,17 +138,28 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
     trials: list[Trial] = []
     while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):
         trials += await retrying(partial(run, count))
-    logs = Workspace(new_folder())
-    kept: list[Trial] = []
-    for n, trial in enumerate(trials, 1):
-        await in_thread(logs.copy, trial.folder, _folder(n))
-        # Harbor's errors name files in the folder where the trial ran, whose path differs each time.
-        kept.append(replace(trial, error=trial.error and trial.error.replace(f"{trial.folder}/", "")))
-    return Trials(tuple(kept), logs)
+    # Harbor's errors name files in the folder where the trial ran, whose path differs each time.
+    return [
+        (replace(trial, error=trial.error and trial.error.replace(f"{trial.folder}/", "")), Workspace(trial.folder))
+        for trial in trials
+    ]
 
 
-def _folder(n: int) -> str:
-    return f"trial-{n}"
+def _summary(trials: Sequence[Trial]) -> str:
+    """How the trials ended, for an agent that will improve the task, and where to read more."""
+    passes = sum(trial.passed for trial in trials)
+    parts = [
+        f"# {passes} of {len(trials)} trials passed",
+        "Each trial has a folder here. `agent/` has what the solver did, `verifier/` what the tests printed, and "
+        "`artifacts/` the files that were kept of its work. If the task has steps, look in `steps/`.",
+    ]
+    for trial in trials:
+        if not trial.valid:
+            outcome = f"It got no reward, so it says nothing about how hard the task is: {_error(trial)}"
+        else:
+            outcome = f"It {'passed' if trial.passed else 'failed'} with a reward of {trial.reward}."
+        parts.append(f"## {trial.folder.name}\n\n{outcome}{_printed(trial)}")
+    return "\n\n".join(parts) + "\n"
 
 
 def _error(trial: Trial) -> str:
@@ -260,13 +284,21 @@ async def _has_to_fail(ws: Workspace, name: str, who: str) -> str | None:
 
 async def _try_solution(ws: Workspace, name: str) -> tuple[Trial, str]:
     """One trial of the task's solution, and the end of what the solution and the tests printed."""
-    result = await _solve(ws, None, name, times=1, allow_fewer=True)
+    [trial] = (await _solve(ws, None, name, times=1, allow_fewer=True)).trials
+    return trial, _printed(trial)
+
+
+def _printed(trial: Trial) -> str:
+    """Why a graded trial ended early, and the end of what the task's own solution and the tests printed."""
+    files = Workspace(trial.folder)
     printed = ""
+    if trial.valid and files.exists("exception.txt"):
+        # A traceback. The tests graded what the solver had done until then.
+        printed += f"\n\nIt ended early: {files.read('exception.txt').strip().rpartition('\n')[2]}"
     for who, name in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt")):
-        try:
-            text = result.logs.read_bytes(f"{_folder(1)}/{name}").decode(errors="replace")
-        except FileProblem:
-            # The trial did not get that far, or a script put a link there that leads out of the folder.
-            continue
-        printed += f"\n\nThe end of what the {who} printed:\n{_end(text)}"
-    return result.trials[0], printed
+        # A script may put a link there that leads out of the folder, and `files` leaves that out.
+        for path in files.files(name, f"steps/*/{name}"):
+            text = files.read_bytes(path).decode(errors="replace")
+            step = path.removesuffix(name)
+            printed += f"\n\nThe end of what the {who} printed{step and f' in {step}'}:\n{_end(text)}"
+    return printed

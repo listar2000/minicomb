@@ -154,4 +154,13 @@ A trial with no reward says nothing about the task, so it never counts as a fail
 
 A task cannot read your environment variables, because they may hold keys. Harbor only gets the few that it needs itself, such as `PATH` and `DOCKER_HOST`, and those that you [name for it](harbor.md#keys). So write the values that a task needs into its files. A task with a link that leads out of its folder gets no reward. When trials run in `docker`, a `docker-compose.yaml` can still reach your machine in other ways, such as by mounting a folder, so look at it first or use `modal`.
 
-`trials.logs` holds what Harbor wrote about each trial, in `trial-1/`, `trial-2/` and so on: `result.json`, `agent/` with what the solver did, and `verifier/` with what the tests printed. Pass it as `reading` to an agent that should see it. To look at trials yourself, also while they run, use [Harbor's web page](harbor.md#looking-into-trials).
+An agent that improves the task should see how the trials went. Pass `trials.logs` as `reading`:
+
+```python
+ask = "Make task/ harder. Start with /reading/trials/summary.md, and look at what the solver did."
+await writer.work(ws, ask, until=until, reading={"trials": trials.logs})
+```
+
+`summary.md` says for each trial how it ended, and shows the end of what the tests printed. All that Harbor wrote about the trials is beside it, in `trial-1/`, `trial-2/` and so on: `result.json`, `agent/` with what the solver did, and `verifier/` with what the tests printed. The files that the solver made are only there if you [ask Harbor to keep them](harbor.md#options).
+
+To look at trials yourself, also while they run, use [Harbor's web page](harbor.md#looking-into-trials).
