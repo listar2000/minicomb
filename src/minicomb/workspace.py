@@ -27,7 +27,8 @@ class Workspace:
 
     A pattern is a file name, a folder name ending in `/` for everything below it, or a glob in which `*` stays
     within one part of the path and `**` crosses parts. A name that leaves the workspace, directly or through a
-    link, raises `FileProblem`.
+    link, raises `FileProblem`. A pattern matches nothing outside, and removing or replacing a link leaves what it
+    points to as it was.
     """
 
     def __init__(self, path: Path) -> None:

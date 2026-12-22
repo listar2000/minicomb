@@ -225,6 +225,7 @@ async def pipe(ws):
     assert minicomb(*command) == 1
     assert calls() == ["a", "b", "c"]
     assert minicomb(*command, "--only", "a") == 0, "only the items it names count"
+    assert minicomb("watch", "june") == 0, "it ends as the run did"
 
 
 def test_redo_repeats_the_saved_calls_of_the_step_it_names():

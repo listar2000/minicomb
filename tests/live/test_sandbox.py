@@ -37,40 +37,40 @@ def provider(use: str) -> SandboxProvider:
 
 
 @pytest.fixture
-async def box(provider: SandboxProvider) -> AsyncIterator[Sandbox]:
+async def sandbox(provider: SandboxProvider) -> AsyncIterator[Sandbox]:
     sandbox = await provider.create(SandboxSpec(image=IMAGE, env={"COLOUR": "red"}, lifetime_s=600))
     yield sandbox
     await sandbox.stop()
 
 
-async def test_a_command_runs_in_bash_and_gives_its_output_and_exit_code(box):
-    result = await box.exec("words=(one two); echo ${words[1]}; echo broken >&2; exit 37")
+async def test_a_command_runs_in_bash_and_gives_its_output_and_exit_code(sandbox):
+    result = await sandbox.exec("words=(one two); echo ${words[1]}; echo broken >&2; exit 37")
     assert (result.exit_code, result.stdout, result.stderr) == (37, "two\n", "broken\n")
 
-    long = await box.exec("seq 1 300000")
+    long = await sandbox.exec("seq 1 300000")
     assert long.stdout.splitlines() == [str(n) for n in range(1, 300_001)], "no output is lost"
 
 
-async def test_a_command_gets_its_folder_environment_and_input(box):
-    result = await box.exec(
+async def test_a_command_gets_its_folder_environment_and_input(sandbox):
+    result = await sandbox.exec(
         "pwd; echo $COLOUR $SIZE; cat", cwd="/usr/lib", env={"SIZE": "it's $big"}, stdin="Größe\nlast line"
     )
     assert result.stdout == "/usr/lib\nred it's $big\nGröße\nlast line"
 
-    assert (await box.exec("cat")).stdout == "", "without input, a command does not wait for any"
+    assert (await sandbox.exec("cat")).stdout == "", "without input, a command does not wait for any"
 
 
-async def test_a_command_that_takes_too_long_is_killed_and_gives_124(box):
+async def test_a_command_that_takes_too_long_is_killed_and_gives_124(sandbox):
     started = time.monotonic()
-    result = await box.exec("echo early; sleep 8; touch /tmp/late", timeout_s=2)
+    result = await sandbox.exec("echo early; sleep 8; touch /tmp/late", timeout_s=2)
     assert result.exit_code == 124
     assert "early" in result.stdout
     assert time.monotonic() - started < 8
 
-    assert (await box.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
+    assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
 
 
-async def test_output_arrives_while_the_command_runs(box):
+async def test_output_arrives_while_the_command_runs(sandbox):
     first = asyncio.Event()
     pieces: list[str] = []
 
@@ -80,9 +80,9 @@ async def test_output_arrives_while_the_command_runs(box):
             first.set()
 
     command = "echo first; for n in $(seq 300); do [ -e /tmp/go ] && echo second && exit 0; sleep 0.1; done; exit 1"
-    running = asyncio.create_task(box.exec(command, on_output=on_output))
+    running = asyncio.create_task(sandbox.exec(command, on_output=on_output))
     await asyncio.wait_for(first.wait(), 25)
-    await box.exec("touch /tmp/go")
+    await sandbox.exec("touch /tmp/go")
 
     result = await running
     assert result.exit_code == 0
@@ -103,7 +103,7 @@ def listing(folder: Path) -> dict[str, tuple[str, object]]:
     return found
 
 
-async def test_upload_and_download_make_the_folders_equal(box, tmp_path):
+async def test_upload_and_download_make_the_folders_equal(sandbox, tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
     for name, content in {
         "run.sh": b"echo hi\n",
@@ -120,28 +120,28 @@ async def test_upload_and_download_make_the_folders_equal(box, tmp_path):
     (source / "dangling").symlink_to("nowhere")
     (source / "folder-link").symlink_to("deep/er")
 
-    await box.upload(source, "/workspace")
-    await box.exec("echo stray > stray.txt; mkdir strays; echo more > strays/more.txt", cwd="/workspace")
+    await sandbox.upload(source, "/workspace")
+    await sandbox.exec("echo stray > stray.txt; mkdir strays; echo more > strays/more.txt", cwd="/workspace")
     (source / "removed.txt").unlink()
-    await box.upload(source, "/workspace")
+    await sandbox.upload(source, "/workspace")
 
-    inside = await box.exec("./link.sh; cat 'a folder/Größe.txt'; ls | sort | tr '\\n' ' '", cwd="/workspace")
+    inside = await sandbox.exec("./link.sh; cat 'a folder/Größe.txt'; ls | sort | tr '\\n' ' '", cwd="/workspace")
     assert inside.stdout == "hi\ntexta folder dangling deep empty folder-link link.sh run.sh "
 
     target.mkdir()
     (target / "stale.txt").write_text("not in the sandbox")
-    await box.download("/workspace", target)
+    await sandbox.download("/workspace", target)
     assert listing(target) == listing(source)
 
 
 async def test_the_network_can_be_turned_off(provider):
     for network in (True, False):
-        box = await provider.create(SandboxSpec(image=IMAGE, network=network, lifetime_s=300))
+        sandbox = await provider.create(SandboxSpec(image=IMAGE, network=network, lifetime_s=300))
         try:
-            reached = await box.exec("timeout 10 bash -c '</dev/tcp/1.1.1.1/443'")
+            reached = await sandbox.exec("timeout 10 bash -c '</dev/tcp/1.1.1.1/443'")
             assert (reached.exit_code == 0) is network
         finally:
-            await box.stop()
+            await sandbox.stop()
 
 
 async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
@@ -149,11 +149,11 @@ async def test_a_sandbox_is_built_from_a_dockerfile(provider, tmp_path):
     (tmp_path / "Dockerfile").write_text(
         f"FROM {IMAGE}\nCOPY recipe.txt /srv/recipe.txt\nRUN tr a-z A-Z < /srv/recipe.txt > /srv/built.txt\n"
     )
-    box = await provider.create(SandboxSpec(build=tmp_path, lifetime_s=300))
+    sandbox = await provider.create(SandboxSpec(build=tmp_path, lifetime_s=300))
     try:
-        assert (await box.exec("cat /srv/recipe.txt /srv/built.txt")).stdout == "rain\nRAIN\n"
+        assert (await sandbox.exec("cat /srv/recipe.txt /srv/built.txt")).stdout == "rain\nRAIN\n"
     finally:
-        await box.stop()
+        await sandbox.stop()
 
 
 async def existing(use: str) -> set[str]:

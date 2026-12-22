@@ -8,7 +8,10 @@ from minicomb.protocols import Completion, CompletionRequest
 
 
 class OpenAIEndpoint:
-    """Sends requests to `<url>/chat/completions` and reads the streamed answer."""
+    """Sends requests to `<url>/chat/completions` and reads the streamed answer.
+
+    An answer has stalled when nothing arrives for five minutes.
+    """
 
     def __init__(self, url: str, key: str | None = None) -> None:
         raise NotImplementedError

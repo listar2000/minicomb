@@ -1,6 +1,7 @@
 """The `Workspace` object: reading, writing, patterns, forks, and names that leave the folder."""
 
 import hashlib
+from contextlib import suppress
 
 import pytest
 
@@ -154,5 +155,54 @@ def test_a_link_that_leaves_the_folder_is_never_followed(tmp_path):
         with pytest.raises(FileProblem):
             ws.write(name, "changed")
         with pytest.raises(FileProblem):
+            ws.write_json(name, "changed")
+        with pytest.raises(FileProblem):
+            ws.copy(name, "copied.txt")
+        with pytest.raises(FileProblem):
             ws.fork().read(name)
     assert (tmp_path / "outside/secret.txt").read_text() == "outside"
+
+
+def adopt_real_files(ws, pattern):
+    real = Workspace(ws.path.parent / "real")
+    write_files(real.path, {"file": "changed", "folder/secret.txt": "changed"})
+    ws.adopt(real, pattern)
+
+
+def adopt_the_links(ws, pattern):
+    other = Workspace(ws.path.parent / "other")
+    write_files(other.path, {"folder/mine.txt": "mine"})
+    other.adopt(ws, pattern)
+    copied = [path for path in other.path.rglob("*") if path.is_file() and not path.is_symlink()]
+    assert "outside" not in [path.read_text() for path in copied]
+
+
+def list_files(ws, pattern):
+    assert "folder/secret.txt" not in ws.files(pattern)
+    assert not (pattern.startswith("folder/") and ws.exists(pattern))
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda ws, pattern: ws.copy("real.txt", pattern),
+        lambda ws, pattern: ws.remove(pattern),
+        lambda ws, pattern: ws.adopt(Workspace(ws.path.parent / "empty"), pattern),
+        adopt_real_files,
+        adopt_the_links,
+        list_files,
+    ],
+    ids=["copy-to", "remove", "adopt-nothing", "adopt-files", "adopt-links", "list"],
+)
+def test_nothing_behind_a_link_that_leaves_the_folder_is_shown_or_changed(tmp_path, use):
+    for number, pattern in enumerate(["file", "folder", "folder/", "folder/secret.txt", "folder/*", "**/*.txt"]):
+        top = tmp_path / str(number)
+        write_files(top, {"outside/secret.txt": "outside", "ws/real.txt": "inside"})
+        (top / "empty").mkdir()
+        (top / "ws/file").symlink_to(top / "outside/secret.txt")
+        (top / "ws/folder").symlink_to(top / "outside")
+
+        with suppress(FileProblem):  # it may refuse the name, or take the link for what it is
+            use(Workspace(top / "ws"), pattern)
+
+        assert read_files(top / "outside") == {"secret.txt": "outside"}, pattern

@@ -14,7 +14,7 @@ def event(kind: Any, at: float = 0, item: str | None = None, step: str | None = 
 def test_items_go_from_waiting_to_how_they_ended():
     state = fold(
         [
-            event("run_started", 100, pipeline="hard_task", items=["a", "b", "c", "d", "e"]),
+            event("run_started", 100, pipeline="hard_task", items=["a", "b", "c", "d", "e"], only=[]),
             event("item_started", 101, "a"),
             event("item_started", 102, "b"),
             event("item_started", 103, "c"),
@@ -43,7 +43,7 @@ def test_items_go_from_waiting_to_how_they_ended():
 
 
 def test_steps_are_all_those_running_now_in_the_order_they_started():
-    state = fold([event("run_started", pipeline="pipe", items=["a"]), event("item_started", item="a")])
+    state = fold([event("run_started", pipeline="pipe", items=["a"], only=[]), event("item_started", item="a")])
     seen = []
     for kind, step in (
         ("step_started", "pipe"),
@@ -70,7 +70,7 @@ def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_turn():
     written = [f"{n:05}\n" * 200 for n in range(3)]
     state = fold(
         [
-            event("run_started", pipeline="pipe", items=["a"]),
+            event("run_started", pipeline="pipe", items=["a"], only=[]),
             event("item_started", item="a"),
             event("step_started", item="a", step="pipe"),
             event("step_started", item="a", step="pipe/draft"),
@@ -101,7 +101,7 @@ def test_an_item_shows_its_last_loop_and_what_the_agent_wrote_in_this_turn():
 def test_a_retry_is_shown_until_it_ends_and_uses_no_attempt():
     state = fold(
         [
-            event("run_started", pipeline="pipe", items=["a"]),
+            event("run_started", pipeline="pipe", items=["a"], only=[]),
             event("item_started", item="a"),
             event("attempt_started", item="a", step="pipe", attempt=1, attempts=3, agent="writer"),
             event("retry_started", item="a", step="pipe", retry=1, retries=3, wait_s=5, error="rate limited"),
@@ -121,7 +121,7 @@ def test_a_retry_is_shown_until_it_ends_and_uses_no_attempt():
 def test_tokens_and_cost_add_up_for_the_item_and_the_run():
     state = fold(
         [
-            event("run_started", pipeline="pipe", items=["a", "b"]),
+            event("run_started", pipeline="pipe", items=["a", "b"], only=[]),
             event("usage", item="a", step="pipe", input_tokens=100, output_tokens=20, cost_usd=0.25),
             event("usage", item="a", step="pipe", input_tokens=10, output_tokens=5, cost_usd=None),
             event("usage", item="b", step="pipe", input_tokens=1000, output_tokens=200, cost_usd=0.5),
@@ -137,7 +137,7 @@ def test_tokens_and_cost_add_up_for_the_item_and_the_run():
 def test_a_resumed_run_starts_the_items_it_names_again_and_keeps_what_was_spent():
     state = fold(
         [
-            event("run_started", 100, pipeline="pipe", items=["a", "b"]),
+            event("run_started", 100, pipeline="pipe", items=["a", "b"], only=[]),
             event("item_started", 101, "a"),
             event("item_ended", 102, "a", status="done", reason=None),
             event("item_started", 103, "b"),
@@ -149,7 +149,7 @@ def test_a_resumed_run_starts_the_items_it_names_again_and_keeps_what_was_spent(
             event("retry_started", 107, "b", "pipe", retry=1, retries=3, wait_s=5, error="overloaded"),
             event("item_ended", 108, "b", status="failed", reason="overloaded"),
             event("run_ended", 109),
-            event("run_started", 200, pipeline="pipe", items=["b"]),
+            event("run_started", 200, pipeline="pipe", items=["b"], only=[]),
         ]
     )
 
@@ -162,7 +162,7 @@ def test_a_resumed_run_starts_the_items_it_names_again_and_keeps_what_was_spent(
 
 
 def test_an_unknown_event_changes_nothing():
-    events = [event("run_started", 1, pipeline="pipe", items=["a"]), event("item_started", 2, "a")]
+    events = [event("run_started", 1, pipeline="pipe", items=["a"], only=[]), event("item_started", 2, "a")]
     state = fold(events)
 
     state.apply(event("moon_phase", 3, "a", "pipe", phase="full"))

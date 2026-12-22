@@ -83,8 +83,8 @@ async def saved_call[T](
     """Make a call and save it, or reuse the saved one. docs/record.md says when a saved call is reused.
 
     `name` is its name in the record, such as `writer.work`. `arguments` holds everything else that the result depends
-    on. Leave out what the settings say, which `agent_settings` and `llm_settings` take care of. Both `arguments` and
-    the value must be something that `_codec.encode` takes.
+    on. Leave out the settings that `agent_settings` and `llm_settings` take care of, but not the `turn_timeout_s` of a
+    solver. Both `arguments` and the value must be something that `_codec.encode` takes.
 
     `body` does the work and returns the value. It changes `ws` last, when nothing can fail any more. A `Reject` is
     saved as well, with its workspace. Any other error is not.

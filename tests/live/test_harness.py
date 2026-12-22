@@ -22,16 +22,16 @@ async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp
     endpoint = OpenAIEndpoint(url=OPENROUTER_URL, key=os.environ[OPENROUTER_KEY])
     events: list[TurnEvent] = []
 
-    box = await load_plugin("sandbox", "modal", {}).create(SandboxSpec(image="python:3.12", lifetime_s=900))
+    sandbox = await load_plugin("sandbox", "modal", {}).create(SandboxSpec(image="python:3.12", lifetime_s=900))
     try:
-        await box.upload(source, WORKSPACE)
-        chat = await load_plugin("harness", name, {}).open(box, agent, endpoint)
+        await sandbox.upload(source, WORKSPACE)
+        chat = await load_plugin("harness", name, {}).open(sandbox, agent, endpoint)
 
         first = await chat.turn(
             "In note.txt, change the colour to blue. Remember the word heron, but do not write it anywhere yet.",
             on_event=events.append,
         )
-        await box.download(WORKSPACE, result)
+        await sandbox.download(WORKSPACE, result)
         assert (result / "note.txt").read_text().strip() == "The door is blue."
         assert first.text
         assert {event.kind for event in events} == {"text", "tool"}
@@ -39,8 +39,8 @@ async def test_an_agent_edits_a_file_and_remembers_it_in_the_next_turn(name, tmp
         assert first.usage.output_tokens > 0
 
         await chat.turn("Now write the word I asked you to remember to word.txt.", on_event=events.append)
-        await box.download(WORKSPACE, result)
+        await sandbox.download(WORKSPACE, result)
         assert (result / "word.txt").read_text().strip().lower() == "heron"
         await chat.close()
     finally:
-        await box.stop()
+        await sandbox.stop()

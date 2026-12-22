@@ -17,7 +17,7 @@ The specification is the docstrings in `src/minicomb`, the user guides in `docs/
 
 | Command | What it does |
 | --- | --- |
-| `uv sync` | Install everything. |
+| `uv sync --all-extras` | Install everything. |
 | `uv run pytest tests/core/test_loops.py` | Run the tests you are working on. |
 | `uv run python scripts/progress.py` | Show how much of the core suite passes. |
 | `uv run python scripts/progress.py --against origin/main` | Also list core tests that you broke. |

@@ -165,8 +165,9 @@ class Endpoint(Protocol):
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         """Answer one request, passing text to `on_text` as it arrives.
 
-        Raise `TransientError` for a rate limit, an overload, a server error or a lost connection, and another
-        `MinicombError` when the request is refused. Neither may show the key.
+        Raise `TransientError` for a rate limit, an overload, a server error, a lost connection, or an answer that
+        stalls, so that nothing arrives for a while. Raise another `MinicombError` when the request is refused. Neither
+        may show the key.
         """
         ...
 

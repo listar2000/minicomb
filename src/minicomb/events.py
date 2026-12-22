@@ -9,7 +9,7 @@ from typing import Any, Literal
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "run_started",  # pipeline: str, items: list[str], those that this run starts
+    "run_started",  # pipeline: str, items: list[str] that this run starts, only: list[str] that `--only` named
     "item_started",
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
@@ -74,6 +74,8 @@ class ItemState:
 class RunState:
     pipeline: str = ""
     items: dict[str, ItemState] = field(default_factory=dict)
+    only: tuple[str, ...] = ()
+    """The items that `--only` named in the last run, or none. If there are any, the exit code counts just these."""
     started_at: float | None = None
     ended_at: float | None = None
 

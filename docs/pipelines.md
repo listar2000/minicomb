@@ -95,8 +95,8 @@ An error in a check means the check is broken. The item fails, and the agent is 
 ```python
 @check(keeps="logs/")
 async def builds(ws):
-    async with open_sandbox(build=ws.at("recipe"), network=False) as box:
-        result = await box.exec("bash /recipe/build.sh", timeout_s=600)
+    async with open_sandbox(build=ws.at("recipe"), network=False) as sandbox:
+        result = await sandbox.exec("bash /recipe/build.sh", timeout_s=600)
     ws.write("logs/build.log", result.stdout + result.stderr)
     if result.exit_code:
         yield "recipe/build.sh failed; read logs/build.log"

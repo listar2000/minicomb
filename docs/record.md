@@ -30,7 +30,7 @@ A saved call is reused when everything it depends on is the same:
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
 
-So if you change a late step, a rerun keeps the earlier calls and continues from there. No other setting counts, so you can raise `turn_timeout_s`, or use another endpoint or sandbox, and keep the work. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+So if you change a late step, a rerun keeps the earlier calls and continues from there. No other setting counts, so you can raise `turn_timeout_s`, or use another endpoint or sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
 A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last attempt it finished. A new chat starts with those files, which are checked first, and has the attempts that were left, or one if there were none.
 

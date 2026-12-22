@@ -17,14 +17,14 @@ from tests.support.fakes import FakeHarness
 
 
 class Bug:
-    """A bug in a pipeline that is repaired after the first run."""
+    """A bug in a pipeline that is repaired after the first run, or after more of them."""
 
-    def __init__(self):
-        self.repaired = False
+    def __init__(self, runs=1):
+        self.runs = runs
 
     def strike(self):
-        if not self.repaired:
-            self.repaired = True
+        if self.runs:
+            self.runs -= 1
             raise RuntimeError("a bug late in the pipeline")
 
 
@@ -387,7 +387,7 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
 
 
 async def test_verify_and_solve_are_saved_too(world):
-    bug = Bug()
+    bug = Bug(runs=2)
     ran = []
 
     @check
@@ -403,9 +403,12 @@ async def test_verify_and_solve_are_saved_too(world):
         return [report.problems[0], trials.pass_rate, trials.logs.read("trial-2/reward.txt")]
 
     world.agent("solver")
-    world.trials([1, 0])
+    world.trials([1, 1, 1, 0])
     await world.run_one(pipeline, {"task.toml": ""})
+    world.agent("solver", turn_timeout_s=60)
+    await world.run_one(pipeline, {"task.toml": ""})
+    assert len(world.trial_runs) == 4, "a solver with another time limit may do better or worse"
     item = await world.run_one(pipeline, {"task.toml": ""})
 
     assert item.value == ["task.toml is untidy", 0.5, "0"], item.reason
-    assert (len(ran), len(world.trial_runs)) == (1, 2)
+    assert (len(ran), len(world.trial_runs)) == (1, 4)
