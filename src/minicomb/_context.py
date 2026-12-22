@@ -17,6 +17,7 @@ from typing import Any, Literal, overload
 from weakref import WeakSet
 
 from minicomb._call import Reuse, Start, current_call, in_thread
+from minicomb._call import to_the_end as to_the_end
 from minicomb.errors import TransientError, WorkspaceBusy
 from minicomb.events import EventKind
 from minicomb.protocols import (

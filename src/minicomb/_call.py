@@ -144,8 +144,8 @@ class Call:
         try:
             result = await self._make(ws, arguments, body, reuse)
             return result
-        except Reject as rejection:
-            result = vars(rejection)
+        except Exception as error:
+            result = vars(error)  # Such as the workspace of a `Reject`.
             raise
         finally:
             copies.reset(token)
@@ -227,7 +227,7 @@ class Call:
             errors.append(unwrapped(group))
         finally:
             try:
-                errors += await _finish(self._end())
+                errors += await to_the_end(self._end())
             finally:
                 _current.reset(call)
                 _text.reset(text)
@@ -236,7 +236,7 @@ class Call:
 
     async def end_inner(self) -> None:
         """Cancel the calls that still run inside this one, and close what it opened."""
-        if errors := await _finish(self._end_inner()):
+        if errors := await to_the_end(self._end_inner()):
             raise errors[0]
 
     async def _end_inner(self) -> list[Exception]:
@@ -316,12 +316,16 @@ def current_call() -> Call:
 async def in_thread[**P, T](work: Callable[P, T], *arguments: P.args, **named: P.kwargs) -> T:
     """Do work on files in a thread, so that it does not hold up the event loop. A thread cannot be stopped, so a
     cancellation comes through when the work is done."""
-    return await _finish(asyncio.to_thread(work, *arguments, **named))
+    return await to_the_end(asyncio.to_thread(work, *arguments, **named))
 
 
-async def _finish[T](work: Coroutine[Any, Any, T]) -> T:
-    """Await `work` to its end, and only then let a cancellation through."""
-    task = asyncio.create_task(work)
+async def to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
+    """Await `work` to its end, however often this is cancelled meanwhile, and only then raise the cancellation.
+
+    Use it for what may not stay half done, such as swapping files or stopping a sandbox. The end of a call does not
+    stop `work` either, so give it a limit of its own if it could hang.
+    """
+    task = asyncio.create_task(work)  # No call knows this task, so none cancels it.
     cancelled = None
     while not task.done():
         try:
@@ -350,7 +354,7 @@ def _delete_copies(folder: Path, result: Any) -> None:
     try:
         needed = [ws.path for ws in workspaces_in(result)]
     except TypeError:
-        return  # A rejection that is not saved can hold anything.
+        return  # An error can hold anything.
     for copy in folder.iterdir():
         if not any(path.is_relative_to(copy) for path in needed):
             shutil.rmtree(copy, ignore_errors=True)
