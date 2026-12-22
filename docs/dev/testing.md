@@ -33,6 +33,8 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 uv run --env-file .env --all-extras pytest tests/live
 ```
 
+The tests of the `docker` sandbox provider need no key and cost nothing, so the CI job `docker-live` runs them when a file that matters to them changes. It does not block a merge, but find out why it failed before you merge.
+
 ## When to write a test
 
 Write one when you can finish this sentence: "without this test, someone could break ... and not notice". Then check that no test covers it already.
