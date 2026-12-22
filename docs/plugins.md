@@ -44,7 +44,8 @@ class ScriptChat:
                 on_event(TurnEvent("usage", usage=reply.usage))
                 results = [await self.run(call, on_event) for call in reply.tool_calls]
                 # Only now, because a chat with a call that has no result would be refused.
-                self.messages.append(Message("assistant", reply.text, reply.tool_calls, reasoning=reply.reasoning))
+                if reply.text.strip() or results:  # Some services refuse a chat that has an empty message.
+                    self.messages.append(Message("assistant", reply.text, reply.tool_calls, reasoning=reply.reasoning))
                 self.messages += results
                 if not results:
                     return Turn(reply.text)
@@ -68,24 +69,24 @@ harness = "my_plugins:ScriptHarness"
 model = "your/model"
 ```
 
-It leaves out what a harness needs in the long run, such as cutting very long output and answering a tool call that is not valid.
+It leaves out what a harness needs in the long run. A tool call that is not valid fails the item, and a very long output fills up the chat. A reply that the output limit cut off counts as finished. When a turn is stopped during a command, the chat forgets the reply that asked for it.
 
 The other kinds work the same way:
 
 | Kind | Where you name it | What minicomb calls it with |
 | --- | --- | --- |
 | Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
-| Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. |
+| Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because a harness may need them. |
 | Harness | `harness` in `[agent.<name>]` | Nothing. Its `open` gets the agent's settings, and passes their `options` on to the model. |
 | Trial runner | `use` in `[trials]` | The table's `options`. |
 
 For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` becomes `Machines(size="small")`, once in each run. Without a `url` in the settings, an endpoint gets an empty one, and without a `key_env`, its `key` is None.
 
-`minicomb run --dry` does not load plug-ins, so a mistake in a name shows only when the first item needs the plug-in.
+`minicomb run --dry` finds a mistake in the name of a sandbox provider, but not in that of your own endpoint, harness or trial runner. That shows only when the first item needs it.
 
 ## Errors and retries
 
-Raise `TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
+Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
 
 The rule is about an operation that minicomb repeats itself. A turn of `claude-code` or `pi` is different: it is many requests that Claude Code or Pi makes, and minicomb can only repeat all of them. So these programs may send a failed request up to three more times before the turn fails, and the display does not show that.
 
