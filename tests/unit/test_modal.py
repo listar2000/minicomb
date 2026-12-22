@@ -219,8 +219,9 @@ async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, t
     assert not any(path.is_file() and "secret" in path.read_text() for path in target.iterdir())
 
 
-@pytest.mark.parametrize("times", [1, 3])
-async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, monkeypatch):
+@pytest.fixture
+def created(monkeypatch) -> tuple[LocalSandbox, asyncio.Event, asyncio.Event]:
+    """What Modal creates, an event for when it is asked to, and one that lets it answer."""
     local = LocalSandbox()
     asked, answered = asyncio.Event(), asyncio.Event()
 
@@ -235,7 +236,12 @@ async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, monkeypatch
     monkeypatch.setattr(modal.App, "lookup", aio(nothing))
     monkeypatch.setattr(modal.Image, "from_registry", lambda _: image)
     monkeypatch.setattr(modal.Sandbox, "create", aio(create))
+    return local, asked, answered
 
+
+@pytest.mark.parametrize("times", [1, 3])
+async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, created):
+    local, asked, answered = created
     creating = asyncio.create_task(ModalProvider().create(SandboxSpec(image="python:3.12")))
     await asked.wait()
     for _ in range(times):
@@ -245,3 +251,15 @@ async def test_a_creation_that_is_cancelled_leaves_no_sandbox(times, monkeypatch
     with pytest.raises(asyncio.CancelledError):
         await creating
     assert not local.running
+
+
+async def test_a_cancelled_creation_ends_even_if_modal_does_not_answer(created, monkeypatch):
+    local, asked, answered = created
+    local.terminate = aio(asyncio.Event().wait)
+    monkeypatch.setattr("minicomb.sandboxes.modal.LIMIT_S", 0.1)
+    creating = asyncio.create_task(ModalProvider().create(SandboxSpec(image="python:3.12")))
+    await asked.wait()
+    creating.cancel()
+    answered.set()
+    ended, _ = await asyncio.wait({creating}, timeout=2)
+    assert ended
