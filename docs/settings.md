@@ -44,7 +44,9 @@ model = "your/model"
 
 [trials]
 use = "harbor"
-options = { environment = { type = "modal" } }
+
+[trials.options]
+environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 ```
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
