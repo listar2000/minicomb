@@ -75,6 +75,11 @@ PYTHONPATH=/folder/of/your/file MINICOMB_LIVE_HARNESS=my_plugins:MyHarness \
     uv run --all-extras pytest tests/live/test_harness.py -k "my_plugins and docker"
 ```
 
-They check that a turn reports each step and what it cost, that nothing in the workspace configures the program, that the chat forgets a turn that failed but not one that was stopped, and that a service that is down counts as a failure that may pass.
+They check that:
+
+- a turn reports each step and what it cost
+- instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
+- the chat forgets a turn that failed, but not one that was stopped
+- a service that is down counts as a failure that may pass
 
 The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects a tool called `bash` or `shell` that takes a `command`, a program that ends its turn at a reply without a tool call, and a session that has the messages too. mini-swe-agent ends its turn with a command instead, so these tests do not fit the harness above.
