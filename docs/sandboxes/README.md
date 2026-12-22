@@ -8,14 +8,15 @@ use = "docker"
 image = "python:3.12"
 ```
 
-| | [`docker`](docker.md), the default | [`modal`](modal.md) |
-| --- | --- | --- |
-| Where sandboxes run | On your machine | In your account at Modal |
-| What you need | Docker | An account, and the extra `modal` |
-| What it costs | Nothing | What Modal charges |
-| Docker inside a sandbox | Does not work | Works with `runtime = "vm"` |
-| An agent with `network = false` | Does not work | Reaches only the service of its model |
+| | [`docker`](docker.md), the default | [`modal`](modal.md) | [`sail`](sail.md) |
+| --- | --- | --- | --- |
+| Where sandboxes run | On your machine | In your account at Modal | In your account at Sail |
+| What you need | Docker | An account, and the extra `modal` | An account, and the extra `sail` |
+| What it costs | Nothing | What Modal charges | What Sail charges |
+| Images | Any with bash | Any with bash | Those based on Debian or Ubuntu |
+| Docker inside a sandbox | Does not work | Works with `runtime = "vm"` | Works |
+| An agent with `network = false` | Does not work | Reaches only the service of its model | Reaches only the service of its model |
 
-You can also [write your own](custom.md).
+These three are built in. For any other platform, [write your own](custom.md).
 
-The image needs bash. Commands run as root, whatever user the image names. The other keys, such as `cpus` and `network`, mean the same with each provider, and [settings](../settings.md) shows them all.
+Commands run as root, whatever user the image names. The other keys, such as `cpus` and `network`, mean the same with each provider, and [settings](../settings.md) shows them all.

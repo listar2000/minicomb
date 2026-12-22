@@ -21,7 +21,7 @@ url = "https://ai-gateway.vercel.sh/v1"
 key_env = "AI_GATEWAY_API_KEY"
 
 [sandbox.default]
-use = "modal"          # or "docker"
+use = "modal"          # or "docker" or "sail"
 image = "python:3.12"  # or build = "a/folder/with/a/Dockerfile"
 cpus = 2
 memory_mb = 4096

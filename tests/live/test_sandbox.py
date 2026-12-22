@@ -52,10 +52,11 @@ async def test_a_command_that_takes_too_long_is_killed_and_gives_124(sandbox):
     assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
 
 
-async def test_a_timeout_also_holds_for_a_process_that_replaces_its_environment(sandbox):
-    # `sudo` does that, and so do servers that write their title over it. A provider may look there for its processes.
+async def test_a_timeout_also_holds_for_a_process_that_hides(sandbox):
+    # `sudo` replaces the environment, and a server may take a session of its own. A provider may look there.
     started = time.monotonic()
-    for command in ("env -i bash -c 'sleep 8; touch /tmp/late' & sleep 60", "exec env -i sleep 60"):
+    late = "bash -c 'sleep 8; touch /tmp/late'"
+    for command in (f"env -i {late} & sleep 60", f"setsid {late} & sleep 60", "exec env -i sleep 60"):
         result = await sandbox.exec(f"echo early; {command}", timeout_s=2)
         assert (result.exit_code, result.stdout) == (124, "early\n")
     assert time.monotonic() - started < 25
@@ -249,6 +250,11 @@ async def existing(use: str) -> set[str]:
 
         app = await modal.App.lookup.aio("minicomb", create_if_missing=True)
         return {sandbox.object_id async for sandbox in modal.Sandbox.list.aio(app_id=app.app_id)}
+    if use == "sail":
+        import sail
+
+        app = await sail.App.find.aio("minicomb", mint_if_missing=True)
+        return {box.sailbox_id for box in await sail.Sailbox.list.aio(app_id=app.id, statuses=["creating", "running"])}
     pytest.skip(f"this test cannot list the sandboxes of {use}")
 
 

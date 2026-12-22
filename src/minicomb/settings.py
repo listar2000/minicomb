@@ -33,11 +33,12 @@ _BUILT_IN = {
     "sandbox": {
         "docker": "minicomb.plugins.sandboxes.docker:DockerProvider",
         "modal": "minicomb.plugins.sandboxes.modal:ModalProvider",
+        "sail": "minicomb.plugins.sandboxes.sail:SailProvider",
     },
     "trials": {"harbor": "minicomb.plugins.trials.harbor:HarborRunner"},
 }
 
-_EXTRAS = ("modal", "harbor")
+_EXTRAS = ("modal", "sail", "harbor")
 """The built-in plug-ins that need an extra from pyproject.toml, which has the same name."""
 
 _FROM_TOML: Mapping[Any, tuple[type, ...]] = {

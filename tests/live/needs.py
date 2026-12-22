@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import pytest
 
 MODAL_KEYS = ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+CLOUDS = {"modal": MODAL_KEYS, "sail": ("SAIL_API_KEY",)}
+"""The built-in sandbox providers that need an account, with the variables for it."""
 
 
 @dataclass(frozen=True)
