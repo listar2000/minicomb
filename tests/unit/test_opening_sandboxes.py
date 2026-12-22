@@ -42,19 +42,33 @@ async def test_an_upload_and_a_download_are_retried_but_a_command_is_not(world, 
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
 
 
+class Stops:
+    """What happens when a sandbox is stopped. Each stop takes a moment, and the first ones may go wrong."""
+
+    def __init__(self, stop):
+        self.started = asyncio.Event()
+        self.failing = 0
+        self.hanging = 0
+        self._stop = stop
+
+    async def __call__(self, sandbox):
+        self.started.set()
+        await asyncio.sleep(0.02)
+        if self.hanging:
+            self.hanging -= 1
+            await asyncio.Event().wait()
+        if self.failing:
+            self.failing -= 1
+            raise TransientError("the platform is busy")
+        await self._stop(sandbox)
+
+
 @pytest.fixture
-def stopping(monkeypatch):
-    """Stopping a sandbox takes a moment. This is set when it starts."""
-    started = asyncio.Event()
-    stop = FakeSandbox.stop
-
-    async def slow_stop(sandbox):
-        started.set()
-        await asyncio.sleep(0.05)
-        await stop(sandbox)
-
-    monkeypatch.setattr(FakeSandbox, "stop", slow_stop)
-    return started
+def stops(monkeypatch):
+    stops = Stops(FakeSandbox.stop)
+    monkeypatch.setattr(FakeSandbox, "stop", lambda sandbox: stops(sandbox))
+    monkeypatch.setattr("minicomb.sandbox.STOP_LIMIT_S", 0.1)
+    return stops
 
 
 async def use_a_sandbox():
@@ -62,23 +76,66 @@ async def use_a_sandbox():
         pass
 
 
-async def test_a_sandbox_is_stopped_even_when_cancelled_twice_meanwhile(world, stopping):
+@pytest.mark.parametrize("trouble", [{"failing": 2}, {"hanging": 1}])
+async def test_stopping_a_sandbox_is_tried_again(world, stops, trouble):
+    @step
+    async def pipeline(ws):
+        await use_a_sandbox()
+
+    vars(stops).update(trouble)
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "wait_s"),
+    [({}, 0), ({"failing": 1}, 0), ({"hanging": 1}, 0), ({"failing": 1}, 0.05)],
+    ids=["works", "fails", "hangs", "waits to try again"],
+)
+async def test_a_sandbox_is_stopped_even_when_cancelled_meanwhile(world, stops, trouble, wait_s):
     @step
     async def pipeline(ws):
         using = asyncio.create_task(use_a_sandbox())
-        await stopping.wait()
+        await stops.started.wait()
+        await asyncio.sleep(wait_s)
         for _ in range(2):
             using.cancel()
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.005)
         await asyncio.wait([using])
         return [using.cancelled(), world.open_sandboxes]
 
-    assert (await world.run_one(pipeline)).value == [True, 0]
+    vars(stops).update(trouble)
+    world.limits["retry_wait_s"] = wait_s * 2
+    item = await world.run_one(pipeline)
+
+    assert item.value == [True, 0], item.reason
 
 
-async def test_a_sandbox_is_stopped_even_when_an_error_ends_the_step_meanwhile(world, stopping):
+async def test_a_check_that_was_cancelled_does_not_run_again_when_its_sandbox_cannot_be_stopped(world, stops):
+    @check
+    async def builds(ws):
+        await use_a_sandbox()
+
+    @step
+    async def pipeline(ws):
+        checking = asyncio.create_task(verify(ws, [builds]))
+        await stops.started.wait()
+        checking.cancel()
+        await asyncio.wait([checking])
+        return checking.cancelled()
+
+    stops.failing = 100
+    item = await world.run_one(pipeline)
+
+    assert item.value is True, item.reason
+    assert len(world.sandboxes) == 1
+
+
+async def test_a_sandbox_is_stopped_even_when_an_error_ends_the_step_meanwhile(world, stops):
     async def refuse():
-        await stopping.wait()
+        await stops.started.wait()
         raise Reject("there is no such bird")
 
     @step
@@ -87,28 +144,6 @@ async def test_a_sandbox_is_stopped_even_when_an_error_ends_the_step_meanwhile(w
 
     assert (await world.run_one(pipeline)).status == "rejected"
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
-
-
-async def test_a_sandbox_that_does_not_stop_in_time_is_stopped_again(world, monkeypatch):
-    stops = []
-    stop = FakeSandbox.stop
-
-    async def hangs_once(sandbox):
-        stops.append(sandbox)
-        if len(stops) == 1:
-            await asyncio.Event().wait()
-        await stop(sandbox)
-
-    @step
-    async def pipeline(ws):
-        await use_a_sandbox()
-
-    monkeypatch.setattr("minicomb.sandbox.STOP_LIMIT_S", 0.05, raising=False)
-    monkeypatch.setattr(FakeSandbox, "stop", hangs_once)
-    item = await world.run_one(pipeline)
-
-    assert item.status == "done", item.reason
-    assert (len(stops), world.open_sandboxes) == (2, 0)
 
 
 async def test_a_build_in_the_settings_is_not_the_agents_to_repair(world, monkeypatch):
