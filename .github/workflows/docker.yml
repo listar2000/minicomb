@@ -1,7 +1,7 @@
 name: Docker
 
-# The live tests that need only Docker: those of its sandbox provider, and those that run each harness's real program with
-# a scripted model. They need no key and cost nothing. A merge does not wait for them.
+# The live tests that need only Docker: those of its sandbox provider, and those that run each harness's real program
+# with a scripted model. They need no key and cost nothing. A merge does not wait for them.
 
 on:
   push:
