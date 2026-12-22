@@ -21,6 +21,7 @@ from minicomb._context import (
     at_end,
     changing,
     emit,
+    in_thread,
     llm_settings,
     plugin,
     remember,
@@ -149,7 +150,7 @@ class Agent:
 
         async def loop(start: Start | None) -> Work:
             agent_settings(self.name)  # It made the files that `start` holds, even if they pass without a turn now.
-            files = await asyncio.to_thread((start.files if start else ws).fork)
+            files = await in_thread((start.files if start else ws).fork)
             used = start.attempts if start else 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
             message, text = prompt, ""
@@ -183,7 +184,7 @@ class Agent:
             arguments = {
                 "prompt": prompt,
                 "checks": checks,
-                "reading": await asyncio.to_thread(lambda: {name: fingerprint(folders[name]) for name in folders}),
+                "reading": await in_thread(lambda: {name: fingerprint(folders[name]) for name in folders}),
                 "attempts": attempts,
                 "patience": patience,
                 "check_first": check_first,
@@ -349,9 +350,9 @@ async def _replace(ws: Workspace, files: Workspace) -> None:
 
     def move() -> None:
         ws.adopt(files)
-        shutil.rmtree(files.path, ignore_errors=True)  # What cannot be deleted goes when the item ends.
+        shutil.rmtree(files.path, ignore_errors=True)  # What cannot be deleted goes when the call ends.
 
-    await to_the_end(asyncio.to_thread(move))
+    await in_thread(move)
 
 
 def _exchange(message: str, reply: str) -> tuple[Message, ...]:
