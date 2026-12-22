@@ -44,7 +44,7 @@ The reviewer posts one comment with its findings, and then sets the commit statu
 | Status | It fails when |
 | --- | --- |
 | `checks` | Formatting, linting, types, unit tests or the package build fail, or the title has the wrong form. |
-| `core` | A core test that passes on `main` no longer passes. It also reports progress. |
+| `core` | A core test that passes on `main` no longer passes. It also shows how many pass. |
 | `core-suite` | An existing core test or fake was changed without the maintainer's approval. |
 | `review` | The reviewer found something blocking. It is missing until the reviewer is done. |
 
@@ -59,7 +59,7 @@ When merging, leave links and comments that only concern the author's tools out 
 These need the maintainer's approval first:
 
 - a change to an existing core test or fake;
-- a change to `protocols.py`, or to a public name in `minicomb`, that other pieces build on;
+- a change to `protocols.py`, or to a public name in `minicomb`, that other parts of minicomb build on;
 - a new dependency;
 - a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
 - anything that spends money or publishes a release.

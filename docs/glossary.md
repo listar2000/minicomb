@@ -26,7 +26,7 @@ Code that judges a [workspace](#workspace) and yields each [problem](#problem) i
 
 ## Core suite
 
-The tests in `tests/core`, written before the code. Their pass percentage is our **progress** ([testing](dev/testing.md)).
+The tests in `tests/core`, which hold the behaviour that makes minicomb minicomb ([testing](dev/testing.md)).
 
 ## Criterion
 
@@ -87,10 +87,6 @@ An AI model, by the ID its [endpoint](#endpoint) uses.
 ## Pattern
 
 A file name, a folder name ending in `/`, or a glob, that names files in a [workspace](#workspace).
-
-## Piece
-
-A part of the implementation that one agent builds ([plan](dev/plan.md)).
 
 ## Pipeline
 

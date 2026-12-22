@@ -23,7 +23,7 @@ Four files are shared by everything else: `errors.py`, `protocols.py`, `settings
 | `engine/` | Running a pipeline, and saving and resuming its calls. | The shared files |
 | `plugins/` | The built-in plug-ins. | `protocols`, `errors` and settings types |
 
-Imports go only this way, so that you can understand a folder without reading the ones that use it. Nothing imports from `plugins/`, because `settings.py` makes a plug-in from its name.
+Imports go only this way, and a unit test checks it, so that you can understand a folder without reading the ones that use it. Nothing imports from `plugins/`, because `settings.py` makes a plug-in from its name.
 
 A module in a folder is private, except for the names that `minicomb/__init__.py` passes on and those that a guide in `docs/` mentions. That is why no file name starts with an underscore.
 
