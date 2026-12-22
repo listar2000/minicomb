@@ -15,8 +15,10 @@ import pytest
 from minicomb import FileProblem, Reject, TransientError, Workspace, check, step
 from minicomb.engine.context import Start, emit, in_thread, llm_settings, plugin, retrying, save_start, saved_call
 from minicomb.engine.record import open_record
+from minicomb.engine.runner import check_run
 from minicomb.errors import SettingsError
 from minicomb.protocols import CompletionRequest, Message
+from minicomb.settings import AgentSettings, Settings
 from minicomb.workspace import copy_folder
 from tests.support.world import KEY, read_files, write_files
 
@@ -457,3 +459,16 @@ async def test_a_wrong_call_of_minicomb_is_blamed_on_the_line_of_the_pipeline(wo
         names_a_bird.bind(brid="kestrel")
 
     assert "(test_engine.py:" in (await world.run_one(pipe)).reason, "not on a file of minicomb"
+
+
+def test_a_run_without_the_program_of_a_harness_is_refused_before_it_starts(monkeypatch):
+    @step
+    async def pipeline(ws):
+        pass
+
+    monkeypatch.setenv("PATH", "")
+    solver, writer = AgentSettings("solver", harness="terminus-2"), AgentSettings("writer", harness="pi")
+
+    assert check_run(pipeline, None, Settings(agents={"solver": solver})), "Harbor knows this one, and we don't"
+    with pytest.raises(SettingsError, match="there is no `pi` command"):
+        check_run(pipeline, None, Settings(agents={"solver": solver, "writer": writer}))

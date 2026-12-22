@@ -29,7 +29,7 @@ network = true
 lifetime_s = 21600     # it is stopped after this long, so allow for your longest loop
 
 [agent.default]
-harness = "basic"      # or "claude-code" or "pi"
+harness = "pi"         # or "claude-code" or "basic"
 model = "your/model"
 endpoint = "default"
 sandbox = "default"
@@ -68,7 +68,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
 
-`basic` is not a Harbor agent, so a solver needs a table of its own.
+`pi` and `claude-code` are also names of Harbor agents, but Harbor installs those itself. `basic` is not one.
 
 `terminus-2` runs on your machine and works in the task's sandbox from there. Most other Harbor agents, such as `claude-code` and `pi`, are installed in that sandbox and need the key there, so the solver could read it. With `docker`, the key is then also in the list of processes of your machine while a command of the agent runs. If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, it could not install one.
 

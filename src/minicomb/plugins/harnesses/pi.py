@@ -56,14 +56,17 @@ class PiHarness:
     so one overload would cost all the work before it.
     """
 
-    async def open(self, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> HarnessChat:
+    def __init__(self) -> None:
         program = shutil.which("pi")
         if program is None:
             raise SettingsError(
                 "there is no `pi` command, which the harness `pi` runs; install Node.js 22.19 or newer, and then Pi "
-                "with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`"
+                "with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1`"
             )
-        return _Chat(program, sandbox, agent, endpoint)
+        self._program = program
+
+    async def open(self, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> HarnessChat:
+        return _Chat(self._program, sandbox, agent, endpoint)
 
 
 class _Chat:

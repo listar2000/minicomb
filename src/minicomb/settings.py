@@ -105,7 +105,7 @@ class SandboxSettings:
 @dataclass(frozen=True)
 class AgentSettings:
     name: str = DEFAULT
-    harness: str = "basic"
+    harness: str = "pi"
     model: str = ""
     endpoint: str = DEFAULT
     sandbox: str = DEFAULT
@@ -209,6 +209,10 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
             problem = problem.replace(key, "[secret]")
         # A traceback also prints the cause, which may show the key.
         raise SettingsError(f'{kind} "{use}": {problem}') from (None if key else error)
+
+
+def is_built_in(kind: str, use: str) -> bool:
+    return use in _BUILT_IN[kind]
 
 
 def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)](

@@ -23,7 +23,7 @@ from minicomb.engine.record import Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
 from minicomb.errors import MinicombError, Reject, SettingsError
-from minicomb.settings import Settings
+from minicomb.settings import Settings, is_built_in
 from minicomb.workspace import Workspace, copies, new_folder
 
 
@@ -202,6 +202,9 @@ def _prepare(
     plugins = Plugins(settings)
     for name in settings.sandboxes:
         plugins.get("sandbox", name)
+    for agent in settings.agents.values():
+        if is_built_in("harness", agent.harness):  # Any other name may be the one of a Harbor agent, for a solver.
+            plugins.get("harness", agent.harness)
     return {id: folder for id, folder in folders.items() if not only or id in only}, plugins
 
 

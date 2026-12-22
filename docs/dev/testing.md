@@ -22,7 +22,7 @@ The core suite is our definition of done, so it only means something if nobody b
 
 ## Live tests
 
-They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped.
+They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped. The tests with an agent also need the `pi` command.
 
 | Variable | What it is |
 | --- | --- |
