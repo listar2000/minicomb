@@ -21,7 +21,9 @@ from minicomb.workspace import Workspace, patterns_of
 
 @dataclass(frozen=True)
 class CheckResult:
-    """What one check found. `passed` is None when an earlier group failed first, so the check never ran."""
+    """What one check found. `passed` is None when an earlier group failed first, so the check never ran.
+
+    Minicomb saves it in the record, so a check of your own has to give `scores` and `reasons` as plain dictionaries."""
 
     name: str
     passed: bool | None

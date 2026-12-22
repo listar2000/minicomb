@@ -68,19 +68,6 @@ async def test_a_rubric_says_why_whether_or_not_it_passes(world, passes):
     assert item.value["results"][0]["reasons"] == {"clear": "Short.", "true": "Clouds can be fog."}
 
 
-async def test_a_loop_returns_what_the_judge_said_last(world):
-    @step
-    async def pipeline(ws):
-        rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, points=5, minimum_total=3)
-        work = await Agent("writer").work(ws, "Improve page.md.", until=[rubric])
-        return work.report.as_json()["results"][0]["reasons"]
-
-    world.agent("writer", lambda turn: "Done.")
-    world.llm("judge", [{"clear": score(n, ("page.md", "Rain"), why=f"Worth {n}.")} for n in (2, 4)])
-
-    assert (await world.run_one(pipeline, PAGE)).value == {"clear": "Worth 4."}
-
-
 async def test_a_problem_shows_the_passages_that_the_judge_means(world):
     @step
     async def pipeline(ws):
@@ -158,6 +145,19 @@ async def test_a_folder_that_leads_out_of_the_workspace_is_a_problem_with_the_fi
 
     (problem,) = item.value
     assert problem.startswith("site: ")
+
+
+async def test_a_loop_returns_what_the_judge_said_last(world):
+    @step
+    async def pipeline(ws):
+        rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, points=5, minimum_total=3)
+        work = await Agent("writer").work(ws, "Improve page.md.", makes="page.md", until=[rubric])
+        return work.report.as_json()["results"][0]["reasons"]
+
+    world.agent("writer", lambda turn: "Done.")
+    world.llm("judge", [{"clear": score(n, ("page.md", "Rain"), why=f"Worth {n}.")} for n in (2, 4)])
+
+    assert (await world.run_one(pipeline, PAGE)).value == {"clear": "Worth 4."}
 
 
 async def test_a_changed_rubric_is_judged_again_and_the_same_one_is_not(world):
