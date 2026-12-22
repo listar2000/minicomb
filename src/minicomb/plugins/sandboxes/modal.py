@@ -95,6 +95,8 @@ LIMIT_S = 30
 """How long to wait for something that takes Modal a few seconds at most."""
 LOG_END = "Terminating task due to error"
 """How the last line of the log of a failed build begins."""
+LATE_S = 12
+"""How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
 
 class ModalProvider:
@@ -204,11 +206,13 @@ async def _built(image: modal.Image, app: modal.App, kind: type[MinicombError], 
 async def _build_log(image: modal.Image) -> str:
     """The end of the log of a build that failed. Its last lines reach Modal's log some seconds after the failure."""
     deadline = time.monotonic() + LIMIT_S
+    ended = False
     while True:
         log = "".join([entry.message async for entry in image.logs.tail.aio()])
-        if LOG_END in log or time.monotonic() > deadline:
+        if ended or time.monotonic() > deadline:
             return log[-4000:]
-        await asyncio.sleep(0.5)
+        ended = LOG_END in log
+        await asyncio.sleep(LATE_S if ended else 0.5)
 
 
 class ModalSandbox:
