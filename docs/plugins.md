@@ -21,6 +21,10 @@ Minicomb calls `Provider(size="small")` once in each run. An endpoint also gets 
 
 Raise `TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, opening a harness, a turn, a completion and a trial run, but never a command in a sandbox.
 
+The rule is about an operation that minicomb repeats itself. A turn of `claude-code` is different: it is many requests that Claude Code makes, and minicomb can only repeat all of them. So Claude Code may send a failed request up to three more times before the turn fails, and the display does not show that.
+
 A harness decides where the key goes. `basic` runs its loop on your machine, so the sandbox never holds a key. It cuts the middle out of a command's output when that is very long. `claude-code` runs in the sandbox and needs the key there, so its agent could read it.
+
+`claude-code` needs an endpoint that also answers Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. It uses the `claude` that the image has on its `PATH`, so an image can fix the version, and otherwise installs the newest one.
 
 `tests/live/test_sandbox.py` checks any sandbox provider against the protocol. Run it on yours first.
