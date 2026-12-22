@@ -39,7 +39,7 @@ use = "tests.support.fakes:FakeSandboxProvider"
 
 [agent.default]
 harness = "tests.support.fakes:FakeHarness"
-model = "some/model"
+model = "writer/1"
 
 [llm.editor]
 model = "editor/1"

@@ -6,7 +6,7 @@ It shows a loop in which code checks what code can check, and a judge reads only
 
 ## Run it
 
-Its agents work with Pi, so [install that](../../docs/harnesses/pi.md#install) first. Then, from this folder, with a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](https://modal.com) account:
+From this folder, with a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](https://modal.com) account:
 
 ```sh
 export AI_GATEWAY_API_KEY=... MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=...

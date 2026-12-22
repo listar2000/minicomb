@@ -109,10 +109,11 @@ async def test_a_dockerfile_that_does_not_build_is_a_problem_that_shows_the_end_
     assert len(caught.value.reason) < 5000
 
 
-async def test_an_image_that_was_built_for_a_sandbox_is_removed_with_it(tmp_path):
+async def test_the_images_that_were_built_for_a_sandbox_are_removed_with_it(tmp_path):
     (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nRUN echo wren > /bird\n")
     before = images()
-    sandbox = await DockerProvider().create(SandboxSpec(build=tmp_path, lifetime_s=120))
+    spec = SandboxSpec(build=tmp_path, setup="echo robin > /other-bird", lifetime_s=120)
+    sandbox = await DockerProvider().create(spec)
     assert images() - before
     await sandbox.stop()
     assert images() == before

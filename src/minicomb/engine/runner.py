@@ -23,7 +23,7 @@ from minicomb.engine.record import Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
 from minicomb.errors import MinicombError, Reject, SettingsError
-from minicomb.settings import Settings, is_built_in
+from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copies, new_folder
 
 
@@ -70,9 +70,9 @@ async def run_pipeline(
 
     Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of an endpoint or
-    a variable in a `pass_env` is not set, when the program of a built-in harness is missing or too old, or when `out`
-    holds the record of another pipeline or belongs to a live run. On cancellation, stop every sandbox that a plug-in
-    of minicomb made, tell the trial runner to stop, and end the record.
+    a variable in a `pass_env` is not set, or when `out` holds the record of another pipeline or belongs to a live run.
+    On cancellation, stop every sandbox that a plug-in of minicomb made, tell the trial runner to stop, and end the
+    record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only)
     redone = await in_thread(_items_that_called, redo, out)
@@ -203,9 +203,6 @@ def _prepare(
     plugins = Plugins(settings)
     for name in settings.sandboxes:
         plugins.get("sandbox", name)
-    for agent in settings.agents.values():
-        if is_built_in("harness", agent.harness):  # Any other name may be the one of a Harbor agent, for a solver.
-            plugins.get("harness", agent.harness)
     return {id: folder for id, folder in folders.items() if not only or id in only}, plugins
 
 
