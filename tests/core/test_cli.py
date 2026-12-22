@@ -13,7 +13,7 @@ import pytest
 
 from minicomb import TransientError
 from minicomb.cli import main
-from minicomb.record import open_record
+from minicomb.engine.record import open_record
 from tests.support.world import KEY, KEY_ENV, write_files
 
 ROOT = Path(__file__).parents[2]

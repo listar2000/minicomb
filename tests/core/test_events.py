@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from minicomb.events import Event, fold
+from minicomb.engine.events import Event, fold
 
 
 def event(kind: Any, at: float = 0, item: str | None = None, step: str | None = None, **data: Any) -> Event:

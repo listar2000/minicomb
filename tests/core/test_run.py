@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, SettingsError, check, step, verify
-from minicomb.record import open_record
-from minicomb.runner import run_pipeline
+from minicomb.engine.record import open_record
+from minicomb.engine.runner import run_pipeline
 from tests.support.world import KEY, read_files
 
 

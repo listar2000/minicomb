@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from minicomb import MinicombError, TransientError
-from minicomb.endpoint import OpenAIEndpoint
+from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import Completion, CompletionRequest, Message, Tool, ToolCall, Usage
 
 KEY = "sk-secret-0123456789"

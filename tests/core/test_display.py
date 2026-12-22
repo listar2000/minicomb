@@ -6,7 +6,7 @@ import re
 from rich.console import Console
 
 from minicomb.cli import render
-from minicomb.events import ItemState, RunState
+from minicomb.engine.events import ItemState, RunState
 
 START = 1_000_000.0
 
