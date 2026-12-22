@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from functools import update_wrapper
 from typing import Any, overload
 
-from minicomb._call import Start, current_call, in_thread, workspaces_in
+from minicomb._call import Start, current_call, in_thread
 from minicomb._codec import source_of
 from minicomb._context import changing
 from minicomb.errors import FileProblem, Reject
@@ -55,7 +55,7 @@ class Step:
             value = await self._function(copy, *args, **kwargs)
             await call.end_inner()  # From here on, nothing may write to the copy.
             await in_thread(_require, copy, self.makes, f"{self.name} did not make")
-            workspaces_in(value)  # Raises for a value that cannot be saved, while `ws` is as it was.
+            call.check_value(value)  # Now, while `ws` is still as it was.
             await in_thread(ws.adopt, copy)
             return value
 

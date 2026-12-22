@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from dataclasses import dataclass
 
 import pytest
 
@@ -47,6 +48,25 @@ async def test_a_reused_rejection_is_caught_as_before_and_leaves_the_workspace_a
 
     assert item.value == [1, "only 1 birds", "A heron.", []], item.reason
     assert len(counts) == 1
+
+
+async def test_a_value_that_a_later_run_could_not_read_is_an_error_at_once(world):
+    @dataclass
+    class Sighting:
+        bird: str
+
+    @step
+    async def look(ws):
+        ws.write("seen.md", "A heron.")
+        return Sighting("heron")
+
+    @step
+    async def pipeline(ws):
+        with pytest.raises(TypeError, match="Sighting"):
+            await look(ws)
+        return ws.files()
+
+    assert (await world.run_one(pipeline)).value == []
 
 
 async def test_retries_around_retries_do_not_multiply(world):

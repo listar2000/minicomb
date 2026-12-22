@@ -161,10 +161,12 @@ class SavedCall:
 
 
 def can_be_raised_again(rejection: Reject) -> bool:
-    """Whether a later run finds its class. It does not find one that was defined in a function."""
+    """Whether a later run can read it back. It cannot when its class was defined in a function, or when it holds
+    something that minicomb cannot save."""
     try:
+        decode(encode(vars(rejection), lambda _: ""), lambda _: Workspace(Path()))
         return _find_class(_class_name(rejection)) is type(rejection)
-    except LookupError:
+    except (LookupError, TypeError):
         return False
 
 

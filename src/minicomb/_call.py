@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
-from minicomb._codec import encode, fingerprint
+from minicomb._codec import decode, encode, fingerprint
 from minicomb._plugins import Plugins
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.events import Event, EventKind
@@ -187,6 +187,17 @@ class Call:
         if self._is_whole() and (how_long := reuse(value)) != "never":
             await in_thread(self.save, "done", ws, value, until_again=how_long == "until_again")
         return value
+
+    def check_value(self, value: Any) -> None:
+        """Raise `TypeError` for a value that minicomb cannot save, or could not read back to reuse this call."""
+        encoded = encode(value, lambda _: "")
+        if self.key and self._is_whole():
+            try:
+                decode(encoded, lambda _: Workspace(Path()))
+            except LookupError as error:
+                raise TypeError(
+                    f"minicomb could not read this value back: {error}. Define it at the top of a module."
+                ) from error
 
     def _versions(self, uses: Iterable[str]) -> dict[str, str | None]:
         return {table: _version(self.run.settings, table) for table in sorted(uses)}
@@ -366,7 +377,7 @@ def _key(name: str, ws: Workspace, arguments: Mapping[str, Any]) -> str:
     def hash_of(files: Workspace) -> str:
         return _hash(fingerprint(files))
 
-    return _hash([name, hash_of(ws), encode(arguments, hash_of)])
+    return _hash([name, hash_of(ws), encode(dict(arguments), hash_of)])
 
 
 def _hash(value: Any) -> str:
