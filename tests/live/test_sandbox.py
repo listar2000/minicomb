@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from minicomb.errors import FileProblem, TransientError
 from minicomb.protocols import Sandbox, SandboxProvider, SandboxSpec
 from minicomb.settings import load_plugin
 from tests.live.needs import MODAL_KEYS, missing
@@ -70,6 +71,24 @@ async def test_a_command_that_takes_too_long_is_killed_and_gives_124(sandbox):
     assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
 
 
+async def test_a_timeout_also_holds_for_a_process_that_replaces_its_environment(sandbox):
+    # `sudo` does that, and so do servers that write their title over it. A provider may look there for its processes.
+    started = time.monotonic()
+    for command in ("env -i bash -c 'sleep 8; touch /tmp/late' & sleep 60", "exec env -i sleep 60"):
+        result = await sandbox.exec(f"echo early; {command}", timeout_s=2)
+        assert (result.exit_code, result.stdout) == (124, "early\n")
+    assert time.monotonic() - started < 25
+
+    assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "a process went on after the timeout"
+
+
+async def test_a_process_left_in_the_background_does_not_hold_up_the_call(sandbox):
+    started = time.monotonic()
+    result = await sandbox.exec("sleep 60 & seq 1 300000; exit 3")
+    assert (result.exit_code, result.stdout.splitlines()[-1]) == (3, "300000")
+    assert time.monotonic() - started < 15
+
+
 async def test_output_arrives_while_the_command_runs(sandbox):
     first = asyncio.Event()
     pieces: list[str] = []
@@ -90,14 +109,14 @@ async def test_output_arrives_while_the_command_runs(sandbox):
 
 
 def listing(folder: Path) -> dict[str, tuple[str, object]]:
-    """Everything in a folder: links with their targets, and files with their modes and contents."""
+    """Everything in a folder: links with their targets, folders with their modes, and files with modes and contents."""
     found: dict[str, tuple[str, object]] = {}
     for path in folder.rglob("*"):
         name = path.relative_to(folder).as_posix()
         if path.is_symlink():
             found[name] = ("link", os.readlink(path))
         elif path.is_dir():
-            found[name] = ("folder", None)
+            found[name] = ("folder", oct(path.stat().st_mode & 0o777))
         else:
             found[name] = (oct(path.stat().st_mode & 0o777), path.read_bytes())
     return found
@@ -116,6 +135,8 @@ async def test_upload_and_download_make_the_folders_equal(sandbox, tmp_path):
     (source / "run.sh").chmod(0o755)
     (source / "deep/er/data.bin").chmod(0o600)
     (source / "empty").mkdir()
+    (source / "empty").chmod(0o777)
+    (source / "a folder").chmod(0o700)
     (source / "link.sh").symlink_to("run.sh")
     (source / "dangling").symlink_to("nowhere")
     (source / "folder-link").symlink_to("deep/er")
@@ -132,6 +153,30 @@ async def test_upload_and_download_make_the_folders_equal(sandbox, tmp_path):
     (target / "stale.txt").write_text("not in the sandbox")
     await sandbox.download("/workspace", target)
     assert listing(target) == listing(source)
+
+
+async def test_a_download_of_a_folder_that_does_not_exist_is_a_file_problem(sandbox, tmp_path):
+    with pytest.raises(FileProblem, match="/nowhere"):
+        await sandbox.download("/nowhere", tmp_path / "target")
+
+
+async def test_a_sandbox_that_has_ended_is_a_transient_error(provider):
+    sandbox = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=10))
+    try:
+        for command in ("sleep 60", "echo hi"):
+            with pytest.raises(TransientError):
+                await sandbox.exec(command)
+    finally:
+        await sandbox.stop()
+
+
+async def test_commands_run_as_root_whatever_user_the_image_names(provider, tmp_path):
+    (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nUSER nobody\n")
+    sandbox = await provider.create(SandboxSpec(build=tmp_path, lifetime_s=300))
+    try:
+        assert (await sandbox.exec("id -u")).stdout == "0\n"
+    finally:
+        await sandbox.stop()
 
 
 async def test_the_network_can_be_turned_off(provider):
