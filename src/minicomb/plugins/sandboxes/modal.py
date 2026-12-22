@@ -5,7 +5,8 @@ allows a lifetime of up to 24 hours. Commands run as root, whatever user the ima
 
 A command that takes too long is killed with everything it started. A process escapes only if its environment was
 replaced, as `sudo` does, and no running process above it has the command's environment. It may then live until the
-sandbox stops, but no call waits for it.
+sandbox stops, but no call waits for it. A container that the command started goes on
+too, because it belongs to the Docker daemon.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from modal.exception import (
     ServiceError,
 )
 from modal.io_streams import StreamReader
-from modal.types import SandboxState
+from modal.types import SandboxRuntime, SandboxState
 
 from minicomb.errors import FileProblem, MinicombError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
@@ -96,6 +97,10 @@ LOG_END = "Terminating task due to error"
 
 
 class ModalProvider:
+    def __init__(self, runtime: SandboxRuntime | None = None) -> None:
+        """`runtime` "vm" gives each sandbox its own Linux kernel, which Docker needs. None lets Modal choose."""
+        self._runtime: SandboxRuntime | None = runtime
+
     async def create(self, spec: SandboxSpec) -> Sandbox:
         with _modal_errors():
             app = await modal.App.lookup.aio("minicomb", create_if_missing=True)
@@ -112,6 +117,7 @@ class ModalProvider:
                     block_network=not spec.network,
                     env=dict(spec.env),
                     timeout=math.ceil(spec.lifetime_s),
+                    runtime=self._runtime,
                 )
             )
             try:

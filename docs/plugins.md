@@ -104,4 +104,6 @@ When the service says that a chat has become too long, Pi sums up the older part
 
 `docker` runs containers with the `docker` command of your machine. Its images need bash. It builds a Dockerfile with a network, also for a sandbox that has none. An image that it built can stay on the disk when minicomb is killed. Images called `minicomb-*` are safe to remove while nothing runs.
 
+`modal` runs sandboxes in your account at [Modal](https://modal.com). With `options = { runtime = "vm" }`, each one is a virtual machine with its own Linux kernel. An agent can then use Docker in it, for example to try a task that has a Compose file, which fails in Modal's default runtime. The image needs Docker, such as Debian's packages `docker.io` and `docker-compose`, and nothing starts it by itself, so the agent runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
+
 `tests/live/test_sandbox.py` checks any sandbox provider against the protocol. Run it on yours first.
