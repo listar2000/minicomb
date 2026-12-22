@@ -160,12 +160,16 @@ async def test_a_download_of_a_folder_that_does_not_exist_is_a_file_problem(sand
         await sandbox.download("/nowhere", tmp_path / "target")
 
 
-async def test_a_sandbox_that_has_ended_is_a_transient_error(provider):
+async def test_a_sandbox_that_has_ended_is_a_transient_error(provider, tmp_path):
     sandbox = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=10))
     try:
         for command in ("sleep 60", "echo hi"):
             with pytest.raises(TransientError):
                 await sandbox.exec(command)
+        with pytest.raises(TransientError):
+            await sandbox.upload(tmp_path, "/workspace")
+        with pytest.raises(TransientError):
+            await sandbox.download("/etc", tmp_path / "target")
     finally:
         await sandbox.stop()
 

@@ -127,8 +127,9 @@ class ModalProvider:
 async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
     """Stop a sandbox that nobody will use. Modal may still be starting it. If this fails, its lifetime ends it."""
     with suppress(Exception):
-        sandbox = await asyncio.wait_for(creating, LIMIT_S)
-        await sandbox.terminate.aio()
+        async with asyncio.timeout(LIMIT_S):
+            sandbox = await creating
+            await sandbox.terminate.aio()
 
 
 async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
