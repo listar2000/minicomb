@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import re
 import sys
-from collections.abc import Sequence
+import time
+import unicodedata
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from threading import Lock
 
-from rich.console import RenderableType
+from rich.cells import cell_len
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.live import Live
+from rich.text import Text
 
-from minicomb.events import RunState
+from minicomb.events import Event, ItemState, RunState, Status
 
 
 def main(arguments: Sequence[str]) -> int:
@@ -17,8 +26,338 @@ def main(arguments: Sequence[str]) -> int:
 
 def render(state: RunState, *, now: float) -> RenderableType:
     """Draw the state of a run. It reads nothing else, so `run`, `watch` and `show` all look the same."""
-    raise NotImplementedError
+    return _Drawing(state, now)
 
 
 def entry() -> None:
     sys.exit(main(sys.argv[1:]))
+
+
+# The display
+
+_MARKS: dict[Status, tuple[str, str]] = {
+    "done": ("✓", "green"),
+    "rejected": ("✗", "yellow"),
+    "failed": ("!", "red"),
+    "running": ("▸", "cyan"),
+    "waiting": ("·", "dim"),
+}
+"""The mark and the colour of each status. Its name is always there too, so nobody has to see the colour."""
+_RETRY = ("↻", "magenta")
+_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+_WIDEST = 100
+"""In a wider terminal, the figures at the right would be too far from the names at the left."""
+_NARROW = 68
+"""In a narrower terminal, an item's row leaves out its cost, and its text gets two rows."""
+
+
+def _display() -> AbstractContextManager[Callable[[Event], None]]:
+    """Follow a run: `with _display() as show`, and then `show(event)` for each event, from one thread.
+
+    In a terminal it keeps drawing the state. Elsewhere it prints a line for each change. Either way it leaves a
+    summary when the block ends, unless nothing had started.
+    """
+    console = Console()
+    # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
+    in_terminal = sys.stdout.isatty() and console.is_interactive
+    return _draw(console) if in_terminal else _print_changes(console)
+
+
+@contextmanager
+def _draw(console: Console) -> Iterator[Callable[[Event], None]]:
+    state = RunState()
+    lock = Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
+    following = True
+    last_width = console.width
+
+    def drawing() -> Group:
+        nonlocal last_width
+        width, height = console.size
+        if width < last_width:
+            console.clear()  # The terminal has wrapped the lines on it, so `Live` would not find them all.
+        last_width = width
+        with lock:
+            lines = _lines(console, state, time.time(), width, height - 1 if following else None)
+        return Group(Text(), *lines)
+
+    live = Live(get_renderable=drawing, console=console, refresh_per_second=10)
+
+    def show(event: Event) -> None:
+        with lock:
+            state.apply(event)
+        live.start()
+
+    try:
+        yield show
+    finally:
+        following = False
+        live.stop()
+
+
+@contextmanager
+def _print_changes(console: Console) -> Iterator[Callable[[Event], None]]:
+    state = RunState()
+    printed: dict[str, tuple[object, ...]] = {}
+
+    def show(event: Event) -> None:
+        state.apply(event)
+        item = state.items.get(event.item or "")
+        if item is None:
+            return
+        if event.kind == "step_ended" and not item.steps:
+            return  # That was the pipeline itself, so the item ends too, and its line says more.
+        change = (item.status, _step(item), item.attempt, item.retries)
+        if printed.get(item.id) != change:
+            printed[item.id] = change
+            print(_plain_line(state, item, event.at), flush=True)
+
+    try:
+        yield show
+    finally:
+        if state.started_at is not None:
+            console.print(Text(), render(state, now=time.time()), sep="\n")
+
+
+def _plain_line(state: RunState, item: ItemState, now: float) -> str:
+    parts = [f"{_time(now - (state.started_at or now)):>7}", _clean(item.id), item.status, _step(item)]
+    if item.attempts:
+        parts.append(f"attempt {item.attempt}/{item.attempts}")
+    if item.retrying:
+        parts.append(_retry(item))
+    if item.reason:
+        parts.append(_clean(item.reason))
+    return "  ".join(part for part in parts if part)
+
+
+@dataclass(frozen=True)
+class _Drawing:
+    state: RunState
+    now: float
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        yield from _lines(console, self.state, self.now, options.max_width)
+
+
+@dataclass(frozen=True)
+class _Layout:
+    console: Console
+    width: int
+    names: int
+    """The width of the column of item IDs."""
+    steps: int
+    """The width of the column of steps, and of the status of an item that ended."""
+
+    @property
+    def narrow(self) -> bool:
+        return self.width < _NARROW
+
+
+def _lines(console: Console, state: RunState, now: float, width: int, height: int | None = None) -> list[Text]:
+    """The whole display. With a `height`, it leaves out what does not fit."""
+    # Two columns stay free. A terminal may draw a character wider than expected, and it shows ^C behind the last line.
+    width = max(min(width - 2, _WIDEST), 1)
+    running = [item for item in state.items.values() if item.status == "running"]
+    ended = [item for item in state.items.values() if item.status in ("rejected", "failed")]
+    ended.sort(key=lambda item: item.ended_at or 0)
+    names = max((cell_len(_clean(item.id)) for item in running + ended), default=0)
+    steps = max((cell_len(_step(item)) for item in running), default=0)
+    layout = _Layout(console, width, min(names, width // 3), max(min(steps, width // 4), len("rejected")))
+
+    head = _head(layout, state, now)
+    text_rows = 2 if layout.narrow else 1
+    ended_rows = 2 if layout.narrow else 1
+    more_running = more_ended = 0
+    if height is not None:
+        room = height - len(head) - 2  # An empty line comes before each of the two lists.
+        more_ended = _too_many(len(ended), ended_rows, max(room - len(running) * (1 + text_rows), room // 3))
+        room -= (len(ended) - more_ended) * ended_rows + bool(more_ended)
+        while text_rows and len(running) * (1 + text_rows) > room:
+            text_rows -= 1
+        more_running = _too_many(len(running), 1 + text_rows, room)
+
+    lines = head
+    if running:
+        lines.append(Text())
+        for item in running[: len(running) - more_running]:
+            lines += _running(layout, item, now, text_rows)
+        if more_running:
+            lines.append(Text(f"… {more_running} more running", "dim"))
+    if ended:
+        lines.append(Text())
+        if more_ended:
+            lines.append(Text(f"… {more_ended} more rejected or failed", "dim"))
+        for item in ended[more_ended:]:
+            lines += _ended(layout, item, reason_rows=4 if height is None else 1)
+    if state.ended_at is not None and state.count("waiting"):
+        left = _many(state.count("waiting"), "item")
+        lines += [Text(), Text(f"{left} left. Run the same command again to go on.", "dim")]
+    for line in lines:
+        line.truncate(width, overflow="ellipsis")
+    return lines
+
+
+def _too_many(count: int, rows: int, room: int) -> int:
+    """How many of `count` items, of `rows` rows each, to leave out so that the others and a line about them fit."""
+    return 0 if count * rows <= room else count - max(room - 1, 0) // rows
+
+
+def _head(layout: _Layout, state: RunState, now: float) -> list[Text]:
+    title = Text.assemble((_clean(state.pipeline), "bold"), (f"   {_many(len(state.items), 'item')}", "dim"))
+    seconds = (state.ended_at or now) - (state.started_at or now)
+    figures = Text(f"{_tokens(state.tokens)} tokens{_figures(seconds, state.cost_usd)}")
+    one_line = title.cell_len + 3 + figures.cell_len <= layout.width
+
+    counts = []
+    for status, (mark, style) in _MARKS.items():
+        count = state.count(status)
+        text = f"{count} {status}" if layout.narrow else f"{mark} {count} {status}"
+        counts.append(Text(text, style if count else "dim"))
+    counts = _flow(counts, layout.width)
+    retrying = sum(item.retrying is not None for item in state.items.values())
+    retries = Text(f"{_RETRY[0]} {retrying} retrying", _RETRY[1])
+    if retrying and counts[-1].cell_len + 2 + retries.cell_len <= layout.width:
+        counts[-1] = _spread(counts[-1], retries, layout.width)
+
+    titles = [_spread(title, figures, layout.width)] if one_line else [title, figures]
+    return [*titles, _bar(state, layout.width), *counts]
+
+
+def _bar(state: RunState, width: int) -> Text:
+    total = len(state.items)
+    ended = sum(state.count(status) for status in ("done", "rejected", "failed"))
+    label = f"  {ended} / {total}"
+    width = max(width - len(label), 0)
+    bar = Text()
+    so_far = 0
+    for status, (_, style) in _MARKS.items():
+        so_far += state.count(status)
+        end = round(width * so_far / max(total, 1))
+        bar.append(("─" if status in ("running", "waiting") else "━") * (end - len(bar)), style)
+    return bar.append(label)
+
+
+def _running(layout: _Layout, item: ItemState, now: float, text_rows: int) -> list[Text]:
+    """A row of facts, and `text_rows` rows of what the item is doing. If that is 0, it goes into the row."""
+    mark = _RETRY if item.retrying else (_SPINNER[int(now * 10) % len(_SPINNER)], _MARKS["running"][1])
+    left = _start(layout, mark, item, _step(item))
+    seconds = now - (item.started_at or now)
+    if layout.narrow:
+        attempt = f"{item.attempt}/{item.attempts}" if item.attempts else ""
+        right = Text(f"{attempt}{_time(seconds):>8}")
+    else:
+        attempt = f"attempt {item.attempt}/{item.attempts}" if item.attempts else ""
+        right = Text(f"{attempt}{_figures(seconds, item.cost_usd)}")
+    if text_rows:
+        below = _doing(layout, item, layout.width - 2, text_rows)
+        return [_spread(left, right, layout.width), *(Text("  ").append(row) for row in below)]
+    room = layout.width - left.cell_len - right.cell_len - 6
+    if room >= 10:
+        left.append("   ").append(_doing(layout, item, room, 1)[0])
+    return [_spread(left, right, layout.width)]
+
+
+def _doing(layout: _Layout, item: ItemState, width: int, rows: int) -> list[Text]:
+    """What a running item is doing, always in `rows` rows, so that the items below it stay where they are."""
+    text, style, streams = "…", "dim", False
+    written = next((line for line in map(_clean, reversed(item.text.splitlines())) if line), None)
+    if item.retrying:
+        text, style = _retry(item), _RETRY[1]
+    elif written:
+        text, streams = written, not written.startswith("→ ")
+    elif item.problems:
+        text = f"to fix: {_clean(item.problems[0])}"
+    lines = _wrap(layout, text, width - 1)
+    if streams and len(lines) > rows:
+        lines = lines[-rows:]  # The end, because that is where the agent is writing.
+        lines[0] = f"…{lines[0]}"
+    return [Text(line, style) for line in [*_first(lines, rows), *[""] * (rows - len(lines))]]
+
+
+def _ended(layout: _Layout, item: ItemState, reason_rows: int) -> list[Text]:
+    """An item that was rejected or failed, and why."""
+    mark = _MARKS[item.status]
+    start = _start(layout, mark, item, item.status, mark[1]).append("   ")
+    indent = 2 if layout.narrow else start.cell_len
+    reason = _first(_wrap(layout, _clean(item.reason or ""), layout.width - indent - 1), reason_rows) or [""]
+    if not layout.narrow:
+        start.append(reason.pop(0))
+    return [start, *(Text(" " * indent + line) for line in reason)]
+
+
+def _first(lines: list[str], count: int) -> list[str]:
+    return lines if len(lines) <= count else [*lines[: count - 1], f"{lines[count - 1]}…"]
+
+
+def _start(layout: _Layout, mark: tuple[str, str], item: ItemState, step: str, style: str = "") -> Text:
+    """The first three columns of an item's row."""
+    name, second = Text(_clean(item.id), "bold"), Text(step, style)
+    name.truncate(layout.names, overflow="ellipsis", pad=True)
+    second.truncate(layout.steps, overflow="ellipsis", pad=True)
+    return Text.assemble(mark, " ", name, "   ", second)
+
+
+def _step(item: ItemState) -> str:
+    """The innermost steps that are running, without the name of the pipeline, which is around all of them."""
+    innermost = [step for step in item.steps if not any(other.startswith(f"{step}/") for other in item.steps)]
+    return ", ".join(_clean(step.removeprefix(f"{item.steps[0]}/")) for step in innermost)
+
+
+def _retry(item: ItemState) -> str:
+    return f"retry {item.retry}: {_clean(item.retrying or '')}"
+
+
+def _spread(left: Text, right: Text, width: int) -> Text:
+    """`left` and `right` at the two ends of a line. `left` is cut when there is too little room."""
+    left.truncate(max(width - right.cell_len - 2, 0), overflow="ellipsis", pad=True)
+    return Text.assemble(left, "  ", right)
+
+
+def _flow(parts: list[Text], width: int) -> list[Text]:
+    """Put parts on one line, and on the next when they do not fit."""
+    lines = [parts[0]]
+    for part in parts[1:]:
+        if lines[-1].cell_len + 3 + part.cell_len <= width:
+            lines[-1] = Text.assemble(lines[-1], "   ", part)
+        else:
+            lines.append(part)
+    return lines
+
+
+def _wrap(layout: _Layout, text: str, width: int) -> list[str]:
+    return [line.plain.rstrip() for line in Text(text).wrap(layout.console, max(width, 1))] if text else []
+
+
+def _clean(text: str) -> str:
+    """`text` as one line that cannot change the terminal, for whatever an agent or a tool may have written.
+
+    It leaves out control characters, and invisible ones that turn the text around or join characters into one. So
+    each character is as wide as rich expects.
+    """
+    text = " ".join(re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text).split())
+    return "".join(c for c in text if unicodedata.category(c)[0] != "C" and c not in "\ufe0e\ufe0f")
+
+
+def _time(seconds: float) -> str:
+    minutes, seconds = divmod(max(int(seconds), 0), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+
+
+def _tokens(count: int) -> str:
+    for size, unit in ((1_000_000, "M"), (1_000, "k")):
+        if count >= size:
+            return f"{count / size:.1f}{unit}"
+    return str(count)
+
+
+def _cost(usd: float) -> str:
+    return f"${usd:,.2f}"
+
+
+def _figures(seconds: float, usd: float) -> str:
+    """Time and cost as two columns. Those of the items stand below those of the run."""
+    return f"{_time(seconds):>10}{_cost(usd):>10}"
+
+
+def _many(count: int, thing: str) -> str:
+    return f"{count} {thing}{'' if count == 1 else 's'}"
