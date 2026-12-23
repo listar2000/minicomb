@@ -8,7 +8,7 @@ use = "modal"
 image = "python:3.12"
 ```
 
-It needs the extra `modal`, which the [install command](../../README.md#a-first-run) has, and a token. Put the token in `.env` as `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, or run `modal token new`. A sandbox can live for up to 24 hours.
+It needs the extra `modal`, which the [install command](../../README.md#a-first-run) has, and a token. Put the token in `.env` as `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, or run `uvx modal token new`. A sandbox can live for up to 24 hours.
 
 With `network = false`, an agent's sandbox still reaches the service of its model over HTTPS, and nothing else.
 

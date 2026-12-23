@@ -9,7 +9,7 @@ Minicomb stays useful by staying small. Most of the rules below are there for th
 - **No special case for one pipeline.** Code in `src/` never mentions or assumes a particular pipeline or model.
 - **No option without a use today.** A new parameter, setting, class or hook needs a caller in the same pull request. "Someone may want it" is not a caller.
 - **One way to do each thing.** Before you add a second way, remove the first.
-- **Replace, don't wrap.** When something is wrong, change it. Do not put a layer around it. We have no users to protect from a changed interface yet, so there are no compatibility paths, aliases or deprecated names.
+- **Replace, don't wrap.** When something is wrong, change it. Do not put a layer around it. Until version 1.0, an interface may change, so there are no compatibility paths, aliases or deprecated names. The release notes say what changed.
 - **Delete what a change makes unused,** in that same change: code, tests, docs and settings.
 - **Repeat a little rather than abstract too early.** Two similar places are fine. At the third, look for what they really share.
 

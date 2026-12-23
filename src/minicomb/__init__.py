@@ -1,4 +1,4 @@
-"""Write pipelines in which agents edit a folder until your checks pass."""
+"""Write pipelines in which AI agents do the work and your checks decide what is good enough."""
 
 from minicomb.engine.step import Step, step
 from minicomb.errors import FileProblem, MinicombError, Reject, SettingsError, TransientError, WorkspaceBusy

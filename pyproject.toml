@@ -1,7 +1,7 @@
 [project]
 name = "minicomb"
 version = "0.0.0"
-description = "Write pipelines in which agents edit a folder until your checks pass."
+description = "Turn ideas into RL environments, benchmarks and datasets, with AI agents and your own checks."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

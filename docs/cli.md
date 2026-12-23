@@ -13,8 +13,8 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--at-once N` | Run this many items at the same time. |
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
-| `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. It can be repeated. |
-| `--dry` | Check the pipeline, settings, items and keys, print them, and start nothing. It needs no `--out`, and does not look into the record, so it does not check `--redo`. |
+| `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
+| `--dry` | Load the pipeline and the settings, see that there are items and that no key is missing, print them, and start nothing. It needs no `--out`, and does not look into the record, so it does not check `--redo`. What an item needs shows only when it runs: an agent that the settings lack, the extra `harbor`, a wrong key, or a file that is not there. |
 
 Running the same command again resumes the run. It then shows all items of the record, also those that had ended before.
 
