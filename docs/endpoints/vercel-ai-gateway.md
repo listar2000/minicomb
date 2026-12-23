@@ -8,9 +8,12 @@ url = "https://ai-gateway.vercel.sh/v1"
 key_env = "AI_GATEWAY_API_KEY"
 
 [agent.default]
+provider = "vercel-ai-gateway"
 model = "anthropic/claude-haiku-5.5"
 ```
 
 A model's ID has the company in front. [Vercel's list](https://vercel.com/ai-gateway/models) shows them all.
 
-It works with every built-in [harness](../harnesses/README.md), because it also answers Anthropic's Messages API at this address. It says what each request cost, so minicomb can show the cost of a run.
+It works with every built-in [harness](../harnesses/README.md). `provider` is Pi's name for it. For `claude-code`, leave `provider` out, because the gateway also answers Anthropic's Messages API at this address.
+
+The cost of an LLM is what the gateway says about each request. The cost of an agent is what [its harness works out](../harnesses/README.md) from its own list of prices. In our tries with Pi and with Claude models in Claude Code, that was the same.

@@ -49,9 +49,9 @@ def agent_settings(name: str) -> AgentSettings:
 
 
 def variables_for(agent: AgentSettings) -> dict[str, str]:
-    """The variables that `pass_env` names, for the agent's own sandbox."""
+    """The variables of the agent's own sandbox: those in `env`, and those that `pass_env` names."""
     passed = current_call().run.plugins.passed
-    return {name: passed[name] for name in agent.pass_env}
+    return {**agent.env, **{name: passed[name] for name in agent.pass_env}}
 
 
 def llm_settings(name: str) -> LLMSettings:

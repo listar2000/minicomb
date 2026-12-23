@@ -1,34 +1,40 @@
 """What minicomb makes of the lines that Pi's extension prints. The live tests run Pi itself."""
 
+import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
 from minicomb.plugins.harnesses.pi import PiHarness
 from minicomb.protocols import TurnEvent, Usage
 
-LOOKS = """\
-{"type":"request","usage":{"prompt_tokens":1000,"completion_tokens":100,"cost":0.25},"may_pass":false}
-{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Birds first."},\
-{"type":"text","text":"Looking."},{"type":"toolCall","id":"1","name":"bash","arguments":{"command":"ls"}}],\
-"stopReason":"toolUse"}}
-{"type":"tool_execution_start","toolCallId":"1","toolName":"bash","args":{"command":"ls"}}
-"""
-REPLIES = """\
-{"type":"request","usage":{"prompt_tokens":2000,"completion_tokens":10},"may_pass":false}
-{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"One heron."}],\
-"stopReason":"stop"}}
-"""
-IS_CUT = REPLIES.replace('"stop"', '"length"')
-IS_REFUSED = """\
-{"type":"request","usage":null,"may_pass":true}
-{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"503: Overloaded"}}
-"""
-CANNOT_SUM_UP = """\
-{"type":"request","usage":null,"may_pass":false}
-{"type":"session_compact_failed","reason":"overflow","errorMessage":"Summarization failed: 400","aborted":false}
-"""
-SETTLES = '{"type":"agent_settled","aborted":false}\n'
+
+def says(*content, stop="stop", spent=(0, 0, 0, 0), cost=0.0, has_price=True, may_pass=False, **error) -> str:
+    names = ("input", "output", "cacheRead", "cacheWrite")
+    usage = dict(zip(names, spent, strict=True)) | {"totalTokens": sum(spent), "cost": {"total": cost}}
+    message = {"role": "assistant", "content": content, "usage": usage, "stopReason": stop, **error}
+    return line("message_end", message=message, has_price=has_price, may_pass=may_pass)
+
+
+def line(kind: str, **fields: Any) -> str:
+    return json.dumps({"type": kind, **fields}) + "\n"
+
+
+LOOKS = says(
+    {"type": "thinking", "thinking": "Birds first."},
+    {"type": "text", "text": "Looking."},
+    {"type": "toolCall", "id": "1", "name": "bash", "arguments": {"command": "ls"}},
+    stop="toolUse",
+    spent=(100, 100, 800, 100),
+    cost=0.25,
+) + line("tool_execution_start", toolCallId="1", toolName="bash", args={"command": "ls"})
+HERON = {"type": "text", "text": "One heron."}
+REPLIES = says(HERON, spent=(2000, 10, 0, 0), cost=0.5)
+IS_CUT = says(HERON, stop="length", spent=(2000, 10, 0, 0))
+IS_REFUSED = says(stop="error", errorMessage="503: Overloaded", may_pass=True)
+CANNOT_SUM_UP = line("session_compact_failed", errorMessage="Summarization failed: 400", may_pass=False)
+SETTLES = line("agent_settled")
 
 
 async def read(printed: str) -> list[TurnEvent]:
@@ -44,10 +50,33 @@ async def test_a_turn_reports_text_tools_and_what_each_request_spent():
         TurnEvent("usage", usage=Usage(1000, 100, 0.25)),
         TurnEvent("text", "Looking."),
         TurnEvent("tool", "bash: ls"),
-        TurnEvent("usage", usage=Usage(2000, 10, None)),
+        TurnEvent("usage", usage=Usage(2000, 10, 0.5)),
         TurnEvent("text", "One heron."),
         TurnEvent("reply", "One heron."),
     ]
+
+
+@pytest.mark.parametrize(
+    ("printed", "spent"),
+    [
+        (says(HERON, spent=(9, 9, 0, 0), cost=0.5, has_price=False), [Usage(9, 9, None)]),
+        (says(HERON, spent=(9, 9, 0, 0), cost=0.0), [Usage(9, 9, None)]),
+        (says(HERON), [Usage(0, 0, None)]),
+        (IS_REFUSED, []),
+        (says(HERON, stop="aborted", spent=(9, 1, 0, 0), cost=0.5), [Usage(9, 1, 0.5)]),
+        (
+            line(
+                "session_compact",
+                usage={**dict.fromkeys(("input", "output", "cacheRead", "cacheWrite"), 5)} | {"cost": {"total": 0.5}},
+                has_price=True,
+            ),
+            [Usage(15, 5, 0.5)],
+        ),
+    ],
+    ids=["the price of another model", "no price", "no word on it", "no answer", "stopped", "a summary"],
+)
+async def test_a_cost_is_only_told_when_pi_knows_it(printed, spent):
+    assert [event.usage for event in await read(printed) if event.kind == "usage"] == spent
 
 
 @pytest.mark.parametrize(

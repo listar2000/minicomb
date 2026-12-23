@@ -17,7 +17,7 @@ A plug-in is a class with the attributes and methods of its protocol in [`protoc
 
 | Kind | Where you name it | What minicomb calls it with |
 | --- | --- | --- |
-| Harness | `harness` in `[agent.<name>]` | Nothing. An agent's `options` are for its model, and the harness's script gets them. |
+| Harness | `harness` in `[agent.<name>]` | Nothing. An agent's `options` are for the program that the harness runs, and its script gets them. |
 | Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because an agent's harness gets them. |
 | Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
 | Trial runner | `use` in `[trials]` | The table's `options`. If its `pass_env` names variables, also `env`, with their values. |

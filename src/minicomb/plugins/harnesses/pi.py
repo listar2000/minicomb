@@ -1,15 +1,15 @@
 """The `pi` harness: runs Pi, an open-source agent program that works with any model.
 
-Pi (https://github.com/earendil-works/pi) decides how an agent works: its loop and its tools, repeating a request that
-failed, giving the model its own reasoning back, and summing up a conversation that has become too long. This module
-installs it, starts it and reads what it reports. `pi_extension.ts` runs inside Pi and writes those reports.
+Pi (https://github.com/earendil-works/pi) decides how an agent works: its loop and its tools, every call to the model,
+repeating one that failed, and summing up a conversation that has become too long. This module installs it, starts it
+and reads what it reports. `pi_extension.ts` runs inside Pi and writes those reports.
 """
 
 from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,7 @@ send one only when you are finished. Start a server, or anything else that shoul
 
 CUT = (
     "the model reached its output limit before the end of its reply; "
-    "raise the limit in the agent's options, or let it think less"
+    "ask for less at once, or let it think less with `defaultThinkingLevel` in the agent's options"
 )
 
 
@@ -54,9 +54,17 @@ END
     # Nothing in the workspace or the home folder changes what Pi does. The brackets are there for `pi_extension.ts`,
     # whose lines are all that is printed, besides errors.
     run = f"""\
-export MODEL MODEL_URL MODEL_KEY MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
+export MODEL MODEL_PROVIDER MODEL_URL MODEL_KEY_NAME MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
+export MODEL_KEY=${{MODEL_KEY:-none}}  # Without any, Pi does not call an address.
+if [[ $MODEL_KEY_NAME && ${{!MODEL_KEY_NAME-}} != "$MODEL_KEY" ]]; then
+    export "$MODEL_KEY_NAME=$MODEL_KEY"
+else
+    MODEL_KEY_NAME=  # It is in the sandbox because of `pass_env`, so the agent's commands should have it.
+fi
+mkdir -p "$PI_CODING_AGENT_DIR"
+printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
 {{ printf '['; cat; printf ']'; }} | /opt/pi/pi --print --offline --session "$MEMORY/session.jsonl" \\
-    --provider minicomb --model "$MODEL" --thinking off --append-system-prompt {shlex.quote(RULES)} \\
+    --provider "${{MODEL_PROVIDER:-minicomb}}" --model "$MODEL" --append-system-prompt {shlex.quote(RULES)} \\
     --extension /opt/pi/minicomb.ts --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files \\
     --no-approve 3>&1 > /dev/null
 """
@@ -71,17 +79,18 @@ export MODEL MODEL_URL MODEL_KEY MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
             except ValueError:  # Pi was killed while it wrote the line.
                 return
             match event:
-                case {"type": "request", "usage": spent, "may_pass": may_pass}:
-                    if spent is not None:
-                        yield TurnEvent("usage", usage=_usage(spent))
                 case {"type": "tool_execution_start", "toolName": tool, "args": {**given}}:
                     yield TurnEvent("tool", f"{tool}: {given.get('command') or given.get('path')}")
-                case {"type": "message_end", "message": reply}:
+                case {"type": "message_end", "message": reply, "has_price": has_price, "may_pass": may_pass}:
+                    if reply["usage"]["totalTokens"] or reply["stopReason"] not in ("error", "aborted"):
+                        yield TurnEvent("usage", usage=_usage(reply["usage"], has_price))
                     text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
                     failure = CUT if reply["stopReason"] == "length" else reply.get("errorMessage")
                     if text:
                         yield TurnEvent("text", text)
-                case {"type": "session_compact_failed", "errorMessage": failure}:
+                case {"type": "session_compact", "usage": spent, "has_price": has_price}:
+                    yield TurnEvent("usage", usage=_usage(spent, has_price))
+                case {"type": "session_compact_failed", "errorMessage": failure, "may_pass": may_pass}:
                     pass
                 case {"type": "agent_settled"}:  # Only now, because Pi may find a way out of a failure.
                     if failure is None:
@@ -90,5 +99,10 @@ export MODEL MODEL_URL MODEL_KEY MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
                         yield TurnEvent("failed", failure, may_pass=may_pass)
 
 
-def _usage(spent: dict[str, Any]) -> Usage:
-    return Usage(spent.get("prompt_tokens") or 0, spent.get("completion_tokens") or 0, spent.get("cost"))
+def _usage(spent: Mapping[str, Any], has_price: bool) -> Usage:
+    """What Pi says about one request. It shows 0 as the cost when it has no price."""
+    return Usage(
+        input_tokens=spent["input"] + spent["cacheRead"] + spent["cacheWrite"],
+        output_tokens=spent["output"],
+        cost_usd=spent["cost"]["total"] or None if has_price else None,
+    )

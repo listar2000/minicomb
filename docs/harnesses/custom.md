@@ -57,6 +57,7 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 - **The program.** It runs `install` once for each image and keeps the result, starts `run` for each turn, and stops it when the turn takes too long.
 - **The chat.** It puts `$MEMORY` back when a turn fails, so that the chat forgets that turn.
 - **The files.** It puts the workspace in `/workspace` before each turn, and copies it back afterwards. It runs the checks, and sends the problems as the next message. A very long list of them is in the folder `/problems`, and what the pipeline passes as `reading` is in `/reading`, so let the agent read files outside its working folder.
+- **The settings.** It hands `run` the agent's model, `provider` and `options`, and the endpoint's address and key. A program that knows many services gets the service's name as `$MODEL_PROVIDER`, and looks for the key in the variable that `$MODEL_KEY_NAME` names.
 - **The keys.** The variables that [`pass_env`](../settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
 - **The network.** The host of `$MODEL_URL` can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).
 
@@ -77,12 +78,12 @@ PYTHONPATH=/folder/of/your/file MINICOMB_LIVE_HARNESS=my_plugins:MyHarness \
 
 They check that:
 
-- a turn reports each step and what it cost
+- a turn reports each step and its tokens, and no cost that is wrong
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
 - the chat forgets a turn that failed, but not one that was stopped
 - a service that is down counts as a failure that may pass, after at most nine tries
 
-The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:
+They give your harness no `provider`. The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:
 
 - a tool called `bash` or `shell` that takes a `command`
 - a program that ends its turn at a reply without a tool call, and asks the model for nothing else, such as a title for the chat

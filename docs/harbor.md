@@ -13,6 +13,7 @@ key_env = "AI_GATEWAY_API_KEY"
 use = "modal"
 
 [agent.default]
+provider = "vercel-ai-gateway"
 model = "your/model"
 
 [agent.solver]

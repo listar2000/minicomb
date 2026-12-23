@@ -43,15 +43,20 @@ def setup_of(harness: Harness) -> str:
 class HarnessChat:
     """One conversation of an agent. Each turn is one run of the harness's program."""
 
-    def __init__(self, harness: Harness, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint) -> None:
+    def __init__(
+        self, harness: Harness, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint, *, key_name: str = ""
+    ) -> None:
+        """`key_name` is the variable that the settings took the endpoint's key from."""
         self._harness = harness
         self._sandbox = sandbox
         self._name = agent.harness
         self._key = endpoint.key
         self._variables = {
             "MODEL": agent.model,
+            "MODEL_PROVIDER": agent.provider,
             "MODEL_URL": endpoint.url,
             "MODEL_KEY": endpoint.key or "",
+            "MODEL_KEY_NAME": key_name,
             "MODEL_OPTIONS": json.dumps(dict(agent.options)),
         }
         self._remembered = 0

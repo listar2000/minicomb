@@ -48,6 +48,7 @@ _FROM_TOML: Mapping[Any, tuple[type, ...]] = {
     float: (int, float),
     Path: (str,),
     Mapping[str, Any]: (dict,),
+    Mapping[str, str]: (dict,),
     Sequence[str]: (list,),
     NoneType: (),
 }
@@ -113,9 +114,15 @@ class AgentSettings:
     turn_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer turn is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
+    """The own settings of the harness's program. For a solver, the arguments of the Harbor agent."""
     pass_env: Sequence[str] = ()
     """The environment variables that its sandbox gets, such as the key of a service. Neither `default` nor a solver can
     have any."""
+    provider: str = ""
+    """What the harness's program calls the service that has the model, such as `amazon-bedrock` in Pi. Without it, the
+    program uses the address of the endpoint."""
+    env: Mapping[str, str] = field(default_factory=dict)
+    """Variables for its sandbox that are no secret, such as a region."""
 
 
 @dataclass(frozen=True)
@@ -292,6 +299,9 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
     agents = each(AgentSettings, "agent")
     for name, agent in agents.items():
         _check_variables(agent.pass_env, f"{source}: agent.{name}.pass_env")
+        _check_variables(agent.env, f"{source}: agent.{name}.env")
+        for variable, value in agent.env.items():
+            _check_type(value, (str,), f"{source}: agent.{name}.env.{variable}")
         if name == DEFAULT and agent.pass_env:  # An agent that is added later would get the keys unnoticed.
             raise SettingsError(
                 f"{source}: agent.{name}.pass_env: keys go only to an agent that the settings name; give that agent a "
@@ -312,7 +322,7 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
     )
 
 
-def _check_variables(names: Sequence[Any], where: str) -> None:
+def _check_variables(names: Collection[Any], where: str) -> None:
     if not all(isinstance(name, str) and name.isidentifier() for name in names):
         raise SettingsError(f"{where}: expected the names of environment variables")
 

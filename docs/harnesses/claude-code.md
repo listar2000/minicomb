@@ -8,7 +8,7 @@ harness = "claude-code"
 model = "your/model"
 ```
 
-The [endpoint](../endpoints/README.md) has to answer Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. Amazon Bedrock has it at [an address of its own](../endpoints/amazon-bedrock.md#the-address-of-a-model).
+Without a [`provider`](README.md#the-service-that-has-the-model), the [endpoint](../endpoints/README.md) has to answer Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. For [Amazon Bedrock](../endpoints/amazon-bedrock.md), write `provider = "bedrock"`.
 
 What it has in common with the other harnesses is on [their page](README.md).
 
@@ -20,7 +20,19 @@ If the workspace is a Git repository, Claude Code also tells the model its statu
 
 Claude Code sets some variables for itself, such as `ANTHROPIC_API_KEY`. If [`pass_env`](../settings.md#keys-for-an-agent) names one of those, the agent does not get your value.
 
+## Settings
+
+An agent's `options` are [Claude Code's own settings](https://code.claude.com/docs/en/settings), as they would be in its `settings.json`. For example:
+
+```toml
+[agent.default]
+options = { effortLevel = "high" }
+```
+
+The record shows them, so never put a key there.
+
 ## Limits
 
-- Tokens and cost are known only when a turn ends. The cost stays unknown when Claude Code made requests that it does not show, such as those of a subagent.
+- Tokens and cost are known only when a turn ends. Claude Code works out the cost from its own list of prices, which has only Claude models. For others, minicomb shows `$ ?`.
+- The key is a variable in the sandbox, and a command that the agent runs sees it too.
 - Claude Code may send a failed request up to three more times before the turn fails. The display does not show that.

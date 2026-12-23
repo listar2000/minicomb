@@ -15,7 +15,7 @@ from minicomb import MinicombError
 from minicomb.pipeline.harness import HarnessChat
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
-from minicomb.protocols import ExecResult, SandboxSpec, TurnEvent, Usage
+from minicomb.protocols import SandboxSpec, TurnEvent, Usage
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox
 
@@ -28,59 +28,35 @@ async def read(*messages: dict[str, Any]) -> list[TurnEvent]:
     return [event async for event in ClaudeCodeHarness().read(lines())]
 
 
-def event(kind: str, **fields: Any) -> dict[str, Any]:
-    return {"type": "stream_event", "event": {"type": kind, **fields}, "parent_tool_use_id": None}
-
-
-def answer(id: str, *blocks: dict[str, Any], parent: str | None = None, **fields: Any) -> dict[str, Any]:
-    """A complete part of an answer. It follows the pieces, if the answer came in pieces."""
-    return {"type": "assistant", "message": {"id": id, "content": blocks}, "parent_tool_use_id": parent, **fields}
+def answer(*blocks: dict[str, Any], parent: str | None = None, **fields: Any) -> dict[str, Any]:
+    return {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent, **fields}
 
 
 def tool(name: str, **arguments: Any) -> dict[str, Any]:
     return {"type": "tool_use", "id": "toolu_1", "name": name, "input": arguments}
 
 
-def result(
-    text: str = "Done.",
-    *,
-    usage: tuple[int, int, int, int] = (0, 0, 0, 0),
-    in_chat: int | None = None,
-    **fields: Any,
-) -> dict[str, Any]:
-    """The last line of a turn. `in_chat` is the output tokens of all requests since the chat began."""
-    names = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-    tokens = dict(zip(names, usage, strict=True))
-    models = {"some/model": {"outputTokens": usage[3] if in_chat is None else in_chat}}
-    end = {"type": "result", "subtype": "success", "is_error": False, "result": text}
-    return end | {"usage": tokens, "modelUsage": models} | fields
+def spent(*tokens: int, cost: float = 0.0, basis: str = "list") -> dict[str, Any]:
+    names = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
+    return dict(zip(names, tokens, strict=True)) | {"costUSD": cost, "costBasis": basis}
 
 
-def costing(cost: float) -> dict[str, Any]:
-    return event("message_delta", usage={"output_tokens": 20, "cost": cost})
-
-
-def costing_on_vercel(cost: float) -> dict[str, Any]:
-    return event("message_delta", usage={"output_tokens": 20}, provider_metadata={"gateway": {"cost": str(cost)}})
-
-
-def request(id: str, *end: dict[str, Any]) -> list[dict[str, Any]]:
-    return [event("message_start", message={"id": id}), *end]
+def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    """The last line of a turn, with what each model spent in it."""
+    used = {f"model-{n}": model for n, model in enumerate(models)}
+    end = {"type": "result", "is_error": False, "result": text, "model_usage_since_last_result": used}
+    return end | fields
 
 
 async def test_a_turn_reports_texts_tools_and_what_it_spent():
     events = await read(
-        event("message_start", message={"id": "msg_1"}),
-        answer("msg_1", {"type": "text", "text": "Looking at the birds."}),
-        answer("msg_1", tool("Bash", description="List the birds", command="ls birds")),
-        costing(0.25),
-        answer("msg_2", tool("Edit", replace_all=False, file_path="/workspace/heron.md"), parent="toolu_1"),
-        answer("msg_2", tool("mcp__birds__count", kinds=["heron"]), parent="toolu_1"),
-        answer("msg_3", {"type": "text", "text": "A subagent says this."}, parent="toolu_1"),
-        event("message_start", message={"id": "msg_4"}),
-        answer("msg_4", {"type": "text", "text": "Two herons."}),
-        costing(0.5),
-        result("Two herons.", usage=(155, 5, 90, 50), in_chat=80),
+        answer({"type": "text", "text": "Looking at the birds."}),
+        answer(tool("Bash", description="List the birds", command="ls birds")),
+        answer(tool("Edit", replace_all=False, file_path="/workspace/heron.md"), parent="toolu_1"),
+        answer(tool("mcp__birds__count", kinds=["heron"]), parent="toolu_1"),
+        answer({"type": "text", "text": "A subagent says this."}, parent="toolu_1"),
+        answer({"type": "text", "text": "Two herons."}),
+        result("Two herons.", spent(155, 5, 90, 50, cost=0.5), spent(10, 0, 0, 5, cost=0.25)),
     )
 
     assert events == [
@@ -89,30 +65,17 @@ async def test_a_turn_reports_texts_tools_and_what_it_spent():
         TurnEvent("tool", "Edit: /workspace/heron.md"),
         TurnEvent("tool", "mcp__birds__count"),
         TurnEvent("text", "Two herons."),
-        TurnEvent("usage", usage=Usage(250, 50, None)),  # Nothing says what the subagent's requests cost.
+        TurnEvent("usage", usage=Usage(260, 55, 0.75)),
         TurnEvent("reply", "Two herons."),
     ]
 
 
-BEFORE = {"type": "cost-state", "modelUsage": {"some/model": {"outputTokens": 40}}}
+async def test_the_cost_is_unknown_when_claude_code_took_the_price_of_another_model():
+    known, guessed = spent(9, 0, 0, 1, cost=0.5), spent(9, 0, 0, 1, cost=0.5, basis="unknown")
 
+    [usage, _] = await read(result("Done.", known, guessed))
 
-@pytest.mark.parametrize(
-    ("messages", "cost"),
-    [
-        ([*request("msg_1", costing(0.25)), *request("msg_2", costing(0.5)), result()], 0.75),
-        ([*request("msg_1", costing_on_vercel(0.25)), result()], 0.25),
-        ([BEFORE, *request("msg_1", costing(0.25)), result(usage=(0, 0, 0, 20), in_chat=60)], 0.25),
-        ([BEFORE, *request("msg_1", costing(0.25)), result(usage=(0, 0, 0, 20), in_chat=90)], None),
-        ([*request("msg_1", costing(0.25)), *request("msg_2", event("message_delta", usage={})), result()], None),
-        ([*request("msg_1", costing(0.25)), *request("msg_2"), result()], None),
-        ([*request("msg_1", costing(0.25)), answer("msg_2", {"type": "text", "text": "Whole."}), result()], None),
-    ],
-    ids=["all", "Vercel's", "later turn", "hidden request", "no cost", "broken off", "not a stream"],
-)
-async def test_the_cost_is_known_when_the_endpoint_says_it_of_every_request(messages, cost):
-    [usage] = [event.usage for event in await read(*messages) if event.kind == "usage"]
-    assert usage.cost_usd == cost
+    assert usage.usage == Usage(18, 2, None)
 
 
 @pytest.mark.parametrize(
@@ -128,11 +91,14 @@ async def test_the_cost_is_known_when_the_endpoint_says_it_of_every_request(mess
     ],
 )
 async def test_only_some_failures_may_pass(status, error, may_pass):
-    message = answer("made-up", {"type": "text", "text": "API Error"}, error=error)
+    message = answer({"type": "text", "text": "API Error"}, error=error)
 
-    events = await read(message, result("API Error", is_error=True, api_error_status=status))
+    events = await read(message, result("API Error", spent(9, 0, 0, 1), is_error=True, api_error_status=status))
 
-    assert events == [TurnEvent("failed", "API Error", may_pass=may_pass)]
+    assert events == [
+        TurnEvent("usage", usage=Usage(9, 1, 0.0)),
+        TurnEvent("failed", "API Error", may_pass=may_pass),
+    ]
 
 
 PROGRAM = """#!/bin/bash
@@ -140,20 +106,11 @@ PROGRAM = """#!/bin/bash
 mkdir -p "$CLAUDE_CONFIG_DIR/projects/here"
 printf '%s\n' "$@" > ../options
 env > ../environment
+cp "$CLAUDE_CONFIG_DIR/settings.json" ..
 cat > ../message
-echo '{"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"text": "Do"}}}'
 echo 'It broke.' >&2
 exit 3
 """
-
-
-class LoudSandbox(FakeSandbox):
-    printed = ""
-
-    async def exec(self, *arguments: Any, **options: Any) -> ExecResult:
-        ended = await super().exec(*arguments, **options)
-        self.printed += ended.stdout
-        return ended
 
 
 class Started:
@@ -161,7 +118,7 @@ class Started:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.sandbox = LoudSandbox(
+        self.sandbox = FakeSandbox(
             SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}", "LANG": "C.UTF-8"}), folder
         )
         (folder / "bin").mkdir()
@@ -169,11 +126,21 @@ class Started:
         (folder / "bin/claude").chmod(0o755)
         (folder / "workspace").mkdir()
 
-    async def turn(self, message: str = "Look.", url: str = "https://birds.example/api/v1") -> None:
-        agent = AgentSettings("writer", model="some/model", options={"temperature": 0})
-        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, OpenAIEndpoint(url, "sk-fake-123"))
-        with pytest.raises(MinicombError, match="exit code 3, It broke"):
+    async def turn(
+        self,
+        message: str = "Look.",
+        url: str = "https://birds.example/api/v1",
+        provider: str = "",
+        ends: str = "exit code 3, It broke",
+    ) -> None:
+        agent = AgentSettings("writer", provider=provider, model="some/model", options={"effortLevel": "high"})
+        endpoint = OpenAIEndpoint(url, "sk-fake-123")
+        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, endpoint, key_name="BIRDS_KEY")
+        with pytest.raises(MinicombError, match=ends):
             await chat.turn(message, on_event=lambda event: None)
+
+    def environment(self) -> dict[str, str]:
+        return dict(line.split("=", 1) for line in self.read("environment").splitlines() if "=" in line)
 
     def read(self, name: str) -> str:
         return (self.folder / name).read_text()
@@ -199,17 +166,23 @@ async def test_a_message_reaches_the_program_as_it_is(started, message):
 @pytest.mark.parametrize(
     "url", ["https://birds.example/api/v1", "https://birds.example/api/v1/", "https://birds.example/api"]
 )
-async def test_the_program_finds_the_endpoint_and_the_options_in_its_environment(started, url):
+async def test_the_program_finds_the_address_and_its_settings(started, url):
     await started.turn(url=url)
 
-    environment = dict(line.split("=", 1) for line in started.read("environment").splitlines() if "=" in line)
+    environment = started.environment()
     assert environment["ANTHROPIC_BASE_URL"] == "https://birds.example/api", "Claude Code adds /v1"
     assert environment["ANTHROPIC_AUTH_TOKEN"] == "sk-fake-123"
-    assert json.loads(environment["CLAUDE_CODE_EXTRA_BODY"]) == {"temperature": 0}
+    assert json.loads(started.read("settings.json")) == {"effortLevel": "high"}
     assert "sk-fake-123" not in started.read("options")
 
 
-async def test_the_text_does_not_leave_the_sandbox_word_by_word(started):
-    await started.turn()
+async def test_with_a_provider_the_program_gets_the_key_under_its_own_name_and_no_address(started):
+    await started.turn(provider="bedrock")
 
-    assert "content_block_delta" not in started.sandbox.printed, "that keeps a processor busy with a few hundred agents"
+    environment = started.environment()
+    assert (environment["CLAUDE_CODE_USE_BEDROCK"], environment["BIRDS_KEY"]) == ("1", "sk-fake-123")
+    assert not {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} & environment.keys()
+
+
+async def test_a_provider_that_claude_code_cannot_have_ends_the_turn_with_its_name(started):
+    await started.turn(provider="amazon-bedrock", ends="AMAZON-BEDROCK")

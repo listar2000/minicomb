@@ -331,7 +331,8 @@ class _OpenAgent:
         """The agent's reply, and the files as it leaves them."""
         if self._chat is None:
             harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
-            self._chat = HarnessChat(harness, sandbox, mine, endpoint)
+            key_name = settings().endpoint(mine.endpoint).key_env or ""
+            self._chat = HarnessChat(harness, sandbox, mine, endpoint, key_name=key_name)
         limit = asyncio.timeout(mine.turn_timeout_s)
         try:
             with _shown(self.name) as shown:

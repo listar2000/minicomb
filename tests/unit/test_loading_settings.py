@@ -36,6 +36,8 @@ def load(tmp_path):
         ("[sandbox.default]\ncpus = 0", "above 0"),
         ('[sandbox.default]\nimage = "debian:12"\nbuild = "images/tools"', "choose one"),
         ('[agent.default]\npass_env = ["TOKEN"]', "[agent.writer]"),
+        ('[agent.writer]\nenv = ["AWS_REGION"]', "a table"),
+        ("[agent.writer]\nenv = { TRIES = 3 }", "a string"),
     ],
 )
 def test_a_mistake_says_what_would_work(load, text, would_work):
@@ -53,6 +55,8 @@ def test_a_mistake_says_what_would_work(load, text, would_work):
         (f"[endpoint.default]\nkey_env = {KEY}", {}),
         ("", {"endpoint.default.key": KEY}),
         (f'[agent.writer]\npass_env = ["{KEY}"]', {}),
+        (f'[agent.writer.env]\n"{KEY}" = "x"', {}),
+        (f'[agent.writer]\nenv = {{ TOKEN = ["{KEY}"] }}', {}),
         (f'[trials]\npass_env = ["{KEY}"]', {}),
         (f'[trials.options.env]\nTOKEN = "{KEY}"', {}),
         ("", {"endpoint.default.options": KEY}),

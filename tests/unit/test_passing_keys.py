@@ -175,16 +175,18 @@ async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, t
     assert not world.out.exists()
 
 
-async def test_a_solver_with_a_key_is_an_error_before_any_trial(world):
+@pytest.mark.parametrize("setting", [{"pass_env": [NAME]}, {"provider": "birds"}, {"env": {"BIRDS_REGION": "north"}}])
+async def test_a_solver_with_what_only_an_agent_can_have_is_an_error_before_any_trial(world, setting):
     @step
     async def pipeline(ws):
         await solve(ws, Agent("solver"), times=1)
 
-    world.agent("solver", pass_env=[NAME])
+    world.agent("solver", **setting)
     item = await world.run_one(pipeline)
 
     assert item.status == "failed"
-    assert "agent.solver: a solver cannot have `pass_env`" in item.reason
+    assert "agent.solver: a solver cannot have" in item.reason
+    assert f"`{next(iter(setting))}`" in item.reason
     assert world.trial_runs == []
 
 

@@ -49,7 +49,9 @@ class _Service(BaseHTTPRequestHandler):
         answer, *rest = json.loads(script.read_text()) or [refuses(400)]
         script.write_text(json.dumps(rest))
         if "status" in answer:
-            error = {"type": "error", "error": {"type": "api_error", "message": f"refused with {answer['status']}"}}
+            # Pi and Claude Code tell from both whether it may help to ask again.
+            kind = "invalid_request_error" if answer["status"] < 500 else "api_error"
+            error = {"type": "error", "error": {"type": kind, "message": f"refused with {answer['status']}"}}
             self._send(answer["status"], "application/json", json.dumps(error))
         else:
             self._send(200, "text/event-stream", write(f"answer_{uuid4().hex}", answer, request))

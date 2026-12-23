@@ -9,7 +9,7 @@ from minicomb import Agent, MinicombError, open_sandbox, step
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.protocols import TurnEvent
-from tests.support.world import KEY
+from tests.support.world import KEY, KEY_ENV
 
 
 class Program:
@@ -47,6 +47,28 @@ async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
     assert folder.endswith("/workspace")
     assert "PATH=" in exported
     assert not {"MODEL", "MEMORY"} & {line.split("=")[0].split("_")[0] for line in exported.splitlines()}
+
+
+class Tells(Program):
+    """It replies with what it learns about the service that has the model."""
+
+    run = """
+        printf '{"kind": "reply", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_KEY_NAME, $BIRDS_REGION"
+    """
+
+
+async def test_a_program_that_knows_the_service_learns_its_name_and_where_the_key_belongs(world):
+    @step
+    async def pipeline(ws):
+        async with open_sandbox() as sandbox:
+            elsewhere = (await sandbox.exec('echo "[$BIRDS_REGION]"')).stdout.strip()
+        return [await Agent(name).chat(ws).say("Look.") for name in ("knows", "asks")] + [elsewhere]
+
+    world.agent("knows", harness=f"{__name__}:Tells", provider="birds", env={"BIRDS_REGION": "north"})
+    world.agent("asks", harness=f"{__name__}:Tells")
+    item = await world.run_one(pipeline)
+
+    assert item.value == [f"birds, {KEY_ENV}, north", f", {KEY_ENV}, ", "[]"]
 
 
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
