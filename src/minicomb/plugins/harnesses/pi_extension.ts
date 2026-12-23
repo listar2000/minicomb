@@ -29,6 +29,11 @@ export default function (pi: ExtensionAPI) {
     pi.on("input", ({ text }) => ({ action: "transform", text: text.slice(1, -1) }));
 
     pi.on("session_start", (_event, context) => {
+        // For an ID that is not in its list, Pi takes any model whose ID contains it.
+        if (context.model?.id !== MODEL) {
+            console.error(`${MODEL_PROVIDER} has no model ${MODEL} in Pi's list; did you mean ${context.model?.id}?`);
+            process.exit(1);
+        }
         // Without this, Ctrl-C ends Pi at once, and the session lacks what the last command printed.
         process.on("SIGINT", () => context.abort());
     });

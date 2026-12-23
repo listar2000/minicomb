@@ -15,7 +15,7 @@ What it has in common with the other harnesses is on [their page](README.md).
 
 ## What the agent sees
 
-Pi's tools read, write and edit files and run commands. The commands do not get the endpoint's key as a variable, so it does not show up in what `env` prints.
+Pi's tools read, write and edit files and run commands. The commands do not get the endpoint's key as a variable, so it does not show up in what `env` prints, unless [`pass_env`](../settings.md#keys-for-an-agent) names it.
 
 Pi uses no settings, extensions, skills or `AGENTS.md` from the workspace or the home folder, because a workspace may come from anywhere. Put what the agent should know in the pipeline's prompt.
 
@@ -42,6 +42,6 @@ Pi then knows nothing about the model:
 
 ## Limits
 
-- For a model that is not in Pi's list for the provider, Pi takes the limits and the price of another model of that provider. Minicomb then shows the cost as unknown.
+- For a model that is not in Pi's list for the provider, Pi takes the limits and the price of another model of that provider. Minicomb then shows the cost as unknown. If the ID is only a part of one in the list, the turn fails, and the error names that one.
 - A command is stopped after 10 minutes, unless the agent gives another limit.
 - Pi may send a failed request up to three more times before the turn fails. The display does not show that.

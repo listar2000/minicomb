@@ -25,7 +25,7 @@ send one only when you are finished. Start a server, or anything else that shoul
 
 CUT = (
     "the model reached its output limit before the end of its reply; "
-    "raise the limit in the agent's options, or let it think less"
+    "ask for less at once, or let it think less with `defaultThinkingLevel` in the agent's options"
 )
 
 
@@ -56,7 +56,11 @@ END
     run = f"""\
 export MODEL MODEL_PROVIDER MODEL_URL MODEL_KEY_NAME MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
 export MODEL_KEY=${{MODEL_KEY:-none}}  # Without any, Pi does not call an address.
-[[ -z $MODEL_KEY_NAME ]] || export "$MODEL_KEY_NAME=$MODEL_KEY"
+if [[ $MODEL_KEY_NAME && ${{!MODEL_KEY_NAME-}} != "$MODEL_KEY" ]]; then
+    export "$MODEL_KEY_NAME=$MODEL_KEY"
+else
+    MODEL_KEY_NAME=  # It is in the sandbox because of `pass_env`, so the agent's commands should have it.
+fi
 mkdir -p "$PI_CODING_AGENT_DIR"
 printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
 {{ printf '['; cat; printf ']'; }} | /opt/pi/pi --print --offline --session "$MEMORY/session.jsonl" \\

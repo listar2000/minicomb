@@ -31,7 +31,7 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI jo
 OWN = os.environ.get("MINICOMB_LIVE_HARNESS")
 IMAGE = "python:3.12-slim"
 KEY = "sk-fake-0123456789"
-KEY_NAME = "BIRDS_KEY"
+KEY_NAME = "AI_GATEWAY_API_KEY"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
@@ -58,11 +58,12 @@ def name(request: pytest.FixtureRequest) -> str:
 class Scripted:
     """An agent in a sandbox without a network, where its model is a script."""
 
-    def __init__(self, name: str, sandbox: Sandbox) -> None:
+    def __init__(self, name: str, sandbox: Sandbox, *, provider: str = "", model: str = "some/model") -> None:
         self.sandbox = sandbox
         self.events: list[TurnEvent] = []
         self.name = name
-        agent = AgentSettings("writer", harness=name, model="some/model", options=THINKS_HARD.get(name, {}))
+        options = THINKS_HARD.get(name, {})
+        agent = AgentSettings("writer", harness=name, provider=provider, model=model, options=options)
         endpoint = OpenAIEndpoint(f"http://127.0.0.1:{scripted_model.PORT}/v1", KEY)
         self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, endpoint, key_name=KEY_NAME)
 
@@ -149,6 +150,15 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
     assert [word for word in ("robin", "wren", "sleep 1000", "Two.", KEY) if word in session] == [
         *("robin", "sleep 1000", "Two.")
     ]
+
+
+async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent):
+    if agent.name != "pi":
+        pytest.skip("only Pi looks for a model whose ID is similar")
+    similar = Scripted("pi", agent.sandbox, provider="vercel-ai-gateway", model="anthropic/claude-haiku-5")
+    with pytest.raises(MinicombError, match=r"no model anthropic/claude-haiku-5 .*claude-haiku-5\.") as error:
+        await similar.turn("Hello.")
+    assert not isinstance(error.value, TransientError)
 
 
 async def test_a_service_that_is_down_may_come_back(agent):
