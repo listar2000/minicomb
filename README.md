@@ -125,7 +125,7 @@ model = "anthropic/claude-haiku-5.5"
 model = "anthropic/claude-haiku-5.5"
 ```
 
-This uses models from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and sandboxes from [Modal](https://modal.com). To use Docker on your own machine, write `use = "docker"`. `provider` is what the agent's program, [Pi](docs/harnesses/pi.md), calls the service. [Another service for models](docs/endpoints/README.md) needs its address, its key and its own names for the models.
+This uses models from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and sandboxes from [Modal](https://modal.com). To use Docker on your own machine, write `use = "docker"`. `provider` is what the agent's program, [Pi](docs/harnesses/pi.md), calls the service. [Another service for models](docs/endpoints/README.md) needs its address, its key, its own names for the models, and its own `provider` or none.
 
 **4. Add your keys.** Save them as `.env` in the same folder. Docker needs none, so then the first line is enough:
 
