@@ -65,7 +65,7 @@ What minicomb brings to such a pipeline:
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 20 seconds and less than a cent. You need Linux or macOS with Git and [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took half a minute and less than a cent. You need Linux or macOS with Git and [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
