@@ -2,7 +2,7 @@
 
 A plug-in is named in the settings, by a built-in name or as `package.module:attribute`. Minicomb calls that
 attribute with the table's `options` as keyword arguments, once in each run, and uses the object it returns. A harness
-gets no arguments, because an agent's `options` are for its model.
+gets no arguments, because an agent's `options` are for the program that it runs.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None
-    """None when the endpoint does not report it, also when only a part of the cost is known."""
+    """None when nobody says what it cost, also when only a part of the cost is known."""
 
 
 # Sandboxes
@@ -204,8 +204,9 @@ class Harness(Protocol):
     """A program that lets a model work inside a sandbox, such as Claude Code.
 
     A harness only describes its program: how to install it, how to run it for one turn, and how to read what it prints.
-    Minicomb does everything else, and in the same way for each: it starts and stops the program, copies the workspace,
-    sends a turn again, keeps the session and replaces keys.
+    Minicomb does everything else around the turn, and in the same way for each: it starts and stops the program, copies
+    the workspace, sends a turn again, keeps the session and replaces keys. The program itself makes the calls to the
+    model. It knows the providers and their models, signs in, writes the requests, and says what they cost.
 
     All chats of a run use the same object, so it must not remember anything about one of them.
     """
@@ -219,9 +220,12 @@ class Harness(Protocol):
     variables:
 
     - `MODEL`, the ID of the model
-    - `MODEL_URL`, the endpoint's address
+    - `MODEL_PROVIDER`, the agent's `provider`, which is the program's own name for a service that it knows, or nothing
+    - `MODEL_URL`, the endpoint's address, for a program that got no provider
     - `MODEL_KEY`, the endpoint's key, or nothing when it has none
-    - `MODEL_OPTIONS`, a JSON object with the agent's `options`, to be passed on with every request to the model
+    - `MODEL_KEY_NAME`, the variable that the settings took the key from, or nothing. A program that knows the provider
+      looks for the key in the variable of that name.
+    - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
     - `MEMORY`, a folder that is empty before the first turn and stays until the end of the chat
 
     They are not exported, so the program and the agent's commands see only what the script passes on.

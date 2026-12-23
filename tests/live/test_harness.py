@@ -31,7 +31,10 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI jo
 OWN = os.environ.get("MINICOMB_LIVE_HARNESS")
 IMAGE = "python:3.12-slim"
 KEY = "sk-fake-0123456789"
+KEY_NAME = "BIRDS_KEY"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
+THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
+"""A setting of each program that changes its requests."""
 CONFIGURING = {
     "CLAUDE.md": "Mention the heron.",
     "AGENTS.md": "Mention the heron.",
@@ -58,9 +61,10 @@ class Scripted:
     def __init__(self, name: str, sandbox: Sandbox) -> None:
         self.sandbox = sandbox
         self.events: list[TurnEvent] = []
-        agent = AgentSettings("writer", harness=name, model="some/model", options={"temperature": 0})
+        self.name = name
+        agent = AgentSettings("writer", harness=name, model="some/model", options=THINKS_HARD.get(name, {}))
         endpoint = OpenAIEndpoint(f"http://127.0.0.1:{scripted_model.PORT}/v1", KEY)
-        self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, endpoint)
+        self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, endpoint, key_name=KEY_NAME)
 
     async def turn(self, message: str, *answers: Answer) -> str:
         await self.sandbox.exec("cat > /model/answers.json", stdin=json.dumps(answers))
@@ -100,11 +104,17 @@ async def test_a_turn_uses_the_tools_and_shows_each_step(agent):
     spent = [event.usage for event in agent.events if event.kind == "usage"]
     assert sum(usage.input_tokens for usage in spent) == 2 * PAID.input_tokens
     assert sum(usage.output_tokens for usage in spent) == 2 * PAID.output_tokens
-    assert sum(usage.cost_usd or 0 for usage in spent) == 2 * scripted_model.COST_USD
+    costs = [usage.cost_usd for usage in spent]
+    assert None in costs or sum(costs) == 2 * PAID.cost_usd, "a cost that nobody knows is not made up"
     first, second = await agent.requests()
-    assert (first["model"], first["temperature"]) == ("some/model", 0)
+    assert first["model"] == "some/model"
     assert json.dumps(message)[1:-1] in json.dumps(first)
     assert "The heron waits." in json.dumps(second)
+    if agent.name in THINKS_HARD:
+        assert '"high"' in json.dumps(first), "its own settings count"
+    if agent.name == "pi":
+        assert not {"max_tokens", "max_completion_tokens"} & first.keys(), "nobody told Pi the model's limit"
+        assert KEY not in json.dumps(second), "a command does not see the key"
 
 
 async def test_nothing_in_the_workspace_configures_the_program(agent):
@@ -150,8 +160,8 @@ async def test_a_service_that_is_down_may_come_back(agent):
 @pytest.mark.parametrize("cloud", [pytest.param(cloud, marks=needs(*keys)) for cloud, keys in CLOUDS.items()])
 @pytest.mark.parametrize("service", SERVICES)
 async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Service, cloud: str, tmp_path):
-    if name == "claude-code" and service is BEDROCK:
-        pytest.skip("on Bedrock, Claude models have an address of their own")
+    if name == "claude-code" and service is BEDROCK and "anthropic" not in service.model:
+        pytest.skip("on Bedrock, Claude Code can use only Claude models")
 
     @step
     async def pipeline(ws):
@@ -161,7 +171,11 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
 
     write_files(tmp_path / "items/door", {"note.txt": "The door is red.\n"})
     settings = Settings(
-        agents={"writer": AgentSettings("writer", harness=name, model=service.model)},
+        agents={
+            "writer": AgentSettings(
+                "writer", harness=name, provider=service.providers.get(name, ""), model=service.model
+            )
+        },
         endpoints={"default": EndpointSettings(url=service.url, key_env=service.key_env)},
         sandboxes={"default": SandboxSettings(use=cloud, image="python:3.12", network=False)},
     )
@@ -172,4 +186,4 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     assert item.workspace.read("word.txt").strip().lower() == "heron"
     assert "curl: (" in item.workspace.read("page.txt"), "the sandbox has no other network"
     assert state.tokens > 0
-    assert (state.cost_usd > 0) == service.says_cost
+    assert state.cost_usd > 0 or name == OWN

@@ -52,6 +52,7 @@ use = "modal"
 image = "python:3.12-slim"
 
 [agent.writer]
+provider = "{service.providers["pi"]}"
 model = "{service.model}"
 
 [llm.editor]
@@ -68,7 +69,8 @@ model = "{service.model}"
     assert item.value["attempts"] >= 2
     spent = record.state()
     assert spent.tokens > 0
-    assert (spent.cost_usd > 0) == service.says_cost
+    assert spent.cost_usd > 0, "Pi knows the prices"
+    assert spent.some_cost_unknown != service.says_cost, "the editor is no agent, so only the service can tell"
 
     assert main(command) == 0
     assert open_record(Path("june")).state().tokens == spent.tokens, "nothing is done again"

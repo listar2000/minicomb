@@ -30,17 +30,21 @@ lifetime_s = 21600     # it is stopped after this long; a loop then goes on in a
 
 [agent.default]
 harness = "pi"         # or "claude-code"
+provider = "vercel-ai-gateway"  # the harness's name for the service; without it, the url is used
 model = "your/model"
 endpoint = "default"
 sandbox = "default"
 turn_timeout_s = 3600  # a longer turn is stopped, and the checks run on what is there
 
 [agent.judge]
+provider = "vercel-ai-gateway"
 model = "another/model"
-options = { reasoning = { effort = "high" } }
+options = { defaultThinkingLevel = "high" }  # settings of the harness's program
+env = { NODE_ENV = "test" }  # variables for its sandbox; never a key
 
 [llm.default]
 model = "your/model"
+options = { reasoning = { effort = "high" } }  # goes into each request to the model
 
 [trials]
 use = "harbor"
@@ -52,7 +56,7 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
 
-`options` is passed to the plug-in. For an agent or an LLM, it goes into each request to the model.
+`options` is passed to the plug-in. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). [Harnesses](harnesses/README.md#the-service-that-has-the-model) says what `provider` and `env` are for.
 
 `--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`. In a sandbox table, overriding `image` or `build` replaces the other one.
 
@@ -68,6 +72,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `turn_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
+| `provider`, `env` | An error when `solve` is called. Harbor's agent gets the endpoint's address and key. |
 | `pass_env` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
 [Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
@@ -92,6 +97,6 @@ Their values come from the same places as the key of an endpoint, and a run does
 
 **The agent can read such a key, print it and send it anywhere,** and so can every program that it runs. Pass one that can do little harm: with few rights, a spending limit, and easy to revoke.
 
-Minicomb replaces these values with `[secret]` as it does with other keys. It finds only a whole value of at least eight characters, exactly as it is in the variable or as JSON writes it. It does not find a part of one, or one that the agent encoded, compressed or spelled out with spaces. Name only keys here, because any other value, such as the name of a region, would be replaced in all files too.
+Minicomb replaces these values with `[secret]` as it does with other keys. It finds only a whole value of at least eight characters, exactly as it is in the variable or as JSON writes it. It does not find a part of one, or one that the agent encoded, compressed or spelled out with spaces. Name only keys here, because any other value, such as the name of a region, would be replaced in all files too. Such a value belongs in the agent's `env`, which the record shows as it is.
 
-An agent never sees a variable called `MODEL`, `MODEL_URL`, `MODEL_KEY` or `MODEL_OPTIONS`, because minicomb gives its harness [variables of these names](harnesses/custom.md).
+An agent never sees your value of a variable called `MODEL`, `MODEL_PROVIDER`, `MODEL_URL`, `MODEL_KEY`, `MODEL_KEY_NAME` or `MODEL_OPTIONS`, because minicomb gives its harness [variables of these names](harnesses/custom.md).

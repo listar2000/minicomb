@@ -1,6 +1,7 @@
 """What a live test needs from the environment."""
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -19,6 +20,8 @@ class Service:
     model_env: str
     """The variable with the service's ID of a cheap model that can use tools and JSON schemas."""
     says_cost: bool
+    providers: Mapping[str, str]
+    """What the program of each harness calls it. One that is missing gets only the address."""
 
     @property
     def key(self) -> str:
@@ -29,7 +32,13 @@ class Service:
         return os.environ[self.model_env]
 
 
-GATEWAY = Service("https://ai-gateway.vercel.sh/v1", "AI_GATEWAY_API_KEY", "MINICOMB_LIVE_MODEL", says_cost=True)
+GATEWAY = Service(
+    "https://ai-gateway.vercel.sh/v1",
+    "AI_GATEWAY_API_KEY",
+    "MINICOMB_LIVE_MODEL",
+    says_cost=True,
+    providers={"pi": "vercel-ai-gateway"},
+)
 """Vercel AI Gateway. Claude Code needs its model to be a Claude model."""
 
 BEDROCK = Service(
@@ -37,6 +46,7 @@ BEDROCK = Service(
     "AWS_BEARER_TOKEN_BEDROCK",
     "MINICOMB_LIVE_BEDROCK_MODEL",
     says_cost=False,
+    providers={"pi": "amazon-bedrock", "claude-code": "bedrock"},
 )
 
 

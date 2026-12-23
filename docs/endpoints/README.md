@@ -25,11 +25,13 @@ url = "https://openrouter.ai/api/v1"
 key_env = "OPENROUTER_API_KEY"
 ```
 
-If the service does not say what a request cost, minicomb shows `$ ?`.
+If the service does not say what a request cost, minicomb shows `$ ?`. For an agent there, leave out `provider`. Its cost is then unknown too, whatever the service says.
 
 ### GPT models
 
-An agent needs tools, and the harness `pi` uses them through chat completions. From GPT-5.4 on, [OpenAI's chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. So at OpenAI itself, or at a service that passes this limit on, an agent should need `options = { reasoning_effort = "none" }`. [Some models](https://developers.openai.com/api/docs/guides/reasoning), such as GPT-6 Astra, cannot turn reasoning off, and we expect that an agent cannot use those there. We have tried neither. Through [Vercel AI Gateway](vercel-ai-gateway.md), `openai/gpt-5.4` and `openai/gpt-6.3-astra` work with `pi`. An LLM uses no tools, so this limit does not concern it.
+From GPT-5.4 on, [OpenAI's chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. An agent needs tools, and without a [`provider`](../harnesses/README.md#the-service-that-has-the-model), the harness `pi` uses chat completions. So we expect that such an agent cannot use these models at OpenAI itself, or at a service that passes this limit on.
+
+With a provider, Pi chooses an API that has no such limit. `openai/gpt-6.3-astra` works with `provider = "vercel-ai-gateway"`. At OpenAI itself, `provider = "openai"` should help, with the key in `OPENAI_API_KEY`, but we have not tried that. An LLM uses no tools, so the limit does not concern it.
 
 ## More than one
 

@@ -74,6 +74,11 @@ async def _solve(
             f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; name what Harbor "
             "needs in `pass_env` in [trials]"
         )
+    if solver and (agent_settings(solver.name).provider or agent_settings(solver.name).env):
+        raise SettingsError(
+            f"agent.{solver.name}: a solver cannot have `provider` or `env`, because it runs in an agent of Harbor, "
+            "which gets the endpoint's address and key; leave them out"
+        )
 
     async def body(start: Start | None) -> _Ran:
         ran = await _run_trials(ws, solver, name, times, replacements)

@@ -1,14 +1,15 @@
 """The `claude-code` harness: Claude Code, in a fixed version.
 
-The endpoint has to answer Anthropic's Messages API at the same address, as Vercel AI Gateway, OpenRouter and Anthropic
-do. The image needs glibc.
+Claude Code makes the calls to the model. With `provider = "bedrock"`, it calls Amazon Bedrock. Without a provider, the
+endpoint has to answer Anthropic's Messages API at the same address, as Vercel AI Gateway, OpenRouter and Anthropic do.
+The image needs glibc.
 """
 
 from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
 from minicomb.protocols import TurnEvent, Usage
@@ -35,8 +36,8 @@ class ClaudeCodeHarness:
     turn, which is many requests, and the agent then forgets all that it learned in the turn. When a service stays
     down, a request is sent 4 times in each try of a turn.
 
-    A turn's tokens leave out requests that Claude Code does not show, such as those of a subagent. Its cost is None
-    when there was such a request, or when any other does not say what it cost.
+    Tokens and cost are what Claude Code says about the turn, with its subagents. It works out the cost from its own
+    list of prices. The cost is None for a model that is not in the list.
     """
 
     install = f"""\
@@ -45,23 +46,26 @@ cp -L ~/.local/bin/claude /usr/local/bin/claude
 """
 
     run = f"""\
-url=${{MODEL_URL%/}}
-export ANTHROPIC_BASE_URL=${{url%/v1}}  # It adds `/v1` itself.
-export ANTHROPIC_AUTH_TOKEN=${{MODEL_KEY:-none}}  # Without any token it asks for a login.
-export ANTHROPIC_API_KEY=  # One in the image would be sent along.
-export CLAUDE_CODE_EXTRA_BODY=$MODEL_OPTIONS CLAUDE_CODE_MAX_RETRIES=3 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+if [[ $MODEL_PROVIDER ]]; then
+    export "CLAUDE_CODE_USE_${{MODEL_PROVIDER^^}}=1" || exit
+    [[ -z $MODEL_KEY_NAME ]] || export "$MODEL_KEY_NAME=$MODEL_KEY"
+else
+    url=${{MODEL_URL%/}}
+    export ANTHROPIC_BASE_URL=${{url%/v1}}  # It adds `/v1` itself.
+    export ANTHROPIC_AUTH_TOKEN=${{MODEL_KEY:-none}}  # Without any token it asks for a login.
+    export ANTHROPIC_API_KEY=  # One in the image would be sent along.
+fi
+export CLAUDE_CODE_MAX_RETRIES=3 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1  # A turn would wait for a server that the agent left running.
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CONFIG_DIR=$MEMORY
 for name in FABLE OPUS SONNET HAIKU; do  # A subagent may ask for one of these.
     export "ANTHROPIC_DEFAULT_${{name}}_MODEL=$MODEL"
 done
 
-options=(--print --model "$MODEL" --settings {shlex.quote(_SETTINGS)} --setting-sources "")
-options+=(--input-format stream-json --output-format stream-json --verbose --include-partial-messages)
-if [[ -e $MEMORY/projects ]]; then
-    options+=(--continue)
-    grep -h '"type":"cost-state"' "$MEMORY"/projects/*/*.jsonl | tail -n 1  # What the turns before this one spent.
-fi
+printf %s "$MODEL_OPTIONS" > "$CLAUDE_CONFIG_DIR/settings.json"  # The settings of the `user`.
+options=(--print --model "$MODEL" --settings {shlex.quote(_SETTINGS)} --setting-sources user)
+options+=(--input-format stream-json --output-format stream-json --verbose)
+[[ ! -e $MEMORY/projects ]] || options+=(--continue)
 
 # As JSON and `client_composed`, the message is only text. Otherwise one that starts with a slash is a command.
 message=$(
@@ -72,52 +76,29 @@ message=$(
     printf %s "$message"
 )
 echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}, "client_composed": true}}' |
-    claude "${{options[@]}}" |
-    {{
-        trap '' INT  # What Claude Code still prints when it is interrupted has to come through.
-        grep --line-buffered -v '"content_block_delta"'  # The text word by word. It comes in one piece as well.
-    }}
-exit "${{PIPESTATUS[1]}}"
+    claude "${{options[@]}}"
 """
 
     session = "projects/*/*.jsonl"
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
-        costs: dict[str, float | None] = {}
-        """What the endpoint says that each answer cost, by the answer's ID."""
-        answer, error, before = "", None, 0
+        error = None
         async for line in output:
             match _parsed(line):
-                case {"type": "cost-state", "modelUsage": models}:
-                    before = _output_tokens(models)
-                case {"type": "stream_event", "event": {"type": "message_start", "message": {"id": answer}}}:
-                    costs[answer] = None
-                case {"type": "stream_event", "event": {"type": "message_delta"} as delta}:
-                    costs[answer] = _cost(delta)
-                case {
-                    "type": "assistant",
-                    "message": {"id": id, "content": blocks},
-                    "parent_tool_use_id": parent,
-                } as said:
+                case {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent} as said:
                     error = said.get("error")
                     for block in blocks:
                         if block["type"] == "tool_use":
                             yield TurnEvent("tool", _describe(block["name"], block["input"]))
                         elif block["type"] == "text" and parent is None and not error:
                             yield TurnEvent("text", block["text"])
-                    if parent is None and not error:
-                        # When a stream breaks off, Claude Code may ask for the answer in one piece, and then it does
-                        # not pass on what that cost.
-                        costs.setdefault(id, None)
-                case {"type": "result", "is_error": True} as result:
-                    reason = result.get("result") or "; ".join(result.get("errors", ()))
-                    yield TurnEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
-                case {"type": "result", "result": reply, "usage": tokens, "modelUsage": models}:
-                    if _output_tokens(models) - before != tokens["output_tokens"]:
-                        # It does not show every request, for example not those of a subagent or of a web search.
-                        costs["another"] = None
-                    yield TurnEvent("usage", usage=_usage(tokens, list(costs.values())))
-                    yield TurnEvent("reply", reply)
+                case {"type": "result", "model_usage_since_last_result": spent} as result:
+                    yield TurnEvent("usage", usage=_usage(list(spent.values())))
+                    if result["is_error"]:
+                        reason = result.get("result") or "; ".join(result.get("errors", ()))
+                        yield TurnEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
+                    else:
+                        yield TurnEvent("reply", result["result"])
 
 
 def _parsed(line: str) -> Any:
@@ -127,17 +108,6 @@ def _parsed(line: str) -> Any:
         return None
 
 
-def _cost(delta: Mapping[str, Any]) -> float | None:
-    """What a request cost, which Vercel AI Gateway says in a place of its own."""
-    cost = delta["usage"].get("cost", delta.get("provider_metadata", {}).get("gateway", {}).get("cost"))
-    return None if cost is None else float(cost)
-
-
-def _output_tokens(models: Mapping[str, Any]) -> int:
-    """What all requests since the chat began took, by model."""
-    return sum(model["outputTokens"] for model in models.values())
-
-
 def _may_pass(status: int | None, error: str | None) -> bool:
     """Whether a request that failed like this may work later. A lost connection has no status."""
     if status is None:
@@ -145,11 +115,15 @@ def _may_pass(status: int | None, error: str | None) -> bool:
     return status in (408, 429) or status >= 500
 
 
-def _usage(tokens: Mapping[str, int], costs: list[float | None]) -> Usage:
+def _usage(spent: Sequence[Mapping[str, Any]]) -> Usage:
+    """The sum over the models of a turn."""
+    read = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+    # For a model without a price in its list, Claude Code takes that of another one.
+    has_price = all(model["costBasis"] == "list" for model in spent)
     return Usage(
-        input_tokens=tokens["input_tokens"] + tokens["cache_creation_input_tokens"] + tokens["cache_read_input_tokens"],
-        output_tokens=tokens["output_tokens"],
-        cost_usd=None if None in costs else sum(cost for cost in costs if cost is not None),
+        input_tokens=sum(model[name] for model in spent for name in read),
+        output_tokens=sum(model["outputTokens"] for model in spent),
+        cost_usd=sum(model["costUSD"] for model in spent) if has_price else None,
     )
 
 
