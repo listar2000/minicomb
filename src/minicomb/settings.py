@@ -10,6 +10,7 @@ import tomllib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
+from importlib.metadata import version
 from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, get_args, get_type_hints
@@ -216,7 +217,7 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
         problem = str(error) if isinstance(error, SettingsError) else f"{type(error).__name__}: {error}"
         if isinstance(error, ImportError) and use in _EXTRAS:
             # Not the name alone: minicomb is not on PyPI, where that name could be anybody's package.
-            source = "git+https://github.com/listar2000/minicomb"
+            source = f"git+https://github.com/listar2000/minicomb@v{version('minicomb')}"
             problem += f'; it needs the extra "{use}": install "minicomb[{use}] @ {source}"'
         key = str(options.get("key") or "").strip()
         if key:

@@ -58,19 +58,19 @@ What minicomb brings to such a pipeline:
 
 - **Plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 - **Your checks have the last word.** They are code, a judge who has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
-- **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and the machine that started them used a third of one core and 151 MB. [Docker](docs/sandboxes/docker.md) on your own machine works too.
+- **Large runs from a small machine.** Agents work in sandboxes at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a run of 100 small items at Sail, all 100 agents worked at once, and minicomb itself used a third of one core and 151 MB meanwhile. [Docker](docs/sandboxes/docker.md) on your own machine works too.
 - **Finished work is kept.** Each finished loop, check and set of trials is saved. After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming). If you change a step, you can repeat it for every input, and what came before it is used again.
 - **Nothing is hidden.** You see live what each agent does, and what it costs as far as its program or the model's service tells. The [record](docs/record.md) of a run keeps what it thought, each command it ran, and the files it left.
 - **Any model.** The names in the code point to a settings file. There you choose the model, its service, the [harness](docs/harnesses/README.md) and the sandbox, without touching the pipeline.
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took 20 seconds and less than a cent. You need Linux or macOS with Git and [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. With the model below, this took half a minute and less than a cent. You need Linux or macOS with Git and [uv](https://docs.astral.sh/uv/), a key for a service that runs models, and either Docker or an account at Modal.
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
 ```sh
-uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb"
+uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb@v0.1.0"
 ```
 
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:
@@ -125,7 +125,7 @@ model = "anthropic/claude-haiku-5.5"
 model = "anthropic/claude-haiku-5.5"
 ```
 
-This uses models from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and sandboxes from [Modal](https://modal.com). To use Docker on your own machine, write `use = "docker"`. `provider` is what the agent's program, [Pi](docs/harnesses/pi.md), calls the service. [Another service for models](docs/endpoints/README.md) needs its address, its key and its own names for the models.
+This uses models from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and sandboxes from [Modal](https://modal.com). To use Docker on your own machine, write `use = "docker"`. `provider` is what the agent's program, [Pi](docs/harnesses/pi.md), calls the service. [Another service for models](docs/endpoints/README.md) needs its address, its key, its own names for the models, and its own `provider` or none.
 
 **4. Add your keys.** Save them as `.env` in the same folder. Docker needs none, so then the first line is enough:
 
