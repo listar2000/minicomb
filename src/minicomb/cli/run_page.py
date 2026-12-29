@@ -4,8 +4,7 @@ and `show` all show the same. docs/cli.md describes what it looks like."""
 from __future__ import annotations
 
 import math
-import shlex
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import accumulate
 from typing import Any
@@ -29,14 +28,13 @@ from minicomb.cli.text import (
     in_short,
     last_said,
     many,
-    only_option,
     pad,
     reason_of,
     those_that_stop,
     tokens,
     typed,
 )
-from minicomb.engine.events import ItemState, Plan, RunState, Status
+from minicomb.engine.events import ItemState, RunState, Status
 from minicomb.engine.history import Spent
 
 _RETRY = ("↻", "magenta")
@@ -281,7 +279,7 @@ def _indented(grid: _Grid, text: Text | str) -> Text:
 
 def _running(grid: _Grid, item: ItemState, now: float) -> list[Text]:
     """A row that says who works at what and what the last checks found, and below it what is done just now. In a tight
-    page this stands in the row, if the checks have found nothing yet."""
+    page this stands in the row, if the checks have found nothing yet, or first if the item may need a look."""
     mark = _SPINNER[int(now * 10) % len(_SPINNER)], MARKS["running"][1]
     if item.retrying:
         mark = _RETRY
@@ -290,13 +288,15 @@ def _running(grid: _Grid, item: ItemState, now: float) -> list[Text]:
     found = Text(in_short(item.problems) if item.problems else "", "yellow")
     just_now = [quiet_for(item, now), doing(item)]
     if grid.tight:
-        beside, below = [just_now[0], found or just_now[1]], []
+        beside, below = [found or just_now[1]], []
     elif grid.room - grid.workers - 3 < ROOM:
         beside, below = [], [found, Text("   ").join(filter(None, just_now))]
     else:
         beside, below = [found], [Text("   ").join(filter(None, just_now))]
     text = Text(at_work(item))
-    if any(beside):
+    if grid.tight and mark in (_RETRY, _QUIET):  # The end may be cut, and this is what one has to know.
+        text = Text("   ").join(filter(None, [*just_now, text, found]))
+    elif any(beside):
         text = Text("   ").join([pad(cut(text, grid.workers), grid.workers), *filter(None, beside)])
         text.rstrip()
     id = _id([item])
@@ -419,24 +419,25 @@ def to_follow(state: RunState, watch: str, now: float) -> Text:
 # The totals
 
 
-def goes_on(before: RunState, plan: Plan, only: Collection[str]) -> list[Text]:
-    """What a run does in a record that has one already: which items it runs, which it leaves as they are, and how to
-    run those again that someone may expect it to run."""
-    kept = [item.status for id, item in before.items.items() if id not in plan.items and (id in only or not only)]
+def goes_on(state: RunState) -> list[Text]:
+    """What a run that has just started does in a record that had one before: how many items it runs, and which stay as
+    they are."""
+    count = len(state.plan.items)
+    kept = [state.items[id].status for id in asked_for(state) if id not in state.plan.items]
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
-    says = f"This run goes on with {many(len(plan.items), 'item')}." if plan.items else "There is nothing left to run."
+    says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
     if counts:
         says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
-    if not plan.changed:
-        hint = f"To run it again all the same, add --redo {before.pipeline}." if only and not plan.items else ""
-        return [Text(says), *([typed(hint)] if hint else [])]
-    if len(plan.changed) == 1:
-        which, again = f"The folder of {plan.changed[0]} has", "it"
-    else:
-        which, again = f"The folders of {', '.join(map(clean, plan.changed))} have", "them"
-    named = shlex.join(option for id in plan.changed for option in only_option(id))
-    hint = f"{which} changed since then. To run {again} again, add --redo {before.pipeline} {named}"
-    return [Text(says), typed(hint)]
+    if not (changed := state.plan.changed):
+        return [Text(says)]
+    names = ", ".join(map(clean, changed[:20])) + (f" and {len(changed) - 20} more" if changed[20:] else "")
+    which = f"The folder of {names} has" if len(changed) == 1 else f"The folders of {names} have"
+    return [Text(says), Text(f"{which} changed since then.")]
+
+
+def asked_for(state: RunState) -> Sequence[str]:
+    """The items that the last run was for. Others in the record may wait, but nobody asked for them."""
+    return state.only or tuple(state.items)
 
 
 def _totals(state: RunState, now: float, width: int) -> list[Text]:

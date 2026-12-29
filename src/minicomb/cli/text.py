@@ -95,13 +95,15 @@ def briefly(value: Any) -> str:
     return as_json(value)
 
 
+# A value from another command, such as `$(ls | wc -l)`, is a part of what the agent does.
+_WORD = r"""(?: "(?:[^"`$]|\$(?!\())*" | '[^']*' | [^\s"'`$;&|()] | \$(?!\() )"""
 _SETTING_UP = re.compile(
-    r"""^(→\ \S+:\ )
-    (?: (?: cd\ \S+ | set\ -\w+(?:\ pipefail)? | (?:export\ )?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"';])* )
-        (?:\ ?(?:&&|;))?\  )+ """,
+    rf"""^(→\ \S+:\ )
+    (?: (?: cd\ {_WORD}+ | set\ -\w+(?:\ pipefail)? | (?:export\ )?[A-Za-z_]\w*={_WORD}* )(?:\ ?(?:&&|;))?\  )+ """,
     re.VERBOSE,
 )
-_JSON = re.compile(r'^[\s{}\[\]",]*$|^\s*(```json|\{|\[\s*["{])|"\w+": ')
+_JSON = re.compile(r"""\s*(?: ```json | \{\s*["}] | \[\s*["{\]] | "[^"]*":\s | [\s{}\[\]",]*$ )""", re.VERBOSE)
+_KEYS = re.compile(r'"\w+":\s.*"\w+":\s')
 
 WRITING = "writing its answer"
 """Shown in place of a part of an answer in JSON, such as a judge's. It is for minicomb, and a part of it says
@@ -113,12 +115,12 @@ def last_said(text: str) -> str:
     lines = [line for line in map(clean, text.splitlines()) if line]
     if lines and not lines[-1].startswith("→ ") and is_json(lines[-1]):
         return WRITING
-    return without_setting_up(next((line for line in reversed(lines) if any(map(str.isalpha, line))), ""))
+    return without_setting_up(next((line for line in reversed(lines) if any(map(str.isalnum, line))), ""))
 
 
 def is_json(text: str) -> bool:
-    """Whether it looks like JSON, or a part of it."""
-    return _JSON.search(text) is not None
+    """Whether it is JSON, or a line of it. Of a very long line, only the end may be there."""
+    return bool(_JSON.match(text) or (len(text) > 500 and _KEYS.search(text)))
 
 
 def without_setting_up(tool: str) -> str:
