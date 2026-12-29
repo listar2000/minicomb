@@ -30,26 +30,45 @@ MONTHS = [
     "december",
 ]
 
+_MONTH = "|".join(MONTHS + [name[:3] for name in MONTHS] + ["sept"])
+_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+WHOLE_DATE = re.compile(
+    rf"(?:19|20)\d\d(?:-(?:0?[1-9]|1[0-2])(?:-\d{{1,2}})?)?|\d{{1,2}}/\d{{1,2}}/\d{{4}}"
+    rf"|(?:{_DAY} (?:of )?)?(?:{_MONTH})\b\.?(?: {_DAY})?(?: ?,? ?(?:of )?(?:19|20)\d\d)?",
+    re.IGNORECASE,
+)
+_STATES = """AL Alabama, AK Alaska, AZ Arizona, AR Arkansas, CA California, CO Colorado, CT Connecticut, DE Delaware,
+DC District of Columbia, FL Florida, GA Georgia, HI Hawaii, ID Idaho, IL Illinois, IN Indiana, IA Iowa, KS Kansas,
+KY Kentucky, LA Louisiana, ME Maine, MD Maryland, MA Massachusetts, MI Michigan, MN Minnesota, MS Mississippi,
+MO Missouri, MT Montana, NE Nebraska, NV Nevada, NH New Hampshire, NJ New Jersey, NM New Mexico, NY New York,
+NC North Carolina, ND North Dakota, OH Ohio, OK Oklahoma, OR Oregon, PA Pennsylvania, RI Rhode Island,
+SC South Carolina, SD South Dakota, TN Tennessee, TX Texas, UT Utah, VT Vermont, VA Virginia, WA Washington,
+WV West Virginia, WI Wisconsin, WY Wyoming"""
+STATES = dict(state.split(maxsplit=1) for state in _STATES.casefold().split(","))
+
 
 def same(truth: str, answer: str, kind: str) -> bool:
     """Whether `answer` says what `truth` says, in whatever way it is written."""
-    if not is_readable(truth, kind) or not is_readable(answer, kind):
+    if not is_readable(truth, kind):
         return False
     if kind == "date":  # An answer may be more exact than the truth, but not less.
         return all(asked in (None, given) for asked, given in zip(_date(truth), _date(answer), strict=True))
     if kind == "location":  # `Lyon`, `Lyon, France` and `the city of Lyon` are the same place.
-        return _place(truth) == _place(answer)
+        return _place(truth) == _place(answer) and len({_state(truth), _state(answer)} - {""}) < 2
     # `600 million` is taken for `$600 million`, but `$600`, `600%` and `€600 million` are something else.
-    (asked, step, unit), (given, _, given_unit) = _number(truth), _number(answer)
+    if not (found := _number(answer)) or _date(answer)[1]:
+        return False
+    (asked, step, unit), (given, _, given_unit) = _number(truth), found
     return abs(given - asked) <= step / 2 * 1.000001 and (unit == given_unit or not unit or not given_unit)
 
 
 def is_readable(text: str, kind: str) -> bool:
-    if kind == "date":
-        return any(_date(text))
+    """Whether `text` can be a truth, which is one place, number or date, and `same` compares all of it."""
+    if kind == "date":  # Of `early 2026` or `the third quarter of 2025`, only the year would be compared.
+        return bool(WHOLE_DATE.fullmatch(" ".join(text.split())))
     if kind == "location":
         return bool(_place(text))
-    return _number(text) is not None and not _date(text)[1]
+    return len(AMOUNT.findall(text.lower())) == 1 and not _date(text)[1]
 
 
 def _number(text: str) -> tuple[float, float, str] | None:
@@ -82,6 +101,12 @@ def _place(text: str) -> str:
     text = unicodedata.normalize("NFKD", text.split(",")[0]).casefold()
     text = " ".join(re.sub(r"[^\w\s]", "", text).split())
     return re.sub(r"^(the )?((city|state|province|county|republic|commonwealth) of )?", "", text)
+
+
+def _state(text: str) -> str:
+    """The state of the U.S. after the first comma, if one is there: `Brooklyn, NY` is not `Brooklyn, Ohio`."""
+    parts = [_place(part) for part in text.split(",")[1:]]
+    return next((STATES.get(part, part) for part in parts if part in {*STATES, *STATES.values()}), "")
 
 
 def score(expected: dict, handed_in: object) -> dict[str, float]:

@@ -78,8 +78,12 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
     def explorer(turn):
         if turn.chat == 3:
             bridge_again = [SECOND["supporting_items"][0], {"chunk_id": BRIDGE["chunk_id"], "reasoning": "It says so."}]
-            draft = SECOND | {"supporting_items": bridge_again} if turn.number == 1 else SECOND
-            return turn.write("hop-2/clues.json", json.dumps(draft))
+            drafts = [
+                SECOND | {"supporting_items": bridge_again},
+                SECOND | {"clues": SECOND["clues"].replace("few buyers", "two customers for most of its sales")},
+                SECOND,
+            ]
+            return turn.write("hop-2/clues.json", json.dumps(drafts[turn.number - 1]))
         assert not (turn.reading / "BBB").exists(), "the explorer has the filings of one company only"
         if turn.chat == 2:
             return turn.write("hop-1/clues.json", json.dumps(FIRST))
@@ -95,8 +99,12 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
 
     def bridger(turn):
         assert not (turn.reading / "AAA").exists(), "the bridge has to lead to another company"
-        clue = "Company B has its office in Lyon, France, too." if turn.number == 1 else BRIDGE["clue"]
-        turn.write("hop-2/bridge.json", json.dumps(BRIDGE | {"clue": clue}))
+        clues = [
+            "Company B has its office in Lyon, France, too.",
+            "The head office of Company B is there.",
+            BRIDGE["clue"],
+        ]
+        turn.write("hop-2/bridge.json", json.dumps(BRIDGE | {"clue": clues[turn.number - 1]}))
 
     def collector(turn):
         file = turn.message.split("Write `")[1].split("`")[0]
@@ -114,7 +122,8 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
         if "opened all eleven" in chunk:
             return empty | {"contradicts": [] if "Last autumn" in text else [chunk]}
         if "clue_for_the_bridge" in text:
-            return empty | {"clue_quotes": ["Company B"], "chunk_quotes": [chunk]}
+            # It should leave out the truth, and what it says of it must not count.
+            return empty | {"clue_quotes": ["Company B"], "chunk_quotes": [chunk], "truth_quotes": ["Lyon, France"]}
         about = text.split("<the_clue_that_the_original_supports>")[-1]
         parts = ("it gave up", "It gave up", "It also got", "Company B depends", "it got more")
         clue = next(part for part in parts if part in about)
@@ -123,6 +132,8 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
         if any(words in chunk for words in ("thank our friends", "bought back")):
             truths = []
         return empty | {"clue_quotes": [clue], "chunk_quotes": [quote], "truth_quotes": truths}
+
+    graded = []
 
     def trial(run):
         """The task's own grader decides, as it would in a sandbox."""
@@ -137,7 +148,8 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
         reward = run.folder / "verifier/reward.json"
         files = [run.task / "tests/expected.json", run.folder / "answer.json", reward]
         subprocess.run([sys.executable, "-I", run.task / "tests/grade.py", *files], check=True, capture_output=True)
-        return json.loads(reward.read_text())["reward"]
+        graded.append((answer and answer["answer"], json.loads(reward.read_text())))
+        return graded[-1][1]["reward"]
 
     world.agent("explorer", explorer)
     world.agent("bridger", bridger)
@@ -160,7 +172,9 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
     assert "does not support any clue" in messages[4]
     assert "chunk 0001-25-3_0 says ['We opened all eleven stores again.']" in messages[5], "a second round"
     assert "the bridge's chunk, 0002-25-1_0, must not be a supporting chunk" in messages[7]
+    assert "finds chunk 0002-25-1_2 as hit 1" in messages[8]
     assert "gives an answer away" in world.turns("bridger")[1].message
+    assert "finds chunk 0002-25-1_0 as hit 1" in world.turns("bridger")[2].message
 
     assert item.value["companies"] == ["AAA", "BBB"]
     assert item.value["evidence"] == [1, 1, 2, 1, 2, 1], (
@@ -171,6 +185,8 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
     assert "$450 million" not in instruction
     expected = json.loads(item.files["task/tests/expected.json"])
     assert expected["answer_chunks"] == ["0002-25-1_1", "0002-25-2_0"], "not the one where the amount is another"
+    halfway = [scores for answer, scores in graded if answer == "Lyon, France"]
+    assert [(scores["reward"], scores["final_answer_found"]) for scores in halfway] == [(0, 1)], "with the right chunks"
     solver = json.loads(item.files["research.json"])["solver"]
     assert solver == {
         "reward": 1,
@@ -180,3 +196,50 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
         "precision": 0.67,
         "f1": 0.44,
     }
+
+
+async def test_a_task_without_a_second_company_is_refused_at_the_start(world, example):
+    world.arguments["extensions"] = 0
+    item = await world.run_one(example.research, {"company.json": {"ticker": "AAA", "name": "Alder", "seed": 7}})
+    assert item.status == "failed"
+    assert "extensions is 0, but a task needs at least 1" in item.reason
+    assert not world.turns("explorer")
+
+
+@pytest.mark.parametrize(
+    ("kind", "truth", "right", "wrong"),
+    [
+        (
+            "number",
+            "$600 million",
+            ["600 million", "USD 0.6 billion"],
+            ["$600", "600%", "\u20ac600 million", "$300 million"],
+        ),
+        ("number", "8.3%", ["8.3 percent", "8.30%"], ["8.8%", "$8.3"]),
+        ("date", "July 7, 2025", ["2025-07-07", "7 July 2025"], ["2025", "July 2025", "July 8, 2025", "July 7, 2024"]),
+        ("date", "2025", ["2025", "third quarter of 2025"], ["2024", "soon"]),
+        ("location", "Brooklyn, Ohio", ["Brooklyn", "Brooklyn, OH, USA"], ["Brooklyn, New York", "Cleveland, Ohio"]),
+        ("location", "London, England", ["the city of London", "London, UK"], ["Lyon, France", ""]),
+    ],
+)
+def test_the_grader_takes_other_forms_of_the_truth_and_nothing_else(example, kind, truth, right, wrong):
+    grade = sys.modules["grade"]
+    for answer in [truth, *right, *wrong]:
+        assert grade.same(truth, answer, kind) is (answer not in wrong), answer
+    expected = {"truth": truth, "kind": kind, "facts": [["1"], ["2"]], "answer_chunks": ["2"]}
+    assert grade.score(expected, {"answer": truth, "chunks": ["1", "2"]})["reward"] == 1
+    assert grade.score(expected, {"answer": truth, "chunks": ["1"]})["reward"] == 0, "no cited chunk states the answer"
+
+
+@pytest.mark.parametrize(
+    ("kind", "vague"),
+    [
+        (
+            "date",
+            ["third quarter of 2025", "early 2026", "Q3 2025", "fiscal 2025", "mid-June 2025", "2024-25", "soon"],
+        ),
+        ("number", ["$5 to $7 million", "many", "July 7, 2025"]),
+    ],
+)
+def test_a_truth_of_which_the_grader_would_compare_only_a_part_is_refused(example, kind, vague):
+    assert [text for text in vague if sys.modules["grade"].is_readable(text, kind)] == []

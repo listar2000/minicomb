@@ -4,12 +4,13 @@
 # ///
 """Download the filings of the companies in companies.json and cut them into the chunks that everything here reads.
 
-Run it once, before the pipeline: `uv run index.py`. It takes about five minutes and writes `corpus/`. The text is
+Run it once, before the pipeline: `uv run index.py`. It takes about six minutes and writes `corpus/`. The text is
 SEC filings as the ALEA Institute publishes them (CC BY 4.0), at a fixed revision, so everyone gets the same chunks.
 """
 
 import hashlib
 import json
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -52,10 +53,15 @@ def main() -> None:
             chunks[ticker].append({"id": f"{accession}_{number}", "text": head + piece})
     everyone = sorted((chunk for found in chunks.values() for chunk in found), key=lambda chunk: chunk["id"])
     save("everyone/all.jsonl", everyone)  # As the solver gets them, without a sign of which belong together.
+    different = []
     for ticker, found in chunks.items():
         sha256 = save(f"{ticker}/chunks.jsonl", found)
         same = {"": "not known yet", sha256: "as expected"}.get(companies[ticker].get("sha256", ""), "DIFFERENT")
         print(f"{ticker:7} {len(found):5} chunks  sha256 {sha256}  {same}")
+        if same == "DIFFERENT":
+            different.append(ticker)
+    if different:
+        sys.exit(f"The chunks of {', '.join(different)} are not those of companies.json, so their IDs may differ too.")
 
 
 def save(name: str, chunks: list[dict[str, str]]) -> str:

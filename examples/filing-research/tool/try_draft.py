@@ -10,6 +10,7 @@ chunk of the draft either. The pipeline's check runs the same.
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 from tool.filings import ranked
@@ -32,8 +33,7 @@ def found_at_once(draft, chunks):
     sought = [ids] * len(texts)
     if "question" in draft:
         companies = {company(chunk) for chunk in chunks if chunk["id"] in ids}
-        truth = re.compile(rf"(?<![\w.]){re.escape(draft['truth'])}(?!\w|\.\d)", re.IGNORECASE)
-        stating = {c["id"] for c in chunks if company(c) in companies and truth.search(c["text"])}
+        stating = {c["id"] for c in chunks if company(c) in companies and states(c["text"], draft["truth"])}
         texts.append(draft["question"])
         sought = [ids | stating] * len(sought) + [stating]
     problems = []
@@ -42,6 +42,19 @@ def found_at_once(draft, chunks):
         if place:
             problems.append(f"a search with these words finds chunk {hits[place - 1]['id']} as hit {place}: {text!r}")
     return problems
+
+
+def states(text, truth):
+    """Whether `text` has the truth as words of its own, so that `7` is not found in `2027`."""
+    return bool(re.search(rf"(?<![\w.]){re.escape(plain(truth))}(?!\w|\.\d)", plain(text)))
+
+
+def plain(text):
+    """Without what does not matter for a comparison: case, white space, and most signs."""
+    text = unicodedata.normalize("NFKC", text).lower()
+    text = re.sub("[\u2018-\u201b\u2032]", "'", text)
+    text = re.sub("[\u2010-\u2014]", "-", text)
+    return " ".join(re.sub(r"[^\w\s'.%-]", "", text).split())
 
 
 def company(chunk):

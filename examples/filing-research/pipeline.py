@@ -21,10 +21,10 @@ from checks import (
     one_search_is_not_enough,
     quoted,
     quotes_are_found,
-    states,
 )
 from harbor_task import task_files
 from tool.filings import ranked
+from tool.try_draft import states
 
 from minicomb import LLM, Agent, Reject, json_matches, step, unchanged, verify
 from minicomb.harbor import noop_fails, oracle_passes, solution_fails, solve, valid
@@ -42,6 +42,10 @@ verifier, solver = LLM("verifier"), Agent("solver")
 @step(needs="company.json", makes=["task/", "research.json"])
 async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     """One item is one company. Each extension leads on to another company, as one more hop."""
+    if extensions < 1:
+        raise ValueError(
+            f"extensions is {extensions}, but a task needs at least 1: its question is about another company"
+        )
     start = ws.json("company.json")
     draw = random.Random(f"{start['ticker']} {start['seed']}")
     kinds = [draw.choice(KINDS) for _ in range(extensions + 1)]

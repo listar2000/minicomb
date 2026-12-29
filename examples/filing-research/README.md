@@ -27,7 +27,7 @@ Each finished task is in `runs/first/results/<item>/task/`, and `research.json` 
 6. **Extend.** An agent writes two more clues and a new question about the company that the bridge leads to. The bridge and the new clues are searched, verified and collected in the same way.
 7. **Package and try.** Code writes a Harbor task with the filings of all 43 companies and a search command. The reference solution has to pass. An empty answer has to fail, and so has the answer of the first half with the right chunks. Then a solver tries it four times.
 
-The task is graded by [code](grade.py). The answer has to be right, and one of the cited chunks has to state it, as the verifier confirmed. How much of the evidence was found, and how much of what was cited is evidence, is measured beside it.
+The task is graded by [code](grade.py). The answer has to be right, in any usual form, and one of the cited chunks has to state it, as the verifier confirmed. So code refuses a draft with an answer that it could compare only in part, such as "early 2026". How much of the evidence was found, and how much of what was cited is evidence, is measured beside it.
 
 ## What comes from the source, and what is ours
 
@@ -61,6 +61,8 @@ On 29 December 2026 we ran the four items on Sail. GLM 5.4 was the author, GPT-6
 - **Verifier:** it accepted every draft that reached it, in this run and in the ones before. It turned down 4 of the 56 collected chunks. Chroma found that people agreed with its verifier on 93 of 100 tasks; we did not test ours.
 - **Solver:** right in all 12 trials, after 11 to 31 commands and 49 to 112 seconds. It found 96% of the evidence, and 95% of what it cited was evidence.
 
+The run was made before the last repairs of the grader and the checks. We applied both to what it had made: all three tasks pass, and the solver gets the same rewards.
+
 With Claude Opus 5.6 as the author, the provider refused the step that collects further evidence, so this example uses another author.
 
 ## What to know about the tasks
@@ -71,7 +73,6 @@ With Claude Opus 5.6 as the author, the provider refused the step that collects 
 - **Clues can be wrong.** Code tests that the verifier's quotes exist, not that they cover the whole clue. In the Aptiv task, half a sentence puts the resignation of a finance chief at the wrong company. The verifier quoted nothing for it, and the draft passed. Two bridges leave out what a number refers to: 5.76% was the rate of KeyCorp's advances from one lender, not of all its long-term debt, and the $155 million do not include sales milestones.
 - **They read like riddles.** Most connections are coincidences, and the ban on obvious words leads to phrases such as "walk-in outlets" for bank branches.
 - **Nobody checks that the clues fit only one company.**
-- **A place counts up to its first comma,** so "Brooklyn, New York" passes for "Brooklyn, Ohio".
 
 ## Add a company
 

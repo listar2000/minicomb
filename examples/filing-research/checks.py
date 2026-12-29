@@ -7,12 +7,11 @@ copies out the words that prove it, and code looks whether they are there. It al
 import asyncio
 import re
 import string
-import unicodedata
 from pathlib import Path
 
 import corpus
 import grade
-from tool.try_draft import found_at_once
+from tool.try_draft import found_at_once, plain, states
 
 from minicomb import LLM, Workspace, check
 
@@ -63,19 +62,7 @@ def ask(name: str, **values: object) -> str:
 
 def contains(text: str, quote: str) -> bool:
     """Like Chroma's comparison without its loosest steps. It overlooks case, white space, and most signs."""
-    return bool(_plain(quote)) and _plain(quote) in _plain(text)
-
-
-def _plain(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text).lower()
-    text = re.sub("[\u2018-\u201b\u2032]", "'", text)
-    text = re.sub("[\u2010-\u2014]", "-", text)
-    return " ".join(re.sub(r"[^\w\s'.%-]", "", text).split())
-
-
-def states(text: str, truth: str) -> bool:
-    """Whether `text` has the truth as words of its own, so that `7` is not found in `2027`."""
-    return bool(re.search(rf"(?<![\w.]){re.escape(_plain(truth))}(?!\w|\.\d)", _plain(text)))
+    return bool(plain(quote)) and plain(quote) in plain(text)
 
 
 def gives_away(text: str, answer: str) -> bool:
@@ -104,7 +91,10 @@ def clues_can_be_used(
     if len(set(ids)) < len(ids):
         yield f"{file}: each clue needs a chunk of its own, but supporting_items names one twice"
     if not grade.is_readable(task["truth"], kind):
-        yield f"{file}: the truth has to be one {kind}, but it is {task['truth']!r}"
+        needed = f"one {kind}" + (
+            ", with at least its month, or a whole year, and nothing else" if kind == "date" else ""
+        )
+        yield f"{file}: the truth has to be {needed}, but it is {task['truth']!r}"
     elif not any(states(corpus.text_of(i), task["truth"]) for i in ids if i in corpus.chunks(tickers[-1])):
         yield f"{file}: no supporting chunk has the words {task['truth']!r}; write the truth as a chunk states it"
     if bridge and (bridge in ids or states(corpus.text_of(bridge), task["truth"])):
@@ -174,7 +164,8 @@ async def bridge_quotes_are_found(ws: Workspace, file: str, verifier: LLM, earli
     quotes = await quoted(verifier, message, bridge["clue"], chunk)
     if quotes["fault"]:
         yield f"{file}: chunk {bridge['chunk_id']} {quotes['fault']}. The verifier says: {quotes['reasoning']}"
-    ws.write_json(f"{Path(file).parent}/bridge-quotes.json", quotes)
+    # Nothing in this chunk may count as proof of the answer to come, also if the verifier says so.
+    ws.write_json(f"{Path(file).parent}/bridge-quotes.json", quotes | {"truth_quotes": []})
 
 
 async def quoted(verifier: LLM, message: str, clues: str, chunk: str, needs_truth: bool = False) -> dict:
