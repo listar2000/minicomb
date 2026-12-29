@@ -121,7 +121,7 @@ def reason_of(item: ItemState) -> str:
     for problem in item.problems[:1]:
         if reason != problem:
             reason = reason.removesuffix(problem).rstrip().removesuffix(":")
-    return clean(reason)
+    return reason
 
 
 def in_short(problems: Sequence[str]) -> str:

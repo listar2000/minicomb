@@ -1,0 +1,129 @@
+"""A run, an item and an attempt as JSON values, for a program that asks for `--json`. They say what the pages say, with
+nothing cut or rounded."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections import Counter
+from collections.abc import Sequence
+from typing import Any
+
+from minicomb.cli.output import Phase, count_left, folders_of, last_attempt, to_resume
+from minicomb.cli.text import reason_of
+from minicomb.engine.events import ItemState, RunState
+from minicomb.engine.history import Part, Spent, Turn, spent_by_agent
+from minicomb.engine.record import Record
+from minicomb.engine.shortfall import Shortfall
+
+
+def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[str, Any]:
+    status = "running" if phase == "live" else "stopped" if phase == "ended" and count_left(state) else phase
+    counts = Counter(item.status for item in state.items.values())
+    return {
+        "record": str(record.path.absolute()),
+        "pipeline": state.pipeline,
+        "status": status,
+        "seconds": round(state.seconds(now), 1),
+        **_spent(state),
+        "counts": dict(counts),
+        "resume": to_resume(record, state) if record.command else None,
+        "items": [item_data(record, item, now) for item in state.items.values()],
+    }
+
+
+def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
+    folder, results = record.path.absolute() / "items" / item.id, record.path.absolute() / "results" / item.id
+    place = item.cut_off or item.place_at(now)
+    data: dict[str, Any] = {
+        "id": item.id,
+        "status": item.status,
+        "reason": reason_of(item) or None,
+        "problems": [_problem(problem) for problem in item.problems],
+        "checks": list(item.checks),
+        "attempts_used": item.attempts_used,
+        "returned": record.value(item.id),
+        "seconds": round(item.ended_at - item.started_at if item.ended_at and item.started_at else place.seconds, 1),
+        **_spent(item),
+        "files": str(folder / "workspace"),
+        "results": str(results) if item.status == "done" and results.exists() else None,
+    }
+    if item.status == "running" or item.cut_off:
+        data["at"] = {
+            "step": place.step,
+            "agent": place.agent if item.cut_off else item.agent,
+            "attempt": place.attempt,
+            "attempts": place.attempts,
+        }
+    if item.status == "running":
+        data |= {"doing": item.text.strip().rpartition("\n")[2] or None}
+        data |= {"checking": item.checking, "retrying": item.retrying}
+        data["quiet_seconds"] = round(now - (item.last_at or now), 1)
+    return data
+
+
+def history_data(record: Record, item: ItemState, parts: Sequence[Part], now: float) -> dict[str, Any]:
+    """An item with all that happened to it."""
+    left = last_attempt(record, item)
+    return {
+        **item_data(record, item, now),
+        "last_attempt": str(left.absolute()) if left else None,
+        "spent_by": {agent: _spent(spent) for agent, spent in spent_by_agent(parts).items()},
+        "history": [part_data(part, now) for part in parts],
+    }
+
+
+def attempt_data(record: Record, id: str, part: Part, parts: Sequence[Part], now: float) -> dict[str, Any]:
+    """An attempt with all that its agents did."""
+    folders = folders_of(record, id, part, parts)
+    return {
+        "item": id,
+        **part_data(part, now),
+        "turns": [_turn(turn, now) for turn in part.turns],
+        "files": next((str(path.absolute()) for name, path in folders if name == "files"), None),
+        "sessions": [str(path.absolute()) for name, path in folders if name == "sessions"],
+    }
+
+
+def part_data(part: Part, now: float) -> dict[str, Any]:
+    return {
+        "number": part.number or None,
+        "run": part.run,
+        "step": part.step,
+        "agent": part.agent or None,
+        "attempt": part.attempt or None,
+        "attempts": part.attempts or None,
+        "status": part.status,
+        "error": part.error,
+        "seconds": round((part.ended_at or now) - part.started_at, 1),
+        **_spent(part),
+        "problems": [_problem(problem) for problem in part.problems],
+        "checks": list(part.results),
+    }
+
+
+def _turn(turn: Turn, now: float) -> dict[str, Any]:
+    return {
+        "agent": turn.agent,
+        "seconds": round((turn.ended_at or now) - turn.started_at, 1),
+        **_spent(turn),
+        "trials": turn.trials,
+        "error": turn.error,
+        "did": [{kind: text} for kind, text in turn.did],
+    }
+
+
+def _spent(spent: RunState | ItemState | Spent) -> dict[str, Any]:
+    return {
+        "tokens": spent.tokens,
+        "cost_usd": round(spent.cost_usd, 6),
+        "some_cost_unknown": spent.some_cost_unknown,
+    }
+
+
+def _problem(problem: str) -> dict[str, Any]:
+    """What was found, and for a criterion of a rubric what that is about."""
+    short = Shortfall.read(problem)
+    if short is None:
+        return {"found": problem}
+    parts = dataclasses.asdict(short)
+    return {"found": parts.pop("why"), **parts}

@@ -59,6 +59,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `cli/display.py` | Follows a run while it goes on, in a terminal and elsewhere. |
 | `cli/run_page.py` | Draws the run state. |
 | `cli/item_page.py` | Draws what an item did, and one attempt of it. |
+| `cli/data.py` | A run, an item and an attempt as JSON. |
 | `cli/text.py` | How every page writes numbers, texts by others, columns and commands. |
 
 ## Boundaries
