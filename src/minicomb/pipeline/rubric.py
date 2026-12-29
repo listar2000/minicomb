@@ -9,7 +9,6 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from minicomb.engine.context import in_thread
-from minicomb.engine.shortfall import Shortfall
 from minicomb.errors import FileProblem, MinicombError
 from minicomb.pipeline.agent import LLM, Agent
 from minicomb.pipeline.checks import CheckResult
@@ -139,20 +138,23 @@ class Rubric:
 
     def _problems(self, verdict: Mapping[str, Any], minimums: Mapping[str, int], given: Workspace) -> list[str]:
         """One for each criterion below full points. Those that the rubric fails for come first."""
-        short = []
+        stops, lacks, good_enough = [], [], []
         sum_is_reached = sum(score["points"] for score in verdict.values()) >= self._minimum_total
-        for criterion, asks in self._criteria.items():
-            points, why = int(verdict[criterion]["points"]), verdict[criterion]["why"]
+        for criterion, meaning in self._criteria.items():
+            points, minimum = int(verdict[criterion]["points"]), minimums.get(criterion, 0)
             if points == self._points:
                 continue
-            # Without the quotes, the agent has to guess which places the judge means.
+            if points < minimum:
+                group, needs = stops, f", and it needs {minimum}," if minimum < self._points else ""
+            else:
+                group, needs = (good_enough, ", which is enough,") if sum_is_reached else (lacks, "")
+            why = verdict[criterion]["why"]
+            problem = f'{criterion}: {points} of {self._points} points{needs} for "{meaning}" {why}'
             right = [quote for quote in verdict[criterion]["quotes"] if not _mistake(quote, given)]
-            quotes = [(quote["file"], _one_line(quote["text"])) for quote in right]
-            minimum = minimums.get(criterion, 0)
-            needs = minimum if points < minimum < self._points else None
-            enough = points >= minimum and sum_is_reached
-            short.append(Shortfall(criterion, points, self._points, asks, why, quotes, needs, enough))
-        return [str(each) for each in sorted(short, key=lambda each: each.enough)]
+            quotes = [f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right]
+            # Without them, the agent has to guess which places the judge means.
+            group.append(f"{problem} The judge quotes {'; '.join(quotes)}" if quotes else problem)
+        return stops + lacks + good_enough
 
     def _note(self, scores: Mapping[str, int], reasons: Mapping[str, str]) -> str:
         each = {"each criterion": self._minimum_each} if isinstance(self._minimum_each, int) else self._minimum_each

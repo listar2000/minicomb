@@ -44,7 +44,6 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
 | `engine/record.py` | Writes and reads the record. |
-| `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
 | `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
 | `engine/plugins.py` | Makes each plug-in of a run once, and reads the keys that the settings name. |

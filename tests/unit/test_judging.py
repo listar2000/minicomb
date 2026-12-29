@@ -2,8 +2,7 @@
 
 import pytest
 
-from minicomb import LLM, Agent, Reject, Rubric, step, verify
-from minicomb.engine.shortfall import Shortfall
+from minicomb import LLM, Agent, Rubric, step, verify
 from tests.support.world import score
 
 PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."}
@@ -105,29 +104,28 @@ async def test_a_problem_shows_the_passages_that_the_judge_means(world):
     )
 
 
-async def test_what_a_rubric_fails_for_comes_first_and_says_what_it_needs(world):
+@pytest.mark.parametrize(
+    ("each", "total", "problems"),
+    [
+        (4, 0, ["true: 3 of 5 points, and it needs 4,", "clear: 4 of 5 points, which is enough,"]),
+        (2, 13, ["clear: 4 of 5 points for", "true: 3 of 5 points for"]),
+        (4, 13, ["true: 3 of 5 points, and it needs 4,", "clear: 4 of 5 points for"]),
+        (5, 0, ["clear: 4 of 5 points for", "true: 3 of 5 points for"]),
+        ({"true": 4}, 0, ["true: 3 of 5 points, and it needs 4,", "clear: 4 of 5 points, which is enough,"]),
+    ],
+)
+async def test_what_a_rubric_fails_for_comes_first(world, each, total, problems):
     @step
     async def pipeline(ws):
-        criteria = {"clear": 'It explains "rain" well.', "true": "It says nothing false.", "short": "It is short."}
-        rubric = Rubric(LLM("judge"), criteria, points=5, minimum_each=4)
-        try:
-            await Agent("writer").work(ws, "Improve page.md.", until=[rubric], attempts=1)
-        except Reject as rejection:
-            return [rejection.reason, *rejection.problems]
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false.", "short": "It is short."}
+        rubric = Rubric(LLM("judge"), criteria, points=5, minimum_each=each, minimum_total=total)
+        return list((await verify(ws, [rubric])).problems)
 
-    quotes = [("page.md", "Rain falls"), ("page.md", "the clouds.")]
-    world.agent("writer", lambda turn: "Done.")
-    world.llm("judge", [{"clear": score(4, *quotes), "true": score(3, *quotes, why="Fog."), "short": score(0)}])
+    quote = ("page.md", "Rain")
+    world.llm("judge", [{"clear": score(4, quote), "true": score(3, quote), "short": score(5, quote)}])
+    item = await world.run_one(pipeline, PAGE)
 
-    reason, *problems = (await world.run_one(pipeline, PAGE)).value
-
-    assert "true: 3 of 5 points, and it needs 4," in reason
-    true, short, clear = (Shortfall.read(problem) for problem in problems)
-    assert (true.criterion, true.points, true.of, true.needs, true.why) == ("true", 3, 5, 4, "Fog.")
-    assert list(true.quotes) == quotes, "the command line reads the parts back"
-    assert (short.criterion, short.enough) == ("short", False)
-    assert (clear.criterion, clear.enough) == ("clear", True)
-    assert Shortfall.read("page.md is too long: 3 of 5 points are enough") is None
+    assert [problem[: len(start)] for problem, start in zip(item.value, problems, strict=True)] == problems
 
 
 async def test_a_criterion_can_have_a_minimum_of_its_own(world):
