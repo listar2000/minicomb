@@ -148,7 +148,8 @@ def _found(part: Part) -> Text:
     if part.problems:
         skipped = [clean(result["name"]) for result in part.results if result["passed"] is None]
         return Text(in_short(part.problems) + (f"; {', '.join(skipped)} not run" if skipped else ""))
-    said = [_trials(turn.trials) for turn in part.turns if turn.trials]
+    # Those of a check, such as `oracle_passes`, are what it found out, and not how the attempt went.
+    said = [_trials(turn.trials) for turn in part.turns if turn.trials and part.is_turn]
     if part.passed:
         said.append("passed")
     elif part.outcome and part.number:
@@ -215,7 +216,9 @@ def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> li
 def _who(turn: Turn, now: float, width: int) -> list[Text]:
     used = sum(did.kind == "tool" for did in turn.did)
     figures = [clean(turn.model)] if turn.model else []
-    figures += [duration((turn.ended_at or now) - turn.started_at), cost(turn), f"{tokens(turn.tokens)} tokens"]
+    figures.append(duration((turn.ended_at or now) - turn.started_at))
+    if turn.tokens or turn.cost_usd or turn.some_cost_unknown:  # The runs of a task's own solution use no model.
+        figures += [cost(turn), f"{tokens(turn.tokens)} tokens"]
     figures += [many(used, "tool call")] if used else []
     return flow([Text(clean(turn.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
 
@@ -234,7 +237,7 @@ def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: 
             these = [cut(Text(tool if last is None else without_setting_up(tool), "dim"), room)]
         elif did.kind == "retry":
             these = [Text(f"↻ {clean(did.text)}", "magenta")]
-        elif is_verdict and did.text.strip().endswith("}"):
+        elif is_verdict and did.text.rstrip("`\n ").endswith("}"):
             continue
         elif last is not None and is_json(did.text):
             these = [Text(WRITING, "dim")]

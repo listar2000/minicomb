@@ -144,7 +144,7 @@ def _final_page(state: RunState, returned: Mapping[str, Any], now: float, width:
 
     blocks = [_row(grid, item, now, "" if (value := returned[item.id]) is None else briefly(value)) for item in done]
     blocks += [_row(grid, item, now, text := cut_off_at(item), needs=len(text)) for item in cut_off]
-    blocks += [_running(grid, item, now) for item in running]
+    blocks += [_running(grid, item, now, moves=False) for item in running]
     blocks += [_row(grid, group[0], now, "", _ids(group, grid, whole=True), group=group) for group in not_begun]
     blocks += [_ended(grid, group, now) for group in ended]
 
@@ -281,11 +281,13 @@ def _indented(grid: _Grid, text: Text | str) -> Text:
     return Text("    ").append_text(cut(text, grid.page - 4))
 
 
-def _running(grid: _Grid, item: ItemState, now: float) -> list[Text]:
+def _running(grid: _Grid, item: ItemState, now: float, *, moves: bool = True) -> list[Text]:
     """A row that says who works at what. Beside that or below it is what the last checks found, and then what is done
     just now. With fewer lines, more of this shares one, and what may need a look comes first, because the end may be
     cut."""
-    mark = _SPINNER[int(now * 10) % len(_SPINNER)], MARKS["running"][1]
+    mark = MARKS["running"]
+    if moves:
+        mark = _SPINNER[int(now * 10) % len(_SPINNER)], mark[1]
     if item.retrying:
         mark = _RETRY
     elif quiet_s(item, now):

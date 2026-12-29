@@ -179,7 +179,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 | `show RECORD ITEM` | those of the item, `last_attempt`, `spent_by` each agent, and `history`, with the rows of its page |
 | a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
 | `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
-| a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note` |
+| a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 
 A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, and `some_cost_unknown`, which says that the cost may be higher. A run and an item have `ended_at` too. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
@@ -192,10 +192,11 @@ minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected")
 
 ## When the output is not a terminal
 
-`run` and `watch` print one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. Each begins with how long the run has taken. `watch` begins with what is running already.
+`run` and `watch` print one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. When an item goes [quiet](glossary.md#quiet), a line says so, and again each time that this has lasted twice as long. Each line begins with how long the run has taken. `watch` begins with what is running already.
 
 ```text
    4:12  heron    running   writer in draft, attempt 2/3  1 problem: clear 3/5
+   9:20  heron    running   writer in draft, attempt 2/3  quiet for 5:04  → bash: npm test
   12:50  otter    rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  1 problem: honest 2/5
 ```
 

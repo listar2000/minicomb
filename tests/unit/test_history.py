@@ -17,7 +17,7 @@ from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page, problem_lines
 from minicomb.cli.text import needed_in_all
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.history import History, Part
+from minicomb.engine.history import Did, History, Part, Turn
 from minicomb.engine.record import open_record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.harbor import solve
@@ -584,8 +584,36 @@ def test_what_was_found_stands_below_a_row_when_it_does_not_fit_beside_it():
 
 def test_columns_that_leave_no_room_make_no_empty_lines():
     part = Part(1, 1, "pipe/write_the_introduction_of_the_guide", 0, 1, agent="the_writer_of_introductions")
-    page = plain(item_page(ItemState("a", "done"), [part, dataclasses.replace(part, number=2)], 0, 60)).splitlines()
-    assert "" not in page[2:]
+    other = dataclasses.replace(part, number=2, step="pipe/write_the_end_of_the_guide")
+    page = plain(item_page(ItemState("a", "done"), [part, other], 0, 60)).splitlines()
+    assert all(line.strip() for line in page[2:])
+    assert "✓ a   row 1   " in plain(part_page(ItemState("a", "done"), part, 0, 60)), "nothing was found, so no gap"
+
+
+def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
+    noop = Turn("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
+    writer = Turn("writer", 0, "some/model", ended_at=1, tokens=2000, cost_usd=0.01)
+    part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, turns=[writer, noop], passed=True)
+    item = ItemState("a", "done")
+    assert re.search(r"✓ 1   writer   1/3 +0:02   passed$", plain(item_page(item, [part], 2, 80)), re.M)
+    lines = plain(part_page(item, part, 2, 80)).splitlines()
+    assert "writer   some/model   0:01   $0.010   2.0k tokens" in lines
+    assert "noop_fails   0:01" in lines, "it uses no model"
+
+    solve = Part(1, 1, "pipe", 0, 2, agent="solver", turns=[dataclasses.replace(noop, agent="solver")])
+    assert "0 of 1 trial passed" in plain(item_page(item, [solve], 2, 80))
+
+
+@pytest.mark.parametrize("verdict", ['{"clear": {"points": 5}}', '```json\n{"clear": {"points": 5}}\n```\n'])
+def test_the_verdict_of_a_judge_is_told_once(verdict):
+    judge = Turn("judge", 0, "some/model", ended_at=1, did=[Did("tool", "read: a.md", 0), Did("text", verdict, 1)])
+    result = {"name": "rubric", "passed": True, "problems": [], "scores": {"clear": 5}, "out_of": 5}
+    part = Part(
+        1, 1, "pipe", 0, 1, agent="writer", attempt=1, attempts=3, turns=[judge], passed=True, results=(result,)
+    )
+    page = plain(part_page(ItemState("a", "done"), part, 1, 80))
+    assert "read: a.md" in page
+    assert "points" in page and '"points"' not in page and "```" not in page
 
 
 def test_only_a_rubric_tells_its_points_in_its_own_words():
