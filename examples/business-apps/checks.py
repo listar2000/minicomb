@@ -101,8 +101,8 @@ async def scripts_run(ws: Workspace):
     """The solution and the near miss run to their end. Harbor grades what a script left, also when it broke off."""
     async with app_in_sandbox(ws) as sandbox:
         for script in ("solution/solve.sh", "near-miss.sh"):
-            await sandbox.exec("python3 /srv/app/build.py && mkdir -p /work", timeout_s=300)
-            ran = await sandbox.exec("cat > /work/script && bash /work/script", stdin=ws.read(script), timeout_s=600)
+            await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
+            ran = await sandbox.exec("cat > /srv/script && bash /srv/script", stdin=ws.read(script), timeout_s=600)
             if ran.exit_code:
                 printed = (ran.stdout + ran.stderr)[-3000:]
                 yield f"{script} breaks off with the exit code {ran.exit_code}. The end of what it printed:\n{printed}"
