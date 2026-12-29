@@ -1,5 +1,6 @@
 """What the core suite does not reach: runs that are stopped, die or lose their reader, and mistakes in a command."""
 
+import asyncio
 import io
 import json
 import os
@@ -9,14 +10,17 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 from minicomb.cli import main
+from minicomb.cli.commands import _follow, _Stopped
 from minicomb.cli.output import print_all
 from minicomb.cli.text import offered
+from minicomb.engine.events import Event
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
 
@@ -505,8 +509,11 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
     assert 'did you mean "items"?' in error("run", "birds.py:pipe", "item", "--out", "runs/july")
     assert "there is no such folder\n" in error("run", "birds.py:pipe", "elsewhere/animals", "--out", "runs/july")
     assert 'a run without ITEMS has no item "x"' in error("run", "birds.py:pipe", "--only", "x", "--dry")
-    assert "repeat --only for each one" in error(*run, "--only", "Heron,owl")
+    for several in ("Heron,owl", "items/Heron,items/owl"):
+        assert "repeat --only for each one" in error(*run, "--only", several)
     assert "give the folder around it, and --only owl" in error("run", "birds.py:pipe", "items/owl", "--dry")
+    os.chdir("items/owl")
+    assert error("run", "../../birds.py:pipe", ".", "--dry").endswith("--only owl\n")
 
 
 def test_an_item_in_the_place_of_the_record_is_answered_with_the_right_command(capsys):
@@ -524,8 +531,12 @@ def test_an_item_in_the_place_of_the_record_is_answered_with_the_right_command(c
     assert meant("show", "runs/june/results/heron/") == "minicomb show runs/june heron"
     assert meant("show", "runs/june/items", "heron") == "minicomb show runs/june heron"
     assert meant("show", "runs/june/items") == "minicomb show runs/june"
+    assert meant("show", "runs/june/items/heron", "2") == "minicomb show runs/june heron 2"
+    assert meant("show", "heron", "runs/june", "2") == "minicomb show runs/june heron 2"
     os.chdir("runs/june")
     assert meant("show", "items/heron") == "minicomb show . heron"
+    assert main(["show", "../jun"]) == 2
+    assert 'did you mean "../june"?' in capsys.readouterr().err
 
 
 def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
@@ -538,6 +549,13 @@ def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
         assert "ITEMS is missing" in (shown := capsys.readouterr().err)
         assert shown.endswith("\n  minicomb run forgets.py:pipe items --out june\n")
     assert list(open_record(Path("june")).state().items) == ["heron"]
+
+    path = Path("june/run.json")
+    before = json.loads(path.read_text())
+    before["command"]["arguments"].remove("items")
+    path.write_text(json.dumps(before))
+    assert main(run) == 2
+    assert capsys.readouterr().err == "error: ITEMS is missing, and june has the items of a folder.\n"
 
 
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
@@ -552,6 +570,9 @@ def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
 
     assert error("citty=Oslo") == 'error: [pipeline]: pipe takes no "citty"; did you mean "city"?\n'
     assert "[pipeline] does not fit pipe: missing a required argument: 'city'" in error("days=2")
+    Path("fits_nothing.py").write_text("from minicomb import step\n\n@step\nasync def pipe():\n    pass\n")
+    assert main(["run", "fits_nothing.py:pipe", "--dry"]) == 2
+    assert "does not fit pipe: too many positional arguments" in capsys.readouterr().err
 
 
 def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(capsys):
@@ -566,7 +587,7 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
         out, err = capsys.readouterr()
         return err.splitlines(), "Ready to run." in out
 
-    lacks = "note: the pipeline needs {}, which the settings do not have"
+    lacks = "note: misses.py uses {}, which the settings do not have"
     assert told(None) == ([lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"], False)
     writer, judge = '[agent.writer]\nmodel = "a/b"\n', '[llm.judge]\nmodel = "a/b"\n'
     assert told(writer + judge) == ([lacks.format("[endpoint.default]")], False)
@@ -574,8 +595,32 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
     assert told(writer + judge + endpoint) == ([], True)
     assert told(writer + 'sandbox = "big"\n' + judge + endpoint) == ([lacks.format("[sandbox.big]")], False)
     default = writer.replace("writer", "default")
-    misspelt = 'note: the settings have agent "writter", but the pipeline has "writer"'
+    misspelt = 'note: the settings have agent "writter", but misses.py has "writer"'
     assert told(writer.replace("writer", "writter") + default + judge + endpoint) == ([misspelt], False)
+
+
+def test_a_run_points_out_what_it_will_miss_and_starts_anyway(capsys):
+    Path("lacks.py").write_text(
+        "from minicomb import Agent, step\nwriter = Agent('writer')\n@step\nasync def pipe(ws):\n    pass\n"
+    )
+    assert main(["run", "lacks.py:pipe", "--out", "june"]) == 0
+    assert "note: lacks.py uses [agent.writer]" in capsys.readouterr().err
+
+
+def test_a_run_that_is_stopped_says_so_while_it_cleans_up():
+    stopping, said = threading.Event(), []
+
+    async def run(on_event) -> None:
+        on_event(Event("run_started", 0))
+        os.kill(os.getpid(), signal.SIGINT)
+        try:
+            await asyncio.sleep(10)
+        finally:
+            said.append(stopping.is_set())
+
+    with pytest.raises(_Stopped):
+        _follow(run, lambda event: said.append(stopping.is_set()), stopping)
+    assert said == [False, True]
 
 
 def test_an_endpoint_that_cannot_work_is_found_before_anything_starts(capsys):

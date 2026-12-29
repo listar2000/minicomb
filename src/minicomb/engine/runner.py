@@ -231,7 +231,7 @@ def _prepare(
     folders = _item_folders(items)
     if unknown := [id for id in only if id not in folders]:
         where = items or "a run without ITEMS"
-        several = set(unknown[0].split(",")) <= folders.keys()
+        several = {Path(part).name for part in unknown[0].split(",")} <= folders.keys()
         meant = "repeat --only for each one" if several else instead(unknown[0], folders)
         raise SettingsError(f'{where} has no item "{unknown[0]}"; {meant}')
     if settings.run.at_once < 1:
@@ -249,7 +249,7 @@ def _prepare(
 
 def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
     signature = inspect.signature(pipeline)
-    _, *others = signature.parameters.values()
+    others = [*signature.parameters.values()][1:]
     if not any(other.kind is other.VAR_KEYWORD for other in others):
         names = [other.name for other in others]
         if unknown := [name for name in given if name not in names]:  # Python's error does not say what would work.
@@ -272,7 +272,7 @@ def _item_folders(items: Path | None) -> dict[str, Path | None]:
     if not folders:
         raise SettingsError(
             f"{items} has no folders, and each item is one. If it is an item itself, give the folder around it, and "
-            f"--only {items.name}"
+            f"--only {items.resolve().name}"
         )
     # Absolute, because a step may change the current folder while other items run.
     return {folder.name: folder.absolute() for folder in folders}

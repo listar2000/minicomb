@@ -271,10 +271,10 @@ def _run(options: argparse.Namespace) -> int:
     if out and not items:
         before = fold(events)
         if before.pipeline == pipeline.name and before.items.keys() - {"item"}:  # A run without ITEMS has only that.
-            raise SettingsError(
-                f"ITEMS is missing, and {out} has the items of a folder. To go on with that run:\n\n"
-                f"  {to_resume(Record(out), before)}"
-            )
+            begun = Record(out).command
+            with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
+            go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
+            raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
     if options.dry:
         plan = check_run(pipeline, items, settings, out, **chosen)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
@@ -309,7 +309,8 @@ def _run(options: argparse.Namespace) -> int:
 
 def _id(typed: str) -> str:
     """The item that was meant, also when the shell completed the name of its folder."""
-    return Path(typed).name or typed
+    path = Path(typed)
+    return path.name if path.name and (len(path.parts) == 1 or path.is_dir()) else typed
 
 
 def _to_repeat(options: argparse.Namespace) -> tuple[str, ...]:
@@ -414,18 +415,18 @@ def _say(text: str) -> None:
 
 def _open(command: str, options: argparse.Namespace) -> Record:
     """The record that was named. For an item in its place, raise an error with the command that was probably meant."""
-    path = Path(options.record)
+    path = Path(os.path.abspath(options.record))  # Without `..`, because a folder around it may be a record.
+    item, *attempt = [options.item, *filter(None, [vars(options).get("attempt")])]
     if is_record(path):
-        return Record(path)
-    if options.item and is_record(Path(options.item)):
-        record, items = Path(options.item), [path.name]
-    elif around := next((folder for folder in path.absolute().parents if is_record(folder)), None):
-        record = around
-        items = [options.item] if options.item else path.absolute().relative_to(around).parts[1:2]  # items/heron
+        return Record(Path(options.record))
+    if item and is_record(Path(item)):
+        record, rest = Path(item), [path.name, *attempt]
+    elif around := next((folder for folder in path.parents if is_record(folder)), None):
+        record, rest = around, [*path.relative_to(around).parts[1:2], *filter(None, [item, *attempt])]  # items/heron
     else:
-        return open_record(path)  # It says what there is.
-    meant = " ".join(["minicomb", command, path_here(record), *map(as_argument, items)])
-    raise SettingsError(f"{path} is not a record. Did you mean this?\n\n  {meant}")
+        return open_record(Path(options.record))  # It says what there is.
+    meant = " ".join(["minicomb", command, path_here(record), *map(as_argument, rest)])
+    raise SettingsError(f"{options.record} is not a record. Did you mean this?\n\n  {meant}")
 
 
 def _watch(options: argparse.Namespace) -> int:

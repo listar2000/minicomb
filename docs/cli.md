@@ -14,7 +14,7 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
-| `--dry` | Load the pipeline and the settings, see that there are items, that no key is missing and that the services and sandboxes can be used, print them, and start nothing. With `--out`, it also says which items would run in that record. Some things show only when an item needs them: a harness that does not exist, the extra `harbor`, a wrong key, or a file that is not there. |
+| `--dry` | Load the pipeline and the settings, see that there are items, that no key is missing and that the settings of each endpoint and sandbox make sense, print them, and start nothing. With `--out`, it also says which items would run in that record. Some things show only when an item needs them: a harness that does not exist, that there is no `[sandbox.default]` beside other sandboxes, the extra `harbor`, a wrong key, a mistake in an endpoint plug-in of your own, or a file that is not there. |
 
 Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake: a name in the settings that is much like one in the pipeline, or an agent, LLM, endpoint or sandbox that the settings do not have. It knows the agents and LLMs whose names are written in the pipeline's own file. The run starts anyway.
 
