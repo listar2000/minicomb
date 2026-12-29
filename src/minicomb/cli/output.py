@@ -17,7 +17,7 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from minicomb.cli.item_page import item_page, part_page
-from minicomb.cli.run_page import final_page
+from minicomb.cli.run_page import asked_for, final_page, goes_on
 from minicomb.cli.text import (
     ENDLESS,
     MARKS,
@@ -38,7 +38,7 @@ from minicomb.cli.text import (
 )
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, spent_by_agent
-from minicomb.engine.record import Record
+from minicomb.engine.record import Command, Record
 from minicomb.errors import MinicombError
 from minicomb.settings import Settings
 
@@ -115,7 +115,7 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
         for key, given in tables.items()
     ]
     title = Text.assemble((name, "bold"), (f"   {many(len(ids), 'item')}", "dim"))
-    return [title, Text(), *flow(first, width), Text(), *in_columns(*pairs, width=width)]
+    return [title, Text(), *flow(first, width), *([Text()] if first else []), *in_columns(*pairs, width=width)]
 
 
 def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
@@ -159,11 +159,6 @@ def _started(state: RunState, at: float) -> str:
     return f"{'Resumed' if state.last_run(at) else 'Started'} {when(at)}{' with ' if models else ''}{', '.join(models)}"
 
 
-def asked_for(state: RunState) -> Sequence[str]:
-    """The items that the last run was for. Others in the record may wait, but nobody asked for them."""
-    return state.only or tuple(state.items)
-
-
 def count_left(state: RunState) -> int:
     """How many items still wait that the last run was for."""
     return sum(state.items[id].status == "waiting" for id in asked_for(state))
@@ -181,29 +176,48 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
         does = ["Go on with what is left"] if ids["waiting"] else []
         does += ["and try what failed again" if does else "Try what failed again"] if ids["failed"] else []
         offers.append((", ".join(does), to_resume(record, state)))
-    if phase != "live" and ids["rejected"]:
-        rest = ids["waiting"] or ids["failed"]
-        does = "Do the same, and try what was rejected again" if rest else "Try what was rejected again"
-        offers.append((does, to_resume(record, state, "--again", "rejected")))
+    if phase != "live":
+        offers += _run_again(record, state)
     return offered(offers, width)
 
 
-def to_resume(record: Record, state: RunState, *options: str) -> str:
+def describe_resumed(record: Record, state: RunState, command: Command) -> list[Text]:
+    """What `command` would do in a record that has a run already, and how to run more than that. `state` is the one
+    just after its start."""
+    offers = offered(_run_again(record, state, command), width_here())
+    return [*goes_on(state), Text(), *([*offers, Text()] if offers else [])]
+
+
+def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[str, str]]:
+    """The commands for items that ended and that a run leaves as they are, for `command` or else for the last run."""
+    ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
+    offers = []
+    if ids["rejected"]:
+        does = "Also try what was rejected again" if ids["waiting"] or ids["failed"] else "Try what was rejected again"
+        offers.append((does, to_resume(record, state, "--again", "rejected", command=command)))
+    changed = [id for id in ids["done"] if id in state.plan.changed]
+    named = ids["done"] if state.only and not state.plan.items else []
+    if changed or named:
+        does = "Run again what has changed since it was done" if changed else "Run again what is done already"
+        only = [option for id in changed or named for option in only_option(id)]
+        offers.append((does, _again(record, "--redo", state.pipeline, *only, command=command)))
+    return offers
+
+
+def to_resume(record: Record, state: RunState, *options: str, command: Command | None = None) -> str:
     """The command that goes on with a run, and starts only what the last one was for."""
-    return _again(record, *(option for id in state.only for option in only_option(id)), *options)
+    return _again(record, *(option for id in state.only for option in only_option(id)), *options, command=command)
 
 
-def _again(record: Record, *options: str) -> str:
-    """The command that goes on with a run."""
-    command = record.command
+def _again(record: Record, *options: str, command: Command | None = None) -> str:
+    """The command that goes on with a run, as `command` or else the last one began it."""
+    command = command or record.command
     if command is None:
         return shlex.join(["minicomb", "run", "...", *options])
-    path = record.path.resolve()
     if Path(command.folder) == Path.cwd():
-        return (
-            shlex.join(["minicomb", *command.arguments, "--out"]) + f" {path_here(path)} {shlex.join(options)}".rstrip()
-        )
-    whole = shlex.join(["minicomb", *command.arguments, "--out", str(path), *options])
+        start = shlex.join(["minicomb", *command.arguments, "--out"])
+        return f"{start} {path_here(record.path)} {shlex.join(options)}".rstrip()
+    whole = shlex.join(["minicomb", *command.arguments, "--out", str(record.path.resolve()), *options])
     return f"cd {shlex.quote(command.folder)} && {whole}"
 
 

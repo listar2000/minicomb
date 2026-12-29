@@ -30,6 +30,7 @@ def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[
         **_spent(state),
         "models": state.models,
         "last_run": None if last is None else _run_alone(*last),
+        "changed": state.plan.changed,
         "counts": {status: state.count(status) for status in MARKS},
         "resume": to_resume(record, state) if left and record.command else None,
         "items": [item_data(record, item, now) for item in state.items.values()],

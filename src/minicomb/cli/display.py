@@ -16,8 +16,8 @@ from rich.text import Text
 
 from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials, to_follow
-from minicomb.cli.text import clean, cost, duration, in_short, pad, reason_of
-from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
+from minicomb.cli.text import clean, cost, cut, duration, in_short, pad, reason_of
+from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.history import History
 
 
@@ -57,15 +57,16 @@ def _draw(
         last_width = width
         with lock:
             now = time.time()
-            notes = [to_follow(state, watch, now)] if watch and not item else []
-            notes = [line for line in [*notes, Text(note, "dim")] if line and line.cell_len < width]
+            follow = to_follow(state, watch, now) if watch and not item else Text()
+            notes = [follow] if follow and follow.cell_len < width else []  # A command that is cut helps nobody.
+            notes += [Text(note, "dim")] if note else []
             below = [Text(), *notes] if notes and height > 12 else []
             room = height - 1 - len(below)
             if history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
             else:
                 lines = live_page(state, now, width, room)
-        return Group(Text(), *lines, *below)
+        return Group(Text(), *(cut(line, width) for line in [*lines, *below]))
 
     # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
     in_terminal = sys.stderr.isatty()
@@ -75,9 +76,10 @@ def _draw(
 
     def show(event: Event) -> None:
         with lock:
-            if event.kind == "run_started" and state.items:
-                console.print(*_goes_on(state, event), sep="\n", soft_wrap=True)
+            resumed = event.kind == "run_started" and bool(state.items)
             state.apply(event)
+            if resumed:
+                console.print(*goes_on(state), sep="\n", soft_wrap=True)
             if history:
                 history.apply(event)
         live.start()
@@ -86,10 +88,6 @@ def _draw(
         yield show
     finally:
         live.stop()
-
-
-def _goes_on(state: RunState, event: Event) -> list[Text]:
-    return goes_on(state, Plan(event.data["items"], event.data["changed"]), event.data["only"])
 
 
 _ENDS = ("checks_ended", "call_saved", "call_stopped", "step_ended")
@@ -116,9 +114,10 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             for item in state.items.values():
                 if item.status == "running" and only in (None, item.id):
                     tell(item, event.at)
-        if event.kind == "run_started" and state.items:
-            print(*(line.plain for line in _goes_on(state, event)), sep="\n", flush=True)
+        resumed = event.kind == "run_started" and bool(state.items)
         state.apply(event)
+        if resumed:
+            print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
         item = state.items.get(event.item or "")
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at)
