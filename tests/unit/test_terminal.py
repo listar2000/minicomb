@@ -402,3 +402,28 @@ def test_a_run_that_never_started_leaves_nothing():
     with pytest.raises(ValueError), _draw(screen):
         raise ValueError
     assert screen.file.getvalue() == ""
+
+
+def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_uses_it(capsys):
+    def turn(item: str, number: int, agent: str) -> list[Event]:
+        data = {"agent": agent, "model": "some/model"}
+        return [
+            Event("turn_started", 102, item, "pipe", data, turn=number),
+            Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}, turn=number),
+        ]
+
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
+    judges = [*turn("a", 2, "judge"), *turn("a", 3, "critic")]
+    events = [run, Event("item_started", 101, "a"), *turn("a", 1, "writer"), *turn("b", 1, "writer")]
+    events += [judges[0], judges[2], judges[1], judges[3]]  # Both have their turns at the same time.
+
+    def told(item: str | None, earlier: int = 0) -> list[str]:
+        with display(events[:earlier], item=item) as show:
+            for event in events[earlier:]:
+                show(event)
+        return [line for line in capsys.readouterr().out.splitlines() if "→" in line]
+
+    tools = [f"   0:03  a  running   {agent} → bash: ls a pwd" for agent in ("writer", "judge", "critic")]
+    assert told("a") == tools
+    assert told("a", earlier=3) == tools, "who works already is known"
+    assert told(None) == []
