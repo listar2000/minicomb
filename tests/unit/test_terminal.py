@@ -402,3 +402,20 @@ def test_a_run_that_never_started_leaves_nothing():
     with pytest.raises(ValueError), _draw(screen):
         raise ValueError
     assert screen.file.getvalue() == ""
+
+
+def test_where_there_is_no_terminal_following_an_item_tells_each_tool_it_uses(capsys):
+    def events(item: str) -> list[Event]:
+        turn = {"agent": "writer", "model": "some/model"}
+        return [
+            Event("item_started", 101, item),
+            Event("turn_started", 102, item, "pipe", turn),
+            Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}),
+        ]
+
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
+    for item, tools in (("a", ["   0:03  a  running   → bash: ls a pwd"]), (None, [])):
+        with display(item=item) as show:
+            for event in (run, *events("a"), *events("b")):
+                show(event)
+        assert [line for line in capsys.readouterr().out.splitlines() if "→" in line] == tools

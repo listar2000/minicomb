@@ -193,4 +193,4 @@ minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected")
   12:50  otter    rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  1 problem: honest 2/5
 ```
 
-The page of the run or the item follows at the end. No line is wrapped. On the page of a run, a text ends after 300 characters, and so does a command that an agent ran. The page of an item has every problem in full.
+With an item, `watch` also prints a line for each tool that its agent uses. The page of the run or the item follows at the end. No line is wrapped. On the page of a run, a text ends after 300 characters, and so does a command that an agent ran. The page of an item has every problem in full.
