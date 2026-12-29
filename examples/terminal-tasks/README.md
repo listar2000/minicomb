@@ -38,7 +38,7 @@ minicomb run pipeline.py:terminal_task items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. Beside it are all three requests, and how often each was solved. `month-old-mail` took 38 minutes and about $3.80.
+A finished task is in `runs/first/results/<item>/task/`. Beside it are all three requests, and how often each was solved. `month-old-mail` took 38 minutes and about $3.80 until it was rejected.
 
 ## Source
 
