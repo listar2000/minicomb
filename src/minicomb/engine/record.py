@@ -87,8 +87,12 @@ class Record:
 
     @property
     def live(self) -> bool:
-        """Whether a process is running it now. A record that is neither live nor ended belongs to a run that died."""
-        with (self.path / "events.jsonl").open("rb") as events:
+        """Whether a process is running it now. A record that is neither live nor ended belongs to a run that died, or
+        no run has begun in it."""
+        path = self.path / "events.jsonl"
+        if not path.exists():
+            return False
+        with path.open("rb") as events:
             return not _lock(events, fcntl.LOCK_SH)
 
     def events(self) -> list[Event]:

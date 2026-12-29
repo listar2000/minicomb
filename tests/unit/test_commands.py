@@ -1,6 +1,7 @@
 """What the core suite does not reach: runs that are stopped, die or lose their reader, and mistakes in a command."""
 
 import io
+import re
 import shlex
 import signal
 import subprocess
@@ -165,7 +166,8 @@ def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the
     main(["run", "dies_early.py:pipe", "items", "--out", "june", "--only", "heron"])
 
     shown = capsys.readouterr().out
-    assert "newt  running" not in shown
+    assert re.search("heron +running", shown)
+    assert not re.search("newt +running", shown)
     assert "The run was stopped" not in shown, "nobody asked for newt"
 
 
@@ -244,6 +246,14 @@ def test_the_command_that_goes_on_with_a_run_can_be_pasted_anywhere(capsys, monk
     monkeypatch.chdir(tmp_path.parent)
     assert main(["show", str(folder / "june")]) == 0
     assert next_command() == f"cd {folder} && {command.replace('--out june', f'--out {folder}/june')}"
+
+
+def test_the_command_after_a_failure_starts_only_what_was_asked_for(capsys):
+    write("breaks", "    raise KeyError('habitat')\n")
+    for id in ("heron", "owl"):
+        Path("items", id).mkdir(parents=True)
+    assert main(["run", "breaks.py:pipe", "items", "--out", "june", "--only", "heron"]) == 1
+    assert "minicomb run breaks.py:pipe items --out june --only heron   try" in capsys.readouterr().out
 
 
 def test_the_page_of_a_run_has_what_the_pipeline_returned(capsys):

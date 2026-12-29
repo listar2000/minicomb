@@ -14,6 +14,7 @@ type EventKind = Literal[
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
+    "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that a rejection or an error ended
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM
     "turn_ended",  # agent: str
@@ -156,10 +157,11 @@ class ItemState:
             case "checks_started":
                 self._loops.pop(event.step, None)
                 self._checks[event.step] = True
+            case "call_stopped":
+                self._end_loop(event.step)
             case "checks_ended":
                 _set_last(self._problems, event.step, tuple(data["problems"]))
-                self._checks.pop(event.step, None)
-                self._attempts[event.step] = 0, 0  # The next attempt starts at once, or the loop is over.
+                self._end_loop(event.step)  # Or the next attempt starts at once.
             case "trials_ended":
                 self._trials.pop(event.step, None)
                 if data["trials"]:
@@ -194,6 +196,11 @@ class ItemState:
         turns = next(reversed(self._turns.values()), [])
         self.agent = turns[-1] if turns else next(reversed(self._loops.values()), "")
         self.checking = bool(self._checks) and not self.agent
+
+    def _end_loop(self, step: str | None) -> None:
+        self._loops.pop(step, None)
+        self._checks.pop(step, None)
+        self._attempts[step] = 0, 0
 
     def _by_step(self) -> tuple[dict[str | None, Any], ...]:
         texts = self._texts, self._retries, self._trials, self._problems

@@ -68,6 +68,10 @@ def _draw(console: Console, earlier: Iterable[Event] = (), note: str = "") -> It
         live.stop()
 
 
+_ENDS = ("checks_ended", "call_stopped", "step_ended")
+"""Events that get no line, because what comes next says where the item is."""
+
+
 @contextmanager
 def _print_changes(earlier: Iterable[Event]) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
@@ -90,7 +94,7 @@ def _print_changes(earlier: Iterable[Event]) -> Iterator[Callable[[Event], None]
                     tell(item, event.at)
         state.apply(event)
         item = state.items.get(event.item or "")
-        if item and event.kind not in ("checks_ended", "step_ended"):  # What comes next says where the item is.
+        if item and event.kind not in _ENDS:
             tell(item, event.at)
 
     yield show

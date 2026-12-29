@@ -2,7 +2,9 @@
 
 from typing import Any
 
-from minicomb import Agent, check, step, verify
+import pytest
+
+from minicomb import Agent, MinicombError, Reject, check, step, verify
 from minicomb.engine.events import Event, Place, RunState, fold, sum_steps
 from minicomb.errors import TransientError
 
@@ -168,12 +170,13 @@ async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
         return "Done."
 
     @check
-    def exists(ws):
-        return [] if ws.exists("page.md") else ["page.md is missing"]
+    def is_long(ws):
+        yield "page.md is short"
 
     @check
     async def good(ws):
-        return (await verify(ws, [exists])).problems
+        assert not (await verify(ws, [is_long])).passed
+        return []
 
     @step
     async def pipeline(ws):
@@ -184,13 +187,42 @@ async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
 
     def look(event: Event) -> None:
         state.apply(event)
-        if event.kind != "run_ended" and (item := state.items["item"]).attempt:
+        item = state.items["item"]
+        assert not item.problems, "what a check finds for itself is not what the loop hears"
+        if event.kind != "run_ended" and item.attempt:
             now = (item.agent, item.checking, item.retry)
             seen.extend([now] if seen[-1:] != [now] else [])
 
     item = await world.run_one(pipeline, on_event=look)
     assert item.status == "done", item.reason
     assert seen == [("writer", False, 0), ("writer", False, 1), ("writer", False, 0), ("", True, 0)]
+
+
+@pytest.mark.parametrize("breaks", ["check", "turn", "inner loop"])
+async def test_nothing_is_left_of_a_loop_that_the_pipeline_saw_end_with_an_error(world, breaks):
+    @check
+    async def good(ws):
+        if breaks == "inner loop":
+            await Agent("reader").work(ws, "Read page.md.")
+        raise Reject("there is no such bird")
+
+    @step
+    async def pipeline(ws):
+        try:
+            await Agent("writer").work(ws, "Write page.md.", until=[good])
+        except MinicombError:
+            item = state.items["item"]
+            return [item.agent, item.checking, item.attempt]
+
+    def write(turn):
+        if breaks == "turn":
+            raise MinicombError("the endpoint is down")
+
+    world.agent("writer", write)
+    world.agent("reader", lambda turn: "Yes.")
+    state = RunState()
+    item = await world.run_one(pipeline, on_event=state.apply)
+    assert item.value == ["", False, 0], item.reason
 
 
 def test_an_item_shows_the_trials_that_still_run():

@@ -106,7 +106,12 @@ async def saved_call[T](
 
     Inside a check or another saved call, `body` runs and nothing is saved.
     """
-    return await current_call().open(name).make(ws, arguments, body, reuse or (lambda _: "always"))
+    try:
+        return await current_call().open(name).make(ws, arguments, body, reuse or (lambda _: "always"))
+    except BaseException:
+        if not is_in_check():
+            emit("call_stopped", name=name)
+        raise
 
 
 async def save_start(start: Start) -> None:

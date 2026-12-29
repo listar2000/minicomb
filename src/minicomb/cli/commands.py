@@ -247,7 +247,7 @@ def _run(options: argparse.Namespace) -> int:
         command=Command(os.getcwd(), _to_repeat(options)),
     )
     # Of a run that died, nothing runs any more.
-    earlier = _read(record)[1] if (record.path / "events.jsonl").exists() else []
+    earlier = _read(record)[1]
     with suppress(_Stopped), display(earlier, note="Ctrl-C stops the run. The record keeps what is finished.") as show:
         _follow(run, show)
     return _finish(record)
@@ -392,7 +392,7 @@ def _read(record: Record) -> tuple[Phase, list[Event]]:
         return "live", events
     if events and events[-1].kind == "run_ended":
         return "ended", events
-    return "died", [*events, Event("run_ended", at=events[-1].at if events else 0)]
+    return "died", [*events, Event("run_ended", at=events[-1].at)] if events else []
 
 
 def _finish(record: Record) -> int:
