@@ -1,0 +1,7 @@
+# Where these prompts come from
+
+They are adapted from [chroma-core/context-1-data-gen](https://github.com/chroma-core/context-1-data-gen/tree/0685d48a2bb864972f5968a4d30fd44a47c3b554/agentic_search_data_gen/domains/sec), which is under the Apache License 2.0, as this repository is ([`LICENSE`](../../../LICENSE)).
+
+Changed: the search tools are one command, the results are files, and the wording is shorter. The rules for the answer and for a question with one right answer are more exact, because code grades the answer.
+
+`$name` stands for a value that the pipeline fills in, and `$$` for a dollar sign.

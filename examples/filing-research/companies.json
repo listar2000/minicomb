@@ -1,0 +1,77 @@
+{
+  "APTV": {
+    "name": "Aptiv PLC",
+    "cik": "1521332",
+    "sha256": "6b0226a95a396e8f0ff63a257547e5f6c2107fcf403446632cc1f68d7ef9dc9d"
+  },
+  "BLTE": {
+    "name": "Belite Bio, Inc",
+    "cik": "1889109",
+    "sha256": "44937322f3437ca053ce00904fe4a88b0b5e013600800c530301c2383a769407"
+  },
+  "EHC": {
+    "name": "Encompass Health Corporation",
+    "cik": "785161",
+    "sha256": "e4ec9600ea5724ef55204fe21b886d452a58d6313a40e3c5986a0284a71e7ebe"
+  },
+  "GHRS": {
+    "name": "GH Research PLC",
+    "cik": "1855129",
+    "sha256": "a756e5cddb6eea0da6ff9c7fa3fb000e8d1cfabd9c42a67f9cdf317a85d98e72"
+  },
+  "GTY": {
+    "name": "Getty Realty Corp.",
+    "cik": "1052752",
+    "sha256": "7b4ca196be078b62e4839ed4a4b3c668cd777da9cf3037ed74b22c89ac79ab4f"
+  },
+  "INDP": {
+    "name": "Indaptus Therapeutics, Inc.",
+    "cik": "1857044",
+    "sha256": "bbd5c29ff86fdb31be16bdaa6c6d3044acd879d501d7828e278abaf9d118e50f"
+  },
+  "IPHYF": {
+    "name": "Innate Pharma SA",
+    "cik": "1598599",
+    "sha256": "05114a813be13bcf81a6a6a25de31b5a2a009e7adabf0edc9b332505a4592a0b"
+  },
+  "LBRDK": {
+    "name": "Liberty Broadband Corporation",
+    "cik": "1611983",
+    "sha256": "9bbabf06a825b9e0f68c48cf725605c2b4c696fbefdff070487ac8f61804d3ec"
+  },
+  "LEGT": {
+    "name": "Legato Merger Corp. III",
+    "cik": "2002038",
+    "sha256": "7c2b57ccf478b188f49c08605a633161690646d831242378eea4c620556bb8bc"
+  },
+  "MGRE": {
+    "name": "Affiliated Managers Group, Inc.",
+    "cik": "1004434",
+    "sha256": "6b702e09b0904f67fc632189b1c5d326faa22f0cd4bc269760f46f7aaffcb7eb"
+  },
+  "ROK": {
+    "name": "Rockwell Automation, Inc.",
+    "cik": "1024478",
+    "sha256": "01c9ff3ffabe1f2c00320479cf73cbec48485af224e1909c9fd60c0745ced520"
+  },
+  "RWT-PA": {
+    "name": "Redwood Trust, Inc.",
+    "cik": "930236",
+    "sha256": "7026a54a6b8d9bdbc34a2e53561090f59c87ad8db1f866e0cc37c5e7052e8252"
+  },
+  "SWKH": {
+    "name": "SWK Holdings Corporation",
+    "cik": "1089907",
+    "sha256": "2c46dcb31cc410cece7f8e54740d4d6955ec5acc70a7e9e8823d7c4651b335a2"
+  },
+  "USB-PA": {
+    "name": "U.S. Bancorp",
+    "cik": "36104",
+    "sha256": "1e8db8bf5eeedb17505090af39db170079d7af2f7fb51b75135d144125c1313b"
+  },
+  "ZURA": {
+    "name": "Zura Bio Limited",
+    "cik": "1855644",
+    "sha256": "878c777786d2ec77d5864a5fc7c38dbd28142abdb789014a5d11d7535f7f3245"
+  }
+}
