@@ -325,20 +325,78 @@ def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
 @pytest.mark.parametrize(
     ("command", "advice"),
     [
-        (["rnu"], "did you mean run?"),
+        (["rnu"], 'did you mean "run"?'),
         (["run"], "minicomb run PIPELINE [ITEMS] --out RECORD"),
-        (["run", "a.py:pipe", "--ot", "june"], "did you mean --out?"),
+        (["run", "a.py:pipe", "--ot", "june"], 'did you mean "--out"?'),
         (["run", "a.py:pipe", "items", ""], "'' is one argument too many"),
         (["run", "a.py:pipe", "--dry=1"], "--dry takes no value"),
         (["run", "a.py:pipe"], "--out runs/june"),
         (["run", "a.py:pipe", "--out", "june", "--set", "run.attempts"], "--set run.attempts=5"),
         (["run", "a.py:pipe", "--out", "june", "--at-once", "0"], "--at-once 0: expected a whole number, at least 1"),
         (["run", "a.py:pipe", "--out", "june", "--again", "done"], "--redo STEP"),
+        (["list"], "there are run, watch, show"),
+        (["help", "list"], "there are run, watch, show"),
     ],
 )
 def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys, command, advice):
     assert main(command) == 2
     assert advice in capsys.readouterr().err
+
+
+def test_a_wrong_name_is_answered_with_the_right_one(capsys):
+    write("birds", "    pass\n")
+    for id in ("Heron", "owl"):
+        Path("items", id).mkdir(parents=True)
+    Path("minicomb.toml").write_text('[agent.writer]\nmodel = "some/model"\n')
+    run = ["run", "birds.py:pipe", "items/", "--out", "runs/june"]
+    assert main([*run, "--only", "items/Heron/"]) == 0, "as the shell completes it"
+    assert main(["show", "runs/june", "Heron/"]) == 0
+    assert "Heron   done" in capsys.readouterr().out
+
+    def error(*command: str) -> str:
+        assert main(command) == 2
+        return capsys.readouterr().err
+
+    assert 'did you mean "Heron"?' in error("show", "runs/june", "heron")
+    assert 'did you mean "Heron"?' in error("show", "runs/june", "he"), "it begins like that"
+    assert "there is Heron" in error("show", "runs/june", "x")
+    assert 'did you mean "owl"?' in error(*run, "--only", "olw")
+    assert 'did you mean "runs/june"?' in error("show", "runs/jun")
+    assert "holds no record; there is runs/june" in error("show", "runs/x"), "that it is in runs says nothing"
+    assert "there is runs/june" in error("watch", "runs")
+    assert "such as birds.py:pipe; there is pipe" in error("run", "birds.py", "items/", "--out", "runs/july")
+    assert 'did you mean "pipe"?' in error("run", "birds.py:pip", "items/", "--out", "runs/july")
+    assert 'did you mean "birds.py"?' in error("run", "bird.py:pipe", "items/", "--out", "runs/july")
+    assert 'did you mean "items"?' in error("run", "birds.py:pipe", "item", "--out", "runs/july")
+    assert "there is no such folder\n" in error("run", "birds.py:pipe", "elsewhere/animals", "--out", "runs/july")
+    assert 'a run without ITEMS has no item "x"' in error("run", "birds.py:pipe", "--only", "x", "--dry")
+
+
+def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(capsys):
+    write("sets", "    pass\n")
+    Path("minicomb.toml").write_text('[agent.default]\nmodel = "some/model"\n[agent.writer]\nmodel = "some/model"\n')
+
+    def notes(*names: str) -> list[str]:
+        options = [part for name in names for part in ("--set", f"agent.{name}.model=other/model")]
+        assert main(["run", "sets.py:pipe", "--dry", *options]) == 0
+        return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
+
+    assert notes("writter") == ["note: --set makes a new table agent.writter; did you mean agent.writer?"]
+    assert notes("defualt") == ["note: --set makes a new table agent.defualt; did you mean agent.default?"]
+    assert notes("judge_a", "judge_b", "painter", "writer", "default") == []
+
+
+def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys):
+    assert main(["help"]) == 0
+    assert "/docs/pipelines.md" in capsys.readouterr().out
+    for command in ("run", "watch", "show"):
+        assert main(["help", command]) == 0
+        shown = capsys.readouterr().out
+        assert "Exit code: " in shown
+        assert main([command, "--help"]) == 0
+        assert capsys.readouterr().out == shown
+    assert main(["--version"]) == 0
+    assert re.fullmatch(r"minicomb \d+\.\d+\.\d+\S*\n", capsys.readouterr().out)
 
 
 def test_output_that_cannot_show_our_marks_gets_question_marks(monkeypatch):

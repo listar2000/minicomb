@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import difflib
 import importlib
 import inspect
 import operator
 import tomllib
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from importlib.metadata import version
@@ -15,7 +14,7 @@ from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, get_args, get_type_hints
 
-from minicomb.errors import SettingsError
+from minicomb.errors import SettingsError, closest, instead
 
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
@@ -198,6 +197,18 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     return settings
 
 
+def misspelt(path: Path, overrides: Iterable[str]) -> list[tuple[str, str]]:
+    """The tables that `overrides` add to the file, such as `agent.writter`, each with the one that was probably meant.
+    A new table changes nothing for the old one, and nobody would notice."""
+    tables = _read_file(path) if path.exists() else {}
+    found = []
+    for kind, name in dict.fromkeys(tuple(key.split(".")[:2]) for key in overrides if key.count(".") > 1):
+        known = {*tables.get(kind, {}), DEFAULT}
+        if kind in _NAMED and name not in known and (meant := closest(name, known, alike=0.75)):
+            found.append((f"{kind}.{name}", f"{kind}.{meant}"))
+    return found
+
+
 def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
     """Make the plug-in that `use` names. `kind` is `endpoint`, `harness`, `sandbox` or `trials`.
 
@@ -270,7 +281,9 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
     """
     for key, table in tables.items():
         if key not in _TABLES:
-            raise SettingsError(f'{source}: no such table "{key}"; {_instead(key, _TABLES)}')
+            of_run = key in {each.name for each in fields(RunSettings)}
+            meant = f'did you mean "run.{key}"?' if of_run else instead(key, _TABLES)
+            raise SettingsError(f'{source}: no such table "{key}"; {meant}')
         _check_type(table, (dict,), f"{source}: {key}")
 
     def one[T](kind: type[T], key: str) -> T:
@@ -336,7 +349,7 @@ def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> d
     arguments = {}
     for key, value in table.items():
         if key not in types:
-            raise SettingsError(f'{where}: no such key "{key}"; {_instead(key, types)}')
+            raise SettingsError(f'{where}: no such key "{key}"; {instead(key, types)}')
         wanted = get_args(types[key]) if isinstance(types[key], UnionType) else (types[key],)
         _check_type(value, [accepted for part in wanted for accepted in _FROM_TOML[part]], f"{where}.{key}")
         for limit, number in limits[key].items():
@@ -360,9 +373,4 @@ def _check_options(plugin: Callable[..., Any], options: Mapping[str, Any]) -> No
         return
     for name in options:
         if name not in parameters:
-            raise SettingsError(f'no such option "{name}"; {_instead(name, parameters)}')
-
-
-def _instead(name: str, known: Collection[str]) -> str:
-    close = difflib.get_close_matches(name, known, n=1)
-    return f'did you mean "{close[0]}"?' if close else f"known: {', '.join(known) or 'none'}"
+            raise SettingsError(f'no such option "{name}"; {instead(name, parameters)}')

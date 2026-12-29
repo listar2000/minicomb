@@ -1,6 +1,6 @@
 # Command line
 
-For anyone running a pipeline. The command line is the only public way to start and follow a run.
+For anyone running a pipeline. The command line is the only public way to start and follow a run. `--help` after a command shows what it takes, and `minicomb --version` the version.
 
 ## `minicomb run PIPELINE [ITEMS] --out RECORD`
 

@@ -61,6 +61,12 @@ def print_error(text: str) -> None:
     console.print(Text.assemble(("error: ", "bold red"), typed(text)), soft_wrap=not console.is_terminal)
 
 
+def print_note(text: str) -> None:
+    """Something that may be a mistake, but does not have to be."""
+    console = _console(stderr=True)
+    console.print(Text.assemble(("note: ", "bold yellow"), typed(text)), soft_wrap=not console.is_terminal)
+
+
 def print_bug(error: Exception) -> None:
     """Show where the pipeline's own code broke while it was imported."""
     around = ("importlib", str(Path(__file__).parents[1]))
@@ -255,7 +261,7 @@ def numbered(id: str, parts: Sequence[Part], number: str) -> Part:
     if part is None:
         count = sum(part.number > 0 for part in parts)
         raise MinicombError(
-            f"{id} has no attempt {number}; " + (f"it has 1 to {count}" if count else "it has none yet")
+            f"{id} has no attempt {number}; " + (f"the last is {count}" if count else "it has none yet")
         )
     return part
 
