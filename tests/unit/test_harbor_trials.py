@@ -137,23 +137,43 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
 
 @pytest.mark.parametrize("folder", ["agent", "steps/second/agent"])
 @pytest.mark.parametrize(
-    ("replies", "reward"),
-    [(["toolUse", "error"], None), (["error", "toolUse", "stop"], 0), ([], 0)],
-    ids=["cut off", "a call that worked when it was repeated", "no replies"],
+    ("replies", "is_cut_off"),
+    [
+        (["", '402: {"message":"Insufficient credits"}'], True),
+        (["Connection error.: read ECONNRESET"], True),
+        (["503: overloaded", ""], False),
+        (["400: maximum context length is 32768 tokens"], False),
+        (["Provider finish_reason: content_filter"], False),
+        ([], False),
+    ],
+    ids=["no money", "no connection", "a call that worked when repeated", "a full context", "a refusal", "no reply"],
 )
-async def test_a_trial_that_the_solvers_model_cut_off_has_no_reward(run, folder, replies, reward):
-    # What Harbor writes for `pi`, which exits with 0 after such a call.
-    steps = [{"source": "user", "message": "Go."}]
-    steps += [{"source": "agent", "extra": {"stop_reason": reason}} for reason in replies]
+@pytest.mark.parametrize("reward", [0, 1])
+async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(
+    run, folder, replies, is_cut_off, reward
+):
+    # What `pi` prints. It exits with 0 after any of these, so Harbor reports no error.
+    ends = [{"stopReason": "error", "errorMessage": reply} if reply else {"stopReason": "stop"} for reply in replies]
+    lines = [json.dumps({"type": "turn_end", "message": end}, separators=(",", ":")) for end in ends]
+    log = "\n".join([*lines, '{"type":"agent_settled"}', '{"type":"turn_end","mess'])
     write = f"""
 for trial in folder.glob("task__*"):
-    agent = trial / {folder!r}
-    agent.mkdir(parents=True)
-    (agent / "trajectory.json").write_text(json.dumps({{"steps": {steps!r}}}))
+    (trial / {folder!r}).mkdir(parents=True)
+    (trial / {folder!r} / "pi.txt").write_text({log!r})
 """
-    for trial in await run(result({"reward": 0}) + write):
-        assert trial.reward == reward
-        assert reward == 0 or "the last call of the solver's model failed" in trial.error
+    for trial in await run(result({"reward": reward}) + write):
+        assert trial.reward == (None if is_cut_off else reward)
+        assert not is_cut_off or replies[-1] in trial.error
+
+
+async def test_a_solver_that_was_too_slow_keeps_its_reward_although_its_last_call_had_failed(run):
+    log = '{"type":"turn_end","message":{"stopReason":"error","errorMessage":"503: overloaded"}}'
+    write = f"""
+for trial in folder.glob("task__*"):
+    (trial / "agent").mkdir()
+    (trial / "agent/pi.txt").write_text({log!r})
+"""
+    assert [trial.reward for trial in await run(result({"reward": 0}, "AgentTimeoutError") + write)] == [0, 0]
 
 
 @pytest.mark.parametrize(

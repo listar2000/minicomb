@@ -48,6 +48,9 @@ _LOG_S = 60
 _LATE_S = 12
 """How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
+_SERVICE_FAILED = re.compile(r"^(40[1-489]|429|5\d\d)\b|(connection|network).?error|timed out", re.IGNORECASE)
+"""How `pi` says that the model's service is at fault. A refusal or a full context, often a 400, is the solver's own."""
+
 
 class HarborRunner:
     def __init__(self, *, env: Mapping[str, str] | None = None, **job: Any) -> None:
@@ -228,10 +231,10 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     # Harbor does not notice every fault of the service: Claude Code tries a refused key again until its time is up.
     if any(part["exception_info"] and (part["agent_result"] or {}).get("n_output_tokens") == 0 for part in parts):
         return Trial(None, folder, f"the solver's model never answered: {error}", usage)
-    # And `pi` ends without an error when a model call fails for good. Only the solver's steps show it.
-    replies = [*folder.glob("agent/trajectory.json"), *folder.glob("steps/*/agent/trajectory.json")]
-    if any(_was_cut_off(trajectory) for trajectory in replies):
-        return Trial(None, folder, "the last call of the solver's model failed; its log in agent/ says why", usage)
+    # And `pi` ends without an error when it gives up on a call to its model.
+    for log in [] if faults else [*folder.glob("agent/pi.txt"), *folder.glob("steps/*/agent/pi.txt")]:
+        if _SERVICE_FAILED.search(reason := _last_error(log)):
+            return Trial(None, folder, f"the solver's model stopped answering: {reason}", usage)
     if len(rewards) > 1 and "reward" not in rewards:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
         return Trial(None, folder, error, usage)
@@ -239,13 +242,14 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     return Trial(float(reward), folder, usage=usage)
 
 
-def _was_cut_off(trajectory: Path) -> bool:
-    """Whether the last reply in the solver's steps, as Harbor writes them down, is an error."""
-    try:
-        *_, last = (step for step in json.loads(trajectory.read_text())["steps"] if step["source"] == "agent")
-    except (OSError, ValueError, KeyError):  # Harbor can do without this file. No reply at all is a ValueError too.
-        return False
-    return (last.get("extra") or {}).get("stop_reason") == "error"
+def _last_error(log: Path) -> str:
+    """Why the last call in a log of `pi` failed. It is empty if the call did not fail."""
+    last: dict[str, Any] = {}
+    for line in log.read_text(errors="replace").splitlines():
+        if line.startswith('{"type":"turn_end"'):
+            with suppress(ValueError):  # Half a line, when the sandbox ended.
+                last = json.loads(line)["message"]
+    return last.get("errorMessage") or "" if last.get("stopReason") == "error" else ""
 
 
 async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:
