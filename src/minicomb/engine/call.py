@@ -412,10 +412,12 @@ def _delete_copies(folder: Path, result: Any) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def _key(name: str, ws: Workspace, arguments: Mapping[str, Any]) -> str:
-    def hash_of(files: Workspace) -> str:
-        return _hash(fingerprint(files))
+def hash_of(files: Workspace) -> str:
+    """It differs when anything in the files does that a saved call depends on."""
+    return _hash(fingerprint(files))
 
+
+def _key(name: str, ws: Workspace, arguments: Mapping[str, Any]) -> str:
     return _hash([name, hash_of(ws), encode(dict(arguments), hash_of)])
 
 

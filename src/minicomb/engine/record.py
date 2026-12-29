@@ -256,12 +256,17 @@ class ItemWriter:
         self._numbers = itertools.count(1)
         self._showing = threading.Lock()
         self._copies = Path()
+        self._input: str | None = None
         self._stay: list[Path] = []
         """What `new_folder` made."""
 
     def status(self) -> Status | None:
         """How the item ended, or None if it has to run."""
         return (_outcome(self._folder) or {"status": None})["status"]
+
+    def input(self) -> str | None:
+        """What `start` was told of its folder, for an item that has ended."""
+        return (_outcome(self._folder) or {}).get("input")
 
     def restart(self, *, forgive: bool, redo: Collection[str]) -> None:
         """Forget how the item ended, and the saved calls in the steps that `redo` names. With `forgive`, also forget
@@ -278,8 +283,10 @@ class ItemWriter:
         # And these after it, so that no item counts as done without them.
         shutil.rmtree(self._results, ignore_errors=True)
 
-    def start(self, files: Workspace, copies: Path) -> None:
-        """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`."""
+    def start(self, files: Workspace, copies: Path, input: str | None) -> None:
+        """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`. `input`
+        is a hash of the item's own folder, if it has one."""
+        self._input = input
         (self._folder / "calls").mkdir(parents=True, exist_ok=True)
         self._copies = copies
         self._unused = self._calls()
@@ -375,7 +382,7 @@ class ItemWriter:
             self._results.parent.mkdir(exist_ok=True)
             new.rename(self._results)
         shutil.rmtree(new, ignore_errors=True)
-        ended = {"status": status, "reason": reason, "problems": problems, "value": value}
+        ended = {"status": status, "reason": reason, "problems": problems, "value": value, "input": self._input}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
 
     def new_folder(self, group: str, name: str) -> Path:

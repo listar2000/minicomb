@@ -17,7 +17,7 @@ from rich.text import Text
 from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials
 from minicomb.cli.text import clean, cost, duration, in_short, pad, reason_of
-from minicomb.engine.events import Event, ItemState, RunState, fold
+from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
 from minicomb.engine.history import History
 
 
@@ -72,7 +72,7 @@ def _draw(
     def show(event: Event) -> None:
         with lock:
             if event.kind == "run_started" and state.items:
-                console.print(Text(goes_on(state, event.data["items"], event.data["only"])), soft_wrap=True)
+                console.print(*_goes_on(state, event), sep="\n", soft_wrap=True)
             state.apply(event)
             if history:
                 history.apply(event)
@@ -82,6 +82,10 @@ def _draw(
         yield show
     finally:
         live.stop()
+
+
+def _goes_on(state: RunState, event: Event) -> list[Text]:
+    return goes_on(state, Plan(event.data["items"], event.data["changed"]), event.data["only"])
 
 
 _ENDS = ("checks_ended", "call_saved", "call_stopped", "step_ended")
@@ -109,7 +113,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
                 if item.status == "running" and only in (None, item.id):
                     tell(item, event.at)
         if event.kind == "run_started" and state.items:
-            print(goes_on(state, event.data["items"], event.data["only"]), flush=True)
+            print(*(line.plain for line in _goes_on(state, event)), sep="\n", flush=True)
         state.apply(event)
         item = state.items.get(event.item or "")
         if item and only in (None, item.id) and event.kind not in _ENDS:

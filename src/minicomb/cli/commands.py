@@ -261,11 +261,11 @@ def _run(options: argparse.Namespace) -> int:
         "redo": options.redo,
     }
     if options.dry:
-        ids = check_run(pipeline, items, settings, out, **chosen)
-        print_all(*describe_plan(pipeline.name, ids, settings), Text())
+        plan = check_run(pipeline, items, settings, out, **chosen)
+        print_all(*describe_plan(pipeline.name, plan.items, settings), Text())
         if out and (before := Record(out).state()).items:
-            print_all(goes_on(before, ids, options.only))
-        if ids:
+            print_all(*goes_on(before, plan, options.only))
+        if plan.items:
             print_all("Ready to run. Nothing was started.")
             print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0

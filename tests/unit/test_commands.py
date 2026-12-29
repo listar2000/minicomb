@@ -258,6 +258,35 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert re.search(r"3 items +0:00 +\$0\.00 +0 tokens +last run 0:00 \$0\.00", resumed)
 
 
+def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
+    write("tells", "    if ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
+    for id, topic in (("heron", "rain"), ("newt", "fog"), ("owl", "wind")):
+        Path("items", id).mkdir(parents=True)
+        Path("items", id, "topic.md").write_text(topic)
+    command = ["run", "tells.py:pipe", "items", "--out", "june"]
+
+    def said(*options: str) -> str:
+        main([*command, *options])
+        return capsys.readouterr().out
+
+    said()
+    assert "changed" not in said()
+    assert "To run it again all the same, add --redo pipe.\n" in said("--only", "owl", "--dry")
+
+    Path("items/heron/topic.md").write_text("snow")
+    one = "The folder of heron has changed since then. To run it again, add --redo pipe --only heron\n"
+    assert one in said()
+    assert one in said("--dry")
+    assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
+
+    Path("items/newt/topic.md").write_text("ice")
+    both = "The folders of heron, newt have changed since then. To run them again, add --redo pipe --only heron"
+    assert f"{both} --only newt\n" in said("--dry")
+    assert "This run goes on with 2 items.\n" in said(*both.split()[-4:], "--only", "newt")
+    assert "✓ 3 done" in said()
+    assert "changed" not in said()
+
+
 def test_dry_finds_a_record_that_a_run_could_not_use(capsys):
     for name in ("sings", "swims"):
         write(f"{name}_first", "    pass\n")

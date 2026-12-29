@@ -9,7 +9,7 @@ from typing import Any, Literal
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "run_started",  # pipeline: str, items: list[str] that this run starts, only: list[str] that `--only` named
+    "run_started",  # pipeline: str, only: list[str] that `--only` named, and items and changed: see `Plan`
     "item_started",
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
@@ -53,6 +53,16 @@ class Event:
     turn belongs to the call whose checks asked it."""
     turn: int | None = None
     """Which turn or `solve` of the run it is about, because several can go on at once."""
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a run does with the items that it was asked for."""
+
+    items: list[str]
+    """The IDs of those that it runs."""
+    changed: list[str]
+    """Those that ended before and stay as they are, although their folder has changed since then."""
 
 
 @dataclass(frozen=True)

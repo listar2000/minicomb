@@ -10,7 +10,7 @@ runs/june/
 ├── harbor/               what Harbor wrote about each trial, if there were any
 └── items/<id>/
     ├── workspace/        its files after the last step that finished
-    ├── outcome.json      status, reason, problems, value
+    ├── outcome.json      status, reason, problems, value, and a hash of its input
     └── calls/            saved calls: their files, problems, chat and sessions
 ```
 

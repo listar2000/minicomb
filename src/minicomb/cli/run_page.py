@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import re
+import shlex
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import accumulate
@@ -27,12 +28,14 @@ from minicomb.cli.text import (
     flow,
     in_short,
     many,
+    only_option,
     pad,
     reason_of,
     those_that_stop,
     tokens,
+    typed,
 )
-from minicomb.engine.events import ItemState, RunState, Status
+from minicomb.engine.events import ItemState, Plan, RunState, Status
 from minicomb.engine.history import Spent
 
 _RETRY = ("↻", "magenta")
@@ -345,14 +348,24 @@ def _too_many(rows: list[int], room: int) -> int:
 # The totals
 
 
-def goes_on(before: RunState, ids: Collection[str], only: Collection[str]) -> str:
-    """What a run does in a record that has one already: which items it runs, and which it leaves as they are."""
-    kept = [item.status for id, item in before.items.items() if id not in ids and (id in only or not only)]
+def goes_on(before: RunState, plan: Plan, only: Collection[str]) -> list[Text]:
+    """What a run does in a record that has one already: which items it runs, which it leaves as they are, and how to
+    run those again that someone may expect it to run."""
+    kept = [item.status for id, item in before.items.items() if id not in plan.items and (id in only or not only)]
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
-    runs = f"This run goes on with {many(len(ids), 'item')}." if ids else "There is nothing left to run."
-    if not counts:
-        return runs
-    return f"{runs} {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
+    says = f"This run goes on with {many(len(plan.items), 'item')}." if plan.items else "There is nothing left to run."
+    if counts:
+        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
+    if not plan.changed:
+        hint = f"To run it again all the same, add --redo {before.pipeline}." if only and not plan.items else ""
+        return [Text(says), *([typed(hint)] if hint else [])]
+    if len(plan.changed) == 1:
+        which, again = f"The folder of {plan.changed[0]} has", "it"
+    else:
+        which, again = f"The folders of {', '.join(map(clean, plan.changed))} have", "them"
+    named = shlex.join(option for id in plan.changed for option in only_option(id))
+    hint = f"{which} changed since then. To run {again} again, add --redo {before.pipeline} {named}"
+    return [Text(says), typed(hint)]
 
 
 def _totals(state: RunState, now: float, width: int) -> list[Text]:

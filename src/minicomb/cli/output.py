@@ -29,6 +29,7 @@ from minicomb.cli.text import (
     flow,
     in_columns,
     many,
+    only_option,
     path_here,
     typed,
 )
@@ -183,11 +184,7 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
 
 def to_resume(record: Record, state: RunState, *options: str) -> str:
     """The command that goes on with a run, and starts only what the last one was for."""
-    return _again(record, *(option for id in state.only for option in _only(id)), *options)
-
-
-def _only(id: str) -> Sequence[str]:
-    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
+    return _again(record, *(option for id in state.only for option in only_option(id)), *options)
 
 
 def _again(record: Record, *options: str) -> str:
@@ -229,7 +226,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
         rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "what the agent did, and all that was found"))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
-        rows.append((typed(_again(record, *options, *_only(id))), "try it again"))
+        rows.append((typed(_again(record, *options, *only_option(id))), "try it again"))
     below += [Text(), *in_columns(*rows, width=width)] if rows else []
 
     page = item_page(item, parts, now, width)

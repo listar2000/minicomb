@@ -216,5 +216,9 @@ def path_here(path: Path) -> str:
     return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
 
 
+def only_option(id: str) -> Sequence[str]:
+    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
+
+
 def as_argument(id: str) -> str:
     return f"-- {shlex.quote(id)}" if id.startswith("-") else shlex.quote(id)
