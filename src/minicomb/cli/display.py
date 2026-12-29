@@ -15,7 +15,7 @@ from rich.live import Live
 from rich.text import Text
 
 from minicomb.cli.item_page import live_item_page
-from minicomb.cli.run_page import at_work, live_page, retry_or_trials
+from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials
 from minicomb.cli.text import clean, cost, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.history import History
@@ -71,7 +71,10 @@ def _draw(
 
     def show(event: Event) -> None:
         with lock:
+            resumed = event.kind == "run_started" and bool(state.items)
             state.apply(event)
+            if resumed:
+                console.print(*goes_on(state), sep="\n", soft_wrap=True)
             if history:
                 history.apply(event)
         live.start()
@@ -106,7 +109,10 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             for item in state.items.values():
                 if item.status == "running" and only in (None, item.id):
                     tell(item, event.at)
+        resumed = event.kind == "run_started" and bool(state.items)
         state.apply(event)
+        if resumed:
+            print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
         item = state.items.get(event.item or "")
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at)
@@ -120,6 +126,6 @@ def _what(state: RunState, item: ItemState, now: float) -> str:
         parts = [at_work(item), retry_or_trials(item)]
     else:
         ended = sum(each.ended_at is not None for each in state.items.values())
-        parts = [duration(now - (item.started_at or now)), cost(item), f"{ended}/{len(state.items)} ended"]
+        parts = [duration(item.seconds(now)), cost(item), f"{ended}/{len(state.items)} ended"]
         parts.append(clean(reason_of(item)))
     return "  ".join(part for part in [*parts, in_short(item.problems) if item.problems else ""] if part)

@@ -17,7 +17,7 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from minicomb.cli.item_page import item_page, part_page
-from minicomb.cli.run_page import final_page
+from minicomb.cli.run_page import asked_for, final_page, goes_on
 from minicomb.cli.text import (
     ENDLESS,
     MARKS,
@@ -29,12 +29,13 @@ from minicomb.cli.text import (
     flow,
     in_columns,
     many,
+    only_option,
     path_here,
     typed,
 )
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, spent_by_agent
-from minicomb.engine.record import Record
+from minicomb.engine.record import Command, Record
 from minicomb.errors import MinicombError
 from minicomb.settings import Settings
 
@@ -111,7 +112,7 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
         for key, given in tables.items()
     ]
     title = Text.assemble((name, "bold"), (f"   {many(len(ids), 'item')}", "dim"))
-    return [title, Text(), *flow(first, width), Text(), *in_columns(*pairs, width=width)]
+    return [title, Text(), *flow(first, width), *([Text()] if first else []), *in_columns(*pairs, width=width)]
 
 
 def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
@@ -146,11 +147,6 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
     return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width)]
 
 
-def asked_for(state: RunState) -> Sequence[str]:
-    """The items that the last run was for. Others in the record may wait, but nobody asked for them."""
-    return state.only or tuple(state.items)
-
-
 def count_left(state: RunState) -> int:
     """How many items still wait that the last run was for."""
     return sum(state.items[id].status == "waiting" for id in asked_for(state))
@@ -170,29 +166,43 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
         does = ["go on with what is left"] if ids["waiting"] else []
         does += ["try what failed again"] if ids["failed"] else []
         rows.append((typed(to_resume(record, state)), ", and ".join(does)))
-    if phase != "live" and ids["rejected"]:
-        rest = ids["waiting"] or ids["failed"]
-        rows.append(
-            (
-                typed(to_resume(record, state, "--again", "rejected")),
-                f"{'the same, and ' if rest else ''}try what was rejected again",
-            )
-        )
+    if phase != "live":
+        rows += _run_again(record, state)
     return in_columns(*rows, width=width) if rows else []
 
 
-def to_resume(record: Record, state: RunState, *options: str) -> str:
+def describe_resumed(record: Record, state: RunState, command: Command) -> list[Text]:
+    """What `command` would do in a record that has a run already, and how to run more than that. `state` is the one
+    just after its start."""
+    rows = _run_again(record, state, command)
+    return [*goes_on(state), Text(), *(in_columns(*rows, (), width=width_here()) if rows else [])]
+
+
+def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[Text, str]]:
+    """The commands for items that ended and that a run leaves as they are, for `command` or else for the last run."""
+    ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
+    rows = []
+    if ids["rejected"]:
+        rest = ids["waiting"] or ids["failed"]
+        does = f"{'the same, and ' if rest else ''}try what was rejected again"
+        rows.append((typed(to_resume(record, state, "--again", "rejected", command=command)), does))
+    changed = [id for id in ids["done"] if id in state.plan.changed]
+    named = ids["done"] if state.only and not state.plan.items else []
+    if changed or named:
+        does = "run again what has changed since it was done" if changed else "run again what is done already"
+        only = [option for id in changed or named for option in only_option(id)]
+        rows.append((typed(_again(record, "--redo", state.pipeline, *only, command=command)), does))
+    return rows
+
+
+def to_resume(record: Record, state: RunState, *options: str, command: Command | None = None) -> str:
     """The command that goes on with a run, and starts only what the last one was for."""
-    return _again(record, *(option for id in state.only for option in _only(id)), *options)
+    return _again(record, *(option for id in state.only for option in only_option(id)), *options, command=command)
 
 
-def _only(id: str) -> Sequence[str]:
-    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
-
-
-def _again(record: Record, *options: str) -> str:
-    """The command that goes on with a run."""
-    command = record.command
+def _again(record: Record, *options: str, command: Command | None = None) -> str:
+    """The command that goes on with a run, as `command` or else the last one began it."""
+    command = command or record.command
     if command is None:
         return shlex.join(["minicomb", "run", "...", *options])
     path = record.path.absolute()
@@ -229,7 +239,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
         rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "what the agent did, and all that was found"))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
-        rows.append((typed(_again(record, *options, *_only(id))), "try it again"))
+        rows.append((typed(_again(record, *options, *only_option(id))), "try it again"))
     below += [Text(), *in_columns(*rows, width=width)] if rows else []
 
     page = item_page(item, parts, now, width)

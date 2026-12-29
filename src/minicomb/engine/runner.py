@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from minicomb.engine.call import Call, Run, in_thread, unwrapped
-from minicomb.engine.events import Event, RunState, Status
+from minicomb.engine.call import Call, Run, hash_of, in_thread, unwrapped
+from minicomb.engine.events import Event, Plan, RunState, Status
 from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.record import Command, Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
@@ -47,11 +47,41 @@ def load_pipeline(reference: str) -> Step:
     return found
 
 
-def check_run(pipeline: Step, items: Path | None, settings: Settings, *, only: Collection[str] = ()) -> list[str]:
-    """The IDs of the items that `run_pipeline` would run in a new record. Start nothing, and raise `SettingsError` for
-    what it would."""
+def check_run(
+    pipeline: Step,
+    items: Path | None,
+    settings: Settings,
+    out: Path | None = None,
+    *,
+    only: Collection[str] = (),
+    again: Collection[Literal["rejected", "failed"]] = ("failed",),
+    redo: Collection[str] = (),
+) -> Plan:
+    """What `run_pipeline` would do, in a new record if `out` is None. Start nothing, and raise `SettingsError` for what
+    it would."""
     folders, _ = _prepare(pipeline, items, settings, only)
-    return list(folders)
+    if out is None:
+        return Plan(list(folders))
+    record = RecordWriter(out, Secrets(()))
+    record.check(pipeline.name)
+    return _plan(record, folders, again, _items_that_called(redo, out))
+
+
+def _plan(
+    record: RecordWriter,
+    folders: Mapping[str, Path | None],
+    again: Collection[Literal["rejected", "failed"]],
+    redone: Collection[str],
+) -> Plan:
+    plan = Plan()
+    for id, folder in folders.items():
+        item = record.item(id)
+        status = item.status()
+        if status is None or status in again or id in redone:
+            plan.items.append(id)
+        elif folder and item.input() and item.input() != hash_of(Workspace(folder)):
+            plan.changed.append(id)
+    return plan
 
 
 async def run_pipeline(
@@ -86,16 +116,13 @@ async def run_pipeline(
     run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
 
-    def make_ready() -> list[str]:
-        """The items to run, after forgetting what they should not reuse."""
-        chosen = []
-        for id in folders:
+    def make_ready() -> Plan:
+        """What to run, after forgetting what it should not reuse."""
+        plan = _plan(record, folders, again, redone)
+        for id in plan.items:
             item = record.item(id)
-            status = item.status()
-            if status is None or status in again or id in redone:
-                item.restart(forgive=status == "rejected" and status in again, redo=redo)
-                chosen.append(id)
-        return chosen
+            item.restart(forgive=item.status() == "rejected" and "rejected" in again, redo=redo)
+        return plan
 
     async def run_item(id: str) -> None:
         async with at_once:
@@ -114,10 +141,10 @@ async def run_pipeline(
     try:
         await in_thread(record.open, pipeline.name)
         await in_thread(record.describe, pipeline.name, settings, folders, command)
-        chosen = await in_thread(make_ready)
-        run.publish("run_started", pipeline=pipeline.name, items=chosen, only=list(only))
+        plan = await in_thread(make_ready)
+        run.publish("run_started", pipeline=pipeline.name, items=plan.items, only=list(only), changed=plan.changed)
         try:
-            await run_items(chosen)
+            await run_items(plan.items)
         except ExceptionGroup as group:
             raise unwrapped(group) from group
         finally:
@@ -162,8 +189,9 @@ async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> N
 
 
 async def _call_pipeline(item: Call, pipeline: Step, source: Path | None, folder: Path) -> Any:
+    input = await in_thread(hash_of, Workspace(source)) if source else None
     ws = await in_thread(lambda: Workspace(source).fork() if source else Workspace(new_folder()))
-    await in_thread(item.item.start, ws, folder)
+    await in_thread(item.item.start, ws, folder, input)
     item.own = ws.path, PurePosixPath()
     async with item.running():
         return await pipeline(ws, **item.run.settings.pipeline)

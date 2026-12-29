@@ -481,4 +481,4 @@ def test_a_solver_may_be_an_agent_that_only_harbor_knows():
     async def pipeline(ws):
         pass
 
-    assert check_run(pipeline, None, Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")}))
+    assert check_run(pipeline, None, Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")})).items

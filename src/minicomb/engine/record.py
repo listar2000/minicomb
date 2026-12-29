@@ -256,12 +256,17 @@ class ItemWriter:
         self._numbers = itertools.count(1)
         self._showing = threading.Lock()
         self._copies = Path()
+        self._input: str | None = None
         self._stay: list[Path] = []
         """What `new_folder` made."""
 
     def status(self) -> Status | None:
         """How the item ended, or None if it has to run."""
         return (_outcome(self._folder) or {"status": None})["status"]
+
+    def input(self) -> str | None:
+        """What `start` was told of its folder, for an item that has ended."""
+        return (_outcome(self._folder) or {}).get("input")
 
     def restart(self, *, forgive: bool, redo: Collection[str]) -> None:
         """Forget how the item ended, and the saved calls in the steps that `redo` names. With `forgive`, also forget
@@ -278,8 +283,10 @@ class ItemWriter:
         # And these after it, so that no item counts as done without them.
         shutil.rmtree(self._results, ignore_errors=True)
 
-    def start(self, files: Workspace, copies: Path) -> None:
-        """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`."""
+    def start(self, files: Workspace, copies: Path, input: str | None) -> None:
+        """Begin with `files`, and with the calls that earlier runs saved. All private copies are in `copies`. `input`
+        is a hash of the item's own folder, if it has one."""
+        self._input = input
         (self._folder / "calls").mkdir(parents=True, exist_ok=True)
         self._copies = copies
         self._unused = self._calls()
@@ -375,7 +382,7 @@ class ItemWriter:
             self._results.parent.mkdir(exist_ok=True)
             new.rename(self._results)
         shutil.rmtree(new, ignore_errors=True)
-        ended = {"status": status, "reason": reason, "problems": problems, "value": value}
+        ended = {"status": status, "reason": reason, "problems": problems, "value": value, "input": self._input}
         _write_json(self._folder / "outcome.json", self._secrets.clean(ended))
 
     def new_folder(self, group: str, name: str) -> Path:
@@ -416,9 +423,13 @@ class RecordWriter:
         self.state = RunState()
         self._events: BinaryIO | None = None
 
-    def open(self, pipeline: str) -> None:
-        """Take the record for a run of `pipeline`, and make it if there is none. Raise `SettingsError` if it is in use
-        or holds something else."""
+    def check(self, pipeline: str) -> None:
+        """Raise `SettingsError` if `open` would."""
+        self._check_content(pipeline)
+        if Record(self.path).live:
+            raise SettingsError(f"{self.path} is in use by another run")
+
+    def _check_content(self, pipeline: str) -> None:
         run = self.path / "run.json"
         if run.exists():
             other = json.loads(run.read_bytes())["pipeline"]
@@ -426,6 +437,11 @@ class RecordWriter:
                 raise SettingsError(f"{self.path} is a record of {other}, not of {pipeline}; choose another --out")
         elif self.path.exists() and not (self.path.is_dir() and _is_unused(self.path)):
             raise SettingsError(f"{self.path} is not empty and holds no record; choose another --out")
+
+    def open(self, pipeline: str) -> None:
+        """Take the record for a run of `pipeline`, and make it if there is none. Raise `SettingsError` if it is in use
+        or holds something else."""
+        self._check_content(pipeline)
         try:
             self.path.mkdir(parents=True, exist_ok=True)
             self._events = (self.path / "events.jsonl").open("ab", buffering=0)

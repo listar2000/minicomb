@@ -280,8 +280,9 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
             Event("run_ended", 60),
         ]
     )
-    assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3, 50), "stopping makes every step fail"
+    assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3), "stopping makes every step fail"
     assert state.items["b"].cut_off is None
+    assert state.items["a"].seconds(999) == 50
 
     state.apply(event("run_started", pipeline="pipe", items=["a"], only=[]))
     assert state.items["a"].cut_off is None
@@ -325,8 +326,35 @@ def test_the_time_adds_up_over_all_runs_also_one_that_died():
     run = {"pipeline": "pipe", "items": ["a"], "only": []}
     state = fold([Event("run_started", 10, data=run), Event("run_ended", 15), Event("run_started", 100, data=run)])
     state.apply(Event("item_started", 102, "a"))
+    assert state.items["a"].seconds(104) == 2
     state.apply(Event("run_started", 200, data=run))
     assert state.seconds(204) == 5 + 2 + 4
+    assert state.items["a"].seconds(204) == 0, "it had just begun when its run died"
+
+    state.apply(Event("item_started", 201, "a"))
+    state.apply(Event("item_ended", 204, "a", data={"status": "rejected", "reason": "too shy"}))
+    assert state.items["a"].seconds(999) == 3
 
     state.apply(Event("run_ended", 206))
     assert state.seconds(999) == 5 + 2 + 6
+    state.apply(Event("run_started", 300, data=run))
+    state.apply(Event("item_started", 300, "a"))
+    assert state.items["a"].seconds(304) == 3 + 4, "like the cost, it counts all runs"
+
+
+def test_the_last_run_is_told_apart_also_when_the_cost_of_an_earlier_one_is_not_known():
+    def usage(cost_usd: float | None) -> Event:
+        return event("usage", "a", "pipe", input_tokens=100, output_tokens=20, cost_usd=cost_usd)
+
+    run = {"pipeline": "pipe", "items": ["a"], "only": []}
+    state = fold([Event("run_started", 10, data=run), usage(None), Event("run_ended", 15)])
+    assert state.last_run(20) is None, "there is only one"
+
+    for each in (Event("run_started", 30, data=run), usage(0.25), Event("run_ended", 32)):
+        state.apply(each)
+    assert state.last_run(99) == (2, 0.25, False)
+    assert state.some_cost_unknown
+
+    for each in (Event("run_started", 40, data=run), usage(None), Event("run_ended", 43)):
+        state.apply(each)
+    assert state.last_run(99) == (3, 0, True)

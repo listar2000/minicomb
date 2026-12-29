@@ -163,7 +163,7 @@ def pad(text: Text | str, width: int, *, right: bool = False) -> Text:
 
 def flow(parts: Sequence[Text], width: int) -> list[Text]:
     """Put parts on one line, and on the next when they do not fit."""
-    lines = [parts[0].copy()]
+    lines = [part.copy() for part in parts[:1]]
     for part in parts[1:]:
         if lines[-1].cell_len + 3 + part.cell_len <= width:
             lines[-1].append("   ").append_text(part)
@@ -214,6 +214,10 @@ def path_here(path: Path) -> str:
     """A path as one would type it here."""
     path = path.absolute()
     return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
+
+
+def only_option(id: str) -> Sequence[str]:
+    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
 
 
 def as_argument(id: str) -> str:

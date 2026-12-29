@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "run_started",  # pipeline: str, items: list[str] that this run starts, only: list[str] that `--only` named
+    "run_started",  # pipeline: str, only: list[str] that `--only` named, and items and changed: see `Plan`
     "item_started",
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
@@ -56,15 +56,23 @@ class Event:
 
 
 @dataclass(frozen=True)
+class Plan:
+    """What a run does with the items that it was asked for."""
+
+    items: list[str] = field(default_factory=list)
+    """The IDs of those that it runs."""
+    changed: list[str] = field(default_factory=list)
+    """Those that ended before and stay as they are, although their folder has changed since then."""
+
+
+@dataclass(frozen=True)
 class Place:
-    """Where an item was when its run stopped."""
+    """Where an item is, or was when its run stopped."""
 
     step: str = ""
     agent: str = ""
     attempt: int = 0
     attempts: int = 0
-    seconds: float = 0
-    """How long it had run."""
 
 
 @dataclass
@@ -101,6 +109,8 @@ class ItemState:
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
+    earlier_s: float = 0
+    """How long it ran in the earlier runs of the record."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     tokens: int = 0
@@ -127,7 +137,7 @@ class ItemState:
     shows the last entry of each."""
     _rejected_for: tuple[str, ...] = field(default=(), repr=False)
     """The problems of the last step that was rejected, until something else starts."""
-    _place: Place = field(default=Place(), repr=False)
+    place: Place = field(default=Place(), repr=False)
     """Where it is. A step that failed does not change this, because stopping a run makes every step fail."""
 
     def _apply(self, event: Event) -> None:
@@ -140,13 +150,13 @@ class ItemState:
                 self.steps.append(event.step or "")
                 self._attempts[event.step] = 0, 0
                 self._rejected_for = ()
-                self._place = Place(event.step or "")
+                self.place = Place(event.step or "")
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
                 if data.get("outcome") == "rejected":
                     self._rejected_for = self._rejected_for or self._problems.get(event.step, ())
                 if data.get("outcome") != "failed":
-                    self._place = Place(event.step.rpartition("/")[0] if event.step else "")
+                    self.place = Place(event.step.rpartition("/")[0] if event.step else "")
                 for doing in self._by_step():
                     doing.pop(event.step, None)
             case "call_reused":
@@ -156,7 +166,7 @@ class ItemState:
                 _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, event.step, data["agent"])
                 self._rejected_for = ()
-                self._place = Place(event.step or "", data["agent"], data["attempt"], data["attempts"])
+                self.place = Place(event.step or "", data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":
                 _set_last(self._texts, event.step, "")
                 _set_last(self._turns, event.step, [*self._turns.get(event.step, []), data["agent"]])
@@ -224,8 +234,9 @@ class ItemState:
         texts = self._texts, self._retries, self._trials, self._problems
         return self._turns, self._loops, self._checks, self._attempts, *texts
 
-    def place_at(self, now: float) -> Place:
-        return replace(self._place, seconds=now - (self.started_at or now))
+    def seconds(self, now: float) -> float:
+        """How long it has run, over all runs of the record, like its cost."""
+        return self.earlier_s + (self.ended_at or now) - (self.started_at or self.ended_at or now)
 
 
 def _set_last[T](doing: dict[str | None, T], step: str | None, value: T) -> None:
@@ -240,15 +251,27 @@ class RunState:
     items: dict[str, ItemState] = field(default_factory=dict)
     only: tuple[str, ...] = ()
     """The items that `--only` named in the last run, or none. If there are any, the exit code counts just these."""
+    plan: Plan = field(default_factory=Plan)
+    """That of the last run."""
     started_at: float | None = None
     ended_at: float | None = None
     _earlier_s: float = 0
+    _last_run_usd: float = 0
+    _last_run_unknown: bool = False
     _last_at: float = field(default=0, repr=False, compare=False)
-    """How long the earlier runs took, and when something last happened, because a run that died has no end."""
+    """How long the earlier runs took, what the last one cost, and when something last happened, because a run that died
+    has no end."""
 
     def seconds(self, now: float) -> float:
         """How long the pipeline has run, over all runs of the record."""
         return self._earlier_s + (self.ended_at or now) - (self.started_at or now)
+
+    def last_run(self, now: float) -> tuple[float, float, bool] | None:
+        """How many seconds and dollars the last run came to by itself, and whether some of its cost is unknown. None if
+        it is the only one."""
+        if not self._earlier_s:
+            return None
+        return self.seconds(now) - self._earlier_s, self._last_run_usd, self._last_run_unknown
 
     def apply(self, event: Event) -> None:
         """Update the state. An event kind it does not know changes nothing, so old readers survive new events.
@@ -259,29 +282,35 @@ class RunState:
         match event.kind:
             case "run_started":
                 self._earlier_s = self.seconds(self._last_at)
+                self._last_run_usd, self._last_run_unknown = 0, False
                 self.pipeline = event.data["pipeline"]
                 self.only = tuple(event.data["only"])
+                self.plan = Plan(event.data["items"], event.data.get("changed", []))
                 self.started_at = event.at
                 self.ended_at = None
-                self._set_waiting([*self._running(), *event.data["items"]])
+                self._set_waiting([*self._running(), *event.data["items"]], self._last_at)
             case "run_ended":
                 self.ended_at = event.at
-                places = {id: self.items[id].place_at(event.at) for id in self._running()}
-                self._set_waiting(places)
+                places = {id: self.items[id].place for id in self._running()}
+                self._set_waiting(places, event.at)
                 for id, place in places.items():
                     self.items[id].cut_off = place
             case _ if event.item in self.items:
                 self.items[event.item]._apply(event)
+                if event.kind == "usage":
+                    self._last_run_usd += event.data["cost_usd"] or 0
+                    self._last_run_unknown |= event.data["cost_usd"] is None
         self._last_at = event.at
 
     def _running(self) -> list[str]:
         return [id for id, item in self.items.items() if item.status == "running"]
 
-    def _set_waiting(self, ids: Iterable[str]) -> None:
+    def _set_waiting(self, ids: Iterable[str], at: float) -> None:
         for id in ids:
             old = self.items.get(id, ItemState(id))
             self.items[id] = ItemState(
                 id,
+                earlier_s=old.seconds(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
                 tokens=old.tokens,
