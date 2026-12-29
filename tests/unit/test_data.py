@@ -94,9 +94,11 @@ async def test_every_page_can_be_had_as_json(world, show):
     assert item["history"][1]["checks"][1]["scores"] == {"clear": 2, "true": 5}
     assert item["spent_by"].keys() == {"writer", "judge"}
 
+    assert item["checks"][1]["problems"] == item["problems"], "in a check too, a problem is an object"
     assert attempt.items() >= item["history"][1].items()
     assert [turn["agent"] for turn in attempt["turns"]] == ["writer", "judge"]
-    assert [did["text"] for did in attempt["turns"][0]["did"]] == ["I wrote it."]
+    (did,) = attempt["turns"][0]["did"]
+    assert (did["text"], did["after"] < 60) == ("I wrote it.", True)
     assert attempt["files"] == item["last_attempt"]
     assert show("heron", "1")["files"] is None, "the record keeps only those of the last attempt"
 
@@ -140,7 +142,7 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
 
     await world.run(pipeline, {"heron": {}}, command=command)
     (writing,), (asking,), (waiting,) = (seen[name]["items"] for name in ("writer", "editor", "trial"))
-    assert (seen["writer"]["status"], seen["trial"]["resume"]) == ("running", None)
+    assert (seen["writer"]["status"], seen["writer"]["ended_at"], seen["trial"]["resume"]) == ("running", None, None)
     assert writing["at"] == {"step": "pipeline", "agent": "writer", "attempt": 1, "attempts": 2}
     assert asking["at"] == {"step": "pipeline", "agent": "editor", "attempt": None, "attempts": None}
     assert (writing["trials"], writing["quiet_seconds"] >= 0) == (None, True)
@@ -148,6 +150,7 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
 
     run, item = show(), show("heron")
     assert (run["status"], run["resume"]) == ("ended", None), "nothing is left"
+    assert run["ended_at"] >= item["ended_at"] >= item["started_at"] >= run["started_at"]
     assert item["history"][0]["checks"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     assert [row["trials"] for row in item["history"]][-2:] == [None, {"passed": 2, "valid": 2, "trials": 2}]

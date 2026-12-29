@@ -158,7 +158,7 @@ messages   runs/june/items/otter/calls/0003-writer.work/chat.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
-`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
+`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
 
 ## As JSON
 

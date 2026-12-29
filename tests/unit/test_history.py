@@ -315,11 +315,19 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     model = open_record(world.out).state().models
     assert [agents for agents in model.values()] == [["writer"], ["judge"], ["solver"]]
     assert re.search(f"writer   {next(iter(model))}   0:00", attempt)
+    assert re.search("✓ item   1   .* 0:00   passed\n", attempt)
     assert kept.keys() >= {"files", "messages"}
     assert "Write about rain." in kept["messages"].read_text()
 
     assert show("2")[1].keys() == {"messages"}, "a `verify` changes no files"
     assert [path.is_dir() for name, path in show("3")[1].items() if name == "trials"] == [True]
+
+    used = r"writer/1 \(writer\), judge/1 \(judge\), solver/1 \(solver\)\n"
+    assert main(["show", str(world.out)]) == 0
+    assert re.search(f"\nStarted [-0-9]+ [:0-9]+ with {used}", capsys.readouterr().out)
+    await world.run_one(pipeline)
+    assert main(["show", str(world.out)]) == 0
+    assert re.search(f"\nResumed [-0-9]+ [:0-9]+. All runs together used {used}", capsys.readouterr().out)
 
 
 async def test_the_files_of_an_attempt_are_never_those_of_another(world, capsys):

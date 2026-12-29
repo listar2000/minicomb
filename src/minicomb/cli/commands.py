@@ -192,10 +192,12 @@ def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.N
 def _overview() -> list[Text]:
     rows = ((typed(f"  minicomb {command.usage}"), command.summary) for command in _COMMANDS.values())
     commands = in_columns(*rows, width=_help_width())
+    about = "Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough."
+    more = "Add --help to a command to see what it takes. To write a pipeline, begin with"
     return [
-        Text("Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough.\n"),
+        *in_columns((about,), (), width=_help_width()),
         *commands,
-        Text("\nAdd --help to a command to see what it takes. To write a pipeline, begin with"),
+        *in_columns((), (more,), width=_help_width()),
         Text(f"{_DOCS}/pipelines.md"),
     ]
 

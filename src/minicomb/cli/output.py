@@ -158,7 +158,9 @@ def _started(state: RunState, at: float) -> str:
     """When the last run started, and which models have worked."""
     who = {clean(model): f" ({', '.join(map(clean, agents))})" for model, agents in state.models.items()}
     models = [f"{model}{agents if len(who) > 1 else ''}" for model, agents in who.items()]
-    return f"{'Resumed' if state.last_run(at) else 'Started'} {when(at)}{' with ' if models else ''}{', '.join(models)}"
+    if state.last_run(at):
+        return f"Resumed {when(at)}{'. All runs together used ' if models else ''}{', '.join(models)}"
+    return f"Started {when(at)}{' with ' if models else ''}{', '.join(models)}"
 
 
 def asked_for(state: RunState) -> Sequence[str]:

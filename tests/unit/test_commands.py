@@ -454,6 +454,7 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
     assert "such as birds.py:pipe; there is pipe" in error("run", "birds.py", "items/", "--out", "runs/july")
     assert 'did you mean "pipe"?' in error("run", "birds.py:pip", "items/", "--out", "runs/july")
     assert 'did you mean "birds.py"?' in error("run", "bird.py:pipe", "items/", "--out", "runs/july")
+    assert "there is no such file\n" in error("run", "trips.py:pipe", "items/", "--out", "runs/july"), "but for .py"
     assert 'did you mean "items"?' in error("run", "birds.py:pipe", "item", "--out", "runs/july")
     assert "there is no such folder\n" in error("run", "birds.py:pipe", "elsewhere/animals", "--out", "runs/july")
     assert 'a run without ITEMS has no item "x"' in error("run", "birds.py:pipe", "--only", "x", "--dry")
@@ -461,7 +462,8 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
 
 def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(capsys):
     write("sets", "    pass\n")
-    Path("minicomb.toml").write_text('[agent.default]\nmodel = "some/model"\n[agent.writer]\nmodel = "some/model"\n')
+    names = "default", "writer", "judge_strict"
+    Path("minicomb.toml").write_text("".join(f'[agent.{name}]\nmodel = "some/model"\n' for name in names))
 
     def notes(*names: str) -> list[str]:
         options = [part for name in names for part in ("--set", f"agent.{name}.model=other/model")]
@@ -470,7 +472,7 @@ def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(ca
 
     assert notes("writter") == ["note: --set makes a new table agent.writter; did you mean agent.writer?"]
     assert notes("defualt") == ["note: --set makes a new table agent.defualt; did you mean agent.default?"]
-    assert notes("judge_a", "judge_b", "painter", "writer", "default") == []
+    assert notes("judge_a", "judge_b", "judge", "painter", "writer", "default") == []
 
 
 def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys):

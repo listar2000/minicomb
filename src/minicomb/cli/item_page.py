@@ -58,7 +58,7 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
     page += [*names, *([Text(f"  … {earlier} earlier", "dim")] if earlier else [])]
     page += [*(line for row in rows[earlier:] for line in row), Text()]
     if turns := [turn for part in parts for turn in part.turns if part.ended_at is None]:
-        page.append(_who(turns[-1], now, width)[0])
+        page += _who(turns[-1], now, width)
         page += _did(turns[-1], now, width, last=max(height - len(page), 1))
     return page
 
