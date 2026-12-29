@@ -87,7 +87,7 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     items.insert(20, running("retried", last_at=980, retrying="endpoint overloaded", retry=1))
     items.insert(30, running("quiet", text="→ bash: python tool.py --forever", last_at=700))
     items.insert(40, running("quieter", text="→ bash: make world", last_at=400))
-    items.append(running("in-trials", trials=5, trials_ended=2, last_at=100))
+    items.append(running("in-trials", trials=5, trials_ended=2, waits_for_trials=True, last_at=100))
     items += [ItemState(f"done-{n}", "done") for n in range(50)]
 
     shown = plain(live_page(run_of(*items), 1000, 80, 24))

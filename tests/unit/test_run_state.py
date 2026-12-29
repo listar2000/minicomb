@@ -208,6 +208,30 @@ def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
         assert (item.agent, item.attempt, item.text, item.retrying, item.trials_ended) == shown
 
 
+def test_where_an_item_is_and_what_it_shows_are_the_same_loop():
+    def of(whose: str, kind: str, **data: Any) -> Event:
+        return event(kind, "a", "pipe", call=f"{whose}.work", turn=len(whose), **data)
+
+    def starts(agent: str, attempt: int) -> list[Event]:
+        loop = of(agent, "attempt_started", attempt=attempt, attempts=3, agent=agent)
+        return [loop, of(agent, "turn_started", agent=agent), of(agent, "text", text="I see it.")]
+
+    def is_checked(agent: str) -> list[Event]:
+        return [of(agent, "turn_ended", agent=agent), of(agent, "checks_started")]
+
+    cut_off = {"retry": 1, "retries": 3, "wait_s": 5, "error": "cut off"}
+    both = [*started("a"), event("step_started", "a", "pipe"), *starts("heron", 2), *starts("owl", 1)]
+    for events, place in [
+        ([], Place("pipe", "owl", 1, 3)),
+        ([of("heron", "retry_started", **cut_off)], Place("pipe", "heron", 2, 3)),
+        ([*is_checked("owl"), *is_checked("heron")], Place("pipe", "", 2, 3, checking=True)),
+        ([*is_checked("heron"), *is_checked("owl")], Place("pipe", "", 1, 3, checking=True)),
+        ([*is_checked("heron"), event("retry_started", "a", "pipe", **cut_off)], Place("pipe")),
+    ]:
+        item = fold([*both, *events]).items["a"]
+        assert item.place == Place("pipe", item.agent, item.attempt, item.attempts, item.checking) == place
+
+
 async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
     def write(turn):
         if len(world.turns("writer")) == 1:
@@ -304,6 +328,7 @@ def test_a_tool_is_a_line_of_its_own_in_the_text():
     state = fold(
         [
             *started("a"),
+            event("step_started", "a", "pipe"),
             event("text", "a", "pipe", text="I'll look."),
             event("tool", "a", "pipe", text="Bash: ls\n  images/"),
             event("text", "a", "pipe", text="Found it."),

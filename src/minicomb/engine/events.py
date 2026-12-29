@@ -95,8 +95,8 @@ class ItemState:
     steps: list[str] = field(default_factory=list)
     """All the steps running now, outer ones too, in the order they started."""
     attempt: int = 0
-    """The attempt of whoever is the `agent`, or if there is none, the last that started in a step that still runs, and
-    how many its loop has. Both are 0 before a step's first loop, and once the checks of the attempt have ended."""
+    """The attempt that is shown, and how many its loop has. Both are 0 outside a loop, and once the checks of the
+    attempt have ended."""
     attempts: int = 0
     retrying: str | None = None
     """The error being retried, while minicomb waits or tries again."""
@@ -109,7 +109,9 @@ class ItemState:
     its own, starting with `→ `."""
     trials: int = 0
     trials_ended: int = 0
-    """How many trials a `solve` that runs now has, and how many of them have ended. Otherwise both are 0."""
+    """How many trials the `solve` that is shown has, and how many of them have ended. Otherwise both are 0."""
+    waits_for_trials: bool = False
+    """Whether a `solve` with several trials runs, also when something beside it is shown."""
     problems: tuple[str, ...] = ()
     """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
     checks: tuple[Mapping[str, Any], ...] = ()
@@ -131,11 +133,15 @@ class ItemState:
     some_cost_unknown: bool = False
     """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
     agent: str = ""
-    """The agent or LLM at work, or the solver that runs, in a step that still runs. It is empty while code runs that is
-    none of them. Of several at once, it is the last one that is retried, or else the last one that started or had a
-    trial end. The text, the retry and the trials belong to the same turn."""
+    """The agent or LLM at work, or the solver that runs. It is empty while code runs that is none of them.
+
+    Of several at once, it is the last one that is retried, or else the last one that started or had a trial end. The
+    attempt, the text, the retry, the trials and the place belong to the same turn. While nobody has a turn, they belong
+    to the checks that started last, or else to the loop or step that did."""
     checking: bool = False
     """Whether checks run now, and no judge has its turn."""
+    place: Place = Place()
+    """Where it is."""
     cut_off: Place | None = None
     """For an item that waits because its run stopped before it had ended."""
     _turns: dict[_Turn, str] = field(default_factory=dict, repr=False)
@@ -227,27 +233,21 @@ class ItemState:
         self.problems = next(reversed(self._problems.values()), ())
         if self.status == "rejected":
             self.problems = self._rejected_for
-        self.attempt, self.attempts = next(reversed(self._attempts.values()), (0, 0))
-        self.agent = next(reversed(self._loops.values()), "")
-        shown = next(reversed(self._retries or self._turns or self._trials or self._texts), None)
-        if shown:
-            self.attempt, self.attempts = self._attempts.get(shown[:2], (0, 0))
-            self.agent = self._turns.get(shown) or self._loops.get(shown[:2], "")
-        self.text = self._texts.get(shown, "")
+        steps = [(step, None) for step in self.steps]
+        busy = self._retries or self._turns or self._trials or self._checks or self._attempts or steps
+        shown = next(reversed(busy), (None, None))
+        self.agent = self._turns.get(shown) or self._loops.get(shown[:2], "")
+        self.attempt, self.attempts = self._attempts.get(shown[:2], (0, 0))
+        self.text = next((text for turn, text in self._texts.items() if turn[: len(shown)] == shown), "")
         self.retrying, self.retry = self._retries.get(shown, (None, 0))
         self.trials, self.trials_ended = self._trials.get(shown, (0, 0))
-        self.checking = bool(self._checks) and not self.agent
+        self.waits_for_trials = bool(self._trials)
+        self.checking = shown[:2] in self._checks and not self.agent
+        self.place = Place(shown[0] or "", self.agent, self.attempt, self.attempts, self.checking)
 
     def whose(self, event: Event) -> str:
         """Who has the turn in which something happened."""
         return self._turns.get((event.step, event.call, event.turn), self.agent)
-
-    @property
-    def place(self) -> Place:
-        """Where it is: in the turn that it shows, or else at which loop, checks or step."""
-        steps = [(step, None) for step in self.steps]
-        busy = next(reversed(self._retries or self._turns or self._loops or self._checks or steps), (None, None))
-        return Place(busy[0] or "", self.agent, *self._attempts.get(busy[:2], (0, 0)), self.checking)
 
     def _forget(self, *of: str | None) -> None:
         """Forget what goes on in a step, or in a call of a step, or with nothing named, in all of them."""
