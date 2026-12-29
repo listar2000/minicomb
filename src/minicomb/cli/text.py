@@ -8,7 +8,7 @@ import re
 import shlex
 import time
 import unicodedata
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -156,6 +156,21 @@ def those_that_stop(problems: Sequence[str]) -> list[str]:
     return [problem for problem in problems if not ((short := Shortfall.read(problem)) and short.enough)]
 
 
+def needed_in_all(item: ItemState) -> str:
+    """What a rubric says that the last checks asked, when each criterion has the points that it needs by itself, so
+    that no problem says what is missing."""
+    shorts = [Shortfall.read(problem) for problem in item.problems]
+    if not shorts or any(short is None or short.needs for short in shorts):
+        return ""
+    notes = (points_of(result) for result in item.checks if set(result["problems"]) & set(item.problems))
+    return next((note for note in notes if " in all" in note), "")
+
+
+def points_of(result: Mapping[str, Any]) -> str:
+    """How many points a rubric that did not pass gave and needs, in its own words."""
+    return clean(result.get("note", "").partition("\n")[0].removesuffix(" What is good already:"))
+
+
 def reason_of(item: ItemState) -> str:
     """Why an item ended, without the problem that a loop repeats at the end of its reason."""
     reason = item.reason or ""
@@ -166,8 +181,11 @@ def reason_of(item: ItemState) -> str:
 
 
 def in_short(problems: Sequence[str]) -> str:
-    """All of them on one line, with their number first, because the end may be cut."""
+    """All of them on one line, with their number first, because the end may be cut. One that is a sentence says
+    enough by itself."""
     problems = those_that_stop(problems)
+    if len(problems) == 1 and not Shortfall.read(problems[0]):
+        return name_of(problems[0])
     return f"{many(len(problems), 'problem')}: {', '.join(map(name_of, problems))}"
 
 

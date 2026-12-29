@@ -152,6 +152,8 @@ class History:
                 self._steps[step] = event.at
             case "step_ended":
                 self._end_step(step, event.at, data["outcome"])
+            case "call_reused":  # A step that only finds again what an earlier run did is no part of this one.
+                self._steps.pop(step, None)
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":

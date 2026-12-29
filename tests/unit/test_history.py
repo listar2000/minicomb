@@ -94,7 +94,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
 
     page = plain(item_page(item, parts, 0, 120)).splitlines()
     assert page[2].split() == ["step", "agent", "attempt", "time", "cost"]
-    assert page[4].endswith("1 problem: page.md is too short; rubric not run")
+    assert page[4].endswith("   page.md is too short; rubric not run")
     assert page[5].endswith("1 problem: clear 2/5")
     assert page[8].split() == ["✓", "5", "pipeline", "checks", "0:00", "passed"]
     assert page[9].endswith("1 of 2 trials passed")

@@ -28,6 +28,7 @@ from minicomb.cli.text import (
     in_short,
     last_said,
     many,
+    needed_in_all,
     pad,
     reason_of,
     those_that_stop,
@@ -71,9 +72,9 @@ class _Drawing:
 
 
 def live_page(state: RunState, now: float, width: int, height: int | None = None) -> list[Text]:
-    """The page while the run goes on. With a `height`, items that are done have a row too while there is room for all.
-    When what goes on does not fit, each item gets one line, and if that is still too much, a line says how many are
-    left out."""
+    """The page while the run goes on. With a `height`, items that are done have a row too while there is room for all,
+    and a running item gets as many lines as fit. If one for each is still too much, a line says how many are left
+    out."""
     items = sorted(state.items.values(), key=lambda item: item.ended_at or 0)
     running = [item for item in state.items.values() if item.status == "running"]
     ended = _alike([item for item in items if item.status in ("rejected", "failed")])
@@ -81,17 +82,17 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
     totals = _totals(state, now, width)
 
     if height is None or len(running) + len(ended) < height:
-        grid = _grid([*running, *done], ended, now, width)
-        going_on = [
-            [line for item in running for line in _running(grid, item, now)],
-            _spaced([_ended(grid, group, now) for group in ended]),
-        ]
-        for before in ([line for item in done for line in _row(grid, item, now)], []):
-            page = _with_names(grid, [before, *going_on], totals)
-            if height is None or len(page) <= height:
-                return page
+        grids = [_grid([*running, *done], ended, now, width, running=lines) for lines in (3, 2)]
+        for before in (done, []):
+            for grid in grids:
+                page = [[line for item in before for line in _row(grid, item, now)]]
+                page += [[line for item in running for line in _running(grid, item, now)]]
+                page += [_spaced([_ended(grid, group, now) for group in ended])]
+                lines = _with_names(grid, page, totals)
+                if height is None or len(lines) <= height:
+                    return lines
 
-    grid = _grid([*running, *done], ended, now, width, tight=True)
+    grid = _grid([*running, *done], ended, now, width, running=1)
     rows = 2 if grid.room < ROOM else 1
     room = height - len(totals) - 3  # The names of the columns, and an empty line after each list.
     heights = [rows + (len(group) > 1) for group in reversed(ended)]
@@ -134,14 +135,16 @@ def _final_page(state: RunState, returned: Mapping[str, Any], now: float, width:
     done = [item for item in items if item.status == "done"]
     cut_off = [item for item in items if item.cut_off]
     running = [item for item in items if item.status == "running"]
+    waiting = [item for item in items if item.status == "waiting" and not item.cut_off]
     bad = [item for status in ("rejected", "failed") for item in items if item.status == status]
 
-    ended = _alike(bad)
-    grid = _grid([*done, *cut_off, *running], ended, now, width, lines=lines)
+    ended, not_begun = _alike(bad), _alike(waiting)
+    grid = _grid([*done, *cut_off, *running], [*not_begun, *ended], now, width, lines=lines)
 
     blocks = [_row(grid, item, now, "" if (value := returned[item.id]) is None else briefly(value)) for item in done]
     blocks += [_row(grid, item, now, text := cut_off_at(item), needs=len(text)) for item in cut_off]
     blocks += [_running(grid, item, now) for item in running]
+    blocks += [_row(grid, group[0], now, "", _ids(group, grid, whole=True), group=group) for group in not_begun]
     blocks += [_ended(grid, group, now) for group in ended]
 
     return _with_names(grid, [_spaced(blocks)], _totals(state, now, width))
@@ -160,8 +163,8 @@ def _spaced(blocks: Sequence[list[Text]]) -> list[Text]:
 
 
 def _alike(items: Iterable[ItemState]) -> list[list[ItemState]]:
-    """Items that were rejected or failed. Those that did so with the same words are one group, if there are enough of
-    them. It stands where the last of them would."""
+    """Items that ended, or did not begin yet. Those of which the same words can be said are one group, if there are
+    enough of them. It stands where the last of them would."""
     same: dict[object, list[ItemState]] = {}
     for item in items:
         words = item.status, item.reason, item.problems
@@ -186,8 +189,8 @@ class _Grid:
     """The one of who works at a running item, before what the last checks found."""
     lines: int = 1
     """How many lines a problem gets."""
-    tight: bool = False
-    """Whether every item gets as few lines as possible."""
+    running: int = 3
+    """How many lines a running item gets, at most. With one, every item gets as few as possible."""
 
     @property
     def room(self) -> int:
@@ -202,7 +205,7 @@ def _grid(
     width: int,
     *,
     lines: int = 1,
-    tight: bool = False,
+    running: int = 3,
 ) -> _Grid:
     def widest(texts: Iterable[str], least: str) -> int:
         return max(Text(text).cell_len for text in (*texts, least))
@@ -216,9 +219,9 @@ def _grid(
     ids = max(min(ids, without.room + 3), len("item"))
     room = without.room - ids
     workers = widest((at_work(item) for item in items if item.status == "running"), "")
-    if room < ROOM or (tight and room < workers * 5 // 3):
+    if room < ROOM or (running == 1 and room < workers * 5 // 3):
         workers = min(workers, room * 3 // 5 if room >= ROOM else width // 2)
-    return _Grid(width, ids, times, costs, workers, lines, tight)
+    return _Grid(width, ids, times, costs, workers, lines, running)
 
 
 def _id(group: Sequence[ItemState]) -> Text:
@@ -278,32 +281,39 @@ def _indented(grid: _Grid, text: Text | str) -> Text:
 
 
 def _running(grid: _Grid, item: ItemState, now: float) -> list[Text]:
-    """A row that says who works at what and what the last checks found, and below it what is done just now. In a tight
-    page this stands in the row, if the checks have found nothing yet, or first if the item may need a look."""
+    """A row that says who works at what. Beside that or below it is what the last checks found, and then what is done
+    just now. With fewer lines, more of this shares one, and what may need a look comes first, because the end may be
+    cut."""
     mark = _SPINNER[int(now * 10) % len(_SPINNER)], MARKS["running"][1]
     if item.retrying:
         mark = _RETRY
     elif quiet_s(item, now):
         mark = _QUIET
+    needs_a_look = mark in (_RETRY, _QUIET)
+    who = Text(at_work(item))
     found = Text(in_short(item.problems) if item.problems else "", "yellow")
-    just_now = [quiet_for(item, now), doing(item)]
-    if grid.tight:
-        beside, below = [found or just_now[1]], []
-    elif grid.room - grid.workers - 3 < ROOM:
-        beside, below = [], [found, Text("   ").join(filter(None, just_now))]
-    else:
-        beside, below = [found], [Text("   ").join(filter(None, just_now))]
-    text = Text(at_work(item))
-    if grid.tight and mark in (_RETRY, _QUIET):  # The end may be cut, and this is what one has to know.
-        text = Text("   ").join(filter(None, [*just_now, text, found]))
-    elif any(beside):
-        who = [pad(cut(text, grid.workers), grid.workers)] if text or found else []
-        text = Text("   ").join([*who, *filter(None, beside)])
-        text.rstrip()
+    just_now = _side_by_side(quiet_for(item, now), doing(item))
+    beside, below = found, [just_now]
+    room = grid.room - grid.workers - 3
+    if grid.running == 1:
+        beside, below = found or just_now, []
+        if needs_a_look:
+            who, beside = _side_by_side(just_now, who, found), Text()
+    elif found.cell_len > room and grid.running > 2:
+        beside, below = Text(), [found, just_now]
+    elif found.cell_len > room and room < ROOM:
+        beside, below = Text(), [_side_by_side(*((just_now, found) if needs_a_look else (found, just_now)))]
+    if beside and (who or found):
+        who = pad(cut(who, grid.workers), grid.workers)
     id = _id([item])
     id.truncate(grid.ids, overflow="ellipsis")
     under = [_indented(grid, line) for line in below if line]
-    return _row(grid, item, now, text, under, mark=mark, id=id, needs=0 if grid.tight else grid.workers)
+    needs = 0 if grid.running == 1 else grid.workers
+    return _row(grid, item, now, _side_by_side(who, beside), under, mark=mark, id=id, needs=needs)
+
+
+def _side_by_side(*texts: Text) -> Text:
+    return Text("   ").join(filter(None, texts))
 
 
 def at_work(item: ItemState) -> str:
@@ -399,6 +409,8 @@ def _ended(grid: _Grid, group: Sequence[ItemState], now: float) -> list[Text]:
             start = Text(" " * (start.cell_len - Text(line).cell_len))
     if len(problems) > _PROBLEMS:
         below.append(_indented(grid, Text(f"and {many(len(problems) - _PROBLEMS, 'more problem')}", "dim")))
+    if needed := needed_in_all(item):
+        below += [Text(f"    {line}") for line in first_lines(needed, min(grid.page - 4, READABLE), 2)]
     return _row(grid, item, now, reason, [*below, *_ids(group, grid, whole=True)], group=group)
 
 
@@ -414,7 +426,7 @@ def to_follow(state: RunState, watch: str, now: float) -> Text:
         return Text()
     item = max(running, key=lambda item: quiet_s(item, now))
     return Text.assemble(
-        ("To follow one item, from another terminal: ", "dim"), typed(f"{watch} {as_argument(item.id)}")
+        ("To follow one item: ", "dim"), typed(f"{watch} {as_argument(item.id)}")
     )
 
 

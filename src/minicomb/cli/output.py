@@ -254,8 +254,12 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     below += [Text(), *offered(offers, width)] if offers else []
 
     page = item_page(item, parts, now, width)
-    if sys.stdout.isatty() and len(page) + len(below) > max(_console().height, 40):
-        page = item_page(item, parts, now, width, lines=4)
+    if sys.stdout.isatty():
+        room = max(_console().height, 40) - len(below) - 2
+        for lines in (12, 8, 6, 4):
+            if len(page) <= room:
+                break
+            page = item_page(item, parts, now, width, lines=lines)
     return [Text(), *page, *below]
 
 
