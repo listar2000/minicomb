@@ -290,6 +290,10 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
     state.apply(event("run_started", pipeline="pipe", items=["a"], only=[]))
     assert state.items["a"].cut_off is None
 
+    for each in (event("item_started", "a"), event("step_started", "a", "pipe"), event("run_ended")):
+        state.apply(each)
+    assert state.items["a"].cut_off == Place("pipe"), "that run died, and the one before stopped somewhere else"
+
 
 def attempt(step: str, agent: str = "writer") -> list[Event]:
     return [
