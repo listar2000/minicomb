@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Mapping, Set
 from typing import Any
 
 from rich.console import Console, Group
@@ -88,7 +88,7 @@ def _graph(state: RunState, stages: Mapping[Name, Stage], now: float, width: int
                 "$edge-segment-drawing-mode": EdgeSegmentDrawingMode.BOX_ROUNDED,
             }
             edges.append((name, there, look))
-    console = Console(width=width, force_terminal=True)
+    console = Console(width=width, height=1, force_terminal=True)  # Without both, rich takes 80x25 for `TERM=dumb`.
     graph = ConsoleGraph(nodes=nodes, edges=edges, layout_engine=StaticLayout(), console=console)
     lines = []
     for parts in console.render_lines(graph, pad=False):
@@ -99,7 +99,9 @@ def _graph(state: RunState, stages: Mapping[Name, Stage], now: float, width: int
 
 def _cards(state: RunState, stages: Mapping[Name, Stage], now: float, width: int, most: int) -> dict[Name, list[Text]]:
     """What there is to say about each stage. All have as many lines, so that the arrows between them are straight."""
-    cards = {name: _card(state, stages[name], now, width) for name in stages}
+    at = Counter(id for stage in stages.values() for id, status in stage.items.items() if status == "running")
+    alone = {id for id, count in at.items() if count == 1}
+    cards = {name: _card(state, stages[name], alone, now, width) for name in stages}
     longest = max(map(len, cards.values()))
     lines = [n for n in range(longest) if n != 1 or any(card[1] for card in cards.values())]
     if len(lines) > most:
@@ -108,11 +110,12 @@ def _cards(state: RunState, stages: Mapping[Name, Stage], now: float, width: int
     return {name: [pad(cut(card[n], width), width) for n in lines[:most]] for name, card in filled.items()}
 
 
-def _card(state: RunState, stage: Stage, now: float, width: int) -> list[Text]:
-    """What matters most comes first, because the end may be cut."""
+def _card(state: RunState, stage: Stage, alone: Set[str], now: float, width: int) -> list[Text]:
+    """What matters most comes first, because the end may be cut. Whether an item retries or is quiet is known only for
+    all that it does, so a card says it of those that are at this stage `alone`."""
     title, step = _named(state, stage)
     stand = Counter(stage.items.values())
-    running = [state.items[id] for id, status in stage.items.items() if status == "running"]
+    running = [state.items[id] for id, status in stage.items.items() if status == "running" and id in alone]
     in_order: dict[Status, int] = {status: stand[status] for status in (*ENDED, "running")}
     lines = [Text(title, "bold"), Text(f"in {step}" if step else "", "dim"), bar(in_order, len(state.items), width)]
     lines += flow(counts(stand, running, now), width)

@@ -4,7 +4,9 @@ import asyncio
 import io
 import json
 import re
+import subprocess
 import sys
+import time
 
 import pytest
 from rich.console import Console
@@ -13,7 +15,7 @@ from minicomb import LLM, Agent, Reject, check, step, verify
 from minicomb.cli import main
 from minicomb.cli.display import _draw
 from minicomb.cli.graph_page import graph_page
-from minicomb.engine.events import RunState, fold
+from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.record import open_record
 from minicomb.engine.stages import Name, Stage, Stages
 from tests.support.world import World
@@ -128,6 +130,172 @@ async def test_stages_at_the_same_time_stand_in_one_column(world):
     assert "checks" in draw(world)
 
 
+async def test_calls_of_a_step_at_once_have_no_part_in_each_other(world):
+    """The first chapter is printed before the others are written. Only the next round goes back, all of it once."""
+
+    @step
+    async def pipeline(ws):
+        for _ in range(3):
+            await asyncio.gather(*(chapter(ws.fork(), n) for n in range(3)))
+            await asyncio.gather(*(LLM("critic").ask(f"Is chapter {n} good?") for n in range(3)))
+
+    @step
+    async def chapter(ws, n):
+        for name in ("writer", "editor", "printer"):
+            await LLM(name).ask(f"Chapter {n}?")
+
+    async def write(_):
+        await asyncio.sleep(0.02 * (len(world.requests("writer")) % 3))
+        return "Rain."
+
+    world.llm("writer", write)
+    for name in ("editor", "printer", "critic"):
+        world.llm(name, lambda _: "Yes.")
+    await world.run_one(pipeline)
+
+    _, stages = read(world)
+    writer, editor, printer = (("chapter", name) for name in ("writer", "editor", "printer"))
+    critic = ("", "critic")
+    assert columns(stages) == {writer: 0, editor: 1, printer: 2, critic: 3}
+    assert [stage.then for stage in stages.values()] == [{editor: 1}, {printer: 1}, {critic: 1}, {}]
+    assert [stage.back for stage in stages.values()] == [{}, {}, {}, {writer: 2}]
+
+
+async def test_an_item_stands_at_the_branch_that_goes_on_or_broke(world):
+    seen = {}
+    drafted = asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        await asyncio.gather(LLM("painter").ask("What?"), text(ws))
+
+    @step
+    async def text(ws):
+        await LLM("planner").ask("What?")
+        await LLM("writer").ask("And now?")
+        drafted.set()
+        await asyncio.sleep(60)
+
+    async def paint(_):
+        await drafted.wait()
+        seen.update(read(world)[1])
+        raise ValueError("no paint")
+
+    world.llm("painter", paint)
+    for name in ("planner", "writer"):
+        world.llm(name, lambda _: "This.")
+    assert (await world.run_one(pipeline)).status == "failed"
+
+    painter, planner, writer = ("", "painter"), ("text", "planner"), ("text", "writer")
+    assert columns(seen) == {painter: 0, planner: 0, writer: 1}
+    assert [seen[name].items for name in (painter, planner, writer)] == [
+        {"item": "running"},
+        {"item": "done"},
+        {"item": "done"},
+    ], "the painter does not lead to the writer"
+    stages = read(world)[1]
+    assert [stages[name].items for name in (painter, planner, writer)] == [
+        {"item": "failed"},
+        {"item": "done"},
+        {"item": "done"},
+    ]
+
+
+async def test_a_stage_that_most_items_skip_stands_before_what_comes_after_it(world):
+    @step
+    async def pipeline(ws):
+        await LLM("planner").ask("What?")
+        if ws.exists("long.txt"):
+            await LLM("writer").ask("More?")
+            await LLM("critic").ask("Good?")
+        await LLM("printer").ask("Print it.")
+
+    for name in ("planner", "writer", "critic", "printer"):
+        world.llm(name, lambda _: "This.")
+    await world.run(pipeline, {"heron": {}, "lynx": {}, "newt": {}, "otter": {"long.txt": "Yes."}})
+
+    _, stages = read(world)
+    planner, writer, critic, printer = (("", name) for name in ("planner", "writer", "critic", "printer"))
+    assert columns(stages) == {planner: 0, writer: 1, critic: 2, printer: 3}
+    assert stages[planner].then == {printer: 3, writer: 1}
+    assert not any(stage.back for stage in stages.values())
+
+
+async def test_what_ends_a_loop_was_not_sent_back(world):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=8, patience=2)
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Fog."))
+    await world.run_one(pipeline)
+    (stage,) = read(world)[1].values()
+    assert (len(stage.sent_back), stage.attempts, stage.found) == (1, 2, {"is_long": 1})
+
+
+async def test_what_comes_after_a_saved_call_comes_from_it(world):
+    seen = []
+
+    @step
+    async def pipeline(ws):
+        await LLM("scout").ask("Where?")
+        await Agent("writer").work(ws, "Write.")
+        await Agent("editor").work(ws, "Shorten.")
+        if not seen:
+            seen.append({})
+            raise ValueError("a bug, which is fixed when the run goes on")
+        await Agent("painter").work(ws, "Paint.")
+
+    world.llm("scout", lambda _: "Here.")
+    for name in ("writer", "editor"):
+        world.agent(name, lambda turn: "Done.")
+    world.agent("painter", lambda turn: seen.append(read(world)[1]))
+    await world.run(pipeline, {"heron": {}})
+    await world.run(pipeline, {"heron": {}})
+
+    stages = seen[1]
+    scout, writer, editor, painter = (("", name) for name in ("scout", "writer", "editor", "painter"))
+    assert columns(stages) == {scout: 0, writer: 1, editor: 2, painter: 3}
+    assert [stage.then for stage in stages.values()] == [{writer: 1}, {editor: 1}, {painter: 1}, {}]
+    assert [stage.items["heron"] for stage in stages.values()] == ["done", "done", "done", "running"]
+
+
+async def test_an_item_can_be_cut_off_at_several_stages(world):
+    written = asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        await asyncio.gather(text(ws.fork()), *(picture(ws.fork(), name) for name in ("painter", "printer")))
+
+    @step
+    async def text(ws):
+        await Agent("writer").work(ws, "Write.")
+        written.set()
+
+    @step
+    async def picture(ws, agent):
+        await Agent(agent).work(ws, "Paint.")
+
+    async def paint(turn):
+        if not written.is_set():
+            await asyncio.sleep(60)
+        return "Done."
+
+    world.agent("writer", lambda turn: "Done.")
+    for name in ("painter", "printer"):
+        world.agent(name, paint)
+    run = await world.start(pipeline, {"heron": {}}, until=written)
+    run.cancel()
+    await asyncio.wait([run])
+
+    _, stages = read(world)
+    writer, painter, printer = ("text", "writer"), ("picture", "painter"), ("picture", "printer")
+    stood = [stages[name].items["heron"] for name in (writer, painter, printer)]
+    assert stood == ["done", "waiting", "waiting"]
+
+    await world.run(pipeline, {"heron": {}})
+    assert columns(read(world)[1]) == {writer: 0, painter: 0, printer: 0}, "the saved call led to none of the others"
+
+
 async def test_a_run_that_goes_on_with_an_item_did_not_send_it_back(world):
     """It asks the LLM again, and finds the loop again that it saved."""
 
@@ -198,7 +366,8 @@ async def six_stages(world: World, items: int = 3) -> None:
 
 
 @pytest.mark.parametrize("width", [24, 40, 80, 100, 200])
-async def test_the_graph_fits_the_terminal(world, width):
+async def test_the_graph_fits_the_terminal(world, width, monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")  # Agents often have such a terminal, and rich takes any size for 80x25 there.
     await six_stages(world)
     whole = draw(world, width)
     for n in range(6):
@@ -211,12 +380,42 @@ async def test_the_graph_fits_the_terminal(world, width):
         assert "  … the rest" in page or all(f"agent{n}" in page for n in range(6))
     first = next(line for line in whole.splitlines() if "agent0" in line)
     assert first.count("agent") == {24: 1, 40: 1, 80: 3, 100: 4, 200: 6}[width]
+    assert width != 80 or re.search("agent5.*agent4.*agent3", whole), "the second row goes on from right to left"
+
+
+def test_a_card_says_what_is_known_about_its_stage():
+    def event(kind, at, item=None, agent="", turn=None, **data):
+        data |= {"agent": agent} if agent else {}
+        return Event(kind, at, item, "book" if item else None, data, turn=turn)
+
+    items = ["heron", "lynx", "newt", "otter"]
+    events = [event("run_started", 0, pipeline="book", only=[], items=items)]
+    for n, item in enumerate(items[:3]):
+        events += [event("item_started", 0, item), event("step_started", 0, item)]
+        events.append(event("turn_started", 0, item, "pain\x1b[31mter", n, model="m"))
+    usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": None}
+    events.append(event("usage", 1, "heron", "pain\x1b[31mter", 0, **usage))
+    events.append(event("turn_ended", 60, "heron", "pain\x1b[31mter", 0, outcome="done", error=None))
+    events.append(event("turn_started", 60, "lynx", "writer", 3, model="m"))
+    for n, item in enumerate(items[1:3], 1):
+        events.append(event("retry_started", 61, item, turn=n, error="busy", retry=1, retries=3, wait_s=9))
+
+    state = fold(events)
+    stages = Stages(events).read(state.items)
+    page = [line.plain for line in graph_page(state, stages, 90, 100)]
+    painter = [line.partition("│")[2].partition("│")[0].strip() for line in page]
+    assert "painter" in painter
+    assert "\x1b" not in "".join(page)
+    assert next(line for line in painter if "━" in line).count("━") == round(26 * 3 / 4), "of all items of the run"
+    assert "median 1:00   $ ?" in painter, "how long the others will be here is not known, and neither is the cost"
+    assert "".join(page).count("↻") == 2, "on the card of the newt, and in the totals"
+    assert "↻ 1 retrying" in painter, "the lynx is at two stages, and it is not known which one retries"
 
 
 async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "100")
     await six_stages(world, items=2)
-    out, hook = str(world.out), sys.excepthook
+    out = str(world.out)
 
     assert main(["show", out]) == 0
     assert f"minicomb show {out} --graph" in capsys.readouterr().out.replace("\\\n", "")
@@ -226,7 +425,12 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
     assert "--graph" not in shown
     assert main(["watch", out, "--graph"]) == 1, "the items were rejected"
     assert "agent5" in capsys.readouterr().out
-    assert sys.excepthook is hook
+
+    code = f"import sys; hook = sys.excepthook; from minicomb.cli import main; main(['show', {out!r}, '--graph'])"
+    checked = subprocess.run(
+        [sys.executable, "-c", f"{code}; sys.exit(sys.excepthook is not hook)"], capture_output=True
+    )
+    assert checked.returncode == 0, "netext sets a hook of its own when it is imported"
 
     assert main(["show", out, "--json"]) == 0
     stage = json.loads(capsys.readouterr().out)["stages"][5]
@@ -236,6 +440,13 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
         {"id": "item-1", "status": "done"},
     )
     assert stage["back"] == [{"step": None, "agent": "agent2", "times": 2}]
+
+    lines = (world.out / "events.jsonl").read_text().splitlines(keepends=True)
+    (world.out / "events.jsonl").write_text("".join(lines[:9]))  # As if the process had died.
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 1000)
+    assert main(["show", out, "--json"]) == 0
+    assert all(stage["median_seconds"] < 100 for stage in json.loads(capsys.readouterr().out)["stages"])
 
     for command in ("watch", "show"):
         assert main([command, out, "item-1", "--graph"]) == 2

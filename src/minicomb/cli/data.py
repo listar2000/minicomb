@@ -17,7 +17,7 @@ from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.stages import Stage, Stages
 
 
-def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[str, Any]:
+def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now: float) -> dict[str, Any]:
     status = "running" if phase == "live" else "stopped" if phase == "ended" and count_left(state) else phase
     left = phase != "live" and any(state.items[id].status in ("waiting", "failed") for id in asked_for(state))
     last = state.last_run(now)
@@ -33,7 +33,7 @@ def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[
         "last_run": None if last is None else _run_alone(*last),
         "changed": state.plan.changed,
         "counts": {status: state.count(status) for status in MARKS},
-        "stages": [_stage(stage, now) for stage in Stages(record.events()).read(state.items).values()],
+        "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
         "resume": to_resume(record, state) if left and record.command else None,
         "items": [item_data(record, item, now) for item in state.items.values()],
     }

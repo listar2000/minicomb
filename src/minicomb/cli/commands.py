@@ -497,7 +497,7 @@ def _show(options: argparse.Namespace) -> int:
         elif options.item:
             data = history_data(record, state.items[options.item], parts, now)
         else:
-            data = run_data(record, phase, state, now)
+            data = run_data(record, phase, state, Stages(events), now)
         print_json(data)
     elif options.attempt:
         print_all(*describe_part(record, state, options.item, parts, options.attempt))

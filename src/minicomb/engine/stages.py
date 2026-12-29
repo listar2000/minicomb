@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import combinations
+from math import inf
 from statistics import median
+from typing import NamedTuple
 
 from minicomb.engine.events import Event, ItemState, Status
 from minicomb.engine.history import History, Part, Spent
@@ -28,8 +31,8 @@ class Stage(Spent):
     parts: dict[str, list[Part]] = field(default_factory=dict)
     """What each item did here."""
     items: dict[str, Status] = field(default_factory=dict)
-    """How the items stand here. One that has gone on is `done`, whatever became of it. While one is at an earlier stage
-    again, it is missing, because it has to come back here."""
+    """How the items stand here. One that has gone on is `done`, whatever became of it. One that still has to come here
+    is missing, for example when it was sent back, so while it is at a stage that leads here."""
     then: Counter[Name] = field(default_factory=Counter)
     """How many items went on to each stage behind this one."""
     back: Counter[Name] = field(default_factory=Counter)
@@ -42,9 +45,13 @@ class Stage(Spent):
 
     @property
     def sent_back(self) -> list[Part]:
-        """The attempts whose checks found problems, with another attempt to come."""
+        """The attempts whose checks found problems, and after which their loop went on."""
         return [
-            part for parts in self.parts.values() for part in parts if part.problems and part.attempt < part.attempts
+            part
+            for parts in self.parts.values()
+            for loops in [{(part.run, part.step, part.call, part.attempt) for part in parts}]
+            for part in parts
+            if part.problems and (part.run, part.step, part.call, part.attempt + 1) in loops
         ]
 
     @property
@@ -63,39 +70,36 @@ class Stages:
 
     def __init__(self, events: Iterable[Event] = ()) -> None:
         self._histories: dict[str, History] = {}
-        self._last_at = 0.0
         for event in events:
             self.apply(event)
 
     def apply(self, event: Event) -> None:
         if event.kind == "run_started":
-            self.apply(Event("run_ended", at=self._last_at))  # The run before it may have died, without an end.
             self._histories |= {id: History(id) for id in event.data["items"] if id not in self._histories}
-        if event.item in self._histories:
-            self._histories[event.item].apply(event)
-        elif not event.item:
-            for history in self._histories.values():
-                history.apply(event)
-        self._last_at = event.at
+        for id in [event.item] if event.item else self._histories:
+            if id in self._histories:
+                self._histories[id].apply(event)
 
     def read(self, items: Mapping[str, ItemState]) -> dict[Name, Stage]:
-        """The stages to which any of the `items` has come, in the order in which they go through them."""
+        """The stages to which any of the `items` has come, each after those from which they come to it."""
         ways = self._ways()
-        stages: dict[Name, Stage] = {}
-        places: dict[Name, list[int]] = {}
+        stages = {name: Stage(*name) for name in _in_order(ways.values())}
         for id, way in ways.items():
             for part in way:
-                stage = stages.setdefault(_name(part), Stage(*_name(part)))
-                if id not in stage.parts:
-                    places.setdefault(_name(part), []).append(sum(id in other.parts for other in stages.values()))
+                stage = stages[_name(part)]
                 stage.parts.setdefault(id, []).append(part)
                 stage.tokens += part.tokens
                 stage.cost_usd += part.cost_usd
                 stage.some_cost_unknown |= part.some_cost_unknown
-        stages = {name: stages[name] for name in sorted(stages, key=lambda name: median(places[name]))}
-        _connect(stages, ways.values())
+            _connect(stages, way)
+        behind: dict[Name, set[Name]] = {}
+        for name, stage in reversed(stages.items()):
+            behind[name] = {*stage.then, *(further for there in stage.then for further in behind[there])}
+        for stage in stages.values():
+            for there in stage.then:
+                stages[there].column = max(stages[there].column, stage.column + 1)
         for id, way in ways.items():
-            _place(stages, items[id], way)
+            _place(stages, behind, items[id], way)
         return stages
 
     def _ways(self) -> dict[str, list[Part]]:
@@ -115,50 +119,110 @@ def _name(part: Part) -> Name:
     return re.sub(r"#\d+", "", part.step.partition("/")[2]), part.agent
 
 
-def _connect(stages: Mapping[Name, Stage], ways: Iterable[Sequence[Part]]) -> None:
+def _in_order(ways: Iterable[Sequence[Part]]) -> list[Name]:
+    """Each stage after those to which most items came before it."""
+    firsts = [list(dict.fromkeys(_name(part) for part in way)) for way in ways]
+    times = Counter(pair for names in firsts for pair in combinations(names, 2))
+    left = dict.fromkeys(name for names in firsts for name in names)
+    before = {name: {other for other in left if times[other, name] > times[name, other]} for name in left}
+    order = []
+    while left:
+        order.append(min(left, key=lambda name: len(before[name] & left.keys())))
+        del left[order[-1]]
+    return order
+
+
+def _connect(stages: Mapping[Name, Stage], way: Sequence[Part]) -> None:
+    """Add how an item went from stage to stage."""
     order = {name: n for n, name in enumerate(stages)}
-    for way in ways:
-        earlier = {run: {_name(part) for part in way if part.run < run} for run in {part.run for part in way}}
-        ahead = set()
-        for before, part in _moves(way):
-            here, there = _name(before), _name(part)
-            if order[here] < order[there]:
-                # A run that goes on with an item does not repeat a call that was saved.
-                if not any(order[here] < order[saved] < order[there] for saved in earlier[part.run]):
-                    ahead.add((here, there))
-            elif here != there and before.run == part.run:  # The next run starts at the top.
-                stages[here].back[there] += 1
-        for here, there in ahead:
-            stages[here].then[there] += 1
-    for stage in stages.values():
-        for there in stage.then:
-            stages[there].column = max(stages[there].column, stage.column + 1)
+    ahead: set[tuple[Name, Name]] = set()
+    saved: set[Name] = set()
+    for run in sorted({part.run for part in way}):
+        parts = [part for part in way if part.run == run]
+        moves: Counter[tuple[Name, Name]] = Counter()
+        _follow(parts, moves)
+        for there in {_name(part) for part in parts}:
+            before = {here for here, to in moves if to == there and order[here] < order[there]}
+            # A run that goes on with an item does not repeat what was saved, so that is where it comes from.
+            nearest = max((order[here] for here in before), default=-1)
+            if skipped := {name for name in saved if nearest < order[name] < order[there]}:
+                ends = {name for name in skipped if not any((name, other) in ahead for other in skipped)}
+                before = set() if there in saved else ends
+            ahead |= {(here, there) for here in before}
+        for (here, there), times in moves.items():
+            if order[here] > order[there]:
+                stages[here].back[there] += times
+        saved |= {_name(part) for part in parts}
+    for here, there in ahead:
+        stages[here].then[there] += 1
 
 
-def _moves(way: Sequence[Part]) -> Iterator[tuple[Part, Part]]:
-    """Each part after the one that ended just before it began, or after several, because parts can run at once."""
-    going_on: list[Part] = []
-    ended: list[Part] = []
+class _Call(NamedTuple):
+    """A call of a step, or a part outside of those."""
+
+    started_at: float
+    ended_at: float
+    last: frozenset[Name]
+    """The stages with which it ended. There are several if they ran at once."""
+
+
+def _follow(
+    way: Sequence[Part], moves: Counter[tuple[Name, Name]], depth: int = 1
+) -> tuple[frozenset[Name], frozenset[Name]]:
+    """Count the moves from stage to stage within a call of a step, and return the stages with which it began and ended.
+    What ended just before something else began led to it. Calls that run at once have no part in each other."""
+    calls: dict[str | int, list[Part]] = {}
     for part in way:
-        ended += [other for other in going_on if other.ended_at and other.ended_at <= part.started_at]
-        going_on = [other for other in going_on if not other.ended_at or other.ended_at > part.started_at]
-        last = max((other.started_at for other in ended), default=0)  # What ended before that is over for good.
-        ended = [other for other in ended if other.started_at == last or (other.ended_at or 0) > last]
-        yield from ((before, part) for before in ended)
-        going_on.append(part)
+        names = part.step.split("/")
+        calls.setdefault(names[depth] if len(names) > depth else part.number, []).append(part)
+    began: set[Name] = set()
+    seen: list[_Call] = []
+    led: set[tuple[tuple[_Call, ...], Name, Name]] = set()  # Several that led to several others at once are one move.
+    for call, parts in calls.items():
+        alone = frozenset({_name(parts[0])})
+        first, last = _follow(parts, moves, depth + 1) if isinstance(call, str) else (alone, alone)
+        before = _just_before(parts[0].started_at, seen)
+        began |= set() if before else first
+        led |= {(before, here, there) for other in before for here in other.last for there in first}
+        seen.append(_Call(parts[0].started_at, max(map(_end, parts)), last))
+    moves.update((here, there) for _, here, there in led)
+    return frozenset(began), frozenset(name for other in _just_before(inf, seen) for name in other.last)
 
 
-def _place(stages: Mapping[Name, Stage], item: ItemState, way: Sequence[Part]) -> None:
+def _just_before(at: float, seen: list[_Call]) -> tuple[_Call, ...]:
+    """Those that had ended by then, with no other in between. What ended before them is taken out of `seen`."""
+    ended = [call for call in seen if call.ended_at <= at]
+    latest = max((call.started_at for call in ended), default=0)
+    before = tuple(call for call in ended if call.ended_at > latest or call.started_at == latest)
+    seen[:] = [*before, *(call for call in seen if call.ended_at > at)]
+    return before
+
+
+def _end(part: Part) -> float:
+    return part.ended_at or inf
+
+
+def _place(
+    stages: Mapping[Name, Stage], behind: Mapping[Name, set[Name]], item: ItemState, way: Sequence[Part]
+) -> None:
     """Say in each stage to which the item came how it stands there."""
-    now_at = {_name(part) for part in way if part.ended_at is None}
-    if not now_at and item.status != "running":
-        now_at = {_name(part) for part in way[-1:]}
-    furthest = max((stages[name].column for name in now_at), default=len(stages))
+    at = {_name(part) for part in _at(item, way)}
     for name in {_name(part) for part in way}:
-        if name in now_at:
+        if name in at:
             stages[name].items[item.id] = item.status
-        elif item.ended_at or stages[name].column <= furthest:
+        elif item.ended_at or not any(name in behind[here] for here in at):
             stages[name].items[item.id] = "done"
+
+
+def _at(item: ItemState, way: Sequence[Part]) -> list[Part]:
+    """What the item does now, or did when it ended or was cut off."""
+    if item.status == "running" or not way:
+        return [part for part in way if part.ended_at is None]
+    last = [part for part in way if _end(part) >= way[-1].started_at]
+    if item.status == "waiting" and (stopped := [part for part in last if part.outcome == "stopped"]):
+        return stopped
+    broke = [part for part in last if part.status in ("rejected", "failed")]
+    return [min(broke, key=_end) if broke else max(last, key=_end)]  # The first one that broke stopped the others.
 
 
 def _seconds(parts: Sequence[Part], now: float) -> float:
