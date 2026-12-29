@@ -81,8 +81,10 @@ async def _solve(
         )
 
     async def body(start: Start | None) -> _Ran:
+        emit("solve_started", agent=name)
         ran = await _run_trials(ws, solver, name, times, replacements)
         valid = _valid(ran)
+        emit("solve_ended", agent=name, passed=sum(trial.passed for trial, _ in ran), valid=valid, trials=len(ran))
         if valid < times and not allow_fewer:
             errors = dict.fromkeys(_error(trial) for trial, _ in ran if not trial.valid)
             who = f"agent.{solver.name}" if solver else "the task's own solution"
@@ -152,7 +154,7 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
                 emit("trials_ended", ended=0, trials=0)
             if solver:  # The task's own solution uses no model.
                 for usage in spent:
-                    emit("usage", **asdict(usage))
+                    emit("usage", agent=name, **asdict(usage))
 
     trials: list[Trial] = []
     while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):

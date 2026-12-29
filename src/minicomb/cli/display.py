@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 import sys
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from threading import Lock
 
@@ -14,29 +14,37 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
 
+from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import at_work, live_page, retry_or_trials
 from minicomb.cli.text import clean, cost, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
+from minicomb.engine.history import History
 
 
-def display(earlier: Iterable[Event] = (), *, note: str = "") -> AbstractContextManager[Callable[[Event], None]]:
-    """Follow a run: `with display() as show`, and then `show(event)` for each event, from one thread.
+def display(
+    earlier: Sequence[Event] = (), *, item: str | None = None, note: str = ""
+) -> AbstractContextManager[Callable[[Event], None]]:
+    """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
+    thread.
 
-    In a terminal it keeps drawing the page of the run, with the `note` below it, and takes it away when the block ends.
-    Elsewhere it prints a line for each change. What happened `earlier` in the same record counts in the state, but no
-    line is printed for it, except to say what is running already.
+    In a terminal it keeps drawing the page of the run or the item, with the `note` below it, and takes it away when the
+    block ends. Elsewhere it prints a line for each change. What happened `earlier` in the same record counts in the
+    state, but no line is printed for it, except to say what is running already.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console, earlier, note) if in_terminal else _print_changes(earlier)
+    return _draw(console, earlier, item, note) if in_terminal else _print_changes(earlier, item)
 
 
 @contextmanager
-def _draw(console: Console, earlier: Iterable[Event] = (), note: str = "") -> Iterator[Callable[[Event], None]]:
+def _draw(
+    console: Console, earlier: Sequence[Event] = (), item: str | None = None, note: str = ""
+) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
+    history = History(item, earlier) if item else None
     lock = Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
     last_width = console.width
 
@@ -48,7 +56,11 @@ def _draw(console: Console, earlier: Iterable[Event] = (), note: str = "") -> It
         last_width = width
         below = [Text(), Text(note, "dim", no_wrap=True, overflow="ellipsis")] if note and height > 12 else []
         with lock:
-            lines = live_page(state, time.time(), width, height - 1 - len(below))
+            now, room = time.time(), height - 1 - len(below)
+            if history:
+                lines = live_item_page(state.items[history.id], history.parts, now, width, room)
+            else:
+                lines = live_page(state, now, width, room)
         return Group(Text(), *lines, *below)
 
     # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
@@ -60,6 +72,8 @@ def _draw(console: Console, earlier: Iterable[Event] = (), note: str = "") -> It
     def show(event: Event) -> None:
         with lock:
             state.apply(event)
+            if history:
+                history.apply(event)
         live.start()
 
     try:
@@ -73,7 +87,7 @@ _ENDS = ("checks_ended", "call_stopped", "step_ended")
 
 
 @contextmanager
-def _print_changes(earlier: Iterable[Event]) -> Iterator[Callable[[Event], None]]:
+def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     printed: dict[str, tuple[object, ...]] = {}
 
@@ -90,11 +104,11 @@ def _print_changes(earlier: Iterable[Event]) -> Iterator[Callable[[Event], None]
     def show(event: Event) -> None:
         if not printed:
             for item in state.items.values():
-                if item.status == "running":
+                if item.status == "running" and only in (None, item.id):
                     tell(item, event.at)
         state.apply(event)
         item = state.items.get(event.item or "")
-        if item and event.kind not in _ENDS:
+        if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at)
 
     yield show

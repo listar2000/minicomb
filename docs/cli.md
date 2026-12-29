@@ -26,29 +26,15 @@ The exit code is 0 when every item is done, 1 when one is not, and 2 for a mista
 
 If the pipeline's file has a bug, `run` shows the line that broke. A bug that only shows while an item runs fails that item, and its reason names the line.
 
-## `minicomb watch RECORD`
+## `minicomb watch RECORD [ITEM]`
 
-Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. Its exit code is that of the run, or 2 if there is no such record. Ctrl-C stops the watching, not the run.
+Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows only that one, on [its own page](#the-page-of-an-item), which also shows what its agent does. The exit code is that of the run or the item, or 2 if there is no such record or item. Ctrl-C stops the watching, not the run.
 
 If the process of the run died before it could end the record, `watch` and `show` say so.
 
-## `minicomb show RECORD [ITEM]`
+## `minicomb show RECORD [ITEM [ATTEMPT]]`
 
-Shows the [page](#the-page-of-a-run) of a run, also of one that still goes on. With an item, shows its steps, the problems that stopped it, the value it returned and where its files are. The exit code is 0, or 2 if there is no such record or item.
-
-```text
-✗ otter   rejected   writer left problems after attempt 3 of 3: photos/ is empty
-
-  step            time   attempts   tokens    cost
-✗ field_guide    12:40          4   210.0k   $0.88
-✓   draft         3:02          1    48.0k   $0.19
-✗   photos        9:38          3   162.0k   $0.69
-
-files          runs/june/items/otter/workspace/
-last attempt   runs/june/items/otter/calls/0002-writer.work/files/
-```
-
-A step's figures include the steps inside it, and what earlier runs of the same record spent on it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md). When a loop was rejected, `last attempt` holds the files that its checks turned down.
+Shows the [page of a run](#the-page-of-a-run), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). It also works while the run goes on. The exit code is 0, or 2 if there is no such record, item or attempt.
 
 ## The page of a run
 
@@ -89,13 +75,75 @@ When the run ends or you stop it, the page also has a row for each item that is 
 
 A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
 
-In a terminal, a text that does not fit ends in `…`, and `show` with the item has all of it. When not all items fit on the screen, a line says how many are not shown. Those that may need a look then come first: the ones being retried, and the [quiet](glossary.md#quiet) ones. When the run has ended, no item, ID, path or command is left out or cut.
+In a terminal, a text that does not fit ends in `…`, and the page of the item has all of it. When not all items fit on the screen, a line says how many are not shown. Those that may need a look then come first: the ones being retried, and the [quiet](glossary.md#quiet) ones. When the run has ended, no item, ID, path or command is left out or cut.
 
 An item is quiet when nothing has happened in it for two minutes. `◷ 2 quiet` counts them, and each says for how long. Its agent may wait for a command that never ends or think for a long time, or a check or a single trial may be slow, so look at what it did last. An item that waits for several trials of a `solve` is not called quiet, because trials take long.
 
 Control characters in what an agent writes are left out, so it cannot change your terminal.
 
-### When the output is not a terminal
+## The page of an item
+
+```text
+✗ otter   rejected   12:40   $0.88   210.0k tokens
+  writer left problems after attempt 3 of 3
+
+      step            agent     attempt   time    cost
+✓     resize_photos                       0:12
+✓ 1   look            watcher             1:58   $0.11   Three photos, all by day
+✗ 2   draft           writer    1/3       3:20   $0.31   2 problems: clear 3/5, honest 2/5
+✗ 3   draft           writer    2/3       2:50   $0.22   1 problem: honest 2/5
+✗ 4   draft           writer    3/3       4:20   $0.24   1 problem: honest 2/5
+
+honest   2 of 5 points, and it needs 4
+  The page says that the otter sleeps in the water, but no photo shows that. Say it as a
+  guess, or leave it out.
+  asked for: "It says nothing that the photos do not show."
+  quotes: page.md: "At night it sleeps on its back in the river."
+
+cost           watcher $0.11   writer $0.70   editor $0.074
+files          runs/june/items/otter/workspace/
+last attempt   runs/june/items/otter/calls/0003-writer.work/files/
+
+minicomb show runs/june otter 4                                                          see what the agent did
+minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter   try it again
+```
+
+The table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number.
+
+Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
+
+## The page of an attempt
+
+`show` with the number in front of a row shows what each agent did there, one after the other: every tool it used, and all that it wrote. Then come the checks, and what they found:
+
+```text
+✗ otter   4   draft   attempt 3 of 3   4:20
+
+writer   3:50   $0.21   61.0k tokens   2 tool calls
+  → read: photos/3.jpg
+  → edit: page.md
+  I took out the claim about the winter, and I say now where each photo was taken.
+
+editor   0:28   $0.030   9.0k tokens
+
+✓ has_title   ✗ quality 6 of 10 points
+
+honest   2 of 5 points, and it needs 4
+  The page says that the otter sleeps in the water, but no photo shows that. Say it as a
+  guess, or leave it out.
+  asked for: "It says nothing that the photos do not show."
+  quotes: page.md: "At night it sleeps on its back in the river."
+
+clear   4 of 5 points
+  Short sentences, and each new word is explained.
+
+files      runs/june/items/otter/calls/0003-writer.work/files/
+sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
+```
+
+`files` are those that the attempt left. The record keeps them only for the last attempt of a loop. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it.
+
+## When the output is not a terminal
 
 `run` and `watch` print one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. Each begins with how long the run has taken. `watch` begins with what is running already.
 
@@ -104,4 +152,4 @@ Control characters in what an agent writes are left out, so it cannot change you
   12:50  otter    rejected  12:40  $0.88  7/12 ended  draft left problems after attempt 3 of 3  1 problem: honest 2/5
 ```
 
-The page of the run follows at the end. Its lines are as long as they need to be, up to 300 characters for one text.
+The page of the run or the item follows at the end. No line is wrapped. On the page of a run, a text ends after 300 characters, and so does a command that an agent ran. The page of an item has every problem in full.

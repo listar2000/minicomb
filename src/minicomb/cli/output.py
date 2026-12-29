@@ -9,13 +9,14 @@ import shlex
 import sys
 import time
 import traceback
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
 from rich.console import Console, RenderableType
 from rich.text import Text
 
+from minicomb.cli.item_page import item_page, part_page, spent_by_agent
 from minicomb.cli.run_page import final_page
 from minicomb.cli.text import (
     ENDLESS,
@@ -25,16 +26,16 @@ from minicomb.cli.text import (
     as_json,
     clean,
     cost,
-    duration,
     flow,
     in_columns,
     many,
     path_here,
-    tokens,
     typed,
 )
-from minicomb.engine.events import ItemState, RunState, StepSum
-from minicomb.engine.record import ItemRecord, Record
+from minicomb.engine.events import RunState
+from minicomb.engine.history import Part
+from minicomb.engine.record import Record
+from minicomb.errors import MinicombError
 from minicomb.settings import Settings
 
 type Phase = Literal["live", "ended", "died"]
@@ -182,42 +183,64 @@ def _again(record: Record, *options: str) -> str:
     return f"cd {shlex.quote(command.folder)} && {whole}"
 
 
-def describe_item(item: ItemRecord, state: ItemState, steps: Mapping[str, StepSum]) -> list[Text]:
-    """How an item ended, its steps, its problems, what it returned and where its files are."""
-    width = _console().width
-    mark, style = MARKS[state.status]
-    name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
-    title = in_columns((name, Text(state.status, style), clean(state.reason or "")), width=width)
-
-    rows = [[Text(name, "dim") for name in ("  step", "time", "attempts", "tokens", "cost")]]
-    for path, step in steps.items():
-        *outer, name = path.split("/")
-        now = time.time() - step.started_at if step.status == "running" else 0
-        spent = step.tokens or step.cost_usd or step.some_cost_unknown
-        rows.append(
-            [
-                Text.assemble(MARKS[step.status], " ", "  " * len(outer), clean(name)),
-                Text(duration(step.seconds + now)),
-                Text(str(step.attempts or "")),
-                Text(tokens(step.tokens) if step.tokens else ""),
-                Text(cost(step) if spent else ""),
-            ]
-        )
+def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts: Sequence[Part]) -> list[Text]:
+    """How an item went: its attempts, what stopped it, what it returned and where its files are."""
+    item, saved = state.items[id], record.item(id, state)
+    width, now = width_here(), time.time()
 
     facts: list[tuple[str, str | Text]] = []
-    told = len(item.problems) == 1 and (state.reason or "").endswith(item.problems)  # As the reason of a loop does.
-    facts += [("problem", clean(problem)) for problem in item.problems if not told]
-    if item.value is not None:
-        value = as_json(item.value)
-        facts.append(("returned", _whole(value if len(value) <= 60 else as_json(item.value, indent=2))))
-    if item.results:
-        facts.append(("results", _whole(f"{path_here(item.results.path)}/")))
-    facts.append(("files", _whole(f"{path_here(item.workspace.path)}/")))
-    last = item.calls[-1] if item.calls else None
-    if state.status == "rejected" and last and last.outcome == "rejected" and last.name.endswith(".work"):
-        facts.append(("last attempt", _whole(f"{path_here(last.files.path)}/")))
+    if saved.value is not None:
+        value = as_json(saved.value)
+        facts.append(("returned", _whole(value if len(value) <= 60 else as_json(saved.value, indent=2))))
+    if len(spent := spent_by_agent(parts)) > 1:
+        each = [Text(f"{clean(agent)} {cost(what)}") for agent, what in spent.items()]
+        facts.append(("cost", Text("\n").join(flow(each, min(width, READABLE) - 15))))
+    if saved.results:
+        facts.append(("results", _whole(f"{path_here(saved.results.path)}/")))
+    facts.append(("files", _whole(f"{path_here(saved.workspace.path)}/")))
+    if item.status != "done" and (loops := record.loops(id)):
+        facts.append(("last attempt", _whole(f"{path_here(loops[-1].files.path)}/")))
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
-    return [*title, Text(), *in_columns(*rows, width=width, right=(1, 2, 3, 4)), Text(), *below]
+
+    here = f"{path_here(record.path)} {as_argument(id)}"
+    rows = [(typed(f"minicomb watch {here}"), "follow it")] if item.status == "running" else []
+    if numbers := [part.number for part in parts if part.number]:
+        rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "see what the agent did"))
+    if phase != "live" and item.status in ("rejected", "failed", "waiting"):
+        options = ["--again", "rejected"] if item.status == "rejected" else []
+        options += [f"--only={id}"] if id.startswith("-") else ["--only", id]
+        rows.append((typed(_again(record, *options)), "try it again"))
+    below += [Text(), *in_columns(*rows, width=width)] if rows else []
+
+    page = item_page(item, parts, now, width)
+    if sys.stdout.isatty() and len(page) + len(below) > max(_console().height, 40):
+        page = item_page(item, parts, now, width, lines=4)
+    return [Text(), *page, *below]
+
+
+def describe_part(record: Record, state: RunState, id: str, parts: Sequence[Part], number: str) -> list[Text]:
+    """What happened in one attempt, or in another part with a number, and where to read more."""
+    part = next((part for part in parts if str(part.number) == number and part.number), None)
+    if part is None:
+        count = sum(part.number > 0 for part in parts)
+        raise MinicombError(
+            f"{id} has no attempt {number}; " + (f"it has 1 to {count}" if count else "it has none yet")
+        )
+    width = width_here()
+    facts = [(name, f"{path_here(path)}/") for name, path in folders_of(record, id, part, parts)]
+    below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
+    return [Text(), *part_page(state.items[id], part, time.time(), width), *below]
+
+
+def folders_of(record: Record, id: str, part: Part, parts: Sequence[Part]) -> list[tuple[str, Path]]:
+    """Where the record keeps the files that an attempt left, and the sessions of its loop. Of the files, it keeps only
+    those of the last attempt."""
+    loops = [call for call in record.loops(id) if (call.step, call.name) == (part.step, f"{part.agent}.work")]
+    attempts = [other for other in parts if (other.step, other.agent) == (part.step, part.agent)]
+    is_last = len(loops) == 1 and part is attempts[-1]
+    folders = [("files", call.files.path) for call in loops if is_last]
+    folders += [("sessions", call.folder / "sessions") for call in loops]
+    return [(name, path) for name, path in folders if path.exists()]
 
 
 def _whole(text: str) -> Text:

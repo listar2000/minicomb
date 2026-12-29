@@ -43,6 +43,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/harness.py` | Runs an agent's turns, in the same way for every harness. |
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
+| `engine/history.py` | What an item did, one part after the other, from its events. |
 | `engine/record.py` | Writes and reads the record. |
 | `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
@@ -57,6 +58,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `cli/output.py` | What the commands print. |
 | `cli/display.py` | Follows a run while it goes on, in a terminal and elsewhere. |
 | `cli/run_page.py` | Draws the run state. |
+| `cli/item_page.py` | Draws what an item did, and one attempt of it. |
 | `cli/text.py` | How every page writes numbers, texts by others, columns and commands. |
 
 ## Boundaries
@@ -66,7 +68,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **A plug-in imports only `protocols`, `errors`, `archive`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli/display.py` and `cli/run_page.py` draw only the run state.** They import nothing else from `engine/` than `events.py`, so `watch` shows what `run` shows.
+- **`cli/display.py`, `cli/run_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `history.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.

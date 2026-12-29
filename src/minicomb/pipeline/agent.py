@@ -397,6 +397,7 @@ class _OpenLLM:
 class _Shown:
     """What the page of the run has been told about a turn."""
 
+    agent: str
     began: bool = False
     counted: bool = False
     """Whether anything said what the turn spent."""
@@ -407,7 +408,7 @@ class _Shown:
         self.began = True
         if event.kind == "usage":
             self.counted = True
-            emit("usage", **asdict(event.usage))
+            emit("usage", agent=self.agent, **asdict(event.usage))
         elif event.kind in ("text", "tool"):
             emit(event.kind, text=event.text)
 
@@ -417,14 +418,14 @@ def _shown(name: str) -> Iterator[_Shown]:
     """Emit the events of one turn of an agent or an LLM: its start, what it writes and does, and what it spent. A turn
     that is stopped before it showed anything gives no `usage`."""
     emit("turn_started", agent=name)
-    shown = _Shown()
+    shown = _Shown(name)
     try:
         yield shown
     finally:
         end_text()
         if (shown.ended and not shown.counted) or (shown.began and not shown.ended):
             # It may have spent more than it reported, so the run's cost must not look exact.
-            emit("usage", **asdict(Usage()))
+            emit("usage", agent=name, **asdict(Usage()))
         emit("turn_ended", agent=name)
 
 

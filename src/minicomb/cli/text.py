@@ -14,7 +14,8 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 
-from minicomb.engine.events import ItemState, RunState, Status, StepSum
+from minicomb.engine.events import ItemState, RunState, Status
+from minicomb.engine.history import Spent
 from minicomb.engine.shortfall import Shortfall
 
 MARKS: dict[Status, tuple[str, str]] = {
@@ -54,7 +55,7 @@ def tokens(count: int) -> str:
     return str(count)
 
 
-def cost(spent: RunState | ItemState | StepSum) -> str:
+def cost(spent: RunState | ItemState | Spent) -> str:
     """What something cost, with a plus when it may be more because the cost of a part was not reported.
 
     It is short even when no cost is known, so that the columns stay where they are during a run. Less than ten cents

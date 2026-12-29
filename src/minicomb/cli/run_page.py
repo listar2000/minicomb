@@ -40,8 +40,8 @@ _QUIET_S = 120
 """A running item is quiet when nothing has happened in it for this long. Most tools and requests take less. Trials take
 much longer, so an item that waits for the trials of a `solve` is never quiet."""
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-_ROOM = 24
-"""With fewer columns than this beside the figures, a row's text stands below it."""
+ROOM = 24
+"""With fewer columns than this beside its figures, a row's text stands below it."""
 _PROBLEMS = 3
 """How many problems of an item the page shows. Its own page has all of them."""
 _LINES = 4
@@ -73,7 +73,7 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
     ended.sort(key=lambda item: item.ended_at or 0)
     grid = _grid([*running, *ended], now, width)
     totals = _totals(state, now, width)
-    rows = 2 if grid.room < _ROOM else 1
+    rows = 2 if grid.room < ROOM else 1
     texts = 1
     more_running = more_ended = 0
     troubled = {item.id for item in running if item.retrying or _quiet_s(item, now)}
@@ -127,7 +127,7 @@ def _final_page(state: RunState, returned: Mapping[str, Any], now: float, width:
     grid = _grid([*done, *cut_off, *running, *bad], now, width, alike, lines)
 
     blocks = [_row(grid, item, now, "" if (value := returned[item.id]) is None else briefly(value)) for item in done]
-    blocks += [_row(grid, item, now, _cut_off(item)) for item in cut_off]
+    blocks += [_row(grid, item, now, cut_off_at(item)) for item in cut_off]
     blocks += [_running(grid, item, now, below=True) for item in running]
     for group in same.values():
         if len(group) < _SAME:
@@ -179,7 +179,7 @@ def _grid(items: Sequence[ItemState], now: float, width: int, alike: Sequence[Te
     ids = max(min(ids, without.room + 3), len("item"))
     workers = widest((at_work(item) for item in items if item.status == "running" and item.problems), "")
     room = without.room - ids
-    return _Grid(width, ids, times, costs, min(workers, room * 3 // 5 if room >= _ROOM else width // 2), lines)
+    return _Grid(width, ids, times, costs, min(workers, room * 3 // 5 if room >= ROOM else width // 2), lines)
 
 
 def _names(grid: _Grid) -> Text:
@@ -219,7 +219,7 @@ def _row(
     if not text:
         row.rstrip()
         return [*above, row, *below]
-    if grid.room < _ROOM:
+    if grid.room < ROOM:
         return [*above, row, _indented(grid, text), *below]
     return [*above, Text.assemble(row, "   ", cut(text, grid.room)), *below]
 
@@ -244,14 +244,14 @@ def _running(grid: _Grid, item: ItemState, now: float, *, below: bool) -> list[T
     elif seconds := _quiet_s(item, now):
         mark, quiet = _QUIET, Text(f"quiet for {duration(seconds)}   ", _QUIET[1])
     text = Text(at_work(item))
-    doing = quiet.append_text(_doing(item))
+    below_it = quiet.append_text(doing(item))
     if item.problems:
         text = pad(cut(text, grid.workers), grid.workers).append("   ").append(in_short(item.problems), "yellow")
     elif not below:
-        text.append("   ").append_text(doing)
+        text.append("   ").append_text(below_it)
     id = Text(clean(item.id), "bold")
     id.truncate(grid.ids, overflow="ellipsis")
-    return _row(grid, item, now, text, [_indented(grid, doing)] if below else [], mark=mark, id=id)
+    return _row(grid, item, now, text, [_indented(grid, below_it)] if below else [], mark=mark, id=id)
 
 
 def at_work(item: ItemState) -> str:
@@ -262,7 +262,8 @@ def at_work(item: ItemState) -> str:
     return _place(step, item.agent or ("checks" if item.checking else ""), item.attempt, item.attempts)
 
 
-def _cut_off(item: ItemState) -> str:
+def cut_off_at(item: ItemState) -> str:
+    """Where an item was when its run stopped."""
     assert item.cut_off
     step = item.cut_off.step.partition("/")[2]
     place = _place(clean(step), item.cut_off.agent, item.cut_off.attempt, item.cut_off.attempts)
@@ -274,7 +275,7 @@ def _place(step: str, agent: str, attempt: int, attempts: int) -> str:
     return ", ".join(part for part in (place, f"attempt {attempt}/{attempts}" if attempt else "") if part)
 
 
-def _doing(item: ItemState) -> Text:
+def doing(item: ItemState) -> Text:
     """What happens in a running item just now."""
     written = next((line for line in map(clean, reversed(item.text.splitlines())) if line), "")
     if item.retrying or item.trials:
@@ -323,7 +324,7 @@ def _with_reason(
     grid: _Grid, item: ItemState, now: float, id: Text | None = None, *, figures: bool = True
 ) -> list[Text]:
     """The reason, and below it what was found."""
-    indent = grid.page - grid.room if grid.room >= _ROOM else 4
+    indent = grid.page - grid.room if grid.room >= ROOM else 4
     first, *more = first_lines(reason_of(item), min(grid.page - indent, READABLE), 3)
     below = [Text(" " * indent + line) for line in more]
     problems = those_that_stop(item.problems)
@@ -331,7 +332,7 @@ def _with_reason(
     names = max((Text(name).cell_len for name, _ in found), default=0)
     for name, what in found:
         start = Text.assemble("    ", pad(Text(name, "yellow"), names), "   " if names else "")
-        if grid.page - start.cell_len < _ROOM:
+        if grid.page - start.cell_len < ROOM:
             start, what = Text("    "), f"{name}: {what}" if name else what
         for line in first_lines(what, min(grid.page - start.cell_len, READABLE), grid.lines):
             below.append(start.append(line))
