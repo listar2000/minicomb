@@ -294,12 +294,36 @@ def _state(ws: Workspace, patterns: Sequence[str]) -> dict[str, Sequence[Any]]:
 
 
 def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
-    """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch."""
+    """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. Of a long value, the
+    problem has the start and the length."""
     validator_for(schema).check_schema(dict(schema))
     return replace(_json_matches.bind(name=name, schema=schema), name="json_matches")
 
 
 @check
 def _json_matches(ws: Workspace, name: str, schema: Mapping[str, Any]) -> Iterable[str]:
-    for error in validator_for(schema)(schema).iter_errors(ws.json(name)):
-        yield f"{name} at {error.json_path}: {error.message}"
+    for mismatch in mismatches(ws.json(name), schema):
+        yield f"{name} at {mismatch}"
+
+
+_LONGEST_VALUE = 200
+_LONGEST_MISMATCH = 1_200
+"""In characters. The second is higher, so that an agent sees every value that an ordinary `enum` allows."""
+
+
+def mismatches(value: Any, schema: Mapping[str, Any]) -> Iterable[str]:
+    """Where a JSON value does not match a schema, and why, for the model that wrote it.
+
+    What `jsonschema` says of a mismatch can repeat the whole value. Of a long one only the start is kept, and then come
+    its length and the rule that it breaks, whatever rule that is.
+    """
+    for error in validator_for(schema)(schema).iter_errors(value):
+        told, wrong = error.message, repr(error.instance)
+        if len(wrong) > _LONGEST_VALUE and wrong in told:
+            sized = isinstance(error.instance, str | list | dict)
+            length = f"the value has length {len(error.instance)}, and " if sized else ""
+            rule = f"{error.validator}: {error.validator_value!r}" if error.validator else "False"
+            told = f"{wrong[:_LONGEST_VALUE]}… ({length}the schema says {rule})"
+        if len(told) > _LONGEST_MISMATCH:  # A long rule, or many names. The end can say what is wrong with them.
+            told = f"{told[: _LONGEST_MISMATCH - 100]}…{told[-100:]}"
+        yield f"{error.json_path}: {told}"
