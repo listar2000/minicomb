@@ -14,7 +14,7 @@ memory_mb = 4096
 
 [agent.default]  # the author of everything: requests, database, functions, verifiers, solutions, repairs
 provider = "vercel-ai-gateway"
-model = "anthropic/claude-opus-5.6"
+model = "openai/gpt-6.2-sol"
 options = { defaultThinkingLevel = "medium" }
 
 [agent.solver]  # only tries the finished tasks
