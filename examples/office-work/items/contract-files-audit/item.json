@@ -1,0 +1,27 @@
+{
+  "seed": "GSA-OIG-A250037-contract-files.pdf",
+  "occupation": {
+    "sector": "Government",
+    "group": "Business and Financial Operations Occupations",
+    "title": "Accountants and Auditors",
+    "onet_code": "13-2011.00",
+    "tasks": [
+      "Collect and analyze data to detect deficient controls, duplicated effort, extravagance, fraud, or non-compliance with laws, regulations, and management policies.",
+      "Prepare detailed reports on audit findings.",
+      "Review data about material assets, net worth, liabilities, capital stock, surplus, income, or expenditures."
+    ]
+  },
+  "knobs": {
+    "specificity": "high",
+    "style": "a written assignment that leaves nothing open",
+    "tone": "neutral and exact"
+  },
+  "source": {
+    "title": "PBS Should Improve Its Oversight of Electronic Contract Files, A250037/P/2/R27001",
+    "publisher": "Office of Inspector General, U.S. General Services Administration",
+    "url": "https://www.gsaig.gov/sites/default/files/audit-reports/A250037-1%20Final%20Report.pdf",
+    "sha256": "0fad2a935621c31d3901d691d6793511d9b874f2703e9f344e060d9cd2339f41",
+    "licence": "Work of the United States Government, in the public domain (17 U.S.C. 105)",
+    "retrieved": "2026-12-29"
+  }
+}

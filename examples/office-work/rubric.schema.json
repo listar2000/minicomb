@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["deliverables", "criteria"],
+  "properties": {
+    "deliverables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]*\\.(docx|xlsx|pptx|pdf|md|csv)$"}
+    },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "requirement", "source", "weight"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,59}$"},
+          "kind": {"enum": ["content", "structure", "functionality", "presentation"]},
+          "requirement": {"type": "string", "minLength": 20, "maxLength": 600},
+          "source": {"type": "string", "minLength": 5},
+          "weight": {"type": "integer", "minimum": -10, "maximum": 10, "not": {"const": 0}},
+          "decisive": {"type": "boolean"},
+          "file": {"type": "string"},
+          "check": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "near": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 2}},
+              "number": {"type": "number"},
+              "tolerance": {"type": "number", "minimum": 0},
+              "formula": {"type": "boolean"},
+              "money": {"type": "boolean"},
+              "text": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 3}}
+            },
+            "anyOf": [{"required": ["number"]}, {"required": ["text"]}],
+            "dependentRequired": {"number": ["tolerance", "near"], "formula": ["number"], "money": ["number"]}
+          }
+        }
+      }
+    }
+  }
+}
