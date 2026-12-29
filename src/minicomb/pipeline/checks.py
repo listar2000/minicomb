@@ -80,7 +80,7 @@ class Report:
         `reasons` only if a judge gave points, and `note` only if it is not empty."""
         results = [
             {
-                "name": result.name.lstrip("_"),  # A check of minicomb's own, such as `_made`, looks like any other.
+                "name": "made" if result.name == "_made" else result.name,  # The check for a loop's `makes`.
                 "passed": result.passed,
                 "problems": list(result.problems),
                 "scores": None if result.scores is None else dict(result.scores),

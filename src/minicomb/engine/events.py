@@ -177,6 +177,8 @@ class ItemState:
                     turns.remove(data["agent"])
                 if turns:  # Judges can have their turns at the same time.
                     self._turns[event.step] = turns
+                elif event.step not in self._loops:
+                    self._texts.pop(event.step, None)
             case "text" | "tool":
                 # A long command would push its own start out of the text, and what is left would look like a reply.
                 text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())[:500]}\n"
@@ -230,7 +232,8 @@ class ItemState:
         self._loops.pop(step, None)
         self._checks.pop(step, None)
         self._attempts[step] = 0, 0
-        self._texts.pop(step, None)
+        if step not in self._turns:  # Another loop of the step may go on.
+            self._texts.pop(step, None)
 
     def _by_step(self) -> tuple[dict[str | None, Any], ...]:
         texts = self._texts, self._retries, self._trials, self._problems

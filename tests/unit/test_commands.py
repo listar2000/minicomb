@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -489,6 +490,9 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
     assert "there is Heron" in error("show", "runs/june", "x")
     assert 'did you mean "owl"?' in error(*run, "--only", "olw")
     assert 'did you mean "runs/june"?' in error("show", "runs/jun")
+    for name in ("v0.1", "v0.2", "v0.9"):
+        shutil.copytree("runs/june", f"records/{name}")
+    assert 'did you mean "records/v0.2"?' in error("show", "records/v0.2x"), "only .py is an ending"
     assert "holds no record; there is runs/june" in error("show", "runs/x"), "that it is in runs says nothing"
     assert "there is runs/june" in error("watch", "runs")
     assert "such as birds.py:pipe; there is pipe" in error("run", "birds.py", "items/", "--out", "runs/july")
@@ -512,10 +516,11 @@ def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(ca
 
     assert notes("writter") == ["note: --set makes a new table agent.writter; did you mean agent.writer?"]
     assert notes("defualt") == ["note: --set makes a new table agent.defualt; did you mean agent.default?"]
+    assert notes("WRITER") == ["note: --set makes a new table agent.WRITER; did you mean agent.writer?"]
     assert notes("judge_a", "judge_b", "judge", "painter", "writer", "default") == []
 
 
-def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys):
+def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys, monkeypatch):
     assert main(["help"]) == 0
     assert "/docs/pipelines.md" in capsys.readouterr().out
     for command in ("run", "watch", "show"):
@@ -524,6 +529,12 @@ def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys):
         assert "Exit code: " in shown
         assert main([command, "--help"]) == 0
         assert capsys.readouterr().out == shown
+    monkeypatch.setenv("COLUMNS", "40")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    assert main(["help"]) == 0
+    texts = [line for line in capsys.readouterr().out.splitlines() if "minicomb" not in line]
+    assert max(map(len, texts)) <= 40, "only a command and a link may go on in the next line"
     assert main(["--version"]) == 0
     assert re.fullmatch(r"minicomb \d+\.\d+\.\d+\S*\n", capsys.readouterr().out)
 

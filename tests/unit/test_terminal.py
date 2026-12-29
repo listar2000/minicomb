@@ -51,6 +51,25 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
         assert shown.count(kind) + left_out == 30
 
 
+def test_a_running_item_gets_as_many_lines_as_there_is_room_for():
+    problems = tuple(str(Shortfall(name, 1, 5, "", "")) for name in ("clear", "complete", "correct", "consistent"))
+    items = [running(f"item-{n}", agent="writer", text="→ bash: ls", problems=problems) for n in range(4)]
+    found = "4 problems: clear 1/5, complete 1/5, correct 1/5, consistent 1/5"
+
+    def page(width: int, height: int) -> list[str]:
+        lines = plain(live_page(run_of(*items), 0, width, height))
+        assert len(lines) <= height
+        return lines
+
+    assert page(80, 24)[2:4] == [f"    {found}", "    → bash: ls"]
+    assert page(80, 14)[2] == f"    {found}   → bash…"
+    assert page(80, 12)[2].startswith("⠋ item-1 "), "one line for each"
+    assert page(140, 12)[2:4] != [f"    {found}", "    → bash: ls"]
+    assert page(140, 14)[1].endswith(f"   {found}"), "beside it, if it fits there"
+    items[0].last_at = -400
+    assert page(80, 14)[2].startswith("    quiet for 6:40   → bash: ls   4 problems"), "first what may need a look"
+
+
 def test_in_a_very_small_terminal_the_totals_stay():
     items = [running(f"running-{n}", last_at=1, some_cost_unknown=True) for n in range(30)]
     items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down.") for n in range(30)]
@@ -183,23 +202,23 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     assert rows[3] == "    the checks are running"
 
 
-def test_between_two_loops_an_item_does_not_seem_to_write():
-    loop = [
-        ("turn_started", {"agent": "judge"}),
-        ("text", {"text": '{"clear": 5}'}),
-        ("turn_ended", {"agent": "judge"}),
-    ]
-    events = [Event("step_started", 0, "a", "pipe"), *(Event(kind, 0, "a", "pipe", data) for kind, data in loop)]
-    events.append(Event("checks_ended", 0, "a", "pipe", {"passed": True, "problems": []}))
-    started = [
-        Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}),
-        Event("item_started", 0, "a"),
-    ]
+def test_an_item_seems_to_write_only_while_someone_has_a_turn():
+    def page(*happened: tuple[Any, dict[str, Any]]) -> str:
+        run = Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []})
+        events = [run, Event("item_started", 0, "a"), Event("step_started", 0, "a", "pipe")]
+        events += [Event(kind, 0, "a", "pipe", data) for kind, data in happened]
+        return "\n".join(plain(live_page(fold(events), 0, 80)))
 
-    page = "\n".join(plain(live_page(fold([*started, *events]), 0, 80)))
+    def turn(agent: str) -> list[tuple[Any, dict[str, Any]]]:
+        return [("turn_started", {"agent": agent}), ("text", {"text": '{"clear": 5}'})]
 
-    assert "the pipeline's own code runs" in page
-    assert "writing" not in page
+    ended = "turn_ended", {"agent": "judge"}
+    passed = "checks_ended", {"passed": True, "problems": []}
+    assert "judge\n    writing its answer" in page(*turn("judge"))
+    for events in ([*turn("judge"), ended], [*turn("judge"), ended, passed]):
+        assert "the pipeline's own code runs" in page(*events)
+        assert "writing" not in page(*events)
+    assert "writer\n    writing its answer" in page(*turn("judge"), ended, *turn("writer"), passed), "two loops at once"
 
 
 def test_a_cost_that_may_be_too_low_does_not_look_exact():
@@ -328,6 +347,13 @@ def test_a_run_that_was_stopped_says_where_each_item_was():
     assert "2 waiting" in page[-1]
 
 
+def test_items_that_a_stopped_run_did_not_get_to_have_a_row_too():
+    earlier = [ItemState(f"item-{n}", earlier_s=9, cost_usd=0.25) for n in range(4)]
+    page = plain(final_page(run_of(ItemState("done", "done"), *earlier), {"done": None}, 0, 100, 40))
+    assert re.split(" {2,}", page[3]) == ["· 4 items", "waiting", "$1.00"]
+    assert page[4].split() == [item.id for item in earlier]
+
+
 def test_what_a_resumed_run_does_stays_above_the_drawing():
     started = {"pipeline": "pipe", "items": ["a"], "only": []}
     ended = Event("item_ended", 2, "a", data={"status": "done", "reason": None})
@@ -444,5 +470,5 @@ def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_us
 
     tools = [f"   0:03  a  running   {agent} → bash: ls a pwd" for agent in ("writer", "judge", "critic")]
     assert told("a") == tools
-    assert told("a", earlier=3) == tools, "who works already is known"
+    assert told("a", earlier=8) == tools[1:], "who works already is known"
     assert told(None) == []

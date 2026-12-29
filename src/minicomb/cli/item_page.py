@@ -9,7 +9,7 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.run_page import ROOM, at_work, cut_off_at, quiet_for, too_many
+from minicomb.cli.run_page import at_work, cut_off_at, quiet_for, too_many
 from minicomb.cli.text import (
     MARKS,
     READABLE,
@@ -22,7 +22,9 @@ from minicomb.cli.text import (
     in_short,
     is_json,
     many,
+    needed_in_all,
     pad,
+    points_of,
     reason_of,
     tokens,
     without_setting_up,
@@ -37,18 +39,20 @@ def item_page(
     item: ItemState, parts: Sequence[Part], now: float, width: int, *, lines: int | None = None
 ) -> list[Text]:
     """What happened to an item, in what order, and what the last checks found, with each problem whole or cut after so
-    many `lines`."""
+    many `lines`, without what was asked for."""
     page = [*_head(item, now, width), Text()]
     if parts:
         names, *rows = _rows(parts, now, width)
         page += [*names, *(line for row in rows for line in row), Text()]
     if item.problems:
+        if needed := needed_in_all(item):
+            page += [*(Text(line) for line in paragraphs(needed, width)), Text()]
         page += [*problem_lines(item.problems, width, lines), Text()]
     return page
 
 
 def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: int, height: int) -> list[Text]:
-    """The page while the item runs: what happened to it, and as much of what its agent does as fits below."""
+    """The page while the item runs: what happened to it, and as much of what its agents did last as fits below."""
     page = [*_head(item, now, width), Text()]
     if not parts:
         return page
@@ -57,10 +61,15 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
     earlier = too_many([len(row) for row in reversed(rows)], room)
     page += [*names, *([Text(f"  … {earlier} earlier", "dim")] if earlier else [])]
     page += [*(line for row in rows[earlier:] for line in row), Text()]
-    if turns := [turn for part in parts for turn in part.turns if part.ended_at is None]:
-        page += _who(turns[-1], now, width)
-        page += _did(turns[-1], now, width, last=max(height - len(page), 1))
-    return page
+    room = height - len(page)
+    said: list[Text] = []
+    for turn in reversed([turn for part in parts for turn in part.turns if part.ended_at is None]):
+        who = _who(turn, now, width)
+        if said and len(who) + 2 > room - len(said):  # It has to have a line of its own, and an empty one behind it.
+            break
+        did = _did(turn, now, width, last=max(room - len(said) - len(who) - bool(said), 1))
+        said = [*who, *did, *([Text()] if said else []), *said]
+    return page + said
 
 
 def _head(item: ItemState, now: float, width: int) -> list[Text]:
@@ -82,8 +91,8 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
 
 
 def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
-    """The names of the columns, and a row for each part, which may have several lines. A column that would say nothing
-    is left out."""
+    """The names of the columns, and a row for each part. What was found stands below it if there is too little room
+    beside it. A column that would say nothing is left out."""
     names = ["", "", "step", "agent", "attempt", "time", "cost", ""]
     rows = [[*_row(part, now)] for part in parts]
     used = [n for n in range(len(names)) if n in (0, len(names) - 1) or any(row[n] for row in rows)]
@@ -100,11 +109,12 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
         line = Text()
         for n, cell, size in zip(used[:-1], row[:-1], widths[:-1], strict=True):
             line.append_text(pad(cell, size, right=n in (1, 5, 6))).append(" " if n == 0 else "   ")
-        if beside >= ROOM:
-            line.append_text(cut(row[-1], beside))
+        fits = not row[-1] or row[-1].cell_len <= beside
+        if fits:
+            line.append_text(row[-1])
         line.rstrip()
         lines.append(line)
-        if row[-1] and beside < ROOM and row[-1].plain != "passed":  # The mark says that already.
+        if not fits and row[-1].plain != "passed":  # The mark says that already.
             lines.append(Text("    ").append_text(cut(row[-1], width - 6)))
         rows_of_lines.append(lines)
     return rows_of_lines
@@ -168,14 +178,18 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     """What happened in a part: what each agent did, one after the other, and then what the checks found."""
     mark, style = _mark(part)
     attempt = f"attempt {part.attempt} of {part.attempts}" if part.attempt else ""
-    title = [clean(item.id), str(part.number), _step(part), attempt, duration((part.ended_at or now) - part.started_at)]
-    title += [many(len(part.problems), "problem") if part.problems else "passed" if part.passed else part.outcome]
-    page = flow([Text.assemble((mark, style), " ", title[0]), *(Text(text) for text in title[1:] if text)], width)
+    found = many(len(part.problems), "problem") if part.problems else "passed" if part.passed else part.outcome
+    title = [f"row {part.number}", _step(part), attempt, duration((part.ended_at or now) - part.started_at), cost(part)]
+    name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
+    page = flow([name, *filter(None, [Text(found, style), *map(Text, title)])], width)
     page.append(Text())
     for turn in part.turns:
         page += [*_turn(turn, now, width, is_verdict=part.passed is not None and turn.agent != part.agent), Text()]
     if part.results:
-        page += [*flow([_result(result) for result in part.results], min(width, READABLE)), Text()]
+        page += flow([_result(result) for result in part.results], min(width, READABLE))
+        for points in filter(None, map(points_of, part.results)):
+            page += [Text(line) for line in paragraphs(points, width)]
+        page.append(Text())
     if part.problems:
         page += [*problem_lines(part.problems, width), Text()]
     if good := _good(part, width):
@@ -236,9 +250,9 @@ def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: 
 
 
 def _result(result: Mapping[str, Any]) -> Text:
-    """A check, whether it passed, and for a rubric its points."""
+    """A check, whether it passed, and for a rubric its points, if it does not tell them itself."""
     mark = MARKS["waiting" if result["passed"] is None else "done" if result["passed"] else "rejected"]
-    scores = (result["scores"] or {}).values()
+    scores = () if points_of(result) else (result["scores"] or {}).values()
     text = f" {clean(result['name'])}" + (f" {_points(sum(scores), result, len(scores))}" if scores else "")
     return Text.assemble(mark, text, (" not run" if result["passed"] is None else "", "dim"))
 
@@ -267,29 +281,32 @@ def _good(part: Part, width: int) -> list[Text]:
 
 
 def problem_lines(problems: Sequence[str], width: int, lines: int | None = None) -> list[Text]:
-    """Each problem, first what was found and then what was asked for."""
+    """Each problem, first what was found and then what was asked for. With a number of `lines`, only the first, in so
+    many lines, or in one if it does not stop the item."""
     page: list[Text] = []
     for problem in problems:
         short = Shortfall.read(problem)
         if short is None:
-            page += _limited([Text(f"  {line}") for line in paragraphs(problem, width - 2)], lines)
+            page += _indented(problem, width, lines)
             continue
         needs = ", which is enough" if short.enough else f", and it needs {short.needs}" if short.needs else ""
-        name = Text.assemble((clean(short.criterion), "bold yellow"), f"   {short.points} of {short.of} points{needs}")
-        found = [Text(f"  {line}") for line in paragraphs(short.why, width - 2)]
-        asked = [Text(f"  {line}", "dim") for line in paragraphs(f'asked for: "{short.asks}"', width - 2)]
-        quotes = [Text(f"  {line}", "dim") for line in paragraphs(f"quotes: {short.quotes}", width - 2)]
         page += [Text()] if page else []
-        page += [name, *_limited([*found, *asked, *(quotes if short.quotes else [])], lines)]
+        page.append(
+            Text.assemble((clean(short.criterion), "bold yellow"), f"   {short.points} of {short.of} points{needs}")
+        )
+        page += _indented(short.why, width, 1 if lines and short.enough else lines)
+        if lines is None:
+            page += _indented(f'asked for: "{short.asks}"', width, style="dim")
+            page += _indented(f"quotes: {short.quotes}", width, style="dim") if short.quotes else []
     return page
 
 
-def _limited(lines: list[Text], count: int | None) -> list[Text]:
-    if count is None or len(lines) <= count:
-        return lines
-    last = lines[count - 1].copy()
-    last.append("…")
-    return [*lines[: count - 1], last]
+def _indented(text: str, width: int, lines: int | None = None, style: str = "") -> list[Text]:
+    all_lines = paragraphs(text, width - 2)
+    kept = all_lines[:lines]
+    if len(kept) < len(all_lines):
+        kept[-1] = cut(f"{kept[-1]}…", width - 2).plain
+    return [Text(f"  {line}", style) for line in kept]
 
 
 def paragraphs(text: str, width: int) -> list[str]:

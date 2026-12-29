@@ -110,6 +110,8 @@ class History:
         self._ended = True
         self._steps: dict[str, float] = {}
         """When each step that runs now started, if nothing else happened in it yet."""
+        self._reusing: set[str] = set()
+        """The steps in which a saved call was found again."""
         self._open: dict[_Key, Part] = {}
         """The part to which what happens now in a call belongs, or in a turn outside any call."""
         self._last: dict[_Key, Part] = {}
@@ -152,6 +154,8 @@ class History:
                 self._steps[step] = event.at
             case "step_ended":
                 self._end_step(step, event.at, data["outcome"])
+            case "call_reused":
+                self._reusing.add(step)
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":
@@ -206,6 +210,7 @@ class History:
                 _end(part, part.ended_at or at)
                 part.outcome = "stopped"
         self._steps.clear()
+        self._reusing.clear()
         self._open.clear()
         self._last.clear()
         self._turns.clear()
@@ -228,7 +233,10 @@ class History:
             if part.ended_at is None:
                 _end(part, at)
                 part.outcome = outcome
-        if (started_at := self._steps.pop(step, None)) is not None:
+        # A step that only finds again what an earlier run did is no part of this one, unless its own code fails then.
+        only_found = step in self._reusing and outcome != "failed"
+        self._reusing.discard(step)
+        if (started_at := self._steps.pop(step, None)) is not None and not only_found:
             self._parts.append(Part(0, self._run, step, started_at, at, outcome=outcome))
 
 
