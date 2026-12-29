@@ -1,0 +1,46 @@
+# Everything runs at Sail. docs/sandboxes and docs/harbor.md say how to use Docker or Modal instead.
+
+[run]
+at_once = 3
+attempts = 5  # of the author, each time that it builds or repairs something
+
+[endpoint.default]
+url = "https://ai-gateway.vercel.sh/v1"
+key_env = "AI_GATEWAY_API_KEY"
+
+[sandbox.default]
+use = "sail"
+image = "ubuntu:24.04"  # the same as in template/environment/Dockerfile, so that the author can try what it writes
+cpus = 2
+memory_mb = 4096
+
+[agent.default]  # the author, who writes everything
+provider = "vercel-ai-gateway"
+model = "openai/gpt-6.2-sol"
+
+[llm.judge]
+model = "google/gemini-4-neon"
+
+[agent.investigator]  # finds out why a solver failed
+provider = "vercel-ai-gateway"
+model = "google/gemini-4-neon"
+
+[agent.solver]  # tries to solve the tasks. Harbor runs it, in its own agent called `pi`
+harness = "pi"
+model = "deepseek/deepseek-v4.1-flash-1214"
+turn_timeout_s = 1800
+
+[agent.solver.options]
+version = "1.11.0"
+model_api = "openai-completions"
+reasoning_effort = "high"
+context_window = 1048576
+max_output_tokens = 131072
+
+[trials]
+use = "harbor"
+pass_env = ["SAIL_API_KEY"]
+
+[trials.options]
+environment = { type = "sail" }
+retry = { max_retries = 2, min_wait_sec = 10 }

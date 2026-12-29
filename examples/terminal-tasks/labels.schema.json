@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "why", "task_type", "category", "complexity", "environment", "execution", "needs",
+    "scriptable", "terminal_compatible", "verifiable", "linux_in_docker", "best_answer"
+  ],
+  "properties": {
+    "why": {"type": "string"},
+    "task_type": {"type": "string", "enum": ["repair", "configuration", "scripting", "data", "build", "explanation"]},
+    "category": {"type": "string"},
+    "complexity": {"type": "string", "enum": ["trivial", "moderate", "hard"]},
+    "environment": {"type": "array", "items": {"type": "string"}},
+    "execution": {"type": "string"},
+    "needs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["init_system", "kernel_feature", "second_machine", "internet", "account", "gpu", "graphical_program"]
+      }
+    },
+    "scriptable": {"type": "boolean"},
+    "terminal_compatible": {"type": "boolean"},
+    "verifiable": {"type": "boolean"},
+    "linux_in_docker": {"type": "boolean"}
+  }
+}
