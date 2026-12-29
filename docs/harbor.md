@@ -87,6 +87,37 @@ Harbor's `pi`, which is not minicomb's harness of that name, has to know the kin
 
 If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, or with the older `allow_internet = false` there, Harbor can install neither an agent nor `tmux`, so no solver gets a reward, although the task's own solution passes. Agents that write tasks like to switch the network off, so tell yours to leave it on.
 
+## Tasks that a model grades
+
+The tests of a task can ask a model how good the work is, with Harbor's [rewardkit](https://docs.harborframework.com/rewardkit/quick-start). Its judge can use any gateway that has OpenAI's API, such as Vercel's. Name the kind of API first, and then the model as the gateway calls it:
+
+```toml
+[judge]
+judge = "openai/openai/gpt-6.2-sol"
+```
+
+The task's `task.toml` has the address and the key:
+
+```toml
+[verifier.env]
+OPENAI_BASE_URL = "https://ai-gateway.vercel.sh/v1"
+OPENAI_API_KEY = "${AI_GATEWAY_API_KEY}"
+```
+
+Harbor only gets that key if you name `AI_GATEWAY_API_KEY` in [`pass_env`](#keys), also when your solver uses the same one.
+
+What this judge spends is not in the tokens and the cost that minicomb shows. Rewardkit writes the tokens, and the cost if it knows it, to `verifier/reward-details.json` in the folder of each trial.
+
+`oracle_passes` wants a reward of 1, and a judge rarely gives all points, even to a good solution. For such a task, write a check of your own that says which reward is enough:
+
+```python
+@check
+async def solution_is_good(ws):
+    [trial] = (await solve(ws, None, times=1, allow_fewer=True)).trials
+    if (trial.reward or 0) < 0.8:
+        yield f"The task's own solution has to get a reward of 0.8, not {trial.reward}. {trial.error or ''}"
+```
+
 ## Looking into trials
 
 While a `solve` with several trials runs, the [page of the run](cli.md#the-page-of-a-run) says how many of them have ended.
