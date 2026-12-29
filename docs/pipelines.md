@@ -127,6 +127,15 @@ quality = Rubric(
 
 A rubric is a check that a model decides. Without a minimum, each criterion needs all its points, and without `points`, that is one. The judge gets the files that `reading` names, or all of them, and judges all that it gets. So if a file is only there to compare with, say in the criterion which file it is about. The judge must quote the files, and minicomb confirms that each quote is really there before it counts the points. When a rubric fails, each criterion below full points becomes a problem, with the points, the judge's reason and its quotes. Those that it fails for come first. In a loop, the agent also hears how many points there are in all, how many the rubric needs, and what the judge says about the other criteria. That text is the result's `note`. With `minimum_each={"complete": 5}`, only that criterion has a minimum. Give a second rubric in the same list a `name=` of its own, so that the pages of a run tell them apart. Use an `LLM` as judge for a few text files, and an `Agent` when it has to explore or run something.
 
+With one point, the judge can only say whether a criterion is met completely. A careful judge finds some small fault in almost everything, so a criterion such as "nothing in page.md is wrong" hardly ever gets its point. Give it two or three points instead, and say what each number means and which faults make the work unfit:
+
+```python
+meaning = "page.md is right. 0: a reader would act on something wrong. 1: only small slips. 2: nothing is wrong."
+accurate = Rubric(judge, {"accurate": meaning}, points=2, minimum_each=1, name="accurate")
+```
+
+`await verify(ws, [(accurate,) * 3])` asks the judge three times at once, each time in a new chat, and `results` has the three answers. The report's `passed` needs all three, and so does a loop with this group. If two are enough, count them in `results`.
+
 A rubric that passes has no problems, but its judge may still have found something to improve. After `work = await writer.work(ws, prompt, until=[quality])`, `work.report` is what the checks said last, as `await verify(ws, [quality])` returns it. Its `results[0].scores` and `.reasons` hold the points and the reason for each criterion, `.out_of` the most points one can get, and `as_json()` includes them. When the judge was not asked, because a check before the rubric failed or a pattern in `reading` matched nothing, all are None, and the JSON has only `scores`.
 
 ## Chats
@@ -141,7 +150,7 @@ A rubric that passes has no problems, but its judge may still have found somethi
 until = [valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]
 ```
 
-`valid` only reads the files, so put it first. If the `harbor` extra is installed, it also finds what Harbor would refuse, and keys in `task.toml` that Harbor would ignore. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote.
+`valid` only reads the files, so put it first. If the `harbor` extra is installed, it also finds what Harbor would refuse, and keys in `task.toml` that Harbor would ignore. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks in their place.
 
 ```python
 trials = await solve(ws.at("task"), solver, times=4)
