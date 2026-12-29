@@ -456,6 +456,7 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         said += capsys.readouterr().out.splitlines()
         return said == [*lines]
 
+    assert says(100)
     with display() as show:
         for event in (run, *step):
             show(event)
@@ -467,6 +468,9 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         show(Event("tool", 703, "a", "pipe", {"text": "bash: ls"}))
         assert says(1002)
         assert says(1004, "  15:04  a  running   quiet for 5:01  → bash: ls")
+        show(Event("retry_started", 1005, "a", "pipe", {"retry": 1, "retries": 3, "wait_s": 900, "error": "busy"}))
+        capsys.readouterr()
+        assert says(1400), "it waits for a retry, which a line said"
     with display([run, *step], item="b") as show:
         show(Event("item_started", 1004, "b"))
         capsys.readouterr()
