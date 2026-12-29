@@ -2,9 +2,8 @@
 
 import re
 import sqlite3
-from contextlib import closing
 
-from grade import run, same
+from grade import fetch, loaded, run, same
 
 from minicomb import Workspace, check
 
@@ -15,9 +14,18 @@ HEADERS = (
     "-- Sample Data for Distractor Tables",
 )
 YEAR = re.compile(r"\b(?:19|20)\d\d(?:-\d\d)*\b")  # Alone or with the rest of a date.
-CLOCK = re.compile(r"\bCURRENT_(DATE|TIME|TIMESTAMP)\b|'now'|\b(date|time|datetime|julianday)\(\s*\)", re.IGNORECASE)
+CLOCK = re.compile(
+    r"""\bCURRENT_(DATE|TIME|TIMESTAMP)\b|['"]now['"]"""
+    r"""|\b(date|time|datetime|julianday|unixepoch)\(\s*\)|\bstrftime\([^,()]*\)""",
+    re.IGNORECASE,
+)
 
-_TABLES = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+_TABLES = "SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+_KEYS = re.compile(
+    r",\s*(CONSTRAINT\s+\S+\s+)?(PRIMARY\s+KEY|UNIQUE)\s*\([^)]*\)"  # As a line of its own.
+    r"|\bPRIMARY\s+KEY(\s+AUTOINCREMENT)?\b|\bUNIQUE\b|\bWITHOUT\s+ROWID\b",
+    re.IGNORECASE,
+)
 
 
 def parts(script: str) -> list[str]:
@@ -33,24 +41,24 @@ def second_script(ws: Workspace) -> str:
 
 def by_name(script: str) -> str:
     """The same database with its tables in the order of their names, and without the headers."""
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.executescript(script)
-        return "\n".join(db.iterdump()) + "\n"
+    with loaded(script) as db:
+        # A carriage return would become a line feed when the script is read from a file.
+        return "\n".join(db.iterdump()).replace("\r", "' || char(13) || '") + "\n"
 
 
-def backwards(script: str) -> str:
-    """The same database with the rows of each table stored from last to first, so that a query which leaves equals to
-    luck returns something else."""
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.executescript(script)
-        for (table,) in db.execute(_TABLES).fetchall():
-            rows = db.execute(f'SELECT * FROM "{table}"').fetchall()
-            # A copy has no primary key, which would put the rows in order again.
-            db.execute(f'CREATE TABLE "copy of {table}" AS SELECT * FROM "{table}" WHERE 0')
-            db.executemany(f'INSERT INTO "copy of {table}" VALUES ({", ".join("?" * len(rows[0]))})', reversed(rows))
+def run_backwards(script: str, query: str) -> list[tuple]:
+    """The rows that `query` returns when each table is stored from its last row to its first. They are others if the
+    query leaves equals to luck."""
+    with loaded(script) as db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        for table, sql in db.execute(_TABLES).fetchall():
+            columns = ", ".join(f'"{name}"' for _, name, *_ in db.execute(f'PRAGMA table_info("{table}")'))
+            rows = db.execute(f'SELECT {columns} FROM "{table}"').fetchall()
             db.execute(f'DROP TABLE "{table}"')
-            db.execute(f'ALTER TABLE "copy of {table}" RENAME TO "{table}"')
-        return "\n".join(db.iterdump())
+            db.execute(_KEYS.sub("", sql))  # A key would put the rows in order again.
+            marks = ", ".join("?" * len(rows[0]))
+            db.executemany(f'INSERT INTO "{table}" ({columns}) VALUES ({marks})', reversed(rows))
+        return fetch(db, query)[1]
 
 
 def in_order(ws: Workspace) -> bool:
@@ -79,40 +87,40 @@ def _faults(name: str, core: str, distractors: str, rows: str, most: int = 10):
     texts_left_out = re.sub(r"'(?:[^']|'')*'", "''", core + distractors + rows)
     if "--" in texts_left_out or "/*" in texts_left_out:
         yield f"{name} has a comment beside the statements, which may tell the analyst something"
-    if CLOCK.search(rows):
-        yield f"{name}: the rows depend on the clock; write dates as they are"
-    with closing(sqlite3.connect(":memory:")) as db:
-        try:
-            db.executescript(core + distractors + rows)
+    if CLOCK.search(core + distractors + rows):
+        yield f"{name}: the rows can depend on the clock; write dates as they are, and give no column such a default"
+    try:
+        with loaded(core + distractors + rows) as db:
             db.execute("PRAGMA foreign_key_check").fetchall()  # It fails for a foreign key that can lead nowhere.
-        except sqlite3.Error as error:
-            yield f"{name} does not run in SQLite: {error}"
-            return
-        for table in _tables(core + distractors):
-            count = db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
-            if not 5 <= count <= most:
-                yield f"{name}: {table} has {count} rows, and needs 5-{most}"
+            for table in _tables(core + distractors):
+                count = db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
+                if not 5 <= count <= most:
+                    yield f"{name}: {table} has {count} rows, and needs 5-{most}"
+    except sqlite3.Error as error:
+        yield f"{name} does not run in SQLite: {error}"
 
 
 def _broken_links(script: str) -> set[tuple[str, str]]:
     """Which tables refer to rows that another table does not have. The request may be about just that."""
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.executescript(script)
+    with loaded(script) as db:
         return {(table, parent) for table, _, parent, _ in db.execute("PRAGMA foreign_key_check")}
 
 
 def _tables(ddl: str) -> list[str]:
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.executescript(ddl)
-        return [name for (name,) in db.execute(_TABLES)]
+    with loaded(ddl) as db:
+        return [name for name, _ in db.execute(_TABLES)]
 
 
 @check
 def query_runs(ws: Workspace):
     query, database = ws.read("query.sql"), ws.read("database.sql")
+    read = set()
     try:
-        _, rows = run(database, query)
-        _, again = run(backwards(database), query)
+        with loaded(database) as db:
+            # SQLite asks whether it may do a thing, and names the table if the thing is reading one. 0 means yes.
+            db.set_authorizer(lambda action, table, *more: read.add(table) or sqlite3.SQLITE_OK)
+            _, rows = fetch(db, query)
+        again = run_backwards(database, query)
     except sqlite3.Error as error:
         yield f"query.sql does not run in SQLite: {error}"
         return
@@ -123,9 +131,8 @@ def query_runs(ws: Workspace):
     if CLOCK.search(query):
         yield "query.sql depends on the clock"
     core, distractors, *_ = parts(database)
-    for table in set(_tables(core + distractors)) - set(_tables(core)):
-        if re.search(rf"\b{table}\b", query, flags=re.IGNORECASE):
-            yield f"query.sql reads {table}, which is a distractor table"
+    for table in read & (set(_tables(core + distractors)) - set(_tables(core))):
+        yield f"query.sql reads {table}, which is a distractor table"
 
 
 @check
@@ -134,7 +141,7 @@ def deliverable_fits(ws: Workspace):
     names, rows = run(database, query)
     if [column["name"] for column in told["columns"]] != names:
         yield f"`columns` has to name the columns of the query in its order, which are {', '.join(names)}"
-    if in_order(ws) and not same(rows, run(backwards(database), query)[1], in_order=True):
+    if in_order(ws) and not same(rows, run_backwards(database, query), in_order=True):
         yield "`order` is not empty, but the query leaves equals in any order; leave it empty"
     texts = " ".join([told["order"], *told["settled"], *(column["holds"] for column in told["columns"])])
     # A name such as `orders` is also a word, but one with an underscore can only come from the database.
@@ -162,7 +169,7 @@ def second_copy_tells_right_from_wrong(ws: Workspace):
         yield f"`inserts`: {table} refers to rows that {parent} does not have, which it never does in the first copy"
     if not rows or same(run(first, query)[1], rows, in_order=False):
         yield "the right query has to return rows on the second copy, and other rows than on the first"
-    if not same(rows, run(backwards(second), query)[1], ordered):
+    if not same(rows, run_backwards(second, query), ordered):
         yield "on the second copy, the right query leaves equals to luck; change the rows so that nothing ties"
     if not 3 <= len(draft["wrong_queries"]) <= 6:
         yield f"`wrong_queries` has {len(draft['wrong_queries'])} queries, and needs 3-6"

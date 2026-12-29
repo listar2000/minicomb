@@ -158,5 +158,5 @@ def correction(ws, name, problems) -> str:
 
 def code(reply: str) -> str:
     """The reply without the fence that models like to put around code."""
-    lines = reply.strip().splitlines()
+    lines = reply.strip().split("\n")
     return "\n".join(lines[1:-1] if lines[0].startswith("```") else lines) + "\n"
