@@ -511,6 +511,7 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
     assert 'a run without ITEMS has no item "x"' in error("run", "birds.py:pipe", "--only", "x", "--dry")
     for several in ("Heron,owl", "items/Heron,items/owl"):
         assert "repeat --only for each one" in error(*run, "--only", several)
+    assert 'did you mean "owl"?' in error(*run, "--only", "elsewhere/owl")
     assert "give the folder around it, and --only owl" in error("run", "birds.py:pipe", "items/owl", "--dry")
     os.chdir("items/owl")
     assert error("run", "../../birds.py:pipe", ".", "--dry").endswith("--only owl\n")
@@ -528,6 +529,7 @@ def test_an_item_in_the_place_of_the_record_is_answered_with_the_right_command(c
 
     assert meant("show", "heron", "runs/june") == "minicomb show runs/june heron"
     assert meant("watch", "runs/june/items/heron") == "minicomb watch runs/june heron"
+    assert meant("watch", "runs/june/items/heron", "1") == "minicomb watch runs/june heron"
     assert meant("show", "runs/june/results/heron/") == "minicomb show runs/june heron"
     assert meant("show", "runs/june/items", "heron") == "minicomb show runs/june heron"
     assert meant("show", "runs/june/items") == "minicomb show runs/june"

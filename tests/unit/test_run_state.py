@@ -4,9 +4,11 @@ from typing import Any
 
 import pytest
 
-from minicomb import Agent, MinicombError, Reject, check, step, verify
+from minicomb import Agent, MinicombError, Reject, Rubric, check, step, verify
 from minicomb.engine.events import Event, Place, RunState, fold
+from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
+from tests.support.fakes import FakeSandbox
 
 
 def event(kind: Any, item: str | None = None, step: str | None = None, **data: Any) -> Event:
@@ -274,18 +276,88 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
             event("step_started", "a", "pipe"),
             event("step_started", "a", "pipe/draft"),
             event("attempt_started", "a", "pipe/draft", attempt=2, attempts=3, agent="writer"),
+            event("run_stopping"),
             event("step_ended", "a", "pipe/draft", outcome="failed"),
             event("step_ended", "a", "pipe", outcome="failed"),
             event("item_ended", "b", status="done", reason=None),
             Event("run_ended", 60),
         ]
     )
-    assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3), "stopping makes every step fail"
-    assert state.items["b"].cut_off is None
+    assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3), "before its steps ended"
+    assert state.items["b"].cut_off is None, "it ended nevertheless"
     assert state.items["a"].seconds(999) == 50
 
     state.apply(event("run_started", pipeline="pipe", items=["a"], only=[]))
     assert state.items["a"].cut_off is None
+
+    for each in (event("item_started", "a"), event("step_started", "a", "pipe"), event("run_ended")):
+        state.apply(each)
+    assert state.items["a"].cut_off == Place("pipe"), "that run died, and the one before stopped somewhere else"
+
+
+def attempt(step: str, agent: str = "writer") -> list[Event]:
+    return [
+        event("attempt_started", "a", step, attempt=2, attempts=3, agent=agent),
+        event("turn_started", "a", step, agent=agent),
+    ]
+
+
+def ends(step: str, outcome: str, agent: str = "writer") -> Event:
+    return event("turn_ended", "a", step, agent=agent, outcome=outcome)
+
+
+CHECKS = [ends("pipe", "done"), event("checks_started", "a", "pipe")]
+PASSED = event("checks_ended", "a", "pipe", passed=True, problems=[])
+FAILED = event("checks_ended", "a", "pipe", passed=False, problems=["Too short."])
+
+
+@pytest.mark.parametrize(
+    ("events", "place"),
+    [
+        ([], Place("pipe")),
+        (attempt("pipe"), Place("pipe", "writer", 2, 3)),
+        ([*attempt("pipe"), *CHECKS], Place("pipe", "", 2, 3, checking=True)),
+        ([*attempt("pipe"), *CHECKS, event("turn_started", "a", "pipe", agent="judge")], Place("pipe", "judge", 2, 3)),
+        ([*attempt("pipe"), *CHECKS, PASSED], Place("pipe")),
+        ([*attempt("pipe"), *CHECKS, FAILED], Place("pipe")),
+        ([event("solve_started", "a", "pipe", agent="solver")], Place("pipe", "solver")),
+        ([event("solve_started", "a", "pipe", agent="s"), event("solve_ended", "a", "pipe", agent="s")], Place("pipe")),
+        ([event("turn_started", "a", "pipe", agent="namer")], Place("pipe", "namer")),
+        ([event("turn_started", "a", "pipe", agent="namer"), ends("pipe", "failed", "namer")], Place("pipe")),
+        ([event("step_started", "a", "pipe/one"), *attempt("pipe/one")], Place("pipe/one", "writer", 2, 3)),
+        (
+            [
+                *[event("step_started", "a", step) for step in ("pipe/one", "pipe/two")],
+                *attempt("pipe/one"),
+                event("turn_started", "a", "pipe/two", agent="namer"),
+                ends("pipe/two", "done", "namer"),
+                event("step_ended", "a", "pipe/two", outcome="done"),
+            ],
+            Place("pipe/one", "writer", 2, 3),
+        ),
+    ],
+)
+def test_an_item_is_where_a_turn_started_last_or_else_a_loop_checks_or_a_step(events, place):
+    state = fold([*started("a"), event("step_started", "a", "pipe"), *events])
+    assert state.items["a"].place == place
+
+
+@pytest.mark.parametrize("agent", ["writer", "judge"])
+async def test_a_stopped_run_says_where_its_item_was_even_if_stopping_fails(world, monkeypatch, agent):
+    async def stop(sandbox):
+        raise MinicombError("this sandbox does not stop")
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write about herons.", until=[Rubric(Agent("judge"), {"clear": "It is."})])
+
+    monkeypatch.setattr(FakeSandbox, "stop", stop)
+    world.agent("writer", lambda turn: "Done.")
+    world.agent("judge", [])
+    await world.interrupt(pipeline, {"a": {}}, agent=agent)
+
+    cut_off = open_record(world.out).state().items["a"].cut_off
+    assert cut_off == Place("pipeline", agent, 1, world.settings.run.attempts)
 
 
 def test_items_that_were_cut_off_wait_to_run_again():
