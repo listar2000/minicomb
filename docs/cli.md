@@ -65,7 +65,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks are running, how many trials of a `solve` have ended, or the error being retried.
+- **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks or the pipeline's own code are running, how many trials of a `solve` have ended, or the error being retried.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
 - **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.
@@ -158,7 +158,7 @@ messages   runs/june/items/otter/calls/0003-writer.work/chat.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
-`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
+`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
 
 ## As JSON
 

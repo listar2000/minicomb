@@ -151,6 +151,8 @@ cat runs/june/results/lisbon/plan.md
 minicomb show runs/june lisbon
 ```
 
+The last command lists the attempts, and says how to look into one: what the agent did, and what each check found. With `--json`, a script or an agent gets the same as data.
+
 Run it again after you added more folders, and it does only what is new. To follow a long run from another terminal, use `minicomb watch runs/june`.
 
 For a pipeline that makes tasks, such as the one at the top, [Harbor](docs/harbor.md) says what to install, and shows all the settings.
@@ -161,7 +163,7 @@ For a pipeline that makes tasks, such as the one at the top, [Harbor](docs/harbo
 | --- | --- |
 | [Pipelines](docs/pipelines.md) | Writing steps, loops, checks and rubrics. |
 | [Settings](docs/settings.md) | `minicomb.toml`. |
-| [Command line](docs/cli.md) | `run`, `watch` and `show`. |
+| [Command line](docs/cli.md) | `run`, `watch` and `show`, what their pages say, and JSON. |
 | [Record](docs/record.md) | What a run saves, and how resuming works. |
 | [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
 | [Harnesses](docs/harnesses/README.md) | Pi, Claude Code, or your own. |

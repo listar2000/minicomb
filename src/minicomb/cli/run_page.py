@@ -297,7 +297,8 @@ def _running(grid: _Grid, item: ItemState, now: float) -> list[Text]:
     if grid.tight and mark in (_RETRY, _QUIET):  # The end may be cut, and this is what one has to know.
         text = Text("   ").join(filter(None, [*just_now, text, found]))
     elif any(beside):
-        text = Text("   ").join([pad(cut(text, grid.workers), grid.workers), *filter(None, beside)])
+        who = [pad(cut(text, grid.workers), grid.workers)] if text or found else []
+        text = Text("   ").join([*who, *filter(None, beside)])
         text.rstrip()
     id = _id([item])
     id.truncate(grid.ids, overflow="ellipsis")
@@ -332,7 +333,8 @@ def doing(item: ItemState) -> Text:
         return Text(retry_or_trials(item), _RETRY[1] if item.retrying else "dim")
     if item.checking:
         return Text("the checks are running", "dim")
-    return Text(last_said(item.text) or ("no output yet" if item.agent else ""), "dim")
+    nothing = "no output yet" if item.agent else "the pipeline's own code runs"
+    return Text(last_said(item.text) or nothing, "dim")
 
 
 def retry_or_trials(item: ItemState) -> str:

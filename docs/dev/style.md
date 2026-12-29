@@ -29,6 +29,18 @@ Minicomb stays useful by staying small. Most of the rules below are there for th
 - Say what is wrong and what would work: `agent.writer: no such key "modle"; did you mean "model"?`
 - Always release a sandbox with `async with` or `finally`. A forgotten one costs money.
 
+## What the command line prints
+
+People read it in a terminal, and agents read it through a pipe. [Command line](../cli.md) shows the pages.
+
+- **First what was found,** in the words of whoever found it. Then who, when and how much.
+- **One shape.** A row has a mark, a name, a status, a time, a cost and then text, on every page, while a run goes on and after it.
+- **Say what is missing.** A text that is cut ends in `…`, and a list says how many it leaves out. Never cut an ID, a path or a command, and cut nothing on the page that is there to show all of it.
+- **Give the next command,** whole, on lines of its own, so that it works when pasted.
+- **Colours and marks only repeat a word** that is there too.
+- **`show --json` has what the pages say.** A new fact goes into both.
+- **Look at it** before you ask for a review: in a real terminal, at 80 and at 200 columns, with one item and with a hundred, and through a pipe.
+
 ## Async
 
 - Never block the event loop. Copying a big folder or waiting for a process goes to a thread or an async call.

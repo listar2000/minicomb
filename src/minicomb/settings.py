@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import importlib
 import inspect
 import operator
@@ -14,7 +15,7 @@ from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, get_args, get_type_hints
 
-from minicomb.errors import SettingsError, closest, instead
+from minicomb.errors import SettingsError, instead
 
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
@@ -204,8 +205,8 @@ def misspelt(path: Path, overrides: Iterable[str]) -> list[tuple[str, str]]:
     found = []
     for kind, name in dict.fromkeys(tuple(key.split(".")[:2]) for key in overrides if key.count(".") > 1):
         known = {*tables.get(kind, {}), DEFAULT}
-        if kind in _NAMED and name not in known and (meant := closest(name, known, alike=0.75)):
-            found.append((f"{kind}.{name}", f"{kind}.{meant}"))
+        if kind in _NAMED and name not in known and (meant := difflib.get_close_matches(name, known, 1, cutoff=0.75)):
+            found.append((f"{kind}.{name}", f"{kind}.{meant[0]}"))
     return found
 
 
