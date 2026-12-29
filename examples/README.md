@@ -1,6 +1,6 @@
 # Examples
 
-Whole pipelines, each with its prompts, checks, settings and inputs. An example uses only the public names of minicomb, so you can copy a folder and change it. Its README says how to run it, where the process comes from, and what one run made.
+Whole pipelines, each with its prompts, checks, settings and inputs. An example uses only the public names of minicomb, so you can copy a folder and change it. Its README says how to run it and how it works. When the process is not ours, it also says what comes from the source, and what one run made.
 
 | Example | What it makes | Whose process |
 | --- | --- | --- |

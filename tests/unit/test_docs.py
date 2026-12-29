@@ -56,6 +56,12 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     assert not broken
 
 
+def test_the_page_of_examples_lists_them_all():
+    page = (ROOT / "examples/README.md").read_text()
+    examples = [file.parent.name for file in (ROOT / "examples").glob("*/pipeline.py")]
+    assert [name for name in examples if f"({name}/README.md)" not in page] == []
+
+
 @pytest.fixture
 def readme(tmp_path, monkeypatch) -> dict[str, Any]:
     """The pipelines in the README by name, and its settings."""
