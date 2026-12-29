@@ -125,10 +125,10 @@ field_guide   7 of 12 items ended   14:04   $3.78   1.2M tokens
 ```
 
 - **A card is a stage:** who works in which step. A step without an agent has one too, and so has a `verify` on its own.
-- **The bar is all items of the run.** Its thick part has those that are at work here, ended here, or have gone on. An item that has gone on is `done` here, whatever became of it later. One that was sent back does not count here while it is at a stage that leads here again. If an item is at several stages at once, only the totals say that it retries or is quiet.
+- **The bar is all items of the run.** Its thick part has those that are at work here, ended here, or have gone on. An item that has gone on is `done` here, whatever became of it later. One that was sent back does not count here while it is at a stage that leads here again, and neither does one whose work here was cancelled. If an item is at several stages at once, only the totals say that it retries or is quiet.
 - **The time** is the median of what an item spends here, over all its attempts. An item that is still here counts only if all are. **The cost** is that of all items, and includes the judges.
 - **`↺ 6/18 sent back`** counts the attempts of the loops here: the checks sent 6 of 18 back to the agent, and it tried again. The next line names those checks, and how often each did it.
-- **`↺ 2 back to writer`** says that an item went from here to an earlier stage two times, which is usually one more [round](glossary.md#round). A yellow arrow shows the way.
+- **`↺ 2 back to writer`** says that an item went from here to an earlier stage two times, which is usually one more [round](glossary.md#round). A yellow arrow shows the way. A resumed run that finds saved work goes the same way again, which does not count twice.
 
 Where the stages do not fit beside each other, the graph goes on below, from right to left. In a low terminal, each card says less.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from math import inf
 from typing import Any, Literal
 
 from minicomb.engine.events import Event
@@ -105,6 +106,10 @@ class History:
 
     def __init__(self, id: str, events: Iterable[Event] = ()) -> None:
         self.id = id
+        self.steps: dict[tuple[int, str], tuple[float, float]] = {}
+        """When each step began and ended, by the run of the item and the step's name. One without an end has `inf`."""
+        self.found: list[Part] = []
+        """For each saved call that a run found again: what it was, and when that was."""
         self._parts: list[Part] = []
         self._run = 0
         self._ended = True
@@ -157,10 +162,17 @@ class History:
             case "step_started":
                 self._steps.pop(step.rpartition("/")[0], None)
                 self._steps[step] = event.at
+                self.steps[self._run, step] = event.at, inf
             case "step_ended":
+                self.steps[self._run, step] = self.steps[self._run, step][0], event.at
                 self._end_step(step, event.at, data["outcome"])
             case "call_reused":
                 self._reusing.add(step)
+                was = next(
+                    (part for part in reversed(self._parts) if (part.step, part.call) == (step, event.call)), None
+                )
+                if was:
+                    self.found.append(Part(0, self._run, step, event.at, event.at, event.call, was.agent))
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import suppress
 
 import pytest
 from rich.console import Console
@@ -161,13 +162,45 @@ async def test_calls_of_a_step_at_once_have_no_part_in_each_other(world):
     assert [stage.back for stage in stages.values()] == [{}, {}, {}, {writer: 2}]
 
 
+async def test_steps_at_once_do_not_lead_to_each_other_by_their_own_code(world):
+    """The painter is done before the writer is asked, but the two steps overlap."""
+
+    @step
+    async def pipeline(ws):
+        await asyncio.gather(picture(ws.fork()), text(ws.fork()))
+        await LLM("critic").ask("Good?")
+
+    @step
+    async def picture(ws):
+        await LLM("painter").ask("What?")
+        await asyncio.sleep(0.05)
+
+    @step
+    async def text(ws):
+        await asyncio.sleep(0.03)
+        await LLM("writer").ask("What?")
+
+    for name in ("painter", "writer", "critic"):
+        world.llm(name, lambda _: "This.")
+    await world.run_one(pipeline)
+
+    _, stages = read(world)
+    critic = ("", "critic")
+    assert columns(stages) == {("picture", "painter"): 0, ("text", "writer"): 0, critic: 1}
+    assert [stage.then for stage in stages.values()] == [{critic: 1}, {critic: 1}, {}]
+
+
 async def test_an_item_stands_at_the_branch_that_goes_on_or_broke(world):
     seen = {}
     drafted = asyncio.Event()
 
     @step
     async def pipeline(ws):
-        await asyncio.gather(LLM("painter").ask("What?"), text(ws))
+        await asyncio.gather(LLM("painter").ask("What?"), text(ws), LLM("printer").ask("What?"), idle(ws.fork()))
+
+    @step
+    async def idle(ws):
+        await asyncio.sleep(60)
 
     @step
     async def text(ws):
@@ -181,13 +214,17 @@ async def test_an_item_stands_at_the_branch_that_goes_on_or_broke(world):
         seen.update(read(world)[1])
         raise ValueError("no paint")
 
+    async def wait(_):
+        await asyncio.sleep(60)
+
     world.llm("painter", paint)
+    world.llm("printer", wait)
     for name in ("planner", "writer"):
         world.llm(name, lambda _: "This.")
     assert (await world.run_one(pipeline)).status == "failed"
 
     painter, planner, writer = ("", "painter"), ("text", "planner"), ("text", "writer")
-    assert columns(seen) == {painter: 0, planner: 0, writer: 1}
+    assert columns(seen) == {painter: 0, planner: 0, ("", "printer"): 0, ("idle", ""): 0, writer: 1}
     assert [seen[name].items for name in (painter, planner, writer)] == [
         {"item": "running"},
         {"item": "done"},
@@ -199,37 +236,42 @@ async def test_an_item_stands_at_the_branch_that_goes_on_or_broke(world):
         {"item": "done"},
         {"item": "done"},
     ]
+    assert stages["", "printer"].items == stages["idle", ""].items == {}, "it was cancelled there"
 
 
-async def test_a_stage_that_most_items_skip_stands_before_what_comes_after_it(world):
+async def test_stages_stand_in_the_order_in_which_most_items_come_to_them(world):
+    """Three items skip two of them, and the first one goes through these the other way round."""
+
     @step
     async def pipeline(ws):
         await LLM("planner").ask("What?")
-        if ws.exists("long.txt"):
-            await LLM("writer").ask("More?")
-            await LLM("critic").ask("Good?")
+        for name in ws.read("then.txt").split():
+            await LLM(name).ask("And now?")
         await LLM("printer").ask("Print it.")
 
     for name in ("planner", "writer", "critic", "printer"):
         world.llm(name, lambda _: "This.")
-    await world.run(pipeline, {"heron": {}, "lynx": {}, "newt": {}, "otter": {"long.txt": "Yes."}})
+    ways = ["critic writer", "", "", "", "writer critic", "writer critic"]
+    await world.run(pipeline, {f"item-{n}": {"then.txt": way} for n, way in enumerate(ways)})
 
     _, stages = read(world)
     planner, writer, critic, printer = (("", name) for name in ("planner", "writer", "critic", "printer"))
     assert columns(stages) == {planner: 0, writer: 1, critic: 2, printer: 3}
-    assert stages[planner].then == {printer: 3, writer: 1}
-    assert not any(stage.back for stage in stages.values())
+    assert stages[planner].then == {printer: 3, writer: 2, critic: 1}
+    assert [stage.back for stage in stages.values()] == [{}, {}, {writer: 1}, {}]
 
 
 async def test_what_ends_a_loop_was_not_sent_back(world):
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=8, patience=2)
+        with suppress(Reject):
+            await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=8, patience=2)
 
     world.agent("writer", lambda turn: turn.write("page.md", "Fog."))
     await world.run_one(pipeline)
     (stage,) = read(world)[1].values()
     assert (len(stage.sent_back), stage.attempts, stage.found) == (1, 2, {"is_long": 1})
+    assert stage.items == {"item": "done"}, "the pipeline went on without it"
 
 
 async def test_what_comes_after_a_saved_call_comes_from_it(world):
@@ -257,6 +299,31 @@ async def test_what_comes_after_a_saved_call_comes_from_it(world):
     assert columns(stages) == {scout: 0, writer: 1, editor: 2, painter: 3}
     assert [stage.then for stage in stages.values()] == [{writer: 1}, {editor: 1}, {painter: 1}, {}]
     assert [stage.items["heron"] for stage in stages.values()] == ["done", "done", "done", "running"]
+
+
+async def test_a_run_that_goes_on_in_a_later_round_does_not_count_the_earlier_ones_again(world):
+    """The writer's calls of the first two rounds were saved. The other two are asked again."""
+    seen = []
+
+    @step
+    async def pipeline(ws):
+        for n in range(3):
+            await Agent("writer").work(ws, f"Write page {n}.")
+            await LLM("critic").ask("Good?")
+            await LLM("editor").ask("Shorter?")
+
+    world.agent("writer", lambda turn: seen.append(read(world)[1]))
+    for name in ("critic", "editor"):
+        world.llm(name, lambda _: "Yes.")
+    await world.interrupt(pipeline, {"heron": {}}, agent="writer", turn=3)
+    writer, critic, editor = (("", name) for name in ("writer", "critic", "editor"))
+
+    for _ in range(2):
+        _, stages = read(world)
+        assert columns(stages) == {writer: 0, critic: 1, editor: 2}
+        assert [stage.back for stage in stages.values()] == [{}, {}, {writer: 2}]
+        await world.run(pipeline, {"heron": {}})
+    assert [stage.items for stage in seen[1].values()] == [{"heron": "running"}, {}, {}], "it has to come to both again"
 
 
 async def test_an_item_can_be_cut_off_at_several_stages(world):

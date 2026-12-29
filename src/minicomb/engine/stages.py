@@ -32,7 +32,8 @@ class Stage(Spent):
     """What each item did here."""
     items: dict[str, Status] = field(default_factory=dict)
     """How the items stand here. One that has gone on is `done`, whatever became of it. One that still has to come here
-    is missing, for example when it was sent back, so while it is at a stage that leads here."""
+    is missing, for example when it was sent back, so while it is at a stage that leads here. So is one whose work here
+    was cancelled."""
     then: Counter[Name] = field(default_factory=Counter)
     """How many items went on to each stage behind this one."""
     back: Counter[Name] = field(default_factory=Counter)
@@ -91,7 +92,7 @@ class Stages:
                 stage.tokens += part.tokens
                 stage.cost_usd += part.cost_usd
                 stage.some_cost_unknown |= part.some_cost_unknown
-            _connect(stages, way)
+            _connect(stages, self._histories[id], way)
         behind: dict[Name, set[Name]] = {}
         for name, stage in reversed(stages.items()):
             behind[name] = {*stage.then, *(further for there in stage.then for further in behind[there])}
@@ -132,27 +133,23 @@ def _in_order(ways: Iterable[Sequence[Part]]) -> list[Name]:
     return order
 
 
-def _connect(stages: Mapping[Name, Stage], way: Sequence[Part]) -> None:
+def _connect(stages: Mapping[Name, Stage], history: History, way: Sequence[Part]) -> None:
     """Add how an item went from stage to stage."""
     order = {name: n for n, name in enumerate(stages)}
     ahead: set[tuple[Name, Name]] = set()
-    saved: set[Name] = set()
+    already: Counter[tuple[Name, Name]] = Counter()
     for run in sorted({part.run for part in way}):
-        parts = [part for part in way if part.run == run]
+        found = [part for part in history.found if part.run == run]
+        parts = sorted([*found, *(part for part in way if part.run == run)], key=lambda part: part.started_at)
         moves: Counter[tuple[Name, Name]] = Counter()
-        _follow(parts, moves)
-        for there in {_name(part) for part in parts}:
-            before = {here for here, to in moves if to == there and order[here] < order[there]}
-            # A run that goes on with an item does not repeat what was saved, so that is where it comes from.
-            nearest = max((order[here] for here in before), default=-1)
-            if skipped := {name for name in saved if nearest < order[name] < order[there]}:
-                ends = {name for name in skipped if not any((name, other) in ahead for other in skipped)}
-                before = set() if there in saved else ends
-            ahead |= {(here, there) for here in before}
-        for (here, there), times in moves.items():
+        _follow(parts, history.steps, moves)
+        ahead |= {(here, there) for here, there in moves if order[here] < order[there]}
+        # A run that finds saved calls goes the same way again up to there, which does not count twice.
+        already = already if found else Counter()
+        for (here, there), times in (moves - already).items():
             if order[here] > order[there]:
                 stages[here].back[there] += times
-        saved |= {_name(part) for part in parts}
+        already |= moves
     for here, there in ahead:
         stages[here].then[there] += 1
 
@@ -167,35 +164,40 @@ class _Call(NamedTuple):
 
 
 def _follow(
-    way: Sequence[Part], moves: Counter[tuple[Name, Name]], depth: int = 1
+    way: Sequence[Part],
+    steps: Mapping[tuple[int, str], tuple[float, float]],
+    moves: Counter[tuple[Name, Name]],
+    depth: int = 2,
 ) -> tuple[frozenset[Name], frozenset[Name]]:
     """Count the moves from stage to stage within a call of a step, and return the stages with which it began and ended.
     What ended just before something else began led to it. Calls that run at once have no part in each other."""
     calls: dict[str | int, list[Part]] = {}
     for part in way:
         names = part.step.split("/")
-        calls.setdefault(names[depth] if len(names) > depth else part.number, []).append(part)
+        calls.setdefault("/".join(names[:depth]) if len(names) >= depth else id(part), []).append(part)
     began: set[Name] = set()
     seen: list[_Call] = []
     led: set[tuple[tuple[_Call, ...], Name, Name]] = set()  # Several that led to several others at once are one move.
     for call, parts in calls.items():
-        alone = frozenset({_name(parts[0])})
-        first, last = _follow(parts, moves, depth + 1) if isinstance(call, str) else (alone, alone)
-        before = _just_before(parts[0].started_at, seen)
+        if isinstance(call, str):
+            first, last = _follow(parts, steps, moves, depth + 1)
+            started_at, ended_at = steps[parts[0].run, call]
+        else:
+            first = last = frozenset({_name(parts[0])})
+            started_at, ended_at = parts[0].started_at, _end(parts[0])
+        before = _just_before(started_at, seen)
         began |= set() if before else first
         led |= {(before, here, there) for other in before for here in other.last for there in first}
-        seen.append(_Call(parts[0].started_at, max(map(_end, parts)), last))
+        seen.append(_Call(started_at, ended_at, last))
     moves.update((here, there) for _, here, there in led)
     return frozenset(began), frozenset(name for other in _just_before(inf, seen) for name in other.last)
 
 
-def _just_before(at: float, seen: list[_Call]) -> tuple[_Call, ...]:
-    """Those that had ended by then, with no other in between. What ended before them is taken out of `seen`."""
+def _just_before(at: float, seen: Sequence[_Call]) -> tuple[_Call, ...]:
+    """Those that had ended by then, with no other in between."""
     ended = [call for call in seen if call.ended_at <= at]
     latest = max((call.started_at for call in ended), default=0)
-    before = tuple(call for call in ended if call.ended_at > latest or call.started_at == latest)
-    seen[:] = [*before, *(call for call in seen if call.ended_at > at)]
-    return before
+    return tuple(call for call in ended if call.ended_at > latest or call.started_at == latest)
 
 
 def _end(part: Part) -> float:
@@ -206,23 +208,20 @@ def _place(
     stages: Mapping[Name, Stage], behind: Mapping[Name, set[Name]], item: ItemState, way: Sequence[Part]
 ) -> None:
     """Say in each stage to which the item came how it stands there."""
-    at = {_name(part) for part in _at(item, way)}
+    last = [part for part in way if _end(part) >= way[-1].started_at]  # Nothing began after these.
+    broke = sorted((part for part in last if part.status in ("rejected", "failed")), key=_end)
+    here = {
+        "running": [part for part in last if part.status == "running"],
+        "waiting": [part for part in last if part.status == "stopped"],
+        "done": [],
+    }.get(item.status, broke[:1] or last[-1:])  # The first one that broke stopped the others.
+    at = {_name(part) for part in here}
+    cancelled = {_name(part) for part in last if part.status in ("stopped", "failed")}
     for name in {_name(part) for part in way}:
         if name in at:
             stages[name].items[item.id] = item.status
-        elif item.ended_at or not any(name in behind[here] for here in at):
+        elif name not in cancelled and (item.ended_at or not any(name in behind[other] for other in at)):
             stages[name].items[item.id] = "done"
-
-
-def _at(item: ItemState, way: Sequence[Part]) -> list[Part]:
-    """What the item does now, or did when it ended or was cut off."""
-    if item.status == "running" or not way:
-        return [part for part in way if part.ended_at is None]
-    last = [part for part in way if _end(part) >= way[-1].started_at]
-    if item.status == "waiting" and (stopped := [part for part in last if part.outcome == "stopped"]):
-        return stopped
-    broke = [part for part in last if part.status in ("rejected", "failed")]
-    return [min(broke, key=_end) if broke else max(last, key=_end)]  # The first one that broke stopped the others.
 
 
 def _seconds(parts: Sequence[Part], now: float) -> float:
