@@ -32,14 +32,14 @@ async def loads(ws: Workspace, file: str, max_failed: float):
     ws.write("loaded.json", built.stdout)
     report = ws.json("loaded.json")
     loaded, failed, bulk = report[file].values()
-    written = len(re.findall(r"^\s*INSERT ", ws.read(f"app/{file}"), re.MULTILINE))
+    written = len(re.findall(r"^\s*INSERT ", ws.read(f"app/{file}"), re.MULTILINE | re.IGNORECASE))
     lost = written - len(failed) - sum(report["records"].values())
     if bulk:
         yield (
             f"app/{file}: {bulk} statements write several records each. Write an INSERT for each record, so that a "
             "mistake costs one record and not a whole table"
         )
-    elif lost > 0:
+    elif file == "data.sql" and lost > 0:  # A trigger in schema.sql may hold an INSERT.
         why = (
             f"app/{file}: {lost} of {written} INSERTs are lost. They made no record, and are not among the "
             f"{len(failed)} statements that fail. Look for a quote that is not doubled, which swallows what follows, "

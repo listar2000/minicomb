@@ -15,6 +15,9 @@ EXAMPLE = Path(__file__).parents[2] / "examples/business-apps"
 SCHEMA = """
 CREATE TABLE claims (id INTEGER PRIMARY KEY, status TEXT NOT NULL);
 CREATE TABLE notes (id INTEGER PRIMARY KEY);
+CREATE TRIGGER note_deleted AFTER DELETE ON claims BEGIN
+    INSERT INTO notes (id) VALUES (OLD.id);
+END;
 """
 DATA = """
 INSERT INTO claims (id, status) VALUES (1, 'open');
