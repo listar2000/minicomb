@@ -244,14 +244,14 @@ def _running(grid: _Grid, item: ItemState, now: float, *, below: bool) -> list[T
     elif seconds := _quiet_s(item, now):
         mark, quiet = _QUIET, Text(f"quiet for {duration(seconds)}   ", _QUIET[1])
     text = Text(at_work(item))
-    below_it = quiet.append_text(doing(item))
+    doing = quiet.append_text(_doing(item))
     if item.problems:
         text = pad(cut(text, grid.workers), grid.workers).append("   ").append(in_short(item.problems), "yellow")
     elif not below:
-        text.append("   ").append_text(below_it)
+        text.append("   ").append_text(doing)
     id = Text(clean(item.id), "bold")
     id.truncate(grid.ids, overflow="ellipsis")
-    return _row(grid, item, now, text, [_indented(grid, below_it)] if below else [], mark=mark, id=id)
+    return _row(grid, item, now, text, [_indented(grid, doing)] if below else [], mark=mark, id=id)
 
 
 def at_work(item: ItemState) -> str:
@@ -275,7 +275,7 @@ def _place(step: str, agent: str, attempt: int, attempts: int) -> str:
     return ", ".join(part for part in (place, f"attempt {attempt}/{attempts}" if attempt else "") if part)
 
 
-def doing(item: ItemState) -> Text:
+def _doing(item: ItemState) -> Text:
     """What happens in a running item just now."""
     written = next((line for line in map(clean, reversed(item.text.splitlines())) if line), "")
     if item.retrying or item.trials:
