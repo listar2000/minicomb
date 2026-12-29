@@ -65,4 +65,4 @@ All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol 
 
 ## Licences
 
-The lists in `values.toml`, the texts in `judges.toml`, and `request.md`, `database.md` and `query.md` in `prompts/` are adapted from NVIDIA's script, Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES, [Apache 2.0](https://github.com/NVIDIA-NeMo/DataDesigner/blob/main/LICENSE). We changed them as the table above says. `items/` are draws from those lists. The author makes up the people and numbers in a task, but may name real companies.
+The lists in `values.toml`, the texts in `judges.toml`, and `request.md`, `database.md` and `query.md` in `prompts/` are adapted from NVIDIA's script, Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES, [Apache 2.0](../../LICENSE), like this repository. We changed them as the table above says. `items/` are draws from those lists. The author makes up the people and numbers in a task, but may name real companies.
