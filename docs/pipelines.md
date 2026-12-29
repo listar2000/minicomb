@@ -134,7 +134,7 @@ meaning = "page.md is right. 0: a reader would act on something wrong. 1: only s
 accurate = Rubric(judge, {"accurate": meaning}, points=2, minimum_each=1, name="accurate")
 ```
 
-`await verify(ws, [(accurate,) * 3])` asks the judge three times at once, each time in a new chat, and `results` has the three answers.
+`await verify(ws, [(accurate,) * 3])` asks the judge three times at once, each time in a new chat, and `results` has the three answers. The report's `passed` needs all three, and so does a loop with this group. If two are enough, count them in `results`.
 
 A rubric that passes has no problems, but its judge may still have found something to improve. After `work = await writer.work(ws, prompt, until=[quality])`, `work.report` is what the checks said last, as `await verify(ws, [quality])` returns it. Its `results[0].scores` and `.reasons` hold the points and the reason for each criterion, `.out_of` the most points one can get, and `as_json()` includes them. When the judge was not asked, because a check before the rubric failed or a pattern in `reading` matched nothing, all are None, and the JSON has only `scores`.
 
@@ -150,7 +150,7 @@ A rubric that passes has no problems, but its judge may still have found somethi
 until = [valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]
 ```
 
-`valid` only reads the files, so put it first. If the `harbor` extra is installed, it also finds what Harbor would refuse, and keys in `task.toml` that Harbor would ignore. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution, which a task that [a model grades](harbor.md#tasks-that-a-model-grades) rarely gives. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote.
+`valid` only reads the files, so put it first. If the `harbor` extra is installed, it also finds what Harbor would refuse, and keys in `task.toml` that Harbor would ignore. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks in their place.
 
 ```python
 trials = await solve(ws.at("task"), solver, times=4)

@@ -89,11 +89,17 @@ If the solver should have no network, write `network_mode = "no-network"` under 
 
 ## Tasks that a model grades
 
-The tests of a task can ask a model how good the work is, with Harbor's [rewardkit](https://docs.harborframework.com/rewardkit/quick-start). Its judge can use any gateway that has OpenAI's API, such as Vercel's. Name the kind of API first, and then the model as the gateway calls it:
+The tests of a task can ask a model how good the work is, with Harbor's [rewardkit](https://docs.harborframework.com/rewardkit/quick-start). Its judge can use any gateway that has OpenAI's API, such as Vercel's. In a file such as `tests/quality.toml`, name the kind of API first and then the model as the gateway calls it, and write at least one criterion:
 
 ```toml
 [judge]
 judge = "openai/openai/gpt-6.2-sol"
+files = ["/app/page.md"]
+
+[[criterion]]
+description = "A newcomer can follow page.md."
+type = "likert"
+points = 5
 ```
 
 The task's `task.toml` has the address and the key:
@@ -104,11 +110,11 @@ OPENAI_BASE_URL = "https://ai-gateway.vercel.sh/v1"
 OPENAI_API_KEY = "${AI_GATEWAY_API_KEY}"
 ```
 
-Harbor only gets that key if you name `AI_GATEWAY_API_KEY` in [`pass_env`](#keys), also when your solver uses the same one.
+Harbor only gets that key if you name `AI_GATEWAY_API_KEY` in [`pass_env`](#keys), also when your solver uses the same one. The tests run in the solver's sandbox, so a process that the solver left there may be able to read the key. With `environment_mode = "separate"` under `[verifier]` they get a sandbox of their own. Harbor then copies the solver's work there if you name it at the top of `task.toml`, as in `artifacts = ["/app"]`.
 
-What this judge spends is not in the tokens and the cost that minicomb shows. Rewardkit writes the tokens, and the cost if it knows it, to `verifier/reward-details.json` in the folder of each trial.
+What this judge spends is not in the tokens and the cost that minicomb shows. Rewardkit writes both to `verifier/reward-details.json` in the folder of each trial. If the cost there is 0 or missing, it does not know the price.
 
-`oracle_passes` wants a reward of 1, and a judge rarely gives all points, even to a good solution. For such a task, write a check of your own that says which reward is enough:
+`oracle_passes`, `noop_fails`, `solution_fails` and `pass_rate` all compare the reward with 1, and a judge rarely gives all points, even to good work. So a good solution fails, a bad one is not noticed if it gets 0.9, and every solver seems to fail. For such a task, look at the rewards in `trials.trials`, and write checks of your own. This one says which reward is enough, and one for a wrong solution says which is too much:
 
 ```python
 @check
