@@ -1,0 +1,52 @@
+# Terminal tasks
+
+This pipeline takes a question about running servers from [Server Fault](https://serverfault.com). It builds a task around the same kind of problem: a machine that shows it, a request for help, a solution, and tests that use the repaired system.
+
+From a question about a server that kept sending month-old mails, it built the mail machine of a dairy. Drivers report by mail how much milk they collected. Now some reports arrive again and again, others are lost, and the farms have to be paid.
+
+## How it works
+
+![From a question on a forum to a Harbor task: a judge sorts out questions, the author builds a machine with the problem and three versions of the request, and a solver's tries decide which one stays](flow.svg)
+
+The three requests are for the same machine and the same tests, and each gives fewer hints. The one that is solved least often becomes the task. If all are always solved, the author makes the problem harder, once.
+
+## Roles and models
+
+| Role | What it does | Default model | Setting |
+| --- | --- | --- | --- |
+| Author | Writes the problem, the machine, the tests, the solution and the requests | `openai/gpt-6.2-sol` | `[agent.default]` |
+| Judge | Labels the question, and scores what the author wrote | `google/gemini-4-neon` | `[llm.judge]` |
+| Investigator | Finds out why the solver failed | `google/gemini-4-neon` | `[agent.investigator]` |
+| Solver | Tries the task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
+
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vendor/model`. The solver decides which tasks are too easy.
+
+## What else you can change
+
+- **Inputs.** An input is one `thread.json` with a question and its answers, and two are here. [The notes](NOTES.md#where-the-threads-come-from) say how to get 2,979 more from a public dump of the site.
+- **Tries for each request.** `--set pipeline.tries=8`.
+- **Rounds.** With `--set pipeline.rounds=1`, a task that is always solved is dropped at once.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+
+## Run it
+
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Install minicomb as `minicomb[harbor,sail]`, and with `--with "harbor[sail]"`. Then, from this folder:
+
+```sh
+export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
+minicomb run pipeline.py:terminal_task items/ --out runs/first
+minicomb show runs/first
+```
+
+A finished task is in `runs/first/results/<item>/task/`. Beside it are all three requests, and how often each was solved. `month-old-mail` took 38 minutes and about $3.80 until it was rejected.
+
+## Source
+
+Terminal-Gym, section 4.1.3 of [the report on MiniMax-M2](https://arxiv.org/abs/2605.26494), which made its tasks from Stack Overflow. The report describes the steps without prompts, so we adapt those of [SETA](https://github.com/camel-ai/seta), a similar process with open code. Most numbers are ours. [The notes](NOTES.md) compare them.
+
+## Good to know
+
+- **It keeps few tasks, but they can be hard.** With Claude Opus 5.6 as the author, one of four questions became a task, and the solver passed 1 of 4 tries. With the default models, `month-old-mail` was rejected for an unfair test. [The notes](NOTES.md#what-our-runs-made) have more.
+- **Few questions fit.** Many need a network, an account or a second machine, which a container does not have.
+- **Do not collect posts from the site itself.** Its rules forbid that. [The notes](NOTES.md#where-the-threads-come-from) say which public dump we use.
+- **A finished task is under [CC BY-SA](items/LICENSE.md),** like the posts, and has to name their authors. Its `SOURCE.md` does.

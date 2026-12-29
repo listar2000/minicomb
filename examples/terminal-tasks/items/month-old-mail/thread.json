@@ -1,0 +1,37 @@
+{
+  "title": "crontab sends month-old emails",
+  "tags": [
+    "email",
+    "postfix",
+    "cron",
+    "ubuntu-14.04"
+  ],
+  "question": {
+    "link": "https://serverfault.com/questions/737884/crontab-sends-month-old-emails",
+    "author": "pixeline",
+    "author_link": "https://serverfault.com/users/17153/pixeline",
+    "licence": "CC BY-SA 3.0",
+    "score": 11,
+    "text": "<p>ubuntu 14.04\nMailserver: Postfix</p>\n\n<p>root receives dozen of emails from crontab. These mails contain PHP warnings. </p>\n\n<ul>\n<li>I've fixed the cause for these warnings.</li>\n<li>I've fixed every cronjobs to not send emails (output sent to <code>&gt;/dev/null 2&gt;&amp;1</code>) </li>\n<li><p>I've deleted all previous emails</p>\n\n<blockquote>\n  <p>/var/mail/root</p>\n  \n  <p>/var/spool/mail/root</p>\n</blockquote></li>\n</ul>\n\n<p>But I still receive dozen of emails every hour. Those email originate from cronjobs, and are sometimes almost a month old.</p>\n\n<p>I don't understand: where are these emails coming from, and where are they stored?</p>\n"
+  },
+  "answers": [
+    {
+      "accepted": true,
+      "link": "https://serverfault.com/questions/737884/crontab-sends-month-old-emails/737888#737888",
+      "author": "Diamond",
+      "author_link": "https://serverfault.com/users/167417/diamond",
+      "licence": "CC BY-SA 3.0",
+      "score": 20,
+      "text": "<p>These are undelivered old mails in email queue. You need to find out and delete them if you want to get rid of them.</p>\n\n<p>You can use <code>mailq</code> to check and <code>postsuper -d ALL</code> to delete them all at once.</p>\n\n<p>Some points to note:</p>\n\n<ul>\n<li><p>Whenever you start recieving relatively old emails, you can be sure that those emails got queued up somewhere (either in the local server or in remote realy) and are now getting delivered. </p></li>\n<li><p>To see the whole queue for postfix, you can use: <code>mailq</code> or <code>postqueue -p</code> and the outputs are same. This can prove ineffective if you have thousands of mails in queue because the commands ouput try to dump all of it at once. In that case, you can use the command like <code>mailq | more</code>.</p></li>\n<li>If you have rather necessary mails stuck in queue, you can use: <code>postfix flush</code> or <code>postfix -f</code> which try to flush the queue or in other words try to send them immediately.</li>\n<li>In a situation where you have lots of deffered emails in the queue and want to remove them exclusively you may use <code>postsuper -d ALL deferred</code>.</li>\n<li><code>qshape</code> is also a very useful command while examining mailq. Please check <a href=\"http://www.postfix.org/QSHAPE_README.html\" rel=\"noreferrer\">Postfix Bottleneck Analysis</a>.</li>\n</ul>\n"
+    },
+    {
+      "accepted": false,
+      "link": "https://serverfault.com/questions/737884/crontab-sends-month-old-emails/737887#737887",
+      "author": "HBruijn",
+      "author_link": "https://serverfault.com/users/37681/hbruijn",
+      "licence": "CC BY-SA 3.0",
+      "score": 4,
+      "text": "<p>That sounds like messages that were queued and which are now getting delivered. If those messages originate from your own server they were  stored below  <code>/var/spool/postfix</code> in the outgoing mail queue and the command <code>sudo showq</code> or <code>sudo postqueue -p</code> should list any remaining undelivered messages still in the queue. </p>\n\n<p>/var/spool/mail/root is a default mailbox location that contains mail that is already delivered to it's final destination, removing messages from there won't prevent any new messages from arriving :) </p>\n\n<p><a href=\"https://serverfault.com/questions/638152/\">This Q&amp;A</a> might be of use to clean the queue</p>\n"
+    }
+  ]
+}

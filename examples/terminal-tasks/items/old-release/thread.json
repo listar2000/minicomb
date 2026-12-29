@@ -1,0 +1,37 @@
+{
+  "title": "Nginx caching symlinks",
+  "tags": [
+    "nginx",
+    "php-fpm",
+    "cache",
+    "php7"
+  ],
+  "question": {
+    "link": "https://serverfault.com/questions/848503/nginx-caching-symlinks",
+    "author": "Auris",
+    "author_link": "https://serverfault.com/users/335698/auris",
+    "licence": "CC BY-SA 3.0",
+    "score": 19,
+    "text": "<p>I have a deployment system on my web server, every time an app is deployed it creates a new timestamped directory and symlinks \"current\" to the new directory. This all workded good and great on apache, but on the new nginx server I've set up, it looks like a script from the \"old\" deployment is being run instead of the new symlinked one.</p>\n\n<p>I have read some tutorials and posts on how to resolve this but there is not much info and nothing seems to work. Here is my vhost file:</p>\n\n<pre><code>server {\n    listen 80;\n\n    server_name ~^(www\\.)?(?&lt;sname&gt;.+?).testing.domain.com$;\n    root /var/www/$sname/current/public;\n    index index.html index.htm index.php;\n\n    location / {\n        try_files $uri $uri/ /index.php$is_args$args;\n    }\n\n    location ~* \\.(jpg|jpeg|gif|png|bmp|ico|pdf|flv|swf|exe|html|htm|txt|css|js) {\n        add_header        Cache-Control public;\n        add_header        Cache-Control must-revalidate;\n        expires           7d;\n    }\n\n    location ~ \\.php$ {\n        #fastcgi_split_path_info ^(.+\\.php)(/.+)$;\n        fastcgi_pass unix:/var/run/php/php7.1-fpm.sock;\n        include fastcgi_params;\n        fastcgi_param DOCUMENT_ROOT $realpath_root;\n        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n        fastcgi_index index.php;\n    }\n\n    location ~ /\\.ht {\n        deny all;\n    }\n}\n</code></pre>\n\n<p>and here is my fastcgi_params:</p>\n\n<pre><code>fastcgi_param   SCRIPT_FILENAME         $document_root$fastcgi_script_name;\nfastcgi_param   QUERY_STRING        $query_string;\nfastcgi_param   REQUEST_METHOD      $request_method;\nfastcgi_param   CONTENT_TYPE        $content_type;\nfastcgi_param   CONTENT_LENGTH      $content_length;\n\nfastcgi_param   SCRIPT_NAME     $fastcgi_script_name;\nfastcgi_param   REQUEST_URI     $request_uri;\nfastcgi_param   DOCUMENT_URI        $document_uri;\nfastcgi_param   DOCUMENT_ROOT           $realpath_root;\nfastcgi_param   SERVER_PROTOCOL     $server_protocol;\n\nfastcgi_param   GATEWAY_INTERFACE   CGI/1.1;\nfastcgi_param   SERVER_SOFTWARE     nginx/$nginx_version;\n\nfastcgi_param   REMOTE_ADDR     $remote_addr;\nfastcgi_param   REMOTE_PORT     $remote_port;\nfastcgi_param   SERVER_ADDR     $server_addr;\nfastcgi_param   SERVER_PORT     $server_port;\nfastcgi_param   SERVER_NAME     $server_name;\n\nfastcgi_param   HTTPS           $https if_not_empty;\n\n# PHP only, required if PHP was built with --enable-force-cgi-redirect\nfastcgi_param   REDIRECT_STATUS     200;\nfastcgi_param PATH_TRANSLATED $document_root$fastcgi_script_name;\n</code></pre>\n\n<p>I would really appreciate if someone could help me out with this as at the moment every deployment involves deleting previous deployment. System is Ubuntu 14.04.5 LTS ; PHP 7.1 ; Nginx nginx/1.4.6 (Ubuntu)</p>\n"
+  },
+  "answers": [
+    {
+      "accepted": true,
+      "link": "https://serverfault.com/questions/848503/nginx-caching-symlinks/848526#848526",
+      "author": "Esa Jokinen",
+      "author_link": "https://serverfault.com/users/274176/esa-jokinen",
+      "licence": "CC BY-SA 3.0",
+      "score": 30,
+      "text": "<blockquote>\n  <p><a href=\"https://nginx.org/en/docs/http/ngx_http_core_module.html#variables\" rel=\"noreferrer\">Embedded Variables</a>, <code>$realpath_root</code>: an absolute pathname corresponding to the <a href=\"https://nginx.org/en/docs/http/ngx_http_core_module.html#root\" rel=\"noreferrer\">root</a> or <a href=\"https://nginx.org/en/docs/http/ngx_http_core_module.html#alias\" rel=\"noreferrer\">alias</a>\n  directive’s value for the current request, with all symbolic links\n  resolved to real paths</p>\n</blockquote>\n\n<p>The solution of using <code>$realpath_root</code> instead of <code>$document_root</code> is copy-pasted all around the Q/A sites and forums; it is actually hard to avoid finding it.Yet, I've only seen it well <strong>explained</strong> once by <a href=\"https://github.com/zendtech/ZendOptimizerPlus/issues/126#issuecomment-24020445\" rel=\"noreferrer\">Rasmus Lerdorf</a>. It's worth sharing as it describes <em>why</em> it works and <em>when</em> it should be used.</p>\n\n<blockquote>\n  <p>So, when you deploy via something like Capistrano which does a symlink\n  swap on the document root, you want all new requests to get the new\n  files, but you don't want to screw over requests that are currently\n  executing as the deploy is happening. What you really need to create a\n  robust deploy environment is to have your web server be in charge of\n  this. The web server is the piece of the stack that understands when a\n  new request is starting. The opcode cache is too deep in the stack to\n  know or care about that.</p>\n  \n  <p>With nginx this is quite simple. Just add this to your config:</p>\n\n<pre><code>fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;\nfastcgi_param DOCUMENT_ROOT $realpath_root;\n</code></pre>\n  \n  <p>This tells nginx to realpath resolve the docroot symlink meaning that\n  as far as your PHP application knows, the target of the symlink if the\n  real document_root. Now, once a request starts, nginx will resolve the\n  symlink as it stands at that point and for the duration of the request\n  it will use the same docroot directory, even if the symlink switch\n  happening mid-request. This entirely eliminates the symptoms described\n  here and it is the correct approach. This isn't something that can be\n  solved at the opcache level.</p>\n</blockquote>\n\n<p>Kanishk Dudeja <a href=\"https://medium.com/@kanishkdudeja/truly-atomic-deployments-with-nginx-and-php-fpm-aed8a8ac1cd9\" rel=\"noreferrer\">had problems</a> with this and added a useful notice: make sure these changes will actually be in final configuration, i.e. after <code>include fastcgi_params;</code> which otherwise overrides them.</p>\n"
+    },
+    {
+      "accepted": false,
+      "link": "https://serverfault.com/questions/848503/nginx-caching-symlinks/848508#848508",
+      "author": "Pak",
+      "author_link": "https://serverfault.com/users/413928/pak",
+      "licence": "CC BY-SA 3.0",
+      "score": 3,
+      "text": "<p>From <a href=\"https://unix.stackexchange.com/questions/157022/make-nginx-follow-symlinks\">https://unix.stackexchange.com/questions/157022/make-nginx-follow-symlinks</a>, it seems you may be able to work around the issue by changing</p>\n\n<pre><code>fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n</code></pre>\n\n<p>to</p>\n\n<pre><code>fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;\n</code></pre>\n\n<p>(i.e. changing the path from <code>$document_root</code> to <code>$realpath_root</code>).</p>\n\n<p>I don't have access to an nginx server at present to confirm this (my home server is currently undergoing a rebuild), but the solution seems to be collaborated by <a href=\"https://medium.com/@kanishkdudeja/truly-atomic-deployments-with-nginx-and-php-fpm-aed8a8ac1cd9\" rel=\"nofollow noreferrer\">https://medium.com/@kanishkdudeja/truly-atomic-deployments-with-nginx-and-php-fpm-aed8a8ac1cd9</a>.</p>\n"
+    }
+  ]
+}
