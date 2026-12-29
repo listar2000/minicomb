@@ -29,6 +29,7 @@ from minicomb.cli.text import (
     flow,
     in_columns,
     many,
+    offered,
     only_option,
     path_here,
     typed,
@@ -171,26 +172,20 @@ def count_left(state: RunState) -> int:
 def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Text]:
     ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
     here = path_here(record.path)
-    rows = []
-    if phase == "live":
-        rows.append((typed(f"minicomb watch {here}"), "follow the run"))
+    offers = [("Follow the run", f"minicomb watch {here}")] if phase == "live" else []
     if stopped := ids["rejected"] + ids["failed"]:
-        rows.append((typed(f"minicomb show {here} {as_argument(stopped[0])}"), "what stopped it"))
-    elif ids["done"]:
-        rows.append((typed(f"minicomb show {here} {as_argument(ids['done'][0])}"), "its attempts and its files"))
+        offers.append((f"See what stopped {clean(stopped[0])}", f"minicomb show {here} {as_argument(stopped[0])}"))
+    elif done := ids["done"]:
+        offers.append((f"See how {clean(done[0])} went", f"minicomb show {here} {as_argument(done[0])}"))
     if phase != "live" and (ids["waiting"] or ids["failed"]):
-        does = ["go on with what is left"] if ids["waiting"] else []
-        does += ["try what failed again"] if ids["failed"] else []
-        rows.append((typed(to_resume(record, state)), ", and ".join(does)))
+        does = ["Go on with what is left"] if ids["waiting"] else []
+        does += ["and try what failed again" if does else "Try what failed again"] if ids["failed"] else []
+        offers.append((", ".join(does), to_resume(record, state)))
     if phase != "live" and ids["rejected"]:
         rest = ids["waiting"] or ids["failed"]
-        rows.append(
-            (
-                typed(to_resume(record, state, "--again", "rejected")),
-                f"{'the same, and ' if rest else ''}try what was rejected again",
-            )
-        )
-    return in_columns(*rows, width=width) if rows else []
+        does = "Do the same, and try what was rejected again" if rest else "Try what was rejected again"
+        offers.append((does, to_resume(record, state, "--again", "rejected")))
+    return offered(offers, width)
 
 
 def to_resume(record: Record, state: RunState, *options: str) -> str:
@@ -203,7 +198,7 @@ def _again(record: Record, *options: str) -> str:
     command = record.command
     if command is None:
         return shlex.join(["minicomb", "run", "...", *options])
-    path = record.path.absolute()
+    path = record.path.resolve()
     if Path(command.folder) == Path.cwd():
         return (
             shlex.join(["minicomb", *command.arguments, "--out"]) + f" {path_here(path)} {shlex.join(options)}".rstrip()
@@ -232,13 +227,13 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
 
     here = f"{path_here(record.path)} {as_argument(id)}"
-    rows = [(typed(f"minicomb watch {here}"), "follow it")] if item.status == "running" else []
+    offers = [("Follow it", f"minicomb watch {here}")] if item.status == "running" else []
     if numbers := [part.number for part in parts if part.number]:
-        rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "what the agent did, and all that was found"))
+        offers.append((f"See all that happened in row {numbers[-1]}", f"minicomb show {here} {numbers[-1]}"))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
-        rows.append((typed(_again(record, *options, *only_option(id))), "try it again"))
-    below += [Text(), *in_columns(*rows, width=width)] if rows else []
+        offers.append(("Try it again", _again(record, *options, *only_option(id))))
+    below += [Text(), *offered(offers, width)] if offers else []
 
     page = item_page(item, parts, now, width)
     if sys.stdout.isatty() and len(page) + len(below) > max(_console().height, 40):

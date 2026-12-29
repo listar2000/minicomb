@@ -82,7 +82,7 @@ When the run ends or you stop it, the page has a row for every item: with what t
                  Say it as a guess, or leave it out.
 ```
 
-`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. Below the totals are the commands that you may want next. They work as they stand, from the folder you are in. Above them is when the last run started, and which models have worked in the record.
+`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. Below the totals are the commands that you may want next. You can copy them as they stand, from the folder you are in, also one that goes on in the next line. Above them is when the last run started, and which models have worked in the record.
 
 A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
 
@@ -115,8 +115,10 @@ cost           watcher $0.11   writer $0.70   editor $0.074
 files          runs/june/items/otter/workspace/
 last attempt   runs/june/items/otter/calls/0003-writer.work/files/
 
-minicomb show runs/june otter 4                                                          what the agent did, and all that was found
-minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter   try it again
+See all that happened in row 4:
+  minicomb show runs/june otter 4
+Try it again:
+  minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
 The table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number.
