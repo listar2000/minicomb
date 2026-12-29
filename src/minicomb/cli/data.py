@@ -58,11 +58,11 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
     if item.status == "running" or item.cut_off:
         data["at"] = {
             "step": place.step or None,
-            "agent": (place.agent if item.cut_off else item.agent) or None,
+            "agent": place.agent or None,
             "attempt": place.attempt or None,
             "attempts": place.attempts or None,
         }
-        data["checking"] = place.checking if item.cut_off else item.checking
+        data["checking"] = place.checking
     if item.status == "running":
         data |= {"doing": item.text.strip().rpartition("\n")[2] or None}
         data["retrying"] = item.retrying

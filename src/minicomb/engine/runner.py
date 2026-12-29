@@ -137,6 +137,7 @@ async def run_pipeline(
                     await asyncio.wait(tasks)
             except asyncio.CancelledError:
                 run.stopping = True  # Before the group cancels the items, so that they can tell.
+                run.publish("run_stopping")
                 raise
 
     try:

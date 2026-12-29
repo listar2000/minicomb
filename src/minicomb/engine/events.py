@@ -31,6 +31,7 @@ type EventKind = Literal[
     "retry_ended",
     "usage",  # agent: str, whose turn or trials it was, input_tokens: int, output_tokens: int, cost_usd: float | None
     "item_ended",  # status: Status, reason: str | None
+    "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
     "run_ended",
 ]
 """The outcome of a turn or a stopped call is "done", "rejected", "failed", or "stopped" when it was cancelled. The
@@ -142,8 +143,6 @@ class ItemState:
     shows the last entry of each."""
     _rejected_for: tuple[str, ...] = field(default=(), repr=False)
     """The problems of the last step that was rejected, until something else starts."""
-    place: Place = field(default=Place(), repr=False)
-    """Where it is, or was when its run began to stop."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -227,12 +226,12 @@ class ItemState:
         turns = next(reversed(self._turns.values()), [])
         self.agent = turns[-1] if turns else next(reversed(self._loops.values()), "")
         self.checking = bool(self._checks) and not self.agent
-        # What comes while a run stops says nothing about where the item was. Then every turn and call ends as stopped,
-        # every step ends as failed, and these three kinds come between.
-        stops = data.get("outcome") == ("failed" if event.kind == "step_ended" else "stopped")
-        if not stops and event.kind not in ("usage", "retry_ended", "trials_ended"):
-            busy = [*reversed(self._turns), *reversed(self._loops), *reversed(self._checks), *reversed(self.steps), ""]
-            self.place = Place(busy[0] or "", self.agent, *self._attempts.get(busy[0], (0, 0)), self.checking)
+
+    @property
+    def place(self) -> Place:
+        """Where it is: whose turn started last, or else which loop, checks or step."""
+        busy = [*reversed(self._turns), *reversed(self._loops), *reversed(self._checks), *reversed(self.steps), ""]
+        return Place(busy[0] or "", self.agent, *self._attempts.get(busy[0], (0, 0)), self.checking)
 
     def _end_loop(self, step: str | None) -> None:
         self._loops.pop(step, None)
@@ -274,6 +273,8 @@ class RunState:
     _last_at: float = field(default=0, repr=False, compare=False)
     """How long the earlier runs took, what the last one cost, and when something last happened, because a run that died
     has no end."""
+    _stopped_at: dict[str, Place] = field(default_factory=dict, repr=False)
+    """Where the items were that ran when the run began to stop."""
 
     def seconds(self, now: float) -> float:
         """How long the pipeline has run, over all runs of the record."""
@@ -302,10 +303,13 @@ class RunState:
                 self.plan = Plan(event.data["items"], event.data.get("changed", []), replaced)
                 self.started_at = event.at
                 self.ended_at = None
+                self._stopped_at = {}
                 self._set_waiting([*self._running(), *event.data["items"]], self._last_at)
+            case "run_stopping":
+                self._stopped_at = {id: self.items[id].place for id in self._running()}
             case "run_ended":
                 self.ended_at = event.at
-                places = {id: self.items[id].place for id in self._running()}
+                places = {id: self._stopped_at.get(id, self.items[id].place) for id in self._running()}
                 self._set_waiting(places, event.at)
                 for id, place in places.items():
                     self.items[id].cut_off = place
