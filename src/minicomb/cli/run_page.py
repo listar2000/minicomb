@@ -361,7 +361,7 @@ def retry_or_trials(item: ItemState) -> str:
 def quiet_s(item: ItemState, now: float) -> float:
     """How long nothing has happened in a running item, or 0 if that is not long yet."""
     seconds = now - (item.last_at or now)
-    return seconds if seconds >= _QUIET_S and not item.trials else 0
+    return seconds if seconds >= _QUIET_S and not item.waits_for_trials else 0
 
 
 def quiet_for(item: ItemState, now: float) -> Text:

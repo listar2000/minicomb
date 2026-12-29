@@ -57,6 +57,13 @@ class Event:
     """Which turn or `solve` of the run it is about, because several can go on at once."""
 
 
+type _Call = tuple[str | None, str | None]
+"""A step, and a call in it or None for what happens outside of any call. Both are named as in an event."""
+type _Turn = tuple[str | None, str | None, int | None]
+"""A step, a call in it and a turn in that. The events of v0.1.0 name only the step, so there it does one thing at a
+time."""
+
+
 @dataclass(frozen=True)
 class Plan:
     """What a run does with the items that it was asked for."""
@@ -88,8 +95,8 @@ class ItemState:
     steps: list[str] = field(default_factory=list)
     """All the steps running now, outer ones too, in the order they started."""
     attempt: int = 0
-    """The attempt that started last in a step that still runs, and how many its loop has. Both are 0 before a step's
-    first loop, and once the checks of the attempt have ended."""
+    """The attempt that is shown, and how many its loop has. Both are 0 outside a loop, and once the checks of the
+    attempt have ended."""
     attempts: int = 0
     retrying: str | None = None
     """The error being retried, while minicomb waits or tries again."""
@@ -102,7 +109,9 @@ class ItemState:
     its own, starting with `→ `."""
     trials: int = 0
     trials_ended: int = 0
-    """How many trials a `solve` that runs now has, and how many of them have ended. Otherwise both are 0."""
+    """How many trials the `solve` that is shown has, and how many of them have ended. Otherwise both are 0."""
+    waits_for_trials: bool = False
+    """Whether a `solve` with several trials runs, also when something beside it is shown."""
     problems: tuple[str, ...] = ()
     """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
     checks: tuple[Mapping[str, Any], ...] = ()
@@ -124,84 +133,89 @@ class ItemState:
     some_cost_unknown: bool = False
     """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
     agent: str = ""
-    """The agent or LLM at work, or the solver that runs, in a step that still runs. It is empty while code runs that is
-    none of them."""
+    """The agent or LLM at work, or the solver that runs. It is empty while code runs that is none of them.
+
+    Of several at once, it is the last one that is retried, or else the last one that started or had a trial end. The
+    attempt, the text, the retry, the trials and the place belong to the same turn. While nobody has a turn, they belong
+    to the checks that started last, or else to the loop or step that did."""
     checking: bool = False
     """Whether checks run now, and no judge has its turn."""
+    place: Place = Place()
+    """Where it is."""
     cut_off: Place | None = None
     """For an item that waits because its run stopped before it had ended."""
-    _turns: dict[str | None, list[str]] = field(default_factory=dict, repr=False)
-    _loops: dict[str | None, str] = field(default_factory=dict, repr=False)
-    _checks: dict[str | None, bool] = field(default_factory=dict, repr=False)
-    _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
-    _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
-    _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
-    _trials: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
+    _turns: dict[_Turn, str] = field(default_factory=dict, repr=False)
+    _texts: dict[_Turn, str] = field(default_factory=dict, repr=False)
+    _retries: dict[_Turn, tuple[str, int]] = field(default_factory=dict, repr=False)
+    _trials: dict[_Turn, tuple[int, int]] = field(default_factory=dict, repr=False)
+    """What goes on in each turn, because several can at once, also in one step: whose it is, the text, the retry and
+    the trials."""
+    _loops: dict[_Call, str] = field(default_factory=dict, repr=False)
+    _checks: dict[_Call, bool] = field(default_factory=dict, repr=False)
+    _attempts: dict[_Call, tuple[int, int]] = field(default_factory=dict, repr=False)
+    """What goes on in each call: the agent of a loop until its checks start, whether checks run, and the attempt."""
     _problems: dict[str | None, tuple[str, ...]] = field(default_factory=dict, repr=False)
-    """What each running step does, because steps can run at once: the agents that have their turn, the agent of a loop
-    until its checks start, whether checks run, the attempt, the text, the retry, the trials and the problems. The item
-    shows the last entry of each."""
+    """What the last checks found in each running step. The item shows the last entry."""
     _rejected_for: tuple[str, ...] = field(default=(), repr=False)
     """The problems of the last step that was rejected, until something else starts."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
+        call = event.step, event.call
+        turn = *call, event.turn
         match event.kind:
             case "item_started":
                 self.status = "running"
                 self.started_at = event.at
             case "step_started":
                 self.steps.append(event.step or "")
-                self._attempts[event.step] = 0, 0
+                self._attempts[event.step, None] = 0, 0
                 self._rejected_for = ()
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
+                problems = self._problems.pop(event.step, ())
                 if data.get("outcome") == "rejected":
-                    self._rejected_for = self._rejected_for or self._problems.get(event.step, ())
-                for doing in self._by_step():
-                    doing.pop(event.step, None)
+                    self._rejected_for = self._rejected_for or problems
+                self._forget(event.step)
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
                 self.attempts_used += 1
-                _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
-                _set_last(self._loops, event.step, data["agent"])
+                _set_last(self._attempts, call, (data["attempt"], data["attempts"]))
+                _set_last(self._loops, call, data["agent"])
                 self._rejected_for = ()
             case "turn_started" | "solve_started":
-                _set_last(self._texts, event.step, "")
-                _set_last(self._turns, event.step, [*self._turns.get(event.step, []), data["agent"]])
+                _set_last(self._texts, turn, "")
+                _set_last(self._turns, turn, data["agent"])
             case "turn_ended" | "solve_ended":
-                turns = self._turns.pop(event.step, [])
-                if data["agent"] in turns:
-                    turns.remove(data["agent"])
-                if turns:  # Judges can have their turns at the same time.
-                    self._turns[event.step] = turns
-                elif event.step not in self._loops:
-                    self._texts.pop(event.step, None)
+                self._turns.pop(turn, None)
+                if call not in self._loops:
+                    self._texts.pop(turn, None)
             case "text" | "tool":
                 # A long command would push its own start out of the text, and what is left would look like a reply.
                 text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())[:500]}\n"
-                self._texts[event.step] = (self._texts.get(event.step, "") + text)[-2000:]
+                self._texts[turn] = (self._texts.get(turn, "") + text)[-2000:]
             case "checks_started":
-                self._loops.pop(event.step, None)
-                self._checks[event.step] = True
+                self._loops.pop(call, None)
+                self._checks[call] = True
             case "call_stopped":
-                self._turns.pop(event.step, None)
-                self._end_loop(event.step)
+                self._forget(*call)
             case "checks_ended":
                 self.checks = tuple(data.get("results", ()))
                 _set_last(self._problems, event.step, tuple(data["problems"]))
-                self._end_loop(event.step)  # Or the next attempt starts at once.
+                self._forget(*call)  # Or the next attempt starts at once.
             case "trials_ended":
-                self._trials.pop(event.step, None)
+                self._trials.pop(turn, None)
                 if data["trials"]:
-                    self._trials[event.step] = data["trials"], data["ended"]
+                    self._trials[turn] = data["trials"], data["ended"]
+                    if turn in self._turns:
+                        _set_last(self._turns, turn, self._turns[turn])
             case "retry_started":
-                _set_last(self._retries, event.step, (data["error"], data["retry"]))
-                self._texts.pop(event.step, None)  # A turn that is retried writes its text again.
+                _set_last(self._retries, turn, (data["error"], data["retry"]))
+                self._texts.pop(turn, None)  # A turn that is retried writes its text again.
                 self.retries += 1
             case "retry_ended":
-                self._retries.pop(event.step, None)
+                self._retries.pop(turn, None)
             case "usage":
                 self.tokens += data["input_tokens"] + data["output_tokens"]
                 self.cost_usd += data["cost_usd"] or 0
@@ -211,48 +225,50 @@ class ItemState:
                 self.reason = data["reason"]
                 self.ended_at = event.at
                 self.steps.clear()
-                for doing in self._by_step():
-                    doing.clear()
+                self._problems.clear()
+                self._forget()
             case _:
                 return
         self.last_at = event.at
-        self.attempt, self.attempts = next(reversed(self._attempts.values()), (0, 0))
-        self.text = next(reversed(self._texts.values()), "")
-        self.retrying, self.retry = next(reversed(self._retries.values()), (None, 0))
-        self.trials, self.trials_ended = next(reversed(self._trials.values()), (0, 0))
         self.problems = next(reversed(self._problems.values()), ())
         if self.status == "rejected":
             self.problems = self._rejected_for
-        turns = next(reversed(self._turns.values()), [])
-        self.agent = turns[-1] if turns else next(reversed(self._loops.values()), "")
-        self.checking = bool(self._checks) and not self.agent
+        steps = [(step, None) for step in self.steps]
+        busy = self._retries or self._turns or self._trials or self._checks or self._attempts or steps
+        shown = next(reversed(busy), (None, None))
+        self.agent = self._turns.get(shown) or self._loops.get(shown[:2], "")
+        self.attempt, self.attempts = self._attempts.get(shown[:2], (0, 0))
+        self.text = next((text for turn, text in self._texts.items() if turn[: len(shown)] == shown), "")
+        self.retrying, self.retry = self._retries.get(shown, (None, 0))
+        self.trials, self.trials_ended = self._trials.get(shown, (0, 0))
+        self.waits_for_trials = bool(self._trials)
+        self.checking = shown[:2] in self._checks and not self.agent
+        self.place = Place(shown[0] or "", self.agent, self.attempt, self.attempts, self.checking)
 
-    @property
-    def place(self) -> Place:
-        """Where it is: whose turn started last, or else which loop, checks or step."""
-        busy = [*reversed(self._turns), *reversed(self._loops), *reversed(self._checks), *reversed(self.steps), ""]
-        return Place(busy[0] or "", self.agent, *self._attempts.get(busy[0], (0, 0)), self.checking)
+    def whose(self, event: Event) -> str:
+        """Who has the turn in which something happened."""
+        return self._turns.get((event.step, event.call, event.turn), self.agent)
 
-    def _end_loop(self, step: str | None) -> None:
-        self._loops.pop(step, None)
-        self._checks.pop(step, None)
-        self._attempts[step] = 0, 0
-        if step not in self._turns:  # Another loop of the step may go on.
-            self._texts.pop(step, None)
-
-    def _by_step(self) -> tuple[dict[str | None, Any], ...]:
-        texts = self._texts, self._retries, self._trials, self._problems
-        return self._turns, self._loops, self._checks, self._attempts, *texts
+    def _forget(self, *of: str | None) -> None:
+        """Forget what goes on in a step, or in a call of a step, or with nothing named, in all of them."""
+        for each in (self._turns, self._texts, self._retries, self._trials, self._loops, self._checks, self._attempts):
+            _drop(each, of)
 
     def seconds(self, now: float) -> float:
         """How long it has run, over all runs of the record, like its cost."""
         return self.earlier_s + (self.ended_at or now) - (self.started_at or self.ended_at or now)
 
 
-def _set_last[T](doing: dict[str | None, T], step: str | None, value: T) -> None:
-    """Set the entry of a step, and move it to the end."""
-    doing.pop(step, None)
-    doing[step] = value
+def _set_last[K, V](entries: dict[K, V], key: K, value: V) -> None:
+    """Set an entry, and move it to the end."""
+    entries.pop(key, None)
+    entries[key] = value
+
+
+def _drop(entries: dict[Any, Any], start: tuple[str | None, ...]) -> None:
+    """Remove the entries whose key begins like this."""
+    for key in [key for key in entries if key[: len(start)] == start]:
+        del entries[key]
 
 
 @dataclass
