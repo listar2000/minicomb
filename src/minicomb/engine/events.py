@@ -59,9 +59,9 @@ class Event:
 class Plan:
     """What a run does with the items that it was asked for."""
 
-    items: list[str]
+    items: list[str] = field(default_factory=list)
     """The IDs of those that it runs."""
-    changed: list[str]
+    changed: list[str] = field(default_factory=list)
     """Those that ended before and stay as they are, although their folder has changed since then."""
 
 
@@ -251,6 +251,8 @@ class RunState:
     items: dict[str, ItemState] = field(default_factory=dict)
     only: tuple[str, ...] = ()
     """The items that `--only` named in the last run, or none. If there are any, the exit code counts just these."""
+    plan: Plan = field(default_factory=Plan)
+    """That of the last run."""
     started_at: float | None = None
     ended_at: float | None = None
     _earlier_s: float = 0
@@ -283,6 +285,7 @@ class RunState:
                 self._last_run_usd, self._last_run_unknown = 0, False
                 self.pipeline = event.data["pipeline"]
                 self.only = tuple(event.data["only"])
+                self.plan = Plan(event.data["items"], event.data.get("changed", []))
                 self.started_at = event.at
                 self.ended_at = None
                 self._set_waiting([*self._running(), *event.data["items"]], self._last_at)

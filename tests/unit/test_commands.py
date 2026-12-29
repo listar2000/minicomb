@@ -14,7 +14,8 @@ import pytest
 
 from minicomb.cli import main
 from minicomb.cli.output import print_all
-from minicomb.engine.record import open_record
+from minicomb.engine.record import RecordWriter, open_record
+from minicomb.engine.secrets import Secrets
 
 
 @pytest.fixture(autouse=True)
@@ -246,7 +247,7 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert "goes on" not in said("--only", "heron", "--only", "newt")
     assert "last run" not in said("--dry")
     plan = "This run goes on with 1 item. 1 done and 1 rejected stay as they are."
-    assert f"\n{plan}\nReady to run." in said("--dry")
+    assert f"\n{plan}\n\n" in said("--dry")
     assert "with 1 item. 1 rejected stays as it is." in said("--dry", "--only", "newt", "--only", "owl")
     assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
     assert "There is nothing left to run. 1 done stays as it is.\n" in said("--dry", "--only", "heron")
@@ -271,18 +272,23 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
 
     said()
     assert "changed" not in said()
-    assert "To run it again all the same, add --redo pipe.\n" in said("--only", "owl", "--dry")
+    whole = "minicomb run tells.py:pipe items --out june"
+    assert f"\n{whole} --redo pipe --only owl   run again what is done already\n" in said("--only", "owl", "--dry")
+    rejected = said("--only", "newt")
+    assert f"\n{whole} --only newt --again rejected   try what was rejected again\n" in rejected
+    assert "--redo" not in rejected, "that would throw away what the item can go on with"
 
     Path("items/heron/topic.md").write_text("snow")
-    one = "The folder of heron has changed since then. To run it again, add --redo pipe --only heron\n"
-    assert one in said()
-    assert one in said("--dry")
+    for options in ([], ["--dry"], ["--only", "heron", "--only", "owl", "--dry"]):
+        told = said(*options)
+        assert "The folder of heron has changed since then.\n" in told
+        assert f"\n{whole} --redo pipe --only heron   run again what has changed" in told, "owl has not"
     assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
 
     Path("items/newt/topic.md").write_text("ice")
-    both = "The folders of heron, newt have changed since then. To run them again, add --redo pipe --only heron"
-    assert f"{both} --only newt\n" in said("--dry")
-    assert "This run goes on with 2 items.\n" in said(*both.split()[-4:], "--only", "newt")
+    assert "The folders of heron, newt have changed since then.\n" in said("--dry")
+    assert "This run goes on with 1 item.\n" in said("--redo", "pipe", "--only", "heron")
+    assert "This run goes on with 1 item." in said("--again", "rejected")
     assert "✓ 3 done" in said()
     assert "changed" not in said()
 
@@ -301,6 +307,11 @@ def test_dry_finds_a_record_that_a_run_could_not_use(capsys):
     assert "june is a record of pipe, not of swim" in capsys.readouterr().err
     assert main(["run", "sings_first.py:pipe", "--out", "notes", "--dry"]) == 2
     assert "notes is not empty and holds no record" in capsys.readouterr().err
+    other = RecordWriter(Path("june"), Secrets(()))
+    other.open("pipe")
+    assert main(["run", "sings_first.py:pipe", "--out", "june", "--dry"]) == 2
+    assert "june is in use by another run" in capsys.readouterr().err
+    other.close()
     assert main(["run", "sings_first.py:pipe", "--out", "june", "--dry", "--redo", "swim"]) == 2
     assert "has called swim" in capsys.readouterr().err
 

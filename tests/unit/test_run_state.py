@@ -354,3 +354,7 @@ def test_the_last_run_is_told_apart_also_when_the_cost_of_an_earlier_one_is_not_
         state.apply(each)
     assert state.last_run(99) == (2, 0.25, False)
     assert state.some_cost_unknown
+
+    for each in (Event("run_started", 40, data=run), usage(None), Event("run_ended", 43)):
+        state.apply(each)
+    assert state.last_run(99) == (3, 0, True)

@@ -22,7 +22,7 @@ Running the same command again resumes the run. The first line then says how man
 This run goes on with 3 items. 5 done and 1 rejected stay as they are.
 ```
 
-An item that ended does not run again because its folder changed. The run says so then, with what to add to run it again: `--redo` with the pipeline's own step, and `--only` with the item. The same goes for `--dry`. The page at the end shows all items of the record, also those that had ended before, and what this run took and cost by itself.
+An item that ended does not run again because its folder changed. The run says so then, and ends with the command that runs it again. The same goes for `--dry`. The page at the end shows all items of the record, also those that had ended before, and what this run took and cost by itself.
 
 Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
@@ -157,7 +157,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, and `resume`, the command that goes on with it, if items wait or failed |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts` |
 | an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `checking`, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |

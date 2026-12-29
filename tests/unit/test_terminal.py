@@ -212,6 +212,23 @@ def test_a_run_that_was_stopped_says_where_each_item_was():
     assert "2 waiting" in page[-1]
 
 
+def test_what_a_resumed_run_does_stays_above_the_drawing():
+    started = {"pipeline": "pipe", "items": ["a"], "only": []}
+    ended = Event("item_ended", 2, "a", data={"status": "done", "reason": None})
+    screen = console(terminal=True)
+
+    with _draw(screen, [Event("run_started", 0, data=started), ended, Event("run_ended", 3)]) as show:
+        show(Event("run_started", 9, data={**started, "items": [], "changed": ["a\x1b[2J"]}))
+
+    said = "There is nothing left to run. 1 done stays as it is.\nThe folder of a has changed since then.\n"
+    assert screen.file.getvalue().startswith(said)
+
+
+def test_a_cost_that_is_not_known_is_told_in_words():
+    page = plain(final_page(run_of(ItemState("a", "done", cost_usd=0.5, some_cost_unknown=True)), {"a": None}, 0, 100))
+    assert "$0.50+" in page[-2] and "a part of the cost was not reported" in page[-2]
+
+
 def test_errors_that_go_to_a_file_get_there_while_the_display_draws(capsys):
     with _draw(console(terminal=True)) as show:
         show(Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}))
