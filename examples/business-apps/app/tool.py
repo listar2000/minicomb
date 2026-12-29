@@ -35,9 +35,12 @@ def main(command: list[str]) -> int:
             pass
         case ["call", _, arguments]:
             try:
-                json.loads(arguments)
+                is_object = isinstance(json.loads(arguments), dict)
             except ValueError as error:
                 print(f"The arguments are not JSON: {error}")
+                return 1
+            if not is_object:
+                print("""The arguments have to be a JSON object, such as '{"argument": "value"}', or '{}' for none.""")
                 return 1
         case _:
             print("""Write `tool list`, or `tool call NAME '{"argument": "value"}'`.""")

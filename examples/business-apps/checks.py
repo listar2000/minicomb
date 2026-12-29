@@ -1,6 +1,7 @@
 """What code can decide about an app and its tasks. Whatever an agent wrote runs in a sandbox."""
 
 import json
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -22,7 +23,7 @@ async def app_in_sandbox(ws: Workspace):
 
 @check(keeps="loaded.json")
 async def loads(ws: Workspace, file: str, max_failed: float):
-    """At most a share of `max_failed` of the statements in app/`file` fail, and the records leave no table empty."""
+    """At most a share of `max_failed` of the statements in app/`file` fail. No other record is lost, no table empty."""
     async with app_in_sandbox(ws) as sandbox:
         built = await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
     if built.exit_code:
@@ -31,18 +32,27 @@ async def loads(ws: Workspace, file: str, max_failed: float):
     ws.write("loaded.json", built.stdout)
     report = ws.json("loaded.json")
     loaded, failed, bulk = report[file].values()
-    if not loaded + len(failed):
-        yield f"app/{file} has no SQL statement"
-    elif bulk:
+    written = len(re.findall(r"^\s*INSERT ", ws.read(f"app/{file}"), re.MULTILINE))
+    lost = written - len(failed) - sum(report["records"].values())
+    if bulk:
         yield (
             f"app/{file}: {bulk} statements write several records each. Write an INSERT for each record, so that a "
             "mistake costs one record and not a whole table"
         )
+    elif lost > 0:
+        why = (
+            f"app/{file}: {lost} of {written} INSERTs are lost. They made no record, and are not among the "
+            f"{len(failed)} statements that fail. Look for a quote that is not doubled, which swallows what follows, "
+            "or a transaction that is not committed"
+        )
+        yield "\n".join([why, *failed[:MOST_SHOWN]])
     elif len(failed) > max_failed * (loaded + len(failed)):
         yield (
             f"app/{file}: {len(failed)} of {loaded + len(failed)} statements fail, and at most {max_failed:.0%} may:\n"
             + "\n".join(failed[:MOST_SHOWN])
         )
+    elif not report["records"]:
+        yield f"app/{file} makes no table"
     if file == "data.sql" and (empty := [table for table, records in report["records"].items() if not records]):
         yield f"app/{file} leaves these tables empty: {', '.join(empty)}"
 
@@ -99,13 +109,14 @@ async def verifier_runs(ws: Workspace):
 @check
 async def scripts_run(ws: Workspace):
     """The solution and the near miss run to their end. Harbor grades what a script left, also when it broke off."""
-    async with app_in_sandbox(ws) as sandbox:
-        for script in ("solution/solve.sh", "near-miss.sh"):
+    for script in ("solution/solve.sh", "near-miss.sh"):
+        # Each has its own sandbox, as in Harbor, so the near miss cannot live on what the solution left.
+        async with app_in_sandbox(ws) as sandbox:
             await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
             ran = await sandbox.exec("cat > /srv/script && bash /srv/script", stdin=ws.read(script), timeout_s=600)
-            if ran.exit_code:
-                printed = (ran.stdout + ran.stderr)[-3000:]
-                yield f"{script} breaks off with the exit code {ran.exit_code}. The end of what it printed:\n{printed}"
+        if ran.exit_code:
+            printed = (ran.stdout + ran.stderr)[-3000:]
+            yield f"{script} breaks off with the exit code {ran.exit_code}. The end of what it printed:\n{printed}"
 
 
 @check(keeps="task/")
