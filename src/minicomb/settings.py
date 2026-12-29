@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 import importlib
 import inspect
 import operator
@@ -15,7 +14,7 @@ from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, get_args, get_type_hints
 
-from minicomb.errors import SettingsError
+from minicomb.errors import SettingsError, closest, instead
 
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
@@ -251,6 +250,12 @@ def _override(tables: dict[str, Any], key: str, value: str) -> None:
     *parents, last = key.split(".")
     if len(parents) > 1 and parents[0] in _NAMED:
         named = tables.setdefault(parents[0], {})
+        meant = closest(parents[1], [name for name in named if name != DEFAULT])
+        if parents[1] not in named and meant:  # Otherwise the misspelt one would change nothing, and nobody notices.
+            table = ".".join(parents[:2])
+            raise SettingsError(
+                f'--set {key}: did you mean "{parents[0]}.{meant}"? If not, add a table [{table}] to the settings'
+            )
         named.setdefault(parents[1], deepcopy(named.get(DEFAULT, {})))
     table = tables
     for part in parents:
@@ -270,7 +275,7 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
     """
     for key, table in tables.items():
         if key not in _TABLES:
-            raise SettingsError(f'{source}: no such table "{key}"; {_instead(key, _TABLES)}')
+            raise SettingsError(f'{source}: no such table "{key}"; {instead(key, _TABLES)}')
         _check_type(table, (dict,), f"{source}: {key}")
 
     def one[T](kind: type[T], key: str) -> T:
@@ -336,7 +341,7 @@ def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> d
     arguments = {}
     for key, value in table.items():
         if key not in types:
-            raise SettingsError(f'{where}: no such key "{key}"; {_instead(key, types)}')
+            raise SettingsError(f'{where}: no such key "{key}"; {instead(key, types)}')
         wanted = get_args(types[key]) if isinstance(types[key], UnionType) else (types[key],)
         _check_type(value, [accepted for part in wanted for accepted in _FROM_TOML[part]], f"{where}.{key}")
         for limit, number in limits[key].items():
@@ -360,9 +365,4 @@ def _check_options(plugin: Callable[..., Any], options: Mapping[str, Any]) -> No
         return
     for name in options:
         if name not in parameters:
-            raise SettingsError(f'no such option "{name}"; {_instead(name, parameters)}')
-
-
-def _instead(name: str, known: Collection[str]) -> str:
-    close = difflib.get_close_matches(name, known, n=1)
-    return f'did you mean "{close[0]}"?' if close else f"known: {', '.join(known) or 'none'}"
+            raise SettingsError(f'no such option "{name}"; {instead(name, parameters)}')

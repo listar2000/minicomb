@@ -255,7 +255,7 @@ def numbered(id: str, parts: Sequence[Part], number: str) -> Part:
     if part is None:
         count = sum(part.number > 0 for part in parts)
         raise MinicombError(
-            f"{id} has no attempt {number}; " + (f"it has 1 to {count}" if count else "it has none yet")
+            f"{id} has no attempt {number}; " + (f"the last is {count}" if count else "it has none yet")
         )
     return part
 

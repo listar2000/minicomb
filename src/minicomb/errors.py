@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import difflib
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -53,3 +54,17 @@ class SettingsError(MinicombError):
 
 class WorkspaceBusy(MinicombError):
     """Two calls tried to change one workspace, or a folder in it, at the same time. Give each its own fork."""
+
+
+def closest(name: str, known: Collection[str]) -> str | None:
+    """The name that someone probably meant who wrote `name`."""
+    by_letters = {each.lower(): each for each in known}
+    return next((by_letters[close] for close in difflib.get_close_matches(name.lower(), by_letters, n=1)), None)
+
+
+def instead(name: str, known: Collection[str]) -> str:
+    """The end of an error about a name that is not `known`: which one was meant, or which ones there are."""
+    if meant := closest(name, known):
+        return f'did you mean "{meant}"?'
+    more = f" and {len(known) - 20} more" if len(known) > 20 else ""
+    return f"there {'is' if len(known) == 1 else 'are'} {', '.join(list(known)[:20]) or 'none'}{more}"

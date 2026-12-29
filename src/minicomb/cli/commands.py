@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import difflib
 import functools
 import os
 import re
@@ -12,9 +11,10 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,7 +41,7 @@ from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
 from minicomb.engine.record import Command, Record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
-from minicomb.errors import MinicombError, SettingsError
+from minicomb.errors import MinicombError, SettingsError, instead
 from minicomb.settings import load_settings
 
 
@@ -58,9 +58,11 @@ class _Command:
     """What each one does, by its flag and the name of its value, if it takes one."""
     repeated: tuple[str, ...] = ()
     """The flags that can be given more than once."""
+    exit_code: str = ""
     examples: tuple[str, ...] = ()
 
 
+_DOCS = f"https://github.com/listar2000/minicomb/blob/v{version('minicomb')}/docs"
 _RECORD = "the folder that --out named"
 _ITEM = "an item's ID, which is the name of its folder"
 
@@ -84,6 +86,8 @@ _COMMANDS = {
             "--dry": "check and print the settings and items, start nothing",
         },
         repeated=("--set", "--only", "--redo"),
+        exit_code="0 if every item is done, 1 if one is not or you stop the run, 2 for a mistake in the command or the "
+        "settings. With --only, just the items it names count.",
         examples=(
             "run trips.py:day_plan items/ --dry",
             "run trips.py:day_plan items/ --out runs/june",
@@ -95,6 +99,7 @@ _COMMANDS = {
         about="Follow a run from another terminal until it ends. With an item, follow what its agents do. Ctrl-C stops "
         "the watching, not the run.",
         arguments={"RECORD": _RECORD, "ITEM": _ITEM},
+        exit_code="that of the run; with an item, 0 if it is done and 1 if not",
         examples=("watch runs/june", "watch runs/june heron"),
     ),
     "show": _Command(
@@ -108,6 +113,7 @@ _COMMANDS = {
             "ATTEMPT": "the number that the item's page gives it",
         },
         options={"--json": "print all of it as JSON, for a program"},
+        exit_code="0, or 2 if there is no such record, item or attempt",
         examples=("show runs/june", "show runs/june heron", "show runs/june heron 2", "show runs/june --json"),
     ),
 }
@@ -117,11 +123,16 @@ def main(arguments: Sequence[str]) -> int:
     """Run a command and return its exit code, which docs/cli.md explains."""
     name, *rest = arguments or [""]
     try:
+        if name == "--version":
+            print_all(f"minicomb {version('minicomb')}")
+            return 0
+        if name == "help":
+            name, *rest = [*rest, "--help"]
         if name in ("", "--help", "-h"):
             print_all(*_overview())
             return 0 if name else 2
         if name not in _COMMANDS:
-            raise SettingsError(f"there is no command {name}{_meant(name, _COMMANDS)}")
+            raise SettingsError(f'there is no command "{name}"; {instead(name, _COMMANDS)}')
         if "--help" in rest or "-h" in rest:
             print_all(*_help(_COMMANDS[name]))
             return 0
@@ -168,17 +179,12 @@ def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.N
     if unknown:
         word = unknown[0].partition("=")[0]
         if word.startswith("-"):
-            raise SettingsError(f"there is no option {word}{_meant(word, flags)}{usage}")
+            raise SettingsError(f"there is no option {word}; {instead(word, flags)}{usage}")
         raise SettingsError(f"{word or repr(word)} is one argument too many{usage}")
     needed = next(iter(command.arguments))
     if getattr(options, needed.lower()) is None:
         raise SettingsError(f"{needed} is missing{usage}")
     return options
-
-
-def _meant(word: str, known: Collection[str]) -> str:
-    close = difflib.get_close_matches(word, known, n=1)
-    return f"; did you mean {close[0]}?" if close else ""
 
 
 def _overview() -> list[Text]:
@@ -187,7 +193,8 @@ def _overview() -> list[Text]:
     return [
         Text("Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough.\n"),
         *commands,
-        Text("\nAdd --help to a command to see what it takes."),
+        Text("\nAdd --help to a command to see what it takes. To write a pipeline, begin with"),
+        Text(f"{_DOCS}/pipelines.md"),
     ]
 
 
@@ -205,6 +212,8 @@ def _help(command: _Command) -> list[Text]:
         *in_columns(*rows, width=_help_width()),
         Text("\nFor example:\n"),
         *(typed(f"  minicomb {example}") for example in command.examples),
+        *in_columns((), (f"Exit code: {command.exit_code}",), (), width=_help_width()),
+        Text(f"More: {_DOCS}/cli.md"),
     ]
 
 
@@ -232,6 +241,7 @@ def _run(options: argparse.Namespace) -> int:
     settings = load_settings(file if options.settings or file.exists() else None, overrides)
     load_dotenv(file.parent / ".env")
     items = Path(options.items) if options.items else None
+    options.only = list(map(_id, options.only))
     try:
         pipeline = load_pipeline(options.pipeline)
     except SettingsError:
@@ -264,6 +274,11 @@ def _run(options: argparse.Namespace) -> int:
     with suppress(_Stopped), display(earlier, note="Ctrl-C stops the run. The record keeps what is finished.") as show:
         _follow(run, show)
     return _finish(record)
+
+
+def _id(typed: str) -> str:
+    """The item that was meant, also when the shell completed the name of its folder."""
+    return Path(typed).name or typed
 
 
 def _to_repeat(options: argparse.Namespace) -> tuple[str, ...]:
@@ -368,6 +383,7 @@ def _watch(options: argparse.Namespace) -> int:
     record = open_record(Path(options.record))
     phase, events = _read(record)
     if options.item:
+        options.item = _id(options.item)
         record.item(options.item)  # Raises an error for an unknown one.
 
     def goes_on() -> bool:
@@ -396,6 +412,7 @@ def _show(options: argparse.Namespace) -> int:
     phase, events = _read(record)
     state = fold(events)
     if options.item:
+        options.item = _id(options.item)
         record.item(options.item, state)  # Raises an error for an unknown one.
     parts = History(options.item, events).parts if options.item else []
     if options.json:

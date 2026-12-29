@@ -26,7 +26,7 @@ from typing import Any, BinaryIO, Literal
 from minicomb.engine.codec import decode, encode
 from minicomb.engine.events import Event, RunState, Status, fold
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.errors import MinicombError, Reject, SettingsError, instead
 from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copy_folder
@@ -116,7 +116,7 @@ class Record:
         read all events again."""
         items = (state or self.state()).items
         if id not in items:
-            raise MinicombError(f'{self.path} has no item "{id}"; it has {", ".join(items) or "none"}')
+            raise MinicombError(f'{self.path} has no item "{id}"; {instead(id, items)}')
         folder = self.path / "items" / id
         ended = _outcome(folder) or {"problems": [], "value": None}
         workspace, new, results = folder / "workspace", folder / _NEXT, self.path / "results" / id
@@ -138,10 +138,21 @@ class Record:
 
 
 def open_record(path: Path) -> Record:
-    """Raise `MinicombError` when `path` holds no record."""
-    if not (path / "run.json").is_file():
-        raise MinicombError(f"{path} holds no record")
-    return Record(path)
+    """Raise `MinicombError` when `path` holds no record, naming those in it or beside it."""
+    if _is_record(path):
+        return Record(path)
+    if inside := _records_in(path):
+        raise MinicombError(f"{path} is not a record itself; {instead('', inside)}")
+    beside = _records_in(path.parent)
+    raise MinicombError(f"{path} holds no record" + (f"; {instead(str(path), beside)}" if beside else ""))
+
+
+def _is_record(path: Path) -> bool:
+    return (path / "run.json").is_file()
+
+
+def _records_in(folder: Path) -> list[str]:
+    return [str(path) for path in sorted(folder.iterdir()) if _is_record(path)] if folder.is_dir() else []
 
 
 @dataclass(frozen=True)

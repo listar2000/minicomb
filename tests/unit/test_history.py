@@ -288,7 +288,7 @@ async def test_the_pages_say_where_the_files_are_that_the_checks_turned_down(wor
     assert f"{folder}/\n" not in show("1"), "the record has only those of the last attempt"
 
     assert main(["show", str(world.out), "item", "3"]) == 2
-    assert "item has no attempt 3; it has 1 to 2" in capsys.readouterr().err
+    assert "item has no attempt 3; the last is 2" in capsys.readouterr().err
 
 
 async def test_the_files_of_an_attempt_are_never_those_of_another(world, capsys):

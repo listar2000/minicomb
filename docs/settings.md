@@ -60,7 +60,7 @@ A table does not inherit from `default`: `[agent.judge]` above has the built-in 
 
 `--set agent.judge.model=some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`. In a sandbox table, overriding `image` or `build` replaces the other one.
 
-An unknown key is an error, so a spelling mistake cannot be ignored. So is a number that cannot work, such as `at_once = 0`, and a sandbox table with both `image` and `build`.
+An unknown key is an error, so a spelling mistake cannot be ignored. So is a `--set` for an agent, LLM, sandbox or endpoint that the settings lack when its name is much like one that they have. So is a number that cannot work, such as `at_once = 0`, and a sandbox table with both `image` and `build`.
 
 ## Solvers
 
