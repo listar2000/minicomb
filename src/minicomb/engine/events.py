@@ -92,7 +92,7 @@ class ItemState:
     problems: tuple[str, ...] = ()
     """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
     checks: tuple[Mapping[str, Any], ...] = ()
-    """What each of the last checks found, as `Report.as_json` gives it."""
+    """What each of the last checks found, over all runs, as `Report.as_json` gives it."""
     attempts_used: int = 0
     """In all loops, over all runs."""
     reason: str | None = None
@@ -282,6 +282,7 @@ class RunState:
             old = self.items.get(id, ItemState(id))
             self.items[id] = ItemState(
                 id,
+                checks=old.checks,
                 attempts_used=old.attempts_used,
                 tokens=old.tokens,
                 cost_usd=old.cost_usd,
@@ -306,7 +307,7 @@ class RunState:
 
 def fold(events: Iterable[Event]) -> RunState:
     """The state after `events`. When a record holds several runs of one command, the last `run_started` resets
-    every item it names to `waiting`. Only its tokens and cost stay, because they were spent."""
+    every item it names to `waiting`. What it used stays, because it was spent, and what its last checks found."""
     state = RunState()
     for event in events:
         state.apply(event)

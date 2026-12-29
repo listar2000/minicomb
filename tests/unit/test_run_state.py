@@ -295,6 +295,13 @@ def test_items_that_were_cut_off_wait_to_run_again():
     assert died.count("running") == 0, "no process works on b any more"
 
 
+def test_an_item_that_runs_again_still_says_what_its_last_checks_found():
+    found = {"name": "is_long", "passed": True, "problems": []}
+    checked = event("checks_ended", "a", "pipe", passed=True, problems=[], results=[found])
+    again = event("run_started", pipeline="pipe", items=["a"], only=[])
+    assert fold([*started("a"), checked, again]).items["a"].checks == (found,), "a loop that is reused checks nothing"
+
+
 def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():
     def usage(item: str, cost_usd: float | None) -> Event:
         return event("usage", item, "pipe", input_tokens=100, output_tokens=20, cost_usd=cost_usd)

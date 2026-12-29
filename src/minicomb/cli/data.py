@@ -1,15 +1,14 @@
-"""A run, an item and an attempt as JSON values, for a program that asks for `--json`. They say what the pages say, with
-nothing cut or rounded."""
+"""A run, an item and an attempt as JSON values, for a program that asks for `--json`. They say what the pages say, and
+no text is cut to fit a screen."""
 
 from __future__ import annotations
 
 import dataclasses
-from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from minicomb.cli.output import Phase, count_left, folders_of, last_attempt, to_resume
-from minicomb.cli.text import reason_of
+from minicomb.cli.output import Phase, asked_for, count_left, folders_of, last_attempt, to_resume
+from minicomb.cli.text import MARKS, reason_of
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, Spent, Turn, spent_by_agent
 from minicomb.engine.record import Record
@@ -18,15 +17,15 @@ from minicomb.engine.shortfall import Shortfall
 
 def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[str, Any]:
     status = "running" if phase == "live" else "stopped" if phase == "ended" and count_left(state) else phase
-    counts = Counter(item.status for item in state.items.values())
+    left = phase != "live" and any(state.items[id].status in ("waiting", "failed") for id in asked_for(state))
     return {
         "record": str(record.path.absolute()),
         "pipeline": state.pipeline,
         "status": status,
         "seconds": round(state.seconds(now), 1),
         **_spent(state),
-        "counts": dict(counts),
-        "resume": to_resume(record, state) if record.command else None,
+        "counts": {status: state.count(status) for status in MARKS},
+        "resume": to_resume(record, state) if left and record.command else None,
         "items": [item_data(record, item, now) for item in state.items.values()],
     }
 
@@ -39,7 +38,7 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
         "status": item.status,
         "reason": reason_of(item) or None,
         "problems": [_problem(problem) for problem in item.problems],
-        "checks": list(item.checks),
+        "checks": [_check(result) for result in item.checks],
         "attempts_used": item.attempts_used,
         "returned": record.value(item.id),
         "seconds": round(item.ended_at - item.started_at if item.ended_at and item.started_at else place.seconds, 1),
@@ -49,15 +48,16 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
     }
     if item.status == "running" or item.cut_off:
         data["at"] = {
-            "step": place.step,
-            "agent": place.agent if item.cut_off else item.agent,
-            "attempt": place.attempt,
-            "attempts": place.attempts,
+            "step": place.step or None,
+            "agent": (place.agent if item.cut_off else item.agent) or None,
+            "attempt": place.attempt or None,
+            "attempts": place.attempts or None,
         }
     if item.status == "running":
         data |= {"doing": item.text.strip().rpartition("\n")[2] or None}
         data |= {"checking": item.checking, "retrying": item.retrying}
-        data["quiet_seconds"] = round(now - (item.last_at or now), 1)
+        data["trials"] = {"ended": item.trials_ended, "trials": item.trials} if item.trials else None
+        data["quiet_seconds"] = None if item.trials else round(now - (item.last_at or now), 1)
     return data
 
 
@@ -96,8 +96,9 @@ def part_data(part: Part, now: float) -> dict[str, Any]:
         "error": part.error,
         "seconds": round((part.ended_at or now) - part.started_at, 1),
         **_spent(part),
+        "trials": next((turn.trials for turn in part.turns if turn.trials), None),
         "problems": [_problem(problem) for problem in part.problems],
-        "checks": list(part.results),
+        "checks": [_check(result) for result in part.results],
     }
 
 
@@ -118,6 +119,10 @@ def _spent(spent: RunState | ItemState | Spent) -> dict[str, Any]:
         "cost_usd": round(spent.cost_usd, 6),
         "some_cost_unknown": spent.some_cost_unknown,
     }
+
+
+def _check(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {**result, "problems": [_problem(problem) for problem in result["problems"]]}
 
 
 def _problem(problem: str) -> dict[str, Any]:

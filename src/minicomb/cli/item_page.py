@@ -223,7 +223,9 @@ def _result(result: Mapping[str, Any]) -> Text:
 
 
 def _points(points: int, result: Mapping[str, Any], criteria: int = 1) -> str:
-    return f"{points} of {criteria * result['out_of']} points"
+    """A check of one's own may give points without saying of how many."""
+    out_of = result.get("out_of")
+    return f"{points} of {criteria * out_of} points" if out_of else many(points, "point")
 
 
 def _good(part: Part, width: int) -> list[Text]:

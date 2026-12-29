@@ -1,6 +1,7 @@
 """What the core suite does not reach: runs that are stopped, die or lose their reader, and mistakes in a command."""
 
 import io
+import json
 import re
 import shlex
 import signal
@@ -50,7 +51,7 @@ def wait_for(condition) -> None:
         time.sleep(0.01)
 
 
-def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short():
+def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short(capsys):
     write(
         "slow_to_stop",
         """
@@ -78,6 +79,8 @@ def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short():
     state = open_record(Path("june")).state()
     assert state.ended_at is not None
     assert state.items["item"].status == "waiting", "the same command goes on with it"
+    assert main(["show", "june", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["resume"] == "minicomb run slow_to_stop.py:pipe --out june"
 
 
 def test_several_signals_at_once_do_not_cut_the_clean_up_short():

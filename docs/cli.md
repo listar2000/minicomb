@@ -147,17 +147,17 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 ## As JSON
 
-`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and nothing in it is cut or rounded. You can rely on these fields:
+`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and it cuts no text to fit a screen. You can rely on these fields:
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, and `resume`, the command that goes on with it |
-| an item | `id`, `status`, `reason`, `problems`, `checks` with what the last ones found, `attempts_used` over all its loops and runs, `returned`, `files`, `results` |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, and `resume`, the command that goes on with it, if items wait or failed |
+| an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts` |
-| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `checking`, `retrying` (the error), and `quiet_seconds`, for which nothing has happened in it |
+| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `checking`, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
 | `show RECORD ITEM` | those of the item, `last_attempt`, `spent_by` each agent, and `history`, with the rows of its page |
-| a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems` and `checks` |
-| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `sessions`, and `turns`, each with its `agent`, its `error`, its `trials` if it is a `solve`, and what it `did`: every `text`, `tool` and `retry` |
+| a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
+| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `sessions`, and `turns`, each with its `agent`, its `error`, its `trials`, and what it `did`: every `text`, `tool` and `retry` |
 | a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note` |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 

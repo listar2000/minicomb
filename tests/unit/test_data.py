@@ -2,14 +2,22 @@
 
 import json
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from minicomb import LLM, Agent, Rubric, check, step
+import pytest
+
+from minicomb import LLM, Agent, CheckResult, Rubric, check, step
 from minicomb.cli import main
+from minicomb.engine.record import Command
+from minicomb.harbor import solve
+from tests.support.fakes import FakeTrialRunner
 from tests.support.world import score
 
 ROOT = Path(__file__).parents[2]
+NAMED_BY_THE_RUN = {"heron", "writer", "judge", "editor", "painter", "solver", "clear", "true", "rain", "title"}
 
 
 @check
@@ -18,7 +26,32 @@ def is_long(ws):
         yield "page.md is too short"
 
 
-async def test_every_page_can_be_had_as_json(world, capsys):
+@dataclass(frozen=True)
+class Votes:
+    """A check of one's own that gives points, and does not say of how many."""
+
+    name: str = "votes"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, True, scores={"rain": 3})
+
+    def at(self, folder):
+        return self
+
+
+@pytest.fixture
+def show(world, capsys) -> Callable[..., Any]:
+    def show(*arguments: str) -> Any:
+        capsys.readouterr()
+        assert main(["show", str(world.out), *arguments, "--json"]) == 0
+        shown = json.loads(capsys.readouterr().out)
+        assert _names(shown) <= _documented() | NAMED_BY_THE_RUN
+        return shown
+
+    return show
+
+
+async def test_every_page_can_be_had_as_json(world, show):
     quality = Rubric(LLM("judge"), {"clear": "It is clear.", "true": "It is true."}, points=5, minimum_each=4)
 
     @step
@@ -34,10 +67,6 @@ async def test_every_page_can_be_had_as_json(world, capsys):
         quote = ("page.md", "Rain")
         return {"clear": score(points, quote, why="It names no place."), "true": score(5, quote)}
 
-    def show(*arguments: str) -> dict[str, Any]:
-        assert main(["show", str(world.out), *arguments, "--json"]) == 0
-        return json.loads(capsys.readouterr().out)
-
     world.agent("writer", write)
     world.llm("judge", [judge(2), judge(5)])
     items = {"heron": {}, "owl": {}}
@@ -46,7 +75,8 @@ async def test_every_page_can_be_had_as_json(world, capsys):
 
     run, item, attempt = show(), show("heron"), show("heron", "2")
     heron, owl = run["items"]
-    assert (run["status"], run["counts"], run["resume"]) == ("ended", {"rejected": 1, "done": 1}, None)
+    no_items = dict.fromkeys(["waiting", "running", "done", "rejected", "failed"], 0)
+    assert (run["status"], run["counts"], run["resume"]) == ("ended", {**no_items, "rejected": 1, "done": 1}, None)
     assert (heron["status"], heron["reason"]) == ("rejected", "writer left problems after attempt 2 of 2")
     (problem,) = heron["problems"]
     quote = {"points": 2, "of": 5, "needs": 4, "asks": "It is clear.", "quotes": 'page.md: "Rain"'}
@@ -70,11 +100,66 @@ async def test_every_page_can_be_had_as_json(world, capsys):
     assert attempt["files"] == item["last_attempt"]
     assert show("heron", "1")["files"] is None, "the record keeps only those of the last attempt"
 
-    documented = set(
-        re.findall(r"`(\w+)`", (ROOT / "docs/cli.md").read_text().split("## As JSON")[1].split("\n## ")[0])
-    )
-    named_by_the_run = {"heron", "writer", "judge", "clear", "true", "title"}
-    assert _names([run, item, attempt]) - named_by_the_run <= documented | {"done", "rejected"}
+
+async def test_json_says_where_an_item_is_and_whether_something_is_left(world, show, capsys, monkeypatch):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[Votes()], attempts=2)
+        await LLM("editor").ask("A title?")
+        await Agent("painter").work(ws, "Paint it.", attempts=1)
+        await solve(ws, Agent("solver"), times=2)
+
+    seen: dict[str, Any] = {}
+
+    def looks(name: str, value: Any = "Fine.") -> Callable[[Any], Any]:
+        """A script that asks for the JSON while the item runs."""
+
+        def script(_: Any) -> Any:
+            seen[name] = show()
+            return value
+
+        return script
+
+    async def run_and_tell(self, *arguments, on_ended, **named):
+        on_ended(1)
+        return await run_trials(self, *arguments, **named)
+
+    run_trials = FakeTrialRunner.run
+    monkeypatch.setattr(FakeTrialRunner, "run", run_and_tell)
+    for agent in ("writer", "painter", "solver"):
+        world.agent(agent, looks(agent))
+    world.llm("editor", looks("editor"))
+    world.trials(looks("trial", 1))
+    command = Command(str(Path.cwd()), ("run", "guide.py:guide"))
+
+    await world.interrupt(pipeline, {"heron": {}}, agent="painter")
+    stopped = show()
+    (heron,) = stopped["items"]
+    assert (stopped["status"], heron["status"]) == ("stopped", "waiting")
+    assert heron["at"] == {"step": "pipeline", "agent": "painter", "attempt": 1, "attempts": 1}
+
+    await world.run(pipeline, {"heron": {}}, command=command)
+    (writing,), (asking,), (waiting,) = (seen[name]["items"] for name in ("writer", "editor", "trial"))
+    assert (seen["writer"]["status"], seen["trial"]["resume"]) == ("running", None)
+    assert writing["at"] == {"step": "pipeline", "agent": "writer", "attempt": 1, "attempts": 2}
+    assert asking["at"] == {"step": "pipeline", "agent": "editor", "attempt": None, "attempts": None}
+    assert (writing["trials"], writing["quiet_seconds"] >= 0) == (None, True)
+    assert (waiting["trials"], waiting["quiet_seconds"]) == ({"ended": 1, "trials": 2}, None), "trials take long"
+
+    run, item = show(), show("heron")
+    assert (run["status"], run["resume"]) == ("ended", None), "nothing is left"
+    assert item["history"][0]["checks"][0]["scores"] == {"rain": 3}
+    assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
+    assert [row["trials"] for row in item["history"]][-2:] == [None, {"passed": 2, "valid": 2, "trials": 2}]
+
+    capsys.readouterr()
+    assert main(["show", str(world.out), "heron", "1"]) == 0
+    assert "✓ votes 3 points" in capsys.readouterr().out
+
+
+def _documented() -> set[str]:
+    """Each name that the guide gives in the part on JSON."""
+    return set(re.findall(r"`(\w+)`", (ROOT / "docs/cli.md").read_text().split("## As JSON")[1].split("\n## ")[0]))
 
 
 def _names(value: Any) -> set[str]:
