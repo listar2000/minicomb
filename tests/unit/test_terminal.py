@@ -13,8 +13,8 @@ from rich.console import Console
 from rich.text import Text
 
 from minicomb.cli.display import _draw, display
-from minicomb.cli.run_page import final_page, live_page, render
-from minicomb.cli.text import first_lines
+from minicomb.cli.run_page import final_page, live_page, render, to_follow
+from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState
 from minicomb.engine.shortfall import Shortfall
 
@@ -39,7 +39,7 @@ def plain(lines: list[Text]) -> list[str]:
 @pytest.mark.parametrize("height", [12, 24, 60])
 def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
     items = [running(f"running-{n}", text="A long line. " * 30, last_at=1 + n % 3 * 499) for n in range(30)]
-    items += [ItemState(f"failed-{n}", "failed", reason="The endpoint stayed down. " * 9) for n in range(30)]
+    items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down. " * 9) for n in range(30)]
 
     lines = live_page(run_of(*items), 1000, width, height)
 
@@ -49,6 +49,15 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
     for kind, others in (("running-", "more running"), ("failed-", "more rejected or failed")):
         left_out = next((int(line.split()[1]) for line in shown.splitlines() if others in line), 0)
         assert shown.count(kind) + left_out == 30
+
+
+def test_in_a_very_small_terminal_the_totals_stay():
+    items = [running(f"running-{n}", last_at=1, some_cost_unknown=True) for n in range(30)]
+    items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down.") for n in range(30)]
+    for height in range(5, 12):
+        lines = plain(live_page(run_of(*items), 1000, 40, height))
+        assert len(lines) <= height
+        assert "◷ 30 quiet" in lines[-1]
 
 
 def test_with_many_items_those_that_may_need_a_look_come_first():
@@ -62,12 +71,12 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     shown = plain(live_page(run_of(*items), 1000, 80, 24))
 
     first = next(n for n, line in enumerate(shown) if "quieter" in line)
-    rows = [("quieter", "quiet for 10:00", "make world"), ("quiet", "quiet for 5:00", "python tool.py --forever")]
+    rows = [("quieter", "quiet for 10:00", "make world"), ("quiet", "quiet for 5:00", "→ bash: python tool")]
     for n, (id, *texts) in enumerate([*rows, ("retried", "retry 1", "endpoint overloaded")]):
-        assert id in shown[first + 2 * n]
-        assert all(text in shown[first + 2 * n + 1] for text in texts)
-    assert "busy-0" in shown[first + 6]
+        assert all(text in shown[first + n] for text in (id, *texts))
+    assert "busy-0" in shown[first + 3]
     assert "1 retrying   ◷ 2 quiet" in shown[-1]
+    assert not any("done-" in line for line in shown), "they are only counted"
 
 
 def test_items_that_all_fit_stay_where_they_are_when_one_is_quiet():
@@ -75,6 +84,70 @@ def test_items_that_all_fit_stay_where_they_are_when_one_is_quiet():
     shown = plain(live_page(run_of(*items), 1000, 80, 24))
     assert [line[2] for line in shown if "draft, attempt 1/3" in line] == ["a", "b", "c"]
     assert sum("quiet for" in line for line in shown) == 1
+
+
+def test_an_item_is_quiet_after_five_minutes():
+    """An agent that thinks, or runs a test suite, often says nothing for two or three."""
+    for last_at, quiet in ((702, False), (698, True)):
+        page = plain(live_page(run_of(running("a", last_at=last_at)), 1000, 80, 24))
+        assert ("quiet for 5:02" in "\n".join(page)) == quiet
+
+
+def test_an_item_that_is_retried_shows_the_error_before_what_was_found():
+    problems = ("The page is too short. " * 9,)
+    retried = running("retried", retrying="endpoint overloaded", retry=2, problems=problems)
+    busy = [running(f"busy-{n}", last_at=1000) for n in range(30)]
+    for others in ([], busy):
+        page = plain(live_page(run_of(*others, retried), 1000, 80, 24))
+        assert any("retry 2: endpoint overloaded" in line for line in page)
+
+
+def test_items_that_are_done_stay_while_there_is_room():
+    items = [ItemState("a", "done", ended_at=9), running("b"), ItemState("c", "done", ended_at=5), ItemState("d")]
+    shown = plain(live_page(run_of(*items), 1000, 80, 24))
+    assert [line[2] for line in shown if re.match("[✓⠋] ", line)][:3] == ["c", "a", "b"], "in the order they ended"
+    assert "2 of 4 items ended" in shown[-2]
+    assert re.findall("[✓▸·] [^✓▸·]+(?<! )", shown[-1]) == ["✓ 2 done", "▸ 1 running", "· 1 waiting"]
+
+
+def test_while_a_run_goes_on_items_that_ended_with_the_same_words_share_a_row():
+    items = [ItemState(f"item-{n}", "failed", reason="No key", cost_usd=0.5, ended_at=n) for n in range(40)]
+    items += [ItemState("other", "failed", reason="KeyError", ended_at=20), running("busy")]
+
+    for width, height in ((100, 24), (40, 14)):
+        lines = live_page(run_of(*items), 1000, width, height)
+        shown = "\n".join(plain(lines))
+        assert len(lines) <= height
+        assert shown.count("No key") == 1
+        assert shown.count("KeyError") + shown.count("… 1 more rejected or failed") == 1
+        assert re.search(r"! 40 items +failed +\$20\.00", shown)
+        assert shown.count("item-") + sum(map(int, re.findall(r"… (\d+) more\n", shown))) == 40
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("I see.\n→ bash: cd /work && set -e; ls\n", "→ bash: ls"),
+        ('→ bash: export URL=http://here A="x y" && B=2 python run.py', "→ bash: python run.py"),
+        ('→ bash: cd "/my folder" && ls', "→ bash: ls"),
+        ("→ bash: cd /work", "→ bash: cd /work"),
+        ("→ bash: N=$(grep -c foo a.txt); echo $N", "→ bash: N=$(grep -c foo a.txt); echo $N"),
+        (r'→ bash: A="a \"b c\" d" B=\ b ls', "→ bash: ls"),
+        ("→ bash: A=$HOME && B=${A:-b c} make", "→ bash: B=${A:-b c} make"),
+        ('→ bash: cd /work && OUT="`python x.py`" && ls', '→ bash: OUT="`python x.py`" && ls'),
+        ("Two things:\n---\n", "Two things:"),
+        ('{"clear": {"why": "It names', "writing its answer"),
+        ('  "points": 3,\n}\n', "writing its answer"),
+        ('"points": 3, "why": "It names', "writing its answer"),
+        ("names no habitat. " * 40 + '", "points": 3, "short": {"why": "One', "writing its answer"),
+        ("A list: [1, 2]", "A list: [1, 2]"),
+        ('I will set "node": ">=22" and run it.', 'I will set "node": ">=22" and run it.'),
+        ("{habitat} is missing from the page", "{habitat} is missing from the page"),
+        ("The sum is\n42\n", "42"),
+    ],
+)
+def test_the_line_of_what_an_agent_does_leaves_out_what_says_nothing(text, shown):
+    assert last_said(text) == shown
 
 
 def test_nothing_an_agent_writes_can_change_the_terminal():
@@ -127,6 +200,30 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
     assert costs(small) == ["$0.004", "$0.004"], "what is cheap does not look free"
     rows = [plain(live_page(run_of(item), 66, 80))[1] for item in (known, unknown, small)]
     assert len({row.index("draft") for row in rows}) == 1, "nothing moves when a cost becomes known or unknown"
+
+
+@pytest.mark.parametrize("width", [44, 80])
+def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_does(width):
+    """A line that is too wide takes two, and then the page is higher than the screen."""
+    screen = console(width, terminal=True)
+    names = ["a" * 90 + "z", "b" * 90 + "z"]
+    with _draw(
+        screen, note="Ctrl-C stops the run. The same command goes on with it.", watch="minicomb watch june"
+    ) as show:
+        show(Event("run_started", 0, data={"pipeline": "pipe", "items": names, "only": []}))
+        show(Event("item_started", 1, names[0]))
+        show(Event("item_ended", 2, names[1], data={"status": "failed", "reason": "KeyError"}))
+
+    drawn = re.sub(r"\x1b\[[^a-zA-Z]*[a-zA-Z]", "", screen.file.getvalue()).splitlines()
+    assert max(map(len, drawn)) <= width
+    assert not any("z" in line for line in drawn), "the rest of an ID is not on a line of its own"
+    assert any(line.startswith("Ctrl-C stops the run.") for line in drawn)
+
+
+def test_the_page_says_how_to_follow_the_item_that_is_quiet_for_the_longest():
+    state = run_of(running("busy", last_at=990), running("quiet one", last_at=500), ItemState("done", "done"))
+    assert to_follow(state, "minicomb watch june", 1000).plain.endswith(": minicomb watch june 'quiet one'")
+    assert not to_follow(run_of(ItemState("done", "done")), "minicomb watch june", 1000), "nothing is running"
 
 
 def test_the_drawing_is_gone_when_the_run_ends():

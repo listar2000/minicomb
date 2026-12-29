@@ -191,6 +191,27 @@ async def tick(ws):
         run.communicate()
 
 
+def test_watching_can_be_ended_and_says_how_to_go_on_with_it(capsys):
+    write("goes_on", "    await asyncio.sleep(60)\n")
+    run = start("goes_on")
+    watch = subprocess.Popen(
+        [sys.executable, "-c", "from minicomb.cli import entry; entry()", "watch", "june", "item"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        assert watch.stdout
+        assert "running" in watch.stdout.readline()
+        watch.send_signal(signal.SIGINT)
+        assert "To follow it again: minicomb watch june item\n" in watch.communicate(timeout=10)[0]
+        assert run.poll() is None, "the run goes on"
+    finally:
+        for each in (watch, run):
+            each.kill()
+            each.communicate()
+
+
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
     write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
     for id in ("heron", "newt"):

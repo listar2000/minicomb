@@ -15,33 +15,34 @@ from rich.live import Live
 from rich.text import Text
 
 from minicomb.cli.item_page import live_item_page
-from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials
-from minicomb.cli.text import clean, cost, duration, in_short, pad, reason_of
+from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials, to_follow
+from minicomb.cli.text import clean, cost, cut, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.history import History
 
 
 def display(
-    earlier: Sequence[Event] = (), *, item: str | None = None, note: str = ""
+    earlier: Sequence[Event] = (), *, item: str | None = None, note: str = "", watch: str = ""
 ) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
     thread.
 
     In a terminal it keeps drawing the page of the run or the item, with the `note` below it, and takes it away when the
-    block ends. Elsewhere it prints a line for each change. What happened `earlier` in the same record counts in the
-    state, but no line is printed for it, except to say what is running already.
+    block ends. With `watch`, the command that watches this run, the page of the run also says how to follow one item.
+    Elsewhere it prints a line for each change. What happened `earlier` in the same record counts in the state, but no
+    line is printed for it, except to say what is running already.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console, earlier, item, note) if in_terminal else _print_changes(earlier, item)
+    return _draw(console, earlier, item, note, watch) if in_terminal else _print_changes(earlier, item)
 
 
 @contextmanager
 def _draw(
-    console: Console, earlier: Sequence[Event] = (), item: str | None = None, note: str = ""
+    console: Console, earlier: Sequence[Event] = (), item: str | None = None, note: str = "", watch: str = ""
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = History(item, earlier) if item else None
@@ -54,14 +55,18 @@ def _draw(
         if width < last_width:
             console.clear()  # The terminal has wrapped the lines on it, so `Live` would not find them all.
         last_width = width
-        below = [Text(), Text(note, "dim", no_wrap=True, overflow="ellipsis")] if note and height > 12 else []
         with lock:
-            now, room = time.time(), height - 1 - len(below)
+            now = time.time()
+            follow = to_follow(state, watch, now) if watch and not item else Text()
+            notes = [follow] if follow and follow.cell_len < width else []  # A command that is cut helps nobody.
+            notes += [Text(note, "dim")] if note else []
+            below = [Text(), *notes] if notes and height > 12 else []
+            room = height - 1 - len(below)
             if history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
             else:
                 lines = live_page(state, now, width, room)
-        return Group(Text(), *lines, *below)
+        return Group(Text(), *(cut(line, width) for line in [*lines, *below]))
 
     # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
     in_terminal = sys.stderr.isatty()

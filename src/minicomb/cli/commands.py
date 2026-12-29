@@ -38,7 +38,7 @@ from minicomb.cli.output import (
     print_note,
     width_here,
 )
-from minicomb.cli.text import READABLE, in_columns, typed
+from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, typed
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
 from minicomb.engine.record import Command, Record, open_record
@@ -277,7 +277,8 @@ def _run(options: argparse.Namespace) -> int:
     run = functools.partial(run_pipeline, pipeline, items, out, settings, command=command, **chosen)
     # Of a run that died, nothing runs any more.
     earlier = _read(record)[1]
-    with suppress(_Stopped), display(earlier, note="Ctrl-C stops the run. The record keeps what is finished.") as show:
+    note = "Ctrl-C stops the run. The record keeps what is finished."
+    with suppress(_Stopped), display(earlier, note=note, watch=_watching(record)) as show:
         _follow(run, show)
     return _finish(record)
 
@@ -398,19 +399,28 @@ def _watch(options: argparse.Namespace) -> int:
 
     if goes_on():
         note = "Ctrl-C stops only the watching. The run goes on."
-        with display(events[:-1], item=options.item, note=note) as show:
-            seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
-            while True:
-                started = time.monotonic()
-                for event in events[seen:]:
-                    show(event)
-                seen = len(events)
-                if not goes_on():
-                    break
-                # Reading a long record takes a while, so rest longer after one.
-                time.sleep(max(0.2, 4 * (time.monotonic() - started)))
-                phase, events = _read(record)
+        try:
+            with display(events[:-1], item=options.item, note=note, watch=_watching(record)) as show:
+                seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
+                while True:
+                    started = time.monotonic()
+                    for event in events[seen:]:
+                        show(event)
+                    seen = len(events)
+                    if not goes_on():
+                        break
+                    # Reading a long record takes a while, so rest longer after one.
+                    time.sleep(max(0.2, 4 * (time.monotonic() - started)))
+                    phase, events = _read(record)
+        except KeyboardInterrupt:
+            _say(f"The run goes on. To follow it again: {_watching(record, options.item)}")
+            raise
     return _finish(record, options.item)
+
+
+def _watching(record: Record, item: str | None = None) -> str:
+    """The command that follows a run or an item."""
+    return f"minicomb watch {path_here(record.path)}" + (f" {as_argument(item)}" if item else "")
 
 
 def _show(options: argparse.Namespace) -> int:

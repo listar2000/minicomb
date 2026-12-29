@@ -114,7 +114,7 @@ A Python `Protocol` class that a [plug-in](#plug-in) implements. The public clas
 
 ## Quiet
 
-Said of an [item](#item) that is running, but in which nothing has happened for two minutes ([the page of a run](cli.md#the-page-of-a-run)). **Not** a [status](#status), and not always a sign that something is wrong.
+Said of an [item](#item) that is running, but in which nothing has happened for five minutes ([the page of a run](cli.md#the-page-of-a-run)). **Not** a [status](#status), and not always a sign that something is wrong.
 
 ## Record
 
