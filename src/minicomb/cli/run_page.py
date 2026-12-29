@@ -107,7 +107,7 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
         going_on[0].append(Text(f"  … {more_running} more running", "dim"))
     if more_ended:
         going_on[1].insert(0, Text(f"  … {sum(map(len, ended[:more_ended]))} more rejected or failed", "dim"))
-    return _with_names(grid, going_on, totals)
+    return _with_names(grid, going_on, totals)[-height:]  # In a very small terminal, the totals matter most.
 
 
 def _with_names(grid: _Grid, lists: Iterable[list[Text]], totals: Sequence[Text]) -> list[Text]:
