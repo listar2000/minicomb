@@ -157,8 +157,9 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
 
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
     write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
-    for name in ("heron", "newt/sleeps"):
-        Path("items", name).mkdir(parents=True)
+    for id in ("heron", "newt"):
+        Path("items", id).mkdir(parents=True)
+    Path("items/newt/sleeps").touch()
     run = start("dies_early", "items", "--only", "newt")
     run.kill()
     run.communicate()
