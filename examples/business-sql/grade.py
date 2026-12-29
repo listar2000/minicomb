@@ -5,6 +5,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
+from unicodedata import normalize
 
 SECONDS = 30
 TOLERANCE = 0.01
@@ -44,6 +45,8 @@ def _same_row(right: tuple, row: tuple) -> bool:
 
 
 def _same_value(right, value) -> bool:
+    # An accented letter can be stored as one character or as two, and nobody can see which.
+    right, value = (normalize("NFC", each) if isinstance(each, str) else each for each in (right, value))
     if right == value:
         return True
     try:

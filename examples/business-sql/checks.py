@@ -14,8 +14,8 @@ HEADERS = (
     "-- Sample Data for Core Tables",
     "-- Sample Data for Distractor Tables",
 )
+YEAR = re.compile(r"\b(?:19|20)\d\d(?:-\d\d)*\b")  # Alone or with the rest of a date.
 CLOCK = re.compile(r"\bCURRENT_(DATE|TIME|TIMESTAMP)\b|'now'|\b(date|time|datetime|julianday)\(\s*\)", re.IGNORECASE)
-
 
 _TABLES = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
 
@@ -29,6 +29,13 @@ def second_script(ws: Workspace) -> str:
     """The second copy of the database: the tables of the first, with other rows."""
     core, distractors, *_ = parts(ws.read("database.sql"))
     return "\n\n".join([core, distractors, ws.json("second_copy.json")["inserts"]])
+
+
+def by_name(script: str) -> str:
+    """The same database with its tables in the order of their names, and without the headers."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(script)
+        return "\n".join(db.iterdump()) + "\n"
 
 
 def backwards(script: str) -> str:
@@ -67,7 +74,7 @@ def database_keeps_the_rules(ws: Workspace):
         yield f"database.sql has {cores} core and {others} distractor tables, and needs 3-5 and 1-2"
 
 
-def _faults(name: str, core: str, distractors: str, rows: str):
+def _faults(name: str, core: str, distractors: str, rows: str, most: int = 10):
     """What is wrong with one copy of the database, whose rows are in the file `name`."""
     texts_left_out = re.sub(r"'(?:[^']|'')*'", "''", core + distractors + rows)
     if "--" in texts_left_out or "/*" in texts_left_out:
@@ -83,8 +90,8 @@ def _faults(name: str, core: str, distractors: str, rows: str):
             return
         for table in _tables(core + distractors):
             count = db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
-            if not 5 <= count <= 10:
-                yield f"{name}: {table} has {count} rows, and needs 5-10"
+            if not 5 <= count <= most:
+                yield f"{name}: {table} has {count} rows, and needs 5-{most}"
 
 
 def _broken_links(script: str) -> set[tuple[str, str]]:
@@ -117,7 +124,7 @@ def query_runs(ws: Workspace):
         yield "query.sql depends on the clock"
     core, distractors, *_ = parts(database)
     for table in set(_tables(core + distractors)) - set(_tables(core)):
-        if re.search(rf"\b{table}\b", query):
+        if re.search(rf"\b{table}\b", query, flags=re.IGNORECASE):
             yield f"query.sql reads {table}, which is a distractor table"
 
 
@@ -134,6 +141,8 @@ def deliverable_fits(ws: Workspace):
     for name in sorted(set(re.findall(r"\b\w+_\w+\b", texts)) - set(names)):
         if re.search(rf"\b{re.escape(name)}\b", database, flags=re.IGNORECASE):
             yield f"the texts name {name}, which the analyst has to find in the database"
+    for date in sorted(set(YEAR.findall(texts)) - set(YEAR.findall(ws.read("request.txt") + query))):
+        yield f"the texts name {date}, which is in neither the request nor the query; give the rule it follows from"
 
 
 @check
@@ -141,7 +150,7 @@ def second_copy_tells_right_from_wrong(ws: Workspace):
     query, first, ordered = ws.read("query.sql"), ws.read("database.sql"), in_order(ws)
     core, distractors, *_ = parts(first)
     second, draft = second_script(ws), ws.json("second_copy.json")
-    if problems := list(_faults("`inserts`", core, distractors, draft["inserts"])):
+    if problems := list(_faults("`inserts`", core, distractors, draft["inserts"], most=40)):
         yield from problems
         return
     try:
@@ -151,18 +160,17 @@ def second_copy_tells_right_from_wrong(ws: Workspace):
         return
     for table, parent in _broken_links(second) - _broken_links(first):
         yield f"`inserts`: {table} refers to rows that {parent} does not have, which it never does in the first copy"
-    first_rows = run(first, query)[1]
-    if not rows or same(first_rows, rows, in_order=False):
+    if not rows or same(run(first, query)[1], rows, in_order=False):
         yield "the right query has to return rows on the second copy, and other rows than on the first"
     if not same(rows, run(backwards(second), query)[1], ordered):
         yield "on the second copy, the right query leaves equals to luck; change the rows so that nothing ties"
+    if not 3 <= len(draft["wrong_queries"]) <= 6:
+        yield f"`wrong_queries` has {len(draft['wrong_queries'])} queries, and needs 3-6"
     for wrong in draft["wrong_queries"]:
         try:
-            passes = same(first_rows, run(first, wrong["query"])[1], ordered) and same(
-                rows, run(second, wrong["query"])[1], ordered
-            )
+            _, wrong_rows = run(second, wrong["query"])
         except sqlite3.Error as error:
             yield f"the wrong query for {wrong['mistake']!r} does not run: {error}"
             continue
-        if passes:
-            yield f"the wrong query for {wrong['mistake']!r} returns the right rows on both copies"
+        if same(rows, wrong_rows, ordered):
+            yield f"the wrong query for {wrong['mistake']!r} returns the right rows; `inserts` has to show it"

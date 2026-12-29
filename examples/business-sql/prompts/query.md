@@ -22,4 +22,4 @@ Requirements:
 * Use SQLite syntax: strftime for dates, LIMIT instead of TOP.
 * Do NOT use LATERAL joins or REGEXP_REPLACE. Use REPLACE()/SUBSTR() for cleaning.
 * Date Parsing: Normalize with REPLACE(date_col, '/', '-') inside date()/strftime().
-* Write one statement, for SQLite 3.46.
+* Write one statement, for SQLite 3.46. The rows are a small sample of much larger tables, so the work of the query should grow in step with the rows.

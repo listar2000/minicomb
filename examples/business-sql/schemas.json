@@ -20,7 +20,6 @@
   "second_copy": {
     "type": "object",
     "properties": {
-      "inserts": {"type": "string"},
       "wrong_queries": {
         "type": "array",
         "items": {
@@ -29,9 +28,10 @@
           "required": ["mistake", "query"],
           "additionalProperties": false
         }
-      }
+      },
+      "inserts": {"type": "string"}
     },
-    "required": ["inserts", "wrong_queries"],
+    "required": ["wrong_queries", "inserts"],
     "additionalProperties": false
   }
 }

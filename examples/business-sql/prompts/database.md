@@ -22,5 +22,8 @@ Requirements:
 * **Determinism:** No NOW()/CURRENT_DATE in INSERT statements. Use explicit literal dates.
 * Executability: End each statement with a semicolon. Use SQLite syntax.
 * Do not include meta-instructions or reasoning traces.
+* At least one distractor table looks like a core table that the instruction needs, as an archive, a staging copy or an older version of it would. Its name or its rows show that it is not the one to use.
+* The analyst has to think of "{knowledge_concept}" without being told. If that takes a fact about this company which nobody can know, such as the month in which its fiscal year starts, a core table holds it.
+* E-mail addresses end in example.com, example.org or .example.
 
 Reply with only the SQL script.

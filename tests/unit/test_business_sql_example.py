@@ -34,6 +34,11 @@ FROM sales s JOIN clerks c ON c.id = s.clerk_id JOIN branches b ON b.id = c.bran
 GROUP BY b.id ORDER BY taken DESC LIMIT 3;
 """
 HASTY = QUERY.replace("REPLACE(s.amount, '$', '')", "s.amount")
+WRONG = [
+    {"mistake": "reads $90 as 0", "query": HASTY},
+    {"mistake": "worst first", "query": QUERY.replace("DESC", "ASC")},
+    {"mistake": "lists all", "query": QUERY.replace("LIMIT 3", "")},
+]
 COLUMNS = [{"name": "branch", "holds": "its name"}, {"name": "taken", "holds": "dollars"}]
 
 
@@ -53,10 +58,7 @@ def example(world, load_example):
             {"columns": COLUMNS, "order": "Most money first.", "settled": ["Only the best three count."]}
         ],
         "second copy": [
-            {
-                "inserts": inserts(DATABASE).replace("'80'", "'$95'"),
-                "wrong_queries": [{"mistake": "reads $90 as 0", "query": HASTY}],
-            }
+            {"inserts": inserts(DATABASE).replace("'80'", "'$95'"), "wrong_queries": WRONG},
         ],
         "points": 3,
     }
@@ -93,7 +95,7 @@ async def test_business_sql_makes_a_task_and_has_its_own_drafts_corrected(world,
     [told], [second] = said["A manager sent"], said["second copy"]
     said["A manager sent"] = [
         told | {"columns": [{"name": "branch", "holds": "its name"}]},
-        told | {"settled": ["Leave out sales_archive."]},
+        told | {"settled": ["Leave out sales_archive, and count from 2024-07-01."]},
         told,
     ]
     said["second copy"] = [
@@ -107,11 +109,14 @@ async def test_business_sql_makes_a_task_and_has_its_own_drafts_corrected(world,
     assert item.value == {"request": REQUEST, "solver": "0 of 4"}
     instruction = item.files["task/instruction.md"]
     assert REQUEST in instruction and "2. `taken`: dollars" in instruction and "- Only the best three" in instruction
-    assert "Distractor" not in item.files["task/environment/database.sql"]
+    tables = re.findall(r"(?m)^(?:-- .*|CREATE TABLE \w+)", item.files["task/environment/database.sql"])
+    assert [table.split()[-1] for table in tables] == ["branches", "clerks", "sales", "sales_archive"]
     assert "grade.py --in-order" in item.files["task/tests/test.sh"]
     heard = "\n".join(request.messages[0].text for request in world.requests("author"))
-    for problem in ("are branch, taken", "name sales_archive", "rows that clerks does not have", "right rows on both"):
+    for problem in ("are branch, taken", "name sales_archive", "name 2024-07-01", "rows that clerks does not have"):
         assert problem in heard
+    assert "has 1 queries" in heard and "'none' returns the right rows" in heard
+    assert importlib.import_module("grade").same([("Zoe\u0308", 1.0)], [("Zo\u00eb", "1")], in_order=True)
 
 
 @pytest.mark.parametrize(
@@ -124,7 +129,7 @@ async def test_business_sql_makes_a_task_and_has_its_own_drafts_corrected(world,
         ("database architect", DATABASE.replace("'50'", "date('now')"), "depend on the clock"),
         ("database architect", re.sub("(?m)^.*clerks.*$", "", DATABASE).replace("clerk", "branche"), "needs 3-5"),
         ("expert SQL programmer", QUERY.replace("b.name", "b.town"), "does not run"),
-        ("expert SQL programmer", QUERY.replace("sales s", "sales_archive s"), "a distractor table"),
+        ("expert SQL programmer", QUERY.replace("sales s", "Sales_Archive s"), "a distractor table"),
         ("expert SQL programmer", QUERY.replace("LIMIT", "LIMIT 0 OFFSET"), "returns no values"),
         ("expert SQL programmer", "SELECT name FROM branches ORDER BY id > 0 LIMIT 3;", "left to luck"),
         ("points", 2, "2 of 4 points"),

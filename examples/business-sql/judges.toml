@@ -2,9 +2,20 @@
 # Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES, licensed under Apache 2.0:
 # https://github.com/NVIDIA-NeMo/DataDesigner/blob/main/docs/assets/recipes/code_generation/enterprise_text_to_sql.py
 #
-# Changed: a judge gets the request, the database and the query as files, so the instructions name those files. The last
-# paragraph for the query, the database and the knowledge is ours: without it, a strict judge takes points off for what
-# the author's prompts demand.
+# Changed: a judge gets the request, the database and the query as files, so the instructions name those files. `setting`
+# is ours, and every judge hears it: without it, a strict judge takes points off for what the author's prompts demand.
+
+setting = """
+This is what the authors were told to do, so take no points off for it:
+- The request is one short sentence. Its register is {linguistic_register}, and its politeness is "{politeness_level}". \
+It does not mention the flaws in the data or the business rule that the analyst has to think of. The exact columns \
+are agreed on elsewhere.
+- The database is a script for SQLite 3.46 with nothing but CREATE TABLE and INSERT statements, so it has no indexes.
+- The query is one statement for SQLite 3.46, which has no regular expressions and no function for accented letters. \
+It cleans the data while it runs. It must not use the clock, so it finds in the data what a time such as "last year" \
+means, be it from the latest date or from a table that says so.
+- The rows are a small sample of much larger tables, but a chain of parents stays a few levels deep. So judge how a \
+query scales by whether its work grows in step with the rows, and not by whether a trick could make it faster."""
 
 [judge.request]
 scores = "wording"
@@ -24,11 +35,7 @@ When scoring, pay special attention to:
 - **Minimal Table Usage:** Penalize queries that unnecessarily join distractor tables.
 - **Minimal Column Usage:** Distractor columns should be ignored unless explicitly needed.
 - **Correctness:** The query must produce the correct result.
-- **Efficiency:** Prefer simple, readable solutions over unnecessarily complex ones.
-
-The query had to be written for SQLite 3.46, to clean the messy data while it runs, and to do without the clock. So \
-take nothing off for what only SQLite has, for an index that cleaning keeps it from using, or for counting a time such \
-as "last year" back from the latest date in the data."""
+- **Efficiency:** Prefer simple, readable solutions over unnecessarily complex ones."""
 
 [judge.database]
 scores = "craft"
@@ -42,10 +49,7 @@ When scoring, verify:
 - **Distractor Columns:** Each table should include realistic columns beyond those needed for the query.
 - **Realistic Relationships:** Appropriate PK/FK relationships. Distractor tables should have logical FK links.
 - **Sample Data Quality:** Realistic, varied INSERT data.
-- **Executability:** Syntactically correct for SQLite.
-
-The script had to consist of CREATE TABLE and INSERT statements only. So take nothing off for missing indexes or \
-settings."""
+- **Executability:** Syntactically correct for SQLite."""
 
 [judge.data_quality]
 scores = "cleaning"
@@ -63,10 +67,7 @@ instruction = """
 You are an expert in business intelligence and semantic interpretation. Score how the SQL in query.sql, written for \
 the request in request.txt and the database in database.sql, applies implicit business knowledge.
 
-The knowledge dependency is: {knowledge_dependency} / {knowledge_concept}
-
-The query had to do without the clock. So take nothing off for counting a time such as "last year" back from the \
-latest date in the data."""
+The knowledge dependency is: {knowledge_dependency} / {knowledge_concept}"""
 
 [scores.wording]
 naturalness_of_wording = """How human-like, colloquial, and non-robotic the phrasing is.

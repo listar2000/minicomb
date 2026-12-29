@@ -5,10 +5,10 @@ import tomllib
 from pathlib import Path
 
 from checks import (
+    by_name,
     database_keeps_the_rules,
     deliverable_fits,
     in_order,
-    parts,
     query_runs,
     second_copy_tells_right_from_wrong,
     second_script,
@@ -79,7 +79,7 @@ def judges(blueprint) -> tuple[Rubric, ...]:
             judge,
             JUDGES["scores"][each["scores"]],
             name=f"{name}_judge",
-            instruction=each["instruction"].strip().format(**blueprint),
+            instruction=(each["instruction"] + "\n" + JUDGES["setting"]).strip().format(**blueprint),
             points=4,
             minimum_each=3,
             reading=each["reading"],
@@ -130,11 +130,10 @@ async def pack(ws):
             settled=f"\nTo settle what the request leaves open:\n{settled}\n" if settled else "",
         ),
     )
-    # Without the four headers, which say what the distractors are.
-    first = "\n\n".join(parts(ws.read("database.sql"))) + "\n"
+    first = by_name(ws.read("database.sql"))
     ws.write("task/environment/database.sql", first)
     ws.write("task/tests/first.sql", first)
-    ws.write("task/tests/second.sql", second_script(ws) + "\n")
+    ws.write("task/tests/second.sql", by_name(second_script(ws)))
     ws.copy("query.sql", "task/tests/reference.sql")
     ws.copy(HERE / "grade.py", "task/tests/grade.py")
     if in_order(ws):
