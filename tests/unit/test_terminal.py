@@ -51,6 +51,15 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
         assert shown.count(kind) + left_out == 30
 
 
+def test_in_a_very_small_terminal_the_totals_stay():
+    items = [running(f"running-{n}", last_at=1, some_cost_unknown=True) for n in range(30)]
+    items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down.") for n in range(30)]
+    for height in range(5, 12):
+        lines = plain(live_page(run_of(*items), 1000, 40, height))
+        assert len(lines) <= height
+        assert "◷ 30 quiet" in lines[-1]
+
+
 def test_with_many_items_those_that_may_need_a_look_come_first():
     items = [running(f"busy-{n}", text="→ bash: ls", last_at=990) for n in range(50)]
     items.insert(20, running("retried", last_at=980, retrying="endpoint overloaded", retry=1))
@@ -123,11 +132,14 @@ def test_while_a_run_goes_on_items_that_ended_with_the_same_words_share_a_row():
         ('→ bash: cd "/my folder" && ls', "→ bash: ls"),
         ("→ bash: cd /work", "→ bash: cd /work"),
         ("→ bash: N=$(grep -c foo a.txt); echo $N", "→ bash: N=$(grep -c foo a.txt); echo $N"),
+        (r'→ bash: A="a \"b c\" d" B=\ b ls', "→ bash: ls"),
+        ("→ bash: A=$HOME && B=${A:-b c} make", "→ bash: B=${A:-b c} make"),
         ('→ bash: cd /work && OUT="`python x.py`" && ls', '→ bash: OUT="`python x.py`" && ls'),
         ("Two things:\n---\n", "Two things:"),
         ('{"clear": {"why": "It names', "writing its answer"),
         ('  "points": 3,\n}\n', "writing its answer"),
         ('"points": 3, "why": "It names', "writing its answer"),
+        ("names no habitat. " * 40 + '", "points": 3, "short": {"why": "One', "writing its answer"),
         ("A list: [1, 2]", "A list: [1, 2]"),
         ('I will set "node": ">=22" and run it.', 'I will set "node": ">=22" and run it.'),
         ("{habitat} is missing from the page", "{habitat} is missing from the page"),
@@ -213,7 +225,7 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
 def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_does(width):
     """A line that is too wide takes two, and then the page is higher than the screen."""
     screen = console(width, terminal=True)
-    names = ["a" * 90, "b" * 90]
+    names = ["a" * 90 + "z", "b" * 90 + "z"]
     with _draw(
         screen, note="Ctrl-C stops the run. The same command goes on with it.", watch="minicomb watch june"
     ) as show:
@@ -223,6 +235,7 @@ def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_d
 
     drawn = re.sub(r"\x1b\[[^a-zA-Z]*[a-zA-Z]", "", screen.file.getvalue()).splitlines()
     assert max(map(len, drawn)) <= width
+    assert not any("z" in line for line in drawn), "the rest of an ID is not on a line of its own"
     assert any(line.startswith("Ctrl-C stops the run.") for line in drawn)
 
 
