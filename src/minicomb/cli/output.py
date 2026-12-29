@@ -9,7 +9,7 @@ import shlex
 import sys
 import time
 import traceback
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -40,7 +40,7 @@ from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, spent_by_agent
 from minicomb.engine.record import Command, Record
 from minicomb.errors import MinicombError
-from minicomb.settings import Settings
+from minicomb.settings import SandboxSettings, Settings
 
 type Phase = Literal["live", "ended", "died"]
 """How a run stands. One that died did not write its end."""
@@ -94,7 +94,7 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
     """What a run would do. The settings are named as `--set` names them, without those that keep their default."""
     tables: dict[str, list[str]] = {}
     if settings.pipeline:
-        tables["pipeline"] = [_pair(key, value) for key, value in settings.pipeline.items()]
+        tables["pipeline"] = [pair for key, value in settings.pipeline.items() for pair in _pairs(key, value)]
     tables["run"] = _given(settings.run, always=("at_once", "attempts", "retries"))
     for kind, named, always in (
         ("agent", settings.agents, ("harness", "model")),
@@ -125,12 +125,15 @@ def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
         value = getattr(table, part.name)
         default = part.default_factory() if callable(part.default_factory) else part.default
         if part.name in always or (value != default and part.name != "name"):
-            pairs.append(_pair(part.name, value))
+            pairs += _pairs(part.name, value)
     return pairs
 
 
-def _pair(key: str, value: Any) -> str:
-    return f"{key} = {as_json(value)}"
+def _pairs(key: str, value: Any) -> list[str]:
+    """A setting, or each one in a table, as `--set` takes them. It cannot name one with a dot in its own name."""
+    if isinstance(value, Mapping) and value and not any("." in name for name in value):
+        return [pair for name, each in value.items() for pair in _pairs(f"{key}.{name}", each)]
+    return [f"{key} = {as_json(value)}"]
 
 
 def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
@@ -146,7 +149,10 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
     if phase == "died":
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
         if any(item.cut_off for item in state.items.values()):
-            lines.append(Text("A sandbox that it left behind stops by itself when its `lifetime_s` is over."))
+            hours = SandboxSettings.lifetime_s / 3600
+            left_behind = "A sandbox that it left behind stops by itself when its `lifetime_s` is over, which is "
+            left_behind += f"{hours:g} hours if the settings do not say otherwise."
+            lines += map(Text, wrap(left_behind, min(width, READABLE) if height else width))
     elif phase == "ended" and left:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
     if state.count("done"):

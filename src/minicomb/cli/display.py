@@ -5,17 +5,17 @@ from __future__ import annotations
 
 import io
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager
-from threading import Lock
+from contextlib import AbstractContextManager, contextmanager, suppress
 
 from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
 
 from minicomb.cli.item_page import live_item_page
-from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials, to_follow
+from minicomb.cli.run_page import at_work, doing, goes_on, live_page, quiet_for, quiet_s, retry_or_trials, to_follow
 from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.history import History
@@ -29,9 +29,9 @@ def display(
 
     In a terminal it keeps drawing the page of the run or the item, with the `note` below it, and takes it away when the
     block ends. With `watch`, the command that watches this run, the page of the run also says how to follow one item.
-    Elsewhere it prints a line for each change, and with an `item` also one for each tool that an agent uses. What
-    happened `earlier` in the same record counts in the state, but no line is printed for it, except to say what is
-    running already.
+    Elsewhere it prints a line for each change and when an item goes quiet, and with an `item` also one for each tool
+    that an agent uses. What happened `earlier` in the same record counts in the state, but no line is printed for it,
+    except to say what is running already.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
@@ -51,7 +51,7 @@ def _draw(
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = History(item, earlier) if item else None
-    lock = Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
+    lock = threading.Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
     last_width = console.width
 
     def drawing() -> Group:
@@ -98,6 +98,9 @@ def _draw(
 _ENDS = ("checks_ended", "call_saved", "call_stopped", "step_ended")
 """Events that get no line, because what comes next says where the item is."""
 
+_LOOK_S = 10
+"""How long to wait before looking again whether an item has gone quiet."""
+
 
 @contextmanager
 def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
@@ -105,6 +108,10 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
     printed: dict[str, tuple[object, ...]] = {}
     agents: dict[tuple[str | None, int | None], str] = {}
     """Who has each turn, because a judge uses tools too, and several can work at once."""
+    told: dict[tuple[str, float | None], float] = {}
+    """How long an item had been quiet when a line said so, by its ID and when something last happened in it."""
+    lock = threading.Lock()
+    over = threading.Event()
 
     def know(event: Event) -> None:
         if event.kind == "turn_started":
@@ -115,15 +122,35 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         parts = [f"{duration(state.seconds(now)):>7}", id.plain, f"{item.status:<8}", what]
         print("  ".join(parts).rstrip(), flush=True)
 
-    def tell(item: ItemState, now: float) -> None:
+    def tell(item: ItemState, now: float, *, is_news: bool = True) -> None:
         change = item.status, tuple(item.steps), item.attempt, item.retries, item.trials, item.trials_ended
         if printed.get(item.id) != change:
             what = _what(state, item, now)
-            if what or item.id not in printed:
+            if (what and is_news) or item.id not in printed:
                 write(item, now, what)
             printed[item.id] = change
 
+    def look() -> None:
+        """Say which items are quiet, and say it again when that has become twice as long."""
+        now = time.time()
+        for item in state.items.values():
+            if item.status == "running" and only in (None, item.id) and not item.retrying:
+                seconds = quiet_s(item, now)
+                if seconds and seconds >= 2 * told.get((item.id, item.last_at), 0):
+                    told[item.id, item.last_at] = seconds
+                    parts = at_work(item), quiet_for(item, now).plain, doing(item).plain
+                    write(item, now, "  ".join(filter(None, parts)))
+
+    def keep_looking() -> None:
+        while not over.wait(_LOOK_S):
+            with lock, suppress(OSError):  # When nobody reads the output any more, the next event finds that out.
+                look()
+
     def show(event: Event) -> None:
+        with lock:
+            tell_all_about(event)
+
+    def tell_all_about(event: Event) -> None:
         if not printed:
             for item in state.items.values():
                 if item.status == "running" and only in (None, item.id):
@@ -136,7 +163,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         if item and only == item.id:
             know(event)
         if item and only in (None, item.id) and event.kind not in _ENDS:
-            tell(item, event.at)
+            tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
             if only and event.kind == "tool":
                 who = clean(agents.get((event.step, event.turn), item.agent))
                 write(item, event.at, cut(f"{who} → {clean(event.data['text'])}", ENDLESS).plain)
@@ -144,7 +171,13 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
     for event in earlier:
         if event.item == only:
             know(event)
-    yield show
+    looking = threading.Thread(target=keep_looking, daemon=True)
+    looking.start()
+    try:
+        yield show
+    finally:
+        over.set()
+        looking.join()
 
 
 def _what(state: RunState, item: ItemState, now: float) -> str:

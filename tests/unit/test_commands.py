@@ -558,6 +558,24 @@ def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
     assert capsys.readouterr().err == "error: ITEMS is missing, and june has the items of a folder.\n"
 
 
+def test_dry_names_each_setting_as_set_takes_it(capsys):
+    write("names", "    pass\n")
+    Path("minicomb.toml").write_text('[trials.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n')
+    command = ["run", "names.py:pipe", "--dry"]
+    assert main(command) == 0
+    before = capsys.readouterr().out
+    pairs = re.findall(r"options\S+ = \S+", before)
+    assert pairs == ['options.environment.type = "modal"', "options.environment.kwargs.idle_s = 60"]
+    Path("minicomb.toml").unlink()
+    again = [part for pair in pairs for part in ("--set", f"trials.{pair.replace(' ', '')}")]
+    assert main([*command, *again]) == 0
+    assert capsys.readouterr().out == before
+
+    Path("minicomb.toml").write_text('[trials.options]\nports = { "10.0.0.1" = 80 }\n')
+    assert main(command) == 0
+    assert 'options.ports = {"10.0.0.1": 80}' in capsys.readouterr().out, "--set takes a dot for a table in a table"
+
+
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
     write("fits", "    pass\n")
     source = Path("fits.py").read_text().replace("pipe(ws)", "pipe(ws, city, days=1)")

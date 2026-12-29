@@ -5,6 +5,7 @@ import dataclasses
 import io
 import re
 import sys
+import time
 import unicodedata
 from typing import Any
 
@@ -119,6 +120,12 @@ def test_an_item_that_is_retried_shows_the_error_before_what_was_found():
     for others in ([], busy):
         page = plain(live_page(run_of(*others, retried), 1000, 80, 24))
         assert any("retry 2: endpoint overloaded" in line for line in page)
+
+
+def test_only_a_page_that_moves_has_a_mark_that_moves():
+    run = run_of(running("a", last_at=990))
+    assert {plain(live_page(run, 1000 + n / 10, 80, 24))[1][0] for n in range(3)} == set("⠋⠙⠹")
+    assert plain(final_page(run, {}, 1000, 80))[1].startswith("▸ a ")
 
 
 def test_items_that_are_done_stay_while_there_is_room():
@@ -413,6 +420,8 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
     with display() as show:
         show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
         show(Event("item_started", 100, "a"))
+        show(Event("step_started", 100, "a", "pipe"))
+        show(Event("solve_started", 100, "a", "pipe", {"agent": "solver", "model": "some/model"}))
         show(Event("trials_ended", 101, "a", "pipe", {"ended": 0, "trials": 2}))
         show(Event("trials_ended", 102, "a", "pipe", {"ended": 1, "trials": 2}))
         show(Event("trials_ended", 103, "a", "pipe", {"ended": 0, "trials": 0}))
@@ -422,11 +431,50 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
 
     assert [line.split("running")[1].strip() for line in lines] == [
         "",
-        "0 of 2 trials ended",
-        "1 of 2 trials ended",
-        "retry 1: Modal is down",
-        "0 of 2 trials ended  retry 1: Modal is down",
+        "solver  0 of 2 trials ended",
+        "solver  1 of 2 trials ended",
+        "solver  retry 1: Modal is down",
+        "solver  0 of 2 trials ended  retry 1: Modal is down",
     ]
+
+
+def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long(capsys, monkeypatch):
+    monkeypatch.setattr("minicomb.cli.display._LOOK_S", 0.001)
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
+    step = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
+    step += [Event("tool", 100, "a", "pipe", {"text": "bash: make"})]
+
+    def says(at: float, *lines: str) -> bool:
+        """Whether just these lines come once the clock has reached `at` and stays there."""
+        monkeypatch.setattr("minicomb.cli.display.time.time", lambda: at)
+        said: list[str] = []
+        limit = time.monotonic() + 5
+        while len(said) < len(lines) and time.monotonic() < limit:
+            time.sleep(0.01)
+            said += capsys.readouterr().out.splitlines()
+        time.sleep(0.03)
+        said += capsys.readouterr().out.splitlines()
+        return said == [*lines]
+
+    assert says(100)
+    with display() as show:
+        for event in (run, *step):
+            show(event)
+        capsys.readouterr()
+        assert says(399)
+        assert says(401, "   5:01  a  running   quiet for 5:01  → bash: make")
+        assert says(700)
+        assert says(702, "  10:02  a  running   quiet for 10:02  → bash: make")
+        show(Event("tool", 703, "a", "pipe", {"text": "bash: ls"}))
+        assert says(1002)
+        assert says(1004, "  15:04  a  running   quiet for 5:01  → bash: ls")
+        show(Event("retry_started", 1005, "a", "pipe", {"retry": 1, "retries": 3, "wait_s": 900, "error": "busy"}))
+        capsys.readouterr()
+        assert says(1400), "it waits for a retry, which a line said"
+    with display([run, *step], item="b") as show:
+        show(Event("item_started", 1004, "b"))
+        capsys.readouterr()
+        assert says(1005), "nobody asked for the other item"
 
 
 def test_a_log_begins_with_what_runs_already(capsys):
