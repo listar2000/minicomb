@@ -189,7 +189,7 @@ def describe_resumed(record: Record, state: RunState, command: Command) -> list[
     """What `command` would do in a record that has a run already, and how to run more than that. `state` is the one
     just after its start."""
     offers = offered(_run_again(record, state, command), width_here())
-    return [*goes_on(state), Text(), *([*offers, Text()] if offers else [])]
+    return [*goes_on(state), *([Text(), *offers] if offers else [])]
 
 
 def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[str, str]]:

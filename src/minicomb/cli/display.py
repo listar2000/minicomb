@@ -22,7 +22,7 @@ from minicomb.engine.history import History
 
 
 def display(
-    earlier: Sequence[Event] = (), *, item: str | None = None, note: str = "", watch: str = ""
+    earlier: Sequence[Event] = (), *, item: str | None = None, note: Callable[[], str] = str, watch: str = ""
 ) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
     thread.
@@ -43,7 +43,11 @@ def display(
 
 @contextmanager
 def _draw(
-    console: Console, earlier: Sequence[Event] = (), item: str | None = None, note: str = "", watch: str = ""
+    console: Console,
+    earlier: Sequence[Event] = (),
+    item: str | None = None,
+    note: Callable[[], str] = str,
+    watch: str = "",
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = History(item, earlier) if item else None
@@ -60,7 +64,7 @@ def _draw(
             now = time.time()
             follow = to_follow(state, watch, now) if watch and not item else Text()
             notes = [follow] if follow and follow.cell_len < width else []  # A command that is cut helps nobody.
-            notes += [Text(note, "dim")] if note else []
+            notes += [Text(note(), "dim")] if note() else []
             below = [Text(), *notes] if notes and height > 12 else []
             room = height - 1 - len(below)
             if history:

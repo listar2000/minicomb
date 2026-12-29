@@ -22,6 +22,7 @@ from rich.text import Text
 
 from minicomb.cli.data import attempt_data, history_data, run_data
 from minicomb.cli.display import display
+from minicomb.cli.doubts import doubts
 from minicomb.cli.output import (
     Phase,
     asked_for,
@@ -36,15 +37,16 @@ from minicomb.cli.output import (
     print_error,
     print_json,
     print_note,
+    to_resume,
     width_here,
 )
 from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, typed
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
-from minicomb.engine.record import Command, Record, open_record
+from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
-from minicomb.errors import MinicombError, SettingsError, instead
-from minicomb.settings import load_settings, misspelt
+from minicomb.errors import MinicombError, SettingsError, closest, instead
+from minicomb.settings import load_settings
 
 
 @dataclass(frozen=True)
@@ -181,7 +183,10 @@ def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.N
     if unknown:
         word = unknown[0].partition("=")[0]
         if word.startswith("-"):
-            raise SettingsError(f"there is no option {word}; {instead(word, flags)}{usage}")
+            bare = {flag.lstrip("-"): flag for flag in flags}  # Every flag is like another by its dashes.
+            meant = closest(word.lstrip("-"), bare)
+            suggestion = f'did you mean "{bare[meant]}"?' if meant else instead("", flags)
+            raise SettingsError(f"there is no option {word}; {suggestion}{usage}")
         raise SettingsError(f"{word or repr(word)} is one argument too many{usage}")
     needed = next(iter(command.arguments))
     if getattr(options, needed.lower()) is None:
@@ -243,8 +248,6 @@ def _run(options: argparse.Namespace) -> int:
             raise SettingsError(f"--at-once {options.at_once}: expected a whole number, at least 1")
         overrides["run.at_once"] = options.at_once
     settings = load_settings(file if options.settings or file.exists() else None, overrides)
-    for new, meant in misspelt(file, overrides):
-        print_note(f"--set makes a new table {new}; did you mean {meant}?")
     load_dotenv(file.parent / ".env")
     items = Path(options.items) if options.items else None
     options.only = list(map(_id, options.only))
@@ -255,6 +258,7 @@ def _run(options: argparse.Namespace) -> int:
     except Exception as error:
         print_bug(error)
         return 2
+    doubtful = doubts(pipeline, settings, file, overrides)
 
     out = Path(options.out) if options.out else None
     chosen = {
@@ -263,25 +267,43 @@ def _run(options: argparse.Namespace) -> int:
         "redo": options.redo,
     }
     command = Command(os.getcwd(), _to_repeat(options))
+    events = _read(Record(out))[1] if out else []
+    if out and not items:
+        before = fold(events)
+        if before.pipeline == pipeline.name and before.items.keys() - {"item"}:  # A run without ITEMS has only that.
+            raise SettingsError(
+                f"ITEMS is missing, and {out} has the items of a folder. To go on with that run:\n\n"
+                f"  {to_resume(Record(out), before)}"
+            )
     if options.dry:
         plan = check_run(pipeline, items, settings, out, **chosen)
-        print_all(*describe_plan(pipeline.name, plan.items, settings), Text())
-        if out and (events := _read(Record(out))[1]):
+        print_all(*describe_plan(pipeline.name, plan.items, settings))
+        if out and events:
             start = {"pipeline": pipeline.name, "only": options.only, "items": plan.items, "changed": plan.changed}
             state = fold([*events, Event("run_started", time.time(), data=start)])
-            print_all(*describe_resumed(Record(out), state, command))
+            print_all(Text(), *describe_resumed(Record(out), state, command))
+        if doubtful or plan.items:
+            print_all(Text())
+        for doubt in doubtful:
+            print_note(doubt)
         if plan.items:
-            print_all("Ready to run. Nothing was started.")
+            print_all("Nothing was started." if doubtful else "Ready to run. Nothing was started.")
             print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0
     assert out
+    for doubt in doubtful:
+        print_note(doubt)
     record = Record(out.absolute())  # A step may change the current folder.
     run = functools.partial(run_pipeline, pipeline, items, out, settings, command=command, **chosen)
-    # Of a run that died, nothing runs any more.
-    earlier = _read(record)[1]
-    note = "Ctrl-C stops the run. The record keeps what is finished."
-    with suppress(_Stopped), display(earlier, note=note, watch=_watching(record)) as show:
-        _follow(run, show)
+    stopping = threading.Event()
+
+    def note() -> str:
+        if stopping.is_set():
+            return "The run is stopping its sandboxes. The record keeps what is finished."
+        return "Ctrl-C stops the run. The record keeps what is finished."
+
+    with suppress(_Stopped), display(events, note=note, watch=_watching(record)) as show:
+        _follow(run, show, stopping)
     return _finish(record)
 
 
@@ -311,9 +333,10 @@ class _Stopped(Exception):
     """A run was stopped before its end, and its record is closed."""
 
 
-def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> None:
-    """Call `run` and give its events to `show`. Raise `_Stopped` when it was stopped before its end. If it had not
-    started, that is `KeyboardInterrupt`, and if nobody reads the output any more, `BrokenPipeError`.
+def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None], stopping: threading.Event) -> None:
+    """Call `run` and give its events to `show`, and set `stopping` once it is told to stop. Raise `_Stopped` when it
+    was stopped before its end. If it had not started, that is `KeyboardInterrupt`, and if nobody reads the output any
+    more, `BrokenPipeError`.
 
     Ctrl-C, `kill`, a closed terminal, and a closed pipe such as `| head` stop it. It is cancelled only once, however
     many signals come, because a second time would cut short the stopping of its sandboxes. Only when a pipeline blocks
@@ -351,6 +374,7 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
             _say("Still stopping. A sandbox that is left behind costs money.")
         else:
             task.cancel()
+            stopping.set()
             _say("Stopping the sandboxes. The record is kept.")
 
     def on_signal(*_: object) -> None:
@@ -388,8 +412,24 @@ def _say(text: str) -> None:
         print(text, file=sys.stderr)
 
 
+def _open(command: str, options: argparse.Namespace) -> Record:
+    """The record that was named. For an item in its place, raise an error with the command that was probably meant."""
+    path = Path(options.record)
+    if is_record(path):
+        return Record(path)
+    if options.item and is_record(Path(options.item)):
+        record, items = Path(options.item), [path.name]
+    elif around := next((folder for folder in path.absolute().parents if is_record(folder)), None):
+        record = around
+        items = [options.item] if options.item else path.absolute().relative_to(around).parts[1:2]  # items/heron
+    else:
+        return open_record(path)  # It says what there is.
+    meant = " ".join(["minicomb", command, path_here(record), *map(as_argument, items)])
+    raise SettingsError(f"{path} is not a record. Did you mean this?\n\n  {meant}")
+
+
 def _watch(options: argparse.Namespace) -> int:
-    record = open_record(Path(options.record))
+    record = _open("watch", options)
     phase, events = _read(record)
     if options.item:
         options.item = _id(options.item)
@@ -402,7 +442,7 @@ def _watch(options: argparse.Namespace) -> int:
     if goes_on():
         note = "Ctrl-C stops only the watching. The run goes on."
         try:
-            with display(events[:-1], item=options.item, note=note, watch=_watching(record)) as show:
+            with display(events[:-1], item=options.item, note=lambda: note, watch=_watching(record)) as show:
                 seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
                 while True:
                     started = time.monotonic()
@@ -426,7 +466,7 @@ def _watching(record: Record, item: str | None = None) -> str:
 
 
 def _show(options: argparse.Namespace) -> int:
-    record = open_record(Path(options.record))
+    record = _open("show", options)
     phase, events = _read(record)
     state = fold(events)
     if options.item:

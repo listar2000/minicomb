@@ -14,13 +14,18 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
-| `--dry` | Load the pipeline and the settings, see that there are items and that no key is missing, print them, and start nothing. With `--out`, it also says which items would run in that record. What an item needs shows only when it runs: an agent that the settings lack, the extra `harbor`, a wrong key, or a file that is not there. |
+| `--dry` | Load the pipeline and the settings, see that there are items, that no key is missing and that the services and sandboxes can be used, print them, and start nothing. With `--out`, it also says which items would run in that record. Some things show only when an item needs them: a harness that does not exist, the extra `harbor`, a wrong key, or a file that is not there. |
 
-Running the same command again resumes the run. The first line then says how many items run, and how many stay as they are:
+Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake: a name in the settings that is much like one in the pipeline, or an agent, LLM, endpoint or sandbox that the settings do not have. It knows the agents and LLMs whose names are written in the pipeline's own file. The run starts anyway.
+
+Running the same command again resumes the run. It says first how many items run and how many stay as they are, and which results `--redo` takes away:
 
 ```text
 This run goes on with 3 items. 5 done and 1 rejected stay as they are.
+Done before, and without results until done again: heron.
 ```
+
+A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`.
 
 An item that ended does not run again because its folder changed. The run says so then, and ends with the command that runs it again. The same goes for `--dry`. The page at the end shows all items of the record, also those that had ended before, and what this run took and cost by itself.
 

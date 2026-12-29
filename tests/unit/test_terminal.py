@@ -246,7 +246,7 @@ def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_d
     screen = console(width, terminal=True)
     names = ["a" * 90 + "z", "b" * 90 + "z"]
     with _draw(
-        screen, note="Ctrl-C stops the run. The same command goes on with it.", watch="minicomb watch june"
+        screen, note=lambda: "Ctrl-C stops the run. The same command goes on with it.", watch="minicomb watch june"
     ) as show:
         show(Event("run_started", 0, data={"pipeline": "pipe", "items": names, "only": []}))
         show(Event("item_started", 1, names[0]))
@@ -267,7 +267,7 @@ def test_the_page_says_how_to_follow_the_item_that_is_quiet_for_the_longest():
 def test_the_drawing_is_gone_when_the_run_ends():
     screen = console(terminal=True)
 
-    with _draw(screen, note="Ctrl-C stops the run.") as show:
+    with _draw(screen, note=lambda: "Ctrl-C stops the run.") as show:
         show(Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}))
         show(Event("item_started", 1, "a"))
 

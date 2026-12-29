@@ -276,7 +276,8 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert "with 1 item. 1 rejected stays as it is." in said("--dry", "--only", "newt", "--only", "owl")
     assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
     assert "There is nothing left to run. 1 done stays as it is.\n" in said("--dry", "--only", "heron")
-    assert "with 1 item.\n" in said("--dry", "--only", "heron", "--redo", "pipe")
+    replaced = "Done before, and without results until done again: heron.\n"
+    assert f"with 1 item.\n{replaced}" in said("--dry", "--only", "heron", "--redo", "pipe")
     assert list(open_record(Path("june")).state().items) == ["heron", "newt"], "--dry started nothing"
 
     resumed = said()
@@ -339,7 +340,8 @@ def test_dry_finds_a_record_that_a_run_could_not_use(capsys):
     other = RecordWriter(Path("june"), Secrets(()))
     other.open("pipe")
     assert main(["run", "sings_first.py:pipe", "--out", "june", "--dry"]) == 2
-    assert "june is in use by another run" in capsys.readouterr().err
+    in_use = "june is in use by another run. To follow that one:\n\n  minicomb watch june\n"
+    assert in_use in capsys.readouterr().err
     other.close()
     assert main(["run", "sings_first.py:pipe", "--out", "june", "--dry", "--redo", "swim"]) == 2
     assert "has called swim" in capsys.readouterr().err
@@ -456,6 +458,7 @@ def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
         (["rnu"], 'did you mean "run"?'),
         (["run"], "minicomb run PIPELINE [ITEMS] --out RECORD"),
         (["run", "a.py:pipe", "--ot", "june"], 'did you mean "--out"?'),
+        (["run", "a.py:pipe", "--model", "x"], "there is no option --model; there are --out, --settings, --set,"),
         (["run", "a.py:pipe", "items", ""], "'' is one argument too many"),
         (["run", "a.py:pipe", "--dry=1"], "--dry takes no value"),
         (["run", "a.py:pipe"], "--out runs/june"),
@@ -502,6 +505,85 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
     assert 'did you mean "items"?' in error("run", "birds.py:pipe", "item", "--out", "runs/july")
     assert "there is no such folder\n" in error("run", "birds.py:pipe", "elsewhere/animals", "--out", "runs/july")
     assert 'a run without ITEMS has no item "x"' in error("run", "birds.py:pipe", "--only", "x", "--dry")
+    assert "repeat --only for each one" in error(*run, "--only", "Heron,owl")
+    assert "give the folder around it, and --only owl" in error("run", "birds.py:pipe", "items/owl", "--dry")
+
+
+def test_an_item_in_the_place_of_the_record_is_answered_with_the_right_command(capsys):
+    write("swaps", "    pass\n")
+    Path("items/heron").mkdir(parents=True)
+    assert main(["run", "swaps.py:pipe", "items/", "--out", "runs/june"]) == 0
+    capsys.readouterr()
+
+    def meant(*command: str) -> str:
+        assert main(command) == 2
+        return capsys.readouterr().err.splitlines()[-1].strip()
+
+    assert meant("show", "heron", "runs/june") == "minicomb show runs/june heron"
+    assert meant("watch", "runs/june/items/heron") == "minicomb watch runs/june heron"
+    assert meant("show", "runs/june/results/heron/") == "minicomb show runs/june heron"
+    assert meant("show", "runs/june/items", "heron") == "minicomb show runs/june heron"
+    assert meant("show", "runs/june/items") == "minicomb show runs/june"
+    os.chdir("runs/june")
+    assert meant("show", "items/heron") == "minicomb show . heron"
+
+
+def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
+    write("forgets", "    pass\n")
+    Path("items/heron").mkdir(parents=True)
+    run = ["run", "forgets.py:pipe", "--out", "june"]
+    assert main([*run[:2], "items", *run[2:]]) == 0
+    for command in (run, [*run, "--dry"]):
+        assert main(command) == 2
+        assert "ITEMS is missing" in (shown := capsys.readouterr().err)
+        assert shown.endswith("\n  minicomb run forgets.py:pipe items --out june\n")
+    assert list(open_record(Path("june")).state().items) == ["heron"]
+
+
+def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
+    write("fits", "    pass\n")
+    source = Path("fits.py").read_text().replace("pipe(ws)", "pipe(ws, city, days=1)")
+    Path("fits.py").write_text(source)
+
+    def error(*settings: str) -> str:
+        options = [part for each in settings for part in ("--set", f"pipeline.{each}")]
+        assert main(["run", "fits.py:pipe", "--dry", *options]) == 2
+        return capsys.readouterr().err
+
+    assert error("citty=Oslo") == 'error: [pipeline]: pipe takes no "citty"; did you mean "city"?\n'
+    assert "[pipeline] does not fit pipe: missing a required argument: 'city'" in error("days=2")
+
+
+def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(capsys):
+    imports = "from minicomb import Agent, LLM, step\n"
+    agents = 'writer, judge = Agent("writer"), LLM("judge")\n'
+    Path("misses.py").write_text(f"{imports}{agents}\n@step\nasync def pipe(ws):\n    pass\n")
+
+    def told(settings: str | None) -> tuple[list[str], bool]:
+        if settings is not None:
+            Path("minicomb.toml").write_text(settings)
+        assert main(["run", "misses.py:pipe", "--dry"]) == 0
+        out, err = capsys.readouterr()
+        return err.splitlines(), "Ready to run." in out
+
+    lacks = "note: the pipeline needs {}, which the settings do not have"
+    assert told(None) == ([lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"], False)
+    writer, judge = '[agent.writer]\nmodel = "a/b"\n', '[llm.judge]\nmodel = "a/b"\n'
+    assert told(writer + judge) == ([lacks.format("[endpoint.default]")], False)
+    endpoint = '[endpoint.default]\nurl = "https://example.com/v1"\n'
+    assert told(writer + judge + endpoint) == ([], True)
+    assert told(writer + 'sandbox = "big"\n' + judge + endpoint) == ([lacks.format("[sandbox.big]")], False)
+    default = writer.replace("writer", "default")
+    misspelt = 'note: the settings have agent "writter", but the pipeline has "writer"'
+    assert told(writer.replace("writer", "writter") + default + judge + endpoint) == ([misspelt], False)
+
+
+def test_an_endpoint_that_cannot_work_is_found_before_anything_starts(capsys):
+    write("asks", "    pass\n")
+    for settings, problem in (("", "https://host/v1"), ('use = "opnai"\n', "no such plug-in; use openai")):
+        Path("minicomb.toml").write_text(f"[endpoint.default]\n{settings}")
+        assert main(["run", "asks.py:pipe", "--dry"]) == 2
+        assert problem in capsys.readouterr().err
 
 
 def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(capsys):
