@@ -65,10 +65,17 @@ def closest(name: str, known: Iterable[str]) -> str | None:
     return by_letters[close[0]] if close else None
 
 
+def misspelling_of(name: str, known: Iterable[str]) -> str | None:
+    """The name that `name` differs from by a slip. One that begins like it can be another name on purpose."""
+    by_letters = {each.lower(): each for each in known}
+    close = difflib.get_close_matches(name.lower(), by_letters, n=1, cutoff=0.75)
+    return by_letters[close[0]] if close else None
+
+
 def nearest(path: Path, others: Iterable[Path]) -> str:
     """The end of an error about a file or folder that is not there: which of the `others` was meant, if any."""
-    by_name = {other.stem: other for other in others}
-    meant = closest(path.stem, by_name)
+    by_name = {other.name.removesuffix(".py"): other for other in others}  # All have it, so it says nothing.
+    meant = closest(path.name.removesuffix(".py"), by_name)
     return f'; did you mean "{by_name[meant]}"?' if meant else ""
 
 

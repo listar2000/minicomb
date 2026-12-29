@@ -502,6 +502,9 @@ def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
     item, parts = fold(events).items["a"], History("a", events).parts
     assert "quiet for" not in "\n".join(plain(live_item_page(item, parts, 200, 80, 24)).splitlines())
     assert "quiet for 16:35" in "\n".join(plain(live_item_page(item, parts, 1000, 80, 24)).splitlines())
+    narrow = plain(live_item_page(item, parts, 1000, 24, 24)).splitlines()
+    assert any("writer" in line for line in narrow[1:4])
+    assert any("quiet for 16:35" in line for line in narrow[1:4]), "in a line of its own"
 
 
 @pytest.mark.parametrize(
@@ -632,6 +635,22 @@ def test_when_a_criterion_lacks_points_that_says_enough():
     item = ItemState("a", "rejected", problems=problems, checks=({"problems": [*problems], "note": note},))
     assert not needed_in_all(item)
     assert needed_in_all(dataclasses.replace(item, problems=problems[1:])) == note
+
+
+async def test_the_files_that_a_loop_makes_are_a_check_like_any_other(world, capsys):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[_is_short], makes="page.md", attempts=1)
+
+    @check
+    def _is_short(ws):
+        return "It is long."
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    await world.run_one(pipeline)
+    assert main(["show", str(world.out), "item", "1"]) == 0
+    assert "✓ made   ✗ _is_short" in capsys.readouterr().out
+    assert [result["name"] for result in parts_of(world)[0].results] == ["made", "_is_short"]
 
 
 async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(world, capsys, monkeypatch):

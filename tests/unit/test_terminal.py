@@ -202,23 +202,23 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     assert rows[3] == "    the checks are running"
 
 
-def test_between_two_loops_an_item_does_not_seem_to_write():
-    loop = [
-        ("turn_started", {"agent": "judge"}),
-        ("text", {"text": '{"clear": 5}'}),
-        ("turn_ended", {"agent": "judge"}),
-    ]
-    events = [Event("step_started", 0, "a", "pipe"), *(Event(kind, 0, "a", "pipe", data) for kind, data in loop)]
-    events.append(Event("checks_ended", 0, "a", "pipe", {"passed": True, "problems": []}))
-    started = [
-        Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}),
-        Event("item_started", 0, "a"),
-    ]
+def test_an_item_seems_to_write_only_while_someone_has_a_turn():
+    def page(*happened: tuple[Any, dict[str, Any]]) -> str:
+        run = Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []})
+        events = [run, Event("item_started", 0, "a"), Event("step_started", 0, "a", "pipe")]
+        events += [Event(kind, 0, "a", "pipe", data) for kind, data in happened]
+        return "\n".join(plain(live_page(fold(events), 0, 80)))
 
-    page = "\n".join(plain(live_page(fold([*started, *events]), 0, 80)))
+    def turn(agent: str) -> list[tuple[Any, dict[str, Any]]]:
+        return [("turn_started", {"agent": agent}), ("text", {"text": '{"clear": 5}'})]
 
-    assert "the pipeline's own code runs" in page
-    assert "writing" not in page
+    ended = "turn_ended", {"agent": "judge"}
+    passed = "checks_ended", {"passed": True, "problems": []}
+    assert "judge\n    writing its answer" in page(*turn("judge"))
+    for events in ([*turn("judge"), ended], [*turn("judge"), ended, passed]):
+        assert "the pipeline's own code runs" in page(*events)
+        assert "writing" not in page(*events)
+    assert "writer\n    writing its answer" in page(*turn("judge"), ended, *turn("writer"), passed), "two loops at once"
 
 
 def test_a_cost_that_may_be_too_low_does_not_look_exact():
