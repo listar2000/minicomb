@@ -314,8 +314,8 @@ _LONGEST_MISMATCH = 1_200
 def mismatches(value: Any, schema: Mapping[str, Any]) -> Iterable[str]:
     """Where a JSON value does not match a schema, and why, for the model that wrote it.
 
-    What `jsonschema` says of a mismatch can repeat the whole value. Of a long one only the start is kept, and then come
-    its length and the rule that it breaks, whatever rule that is.
+    What `jsonschema` says of a mismatch can repeat the whole value. Of a long one only the start is kept, and its
+    length and the rule that it breaks are added, whatever rule that is.
     """
     for error in validator_for(schema)(schema).iter_errors(value):
         told, wrong = error.message, repr(error.instance)
@@ -323,7 +323,7 @@ def mismatches(value: Any, schema: Mapping[str, Any]) -> Iterable[str]:
             sized = isinstance(error.instance, str | list | dict)
             length = f"the value has length {len(error.instance)}, and " if sized else ""
             rule = f"{error.validator}: {error.validator_value!r}" if error.validator else "False"
-            told = f"{wrong[:_LONGEST_VALUE]}… ({length}the schema says {rule})"
+            told = f"{told.replace(wrong, wrong[:_LONGEST_VALUE] + '…')} ({length}the schema says {rule})"
         if len(told) > _LONGEST_MISMATCH:  # A long rule, or many names. The end can say what is wrong with them.
             told = f"{told[: _LONGEST_MISMATCH - 100]}…{told[-100:]}"
         yield f"{error.json_path}: {told}"
