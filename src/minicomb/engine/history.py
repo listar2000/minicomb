@@ -127,6 +127,11 @@ class History:
         """In the order they started."""
         return sorted(self._parts, key=lambda part: part.started_at)
 
+    @property
+    def begun(self) -> list[Part]:
+        """The steps that run now and in which nothing else happened yet, without the pipeline's own around them."""
+        return [Part(0, self._run, step, at) for step, at in self._steps.items() if "/" in step]
+
     def apply(self, event: Event) -> None:
         if event.item == self.id:
             self._read(event)

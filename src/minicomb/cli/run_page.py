@@ -79,7 +79,7 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
     running = [item for item in state.items.values() if item.status == "running"]
     ended = _alike([item for item in items if item.status in ("rejected", "failed")])
     done = [item for item in items if item.status == "done"] if height is not None else []
-    totals = _totals(state, now, width)
+    below = totals(state, now, width)
 
     if height is None or len(running) + len(ended) < height:
         grids = [_grid([*running, *done], ended, now, width, running=lines) for lines in (3, 2)]
@@ -88,14 +88,14 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
                 page = [[line for item in before for line in _row(grid, item, now)]]
                 page += [[line for item in running for line in _running(grid, item, now)]]
                 page += [_spaced([_ended(grid, group, now) for group in ended])]
-                lines = _with_names(grid, page, totals)
+                lines = _with_names(grid, page, below)
                 if height is None or len(lines) <= height:
                     return lines
 
     assert height is not None  # Without one, all of it fits.
     grid = _grid([*running, *done], ended, now, width, running=1)
     rows = 2 if grid.room < ROOM else 1
-    room = height - len(totals) - 3  # The names of the columns, and an empty line after each list.
+    room = height - len(below) - 3  # The names of the columns, and an empty line after each list.
     heights = [rows + (len(group) > 1) for group in reversed(ended)]
     more_ended = too_many(heights, max(room - len(running) * rows, room // 3))
     room -= sum(heights[: len(ended) - more_ended]) + bool(more_ended)
@@ -109,7 +109,7 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
         going_on[0].append(Text(f"  … {more_running} more running", "dim"))
     if more_ended:
         going_on[1].insert(0, Text(f"  … {sum(map(len, ended[:more_ended]))} more rejected or failed", "dim"))
-    return _with_names(grid, going_on, totals)[-height:]  # In a very small terminal, the totals matter most.
+    return _with_names(grid, going_on, below)[-height:]  # In a very small terminal, the totals matter most.
 
 
 def _with_names(grid: _Grid, lists: Iterable[list[Text]], totals: Sequence[Text]) -> list[Text]:
@@ -148,7 +148,7 @@ def _final_page(state: RunState, returned: Mapping[str, Any], now: float, width:
     blocks += [_row(grid, group[0], now, "", _ids(group, grid, whole=True), group=group) for group in not_begun]
     blocks += [_ended(grid, group, now) for group in ended]
 
-    return _with_names(grid, [_spaced(blocks)], _totals(state, now, width))
+    return _with_names(grid, [_spaced(blocks)], totals(state, now, width))
 
 
 def _spaced(blocks: Sequence[list[Text]]) -> list[Text]:
@@ -423,13 +423,17 @@ def too_many(rows: list[int], room: int) -> int:
     return 0 if sum(rows) <= room else sum(so_far > room - 1 for so_far in accumulate(rows))
 
 
-def to_follow(state: RunState, watch: str, now: float) -> Text:
-    """How to follow one item, which is the one that has been quiet for the longest, if any is."""
+def to_follow(state: RunState, watch: str, now: float, *, graph: bool = False) -> list[Text]:
+    """How to follow one item, which is the one that has been quiet for the longest, if any is, and how to see the run
+    as a graph."""
     running = [item for item in state.items.values() if item.status == "running"]
     if not running:
-        return Text()
+        return []
     item = max(running, key=lambda item: quiet_s(item, now))
-    return Text.assemble(("To follow one item: ", "dim"), typed(f"{watch} {as_argument(item.id)}"))
+    offers = {"To follow one item": f"{watch} {as_argument(item.id)}"}
+    if not graph:
+        offers["To see it as a graph"] = f"{watch} --graph"
+    return [Text.assemble((f"{does}: ", "dim"), typed(command)) for does, command in offers.items()]
 
 
 # The totals
@@ -462,7 +466,7 @@ def asked_for(state: RunState) -> Sequence[str]:
     return state.only or tuple(state.items)
 
 
-def _totals(state: RunState, now: float, width: int) -> list[Text]:
+def totals(state: RunState, now: float, width: int) -> list[Text]:
     ended = sum(state.count(status) for status in ENDED)
     items = many(len(state.items), "item")
     title = [Text(clean(state.pipeline), "bold")]
@@ -474,29 +478,33 @@ def _totals(state: RunState, now: float, width: int) -> list[Text]:
         seconds, usd, unknown = last
         spent = cost(Spent(cost_usd=usd, some_cost_unknown=unknown))
         title.append(Text(f"{'last' if state.ended_at else 'this'} run {duration(seconds)} {spent}", "dim"))
-    counts = [
-        Text(f"{mark} {count} {status}", style)
-        for status, (mark, style) in MARKS.items()
-        if (count := state.count(status))
-    ]
+    by_status = {status: state.count(status) for status in MARKS}
     running = [item for item in state.items.values() if item.status == "running"]
+    width = max(width - 2, 1)
+    line = [bar({status: by_status[status] for status in ENDED}, len(state.items), min(width, READABLE))]
+    return [*(line if width < ENDLESS - 2 else []), *flow(title, width), *flow(counts(by_status, running, now), width)]
+
+
+def counts(by_status: Mapping[Status, int], running: Sequence[ItemState], now: float) -> list[Text]:
+    """How many items there are of each status, and how many of the running ones retry or are quiet."""
+    texts = [
+        Text(f"{mark} {by_status[status]} {status}", style)
+        for status, (mark, style) in MARKS.items()
+        if by_status[status]
+    ]
     retrying = sum(item.retrying is not None for item in running)
     quiet = sum(not item.retrying and quiet_s(item, now) > 0 for item in running)
     for (mark, style), count, name in ((_RETRY, retrying, "retrying"), (_QUIET, quiet, "quiet")):
         if count:
-            counts.append(Text(f"{mark} {count} {name}", style))
-    width = max(width - 2, 1)
-    bar = [_bar(state, min(width, READABLE))] if width < ENDLESS - 2 else []
-    return [*bar, *flow(title, width), *flow(counts, width)]
+            texts.append(Text(f"{mark} {count} {name}", style))
+    return texts
 
 
-def _bar(state: RunState, width: int) -> Text:
-    """The part of the items that has ended, in the colours of how they did. The rest is thin and grey, because it says
-    nothing about how far a running item is."""
-    total = max(len(state.items), 1)
-    bar = Text()
+def bar(by_status: Mapping[Status, int], total: int, width: int) -> Text:
+    """How large a part of all items has each status, in its colour. The rest is thin and grey."""
+    line = Text()
     so_far = 0
-    for status in ENDED:
-        so_far += state.count(status)
-        bar.append("━" * (round(width * so_far / total) - len(bar)), MARKS[status][1])
-    return bar.append("─" * (width - len(bar)), "dim")
+    for status, count in by_status.items():
+        so_far += count
+        line.append("━" * (round(width * so_far / max(total, 1)) - len(line)), MARKS[status][1])
+    return line.append("─" * (width - len(line)), "dim")

@@ -37,15 +37,15 @@ The exit code is 0 when every item is done, 1 when one is not, and 2 for a mista
 
 If the pipeline's file has a bug, `run` shows the line that broke. A bug that only shows while an item runs fails that item, and its reason names the line.
 
-## `minicomb watch RECORD [ITEM]`
+## `minicomb watch RECORD [ITEM | --graph]`
 
-Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows only that one, on [its own page](#the-page-of-an-item), which also shows what its agent does. The exit code is that of the run or the item, or 2 if there is no such record or item. Ctrl-C stops the watching, not the run, and then a line says how to follow it again.
+Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows only that one, on [its own page](#the-page-of-an-item), which also shows what its agent does. With `--graph`, it draws [the stages of the pipeline](#a-run-as-a-graph) instead of the items. The exit code is that of the run or the item, or 2 if there is no such record or item. Ctrl-C stops the watching, not the run, and then a line says how to follow it again.
 
 If the process of the run died before it could end the record, `watch` and `show` say so.
 
-## `minicomb show RECORD [ITEM [ATTEMPT]] [--json]`
+## `minicomb show RECORD [ITEM [ATTEMPT] | --graph] [--json]`
 
-Shows the [page of a run](#the-page-of-a-run), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). It also works while the run goes on. With `--json`, it prints the same [as JSON](#as-json). The exit code is 0, or 2 if there is no such record, item or attempt.
+Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-graph), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). It also works while the run goes on. With `--json`, it prints the same [as JSON](#as-json). The exit code is 0, or 2 if there is no such record, item or attempt.
 
 ## The page of a run
 
@@ -96,6 +96,43 @@ In a terminal, a text that does not fit ends in `…`, and the page of the item 
 An item is quiet when nothing has happened in it for five minutes. `◷ 2 quiet` counts them, and each says for how long, also on its own page. Its agent may wait for a command that never ends or think for a long time, or a check or a single trial may be slow, so look at what it did last. An item that waits for several trials of a `solve` is not called quiet, because trials take long.
 
 Control characters in what an agent writes are left out, so it cannot change your terminal.
+
+## A run as a graph
+
+`watch` and `show` with `--graph` show the same run by [stage](glossary.md#stage): where its items are, where they stop, and what takes the time and the money.
+
+```text
+╭────────────────────╮   ╭────────────────────╮   ╭────────────────────╮   ╭────────────────────╮
+│ watcher            │   │ writer             │   │ critic             │   │ painter            │
+│ in look            │   │ in draft           │   │ in review          │   │ in photos          │
+│ ━━━━━━━━━━━━━━━─── │   │ ━━━━━━━━━━━━━━━─── │   │ ━━━━━━━━━━──────── │   │ ━━━━━━━━━━──────── │
+│ ✓ 10 done          │   │ ✓ 7 done           │   │ ✓ 7 done           │   │ ✓ 5 done           │
+│ median 1:44        │   │ ✗ 1 rejected       │   │ median 0:39        │   │ ! 1 failed         │
+│ $0.90              │──▶│ ▸ 2 running        │──▶│ $0.18              │──▶│ ▸ 1 running        │
+│                    │   │ ↻ 1 retrying       │   │ ↺ 2 back to writer │   │ median 2:29        │
+│                    │   │ median 3:19        │   │                    │   │ $0.45              │
+│                    │   │ $2.25              │   │                    │   │ ↺ 1/8 sent back    │
+│                    │   │ ↺ 6/18 sent back   │   │                    │   │ honest 1           │
+│                    │   │ honest 5, has_tit… │   │                    │   │                    │
+╰────────────────────╯   ╰────────────────────╯   ╰────────────────────╯   ╰────────────────────╯
+                                    ▲                        │
+                                    │                        │
+                                    ╰────────────────────────╯
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────────────────────
+field_guide   7 of 12 items ended   14:04   $3.78   1.2M tokens
+✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
+```
+
+- **A card is a stage:** who works in which step. A step without an agent has one too, and so has a `verify` on its own.
+- **The bar is all items of the run.** Its thick part has those that came here, and the rest is still to come. An item that has gone on is `done` here, whatever became of it later. One that was sent back to an earlier stage does not count here until it returns.
+- **The time** is the median of what an item spends here, over all its attempts. An item that is still here counts only if all are. **The cost** is that of all items, and includes the judges.
+- **`↺ 6/18 sent back`** counts the attempts of the loops here: the checks sent 6 of 18 back to the agent. The next line names those checks, and how often each did it.
+- **`↺ 2 back to writer`** says that an item went from here to an earlier stage two times, which is usually one more [round](glossary.md#round). A yellow arrow shows the way.
+
+Where the stages do not fit beside each other, the graph goes on below, from right to left. In a low terminal, each card says less.
+
+A pipeline is ordinary Python and does not say what its stages are, so the graph shows what the items did. A stage appears when the first item gets there, and an arrow when the first item has gone that way. Stages that run at the same time stand above each other. All attempts and [repeated calls](pipelines.md#steps) of a step are one stage.
 
 ## The page of an item
 
@@ -173,6 +210,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 | Of | Fields |
 | --- | --- |
 | a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
+| a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
 | an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
@@ -182,7 +220,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 | a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 
-A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, and `some_cost_unknown`, which says that the cost may be higher. A run and an item have `ended_at` too. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
+A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, and `some_cost_unknown`, which says that the cost may be higher. A run and an item have `ended_at` too. A stage has the last three of these. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
 
 This prints each rejected item with the criteria that lack points:
 

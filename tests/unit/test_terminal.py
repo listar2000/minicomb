@@ -267,7 +267,9 @@ def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_d
 
 def test_the_page_says_how_to_follow_the_item_that_is_quiet_for_the_longest():
     state = run_of(running("busy", last_at=990), running("quiet one", last_at=500), ItemState("done", "done"))
-    assert to_follow(state, "minicomb watch june", 1000).plain.endswith(": minicomb watch june 'quiet one'")
+    item, graph = plain(to_follow(state, "minicomb watch june", 1000))
+    assert item.endswith(": minicomb watch june 'quiet one'")
+    assert graph.endswith(": minicomb watch june --graph")
     assert not to_follow(run_of(ItemState("done", "done")), "minicomb watch june", 1000), "nothing is running"
 
 

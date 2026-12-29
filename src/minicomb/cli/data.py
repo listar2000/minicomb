@@ -14,6 +14,7 @@ from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, Spent, Turn, spent_by_agent
 from minicomb.engine.record import Record
 from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.stages import Stage, Stages
 
 
 def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[str, Any]:
@@ -32,6 +33,7 @@ def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[
         "last_run": None if last is None else _run_alone(*last),
         "changed": state.plan.changed,
         "counts": {status: state.count(status) for status in MARKS},
+        "stages": [_stage(stage, now) for stage in Stages(record.events()).read(state.items).values()],
         "resume": to_resume(record, state) if left and record.command else None,
         "items": [item_data(record, item, now) for item in state.items.values()],
     }
@@ -125,6 +127,21 @@ def _turn(turn: Turn, now: float) -> dict[str, Any]:
         "trials": turn.trials,
         "error": turn.error,
         "did": [{did.kind: did.text, "after": round(did.at - turn.started_at, 1)} for did in turn.did],
+    }
+
+
+def _stage(stage: Stage, now: float) -> dict[str, Any]:
+    return {
+        "step": stage.step or None,
+        "agent": stage.agent or None,
+        "items": [{"id": id, "status": status} for id, status in stage.items.items()],
+        "median_seconds": round(stage.median_s(now), 1),
+        **_spent(stage),
+        "attempts": stage.attempts,
+        "sent_back": len(stage.sent_back),
+        "sent_back_by": stage.found,
+        "then": [{"step": step or None, "agent": agent or None, "items": n} for (step, agent), n in stage.then.items()],
+        "back": [{"step": step or None, "agent": agent or None, "times": n} for (step, agent), n in stage.back.items()],
     }
 
 

@@ -16,6 +16,7 @@ from typing import Any, Literal
 from rich.console import Console, RenderableType
 from rich.text import Text
 
+from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import item_page, part_page
 from minicomb.cli.run_page import asked_for, final_page, goes_on
 from minicomb.cli.text import (
@@ -39,6 +40,7 @@ from minicomb.cli.text import (
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, spent_by_agent
 from minicomb.engine.record import Command, Record
+from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
 from minicomb.settings import SandboxSettings, Settings
 
@@ -136,12 +138,16 @@ def _pairs(key: str, value: Any) -> list[str]:
     return [f"{key} = {as_json(value)}"]
 
 
-def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
-    """The page of a run, how it stands, and what one can do about it."""
+def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages | None = None) -> list[Text]:
+    """The page of a run, how it stands, and what one can do about it. With its `stages`, the page is their graph."""
     returned = {item.id: record.value(item.id) for item in state.items.values() if item.status == "done"}
-    width = width_here()
+    now, width = time.time(), width_here()
     height = max(_console().height, 40) if sys.stdout.isatty() else None
-    lines = [Text(), *final_page(state, returned, time.time(), width, height), Text()]
+    if stages:
+        page = graph_page(state, stages.read(state.items), now, width)
+    else:
+        page = final_page(state, returned, now, width, height)
+    lines = [Text(), *page, Text()]
 
     if state.started_at:
         lines += map(Text, wrap(_started(state, state.started_at), min(width, READABLE) if height else width))
@@ -157,7 +163,7 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
     if state.count("done"):
         lines.append(Text(f"The results are in {path_here(record.path / 'results')}/"))
-    return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width)]
+    return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width, graph=bool(stages))]
 
 
 def _started(state: RunState, at: float) -> str:
@@ -174,7 +180,7 @@ def count_left(state: RunState) -> int:
     return sum(state.items[id].status == "waiting" for id in asked_for(state))
 
 
-def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Text]:
+def _next(record: Record, phase: Phase, state: RunState, width: int, *, graph: bool) -> list[Text]:
     ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
     here = path_here(record.path)
     offers = [("Follow the run", f"minicomb watch {here}")] if phase == "live" else []
@@ -182,6 +188,8 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
         offers.append((f"See what stopped {clean(stopped[0])}", f"minicomb show {here} {as_argument(stopped[0])}"))
     elif done := ids["done"]:
         offers.append((f"See how {clean(done[0])} went", f"minicomb show {here} {as_argument(done[0])}"))
+    if len(state.items) > 1 and not graph:
+        offers.append(("See the run as a graph", f"minicomb show {here} --graph"))
     if phase != "live" and (ids["waiting"] or ids["failed"]):
         does = ["Go on with what is left"] if ids["waiting"] else []
         does += ["and try what failed again" if does else "Try what failed again"] if ids["failed"] else []

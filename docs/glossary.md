@@ -184,6 +184,10 @@ A [criterion](#criterion) that did not get all its points, with the [judge](#jud
 
 The [agent](#agent) that tries a [task](#task).
 
+## Stage
+
+What gets a card in the [graph of a run](cli.md#a-run-as-a-graph): an [agent](#agent), an [LLM](#llm) or a [solver](#solver) at work in a [step](#step), a `verify`, or a step that has none of these. Several [items](#item) can be at a stage at once.
+
 ## Status
 
 Where an item stands: `waiting`, `running`, `done`, `rejected` or `failed`.
