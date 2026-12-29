@@ -9,7 +9,7 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.run_page import ROOM, at_work, cut_off_at, quiet_for, too_many
+from minicomb.cli.run_page import at_work, cut_off_at, quiet_for, too_many
 from minicomb.cli.text import (
     MARKS,
     READABLE,
@@ -91,8 +91,8 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
 
 
 def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
-    """The names of the columns, and a row for each part, which may have several lines. A column that would say nothing
-    is left out."""
+    """The names of the columns, and a row for each part. What was found stands below it if there is too little room
+    beside it. A column that would say nothing is left out."""
     names = ["", "", "step", "agent", "attempt", "time", "cost", ""]
     rows = [[*_row(part, now)] for part in parts]
     used = [n for n in range(len(names)) if n in (0, len(names) - 1) or any(row[n] for row in rows)]
@@ -109,11 +109,12 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
         line = Text()
         for n, cell, size in zip(used[:-1], row[:-1], widths[:-1], strict=True):
             line.append_text(pad(cell, size, right=n in (1, 5, 6))).append(" " if n == 0 else "   ")
-        if beside >= ROOM:
-            line.append_text(cut(row[-1], beside))
+        fits = row[-1].cell_len <= beside
+        if fits:
+            line.append_text(row[-1])
         line.rstrip()
         lines.append(line)
-        if row[-1] and beside < ROOM and row[-1].plain != "passed":  # The mark says that already.
+        if not fits and row[-1].plain != "passed":  # The mark says that already.
             lines.append(Text("    ").append_text(cut(row[-1], width - 6)))
         rows_of_lines.append(lines)
     return rows_of_lines
@@ -249,9 +250,9 @@ def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: 
 
 
 def _result(result: Mapping[str, Any]) -> Text:
-    """A check, whether it passed, and for a rubric its points."""
+    """A check, whether it passed, and for a rubric its points, if it does not tell them itself."""
     mark = MARKS["waiting" if result["passed"] is None else "done" if result["passed"] else "rejected"]
-    scores = (result["scores"] or {}).values()
+    scores = () if points_of(result) else (result["scores"] or {}).values()
     text = f" {clean(result['name'])}" + (f" {_points(sum(scores), result, len(scores))}" if scores else "")
     return Text.assemble(mark, text, (" not run" if result["passed"] is None else "", "dim"))
 

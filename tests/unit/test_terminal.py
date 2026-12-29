@@ -51,6 +51,23 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
         assert shown.count(kind) + left_out == 30
 
 
+def test_a_running_item_gets_as_many_lines_as_there_is_room_for():
+    problems = tuple(str(Shortfall(name, 1, 5, "", "")) for name in ("clear", "complete", "correct", "consistent"))
+    items = [running(f"item-{n}", agent="writer", text="→ bash: ls", problems=problems) for n in range(4)]
+    found = "4 problems: clear 1/5, complete 1/5, correct 1/5, consistent 1/5"
+
+    def page(width: int, height: int) -> list[str]:
+        lines = plain(live_page(run_of(*items), 0, width, height))
+        assert len(lines) <= height
+        return lines
+
+    assert page(80, 24)[2:4] == [f"    {found}", "    → bash: ls"]
+    assert page(80, 14)[2] == f"    {found}   → bash…"
+    assert page(80, 12)[2].startswith("⠋ item-1 "), "one line for each"
+    assert page(140, 12)[2:4] != [f"    {found}", "    → bash: ls"]
+    assert page(140, 14)[1].endswith(f"   {found}"), "beside it, if it fits there"
+
+
 def test_in_a_very_small_terminal_the_totals_stay():
     items = [running(f"running-{n}", last_at=1, some_cost_unknown=True) for n in range(30)]
     items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down.") for n in range(30)]
@@ -326,6 +343,13 @@ def test_a_run_that_was_stopped_says_where_each_item_was():
     page = plain(final_page(run_of(cut_off, ItemState("b")), {}, 0, 100, 40))
     assert re.split(" {2,}", page[1]) == ["· a", "waiting", "1:35", "$0.50", "stopped at writer in draft, attempt 2/3"]
     assert "2 waiting" in page[-1]
+
+
+def test_items_that_a_stopped_run_did_not_get_to_have_a_row_too():
+    earlier = [ItemState(f"item-{n}", earlier_s=9, cost_usd=0.25) for n in range(4)]
+    page = plain(final_page(run_of(ItemState("done", "done"), *earlier), {"done": None}, 0, 100, 40))
+    assert re.split(" {2,}", page[3]) == ["· 4 items", "waiting", "$1.00"]
+    assert page[4].split() == [item.id for item in earlier]
 
 
 def test_what_a_resumed_run_does_stays_above_the_drawing():

@@ -12,7 +12,7 @@ from rich.text import Text
 
 from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, verify
 from minicomb.cli import main
-from minicomb.cli.item_page import item_page, live_item_page, part_page
+from minicomb.cli.item_page import item_page, live_item_page, part_page, problem_lines
 from minicomb.engine.events import Event, ItemState, fold
 from minicomb.engine.history import History, Part
 from minicomb.engine.record import open_record
@@ -102,7 +102,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     second = plain(part_page(item, parts[2], 0, 100))
     assert "Reply 2" in second
     assert '"points"' not in second, "the page says what the verdict means instead"
-    assert "✓ is_long   ✗ rubric 7 of 10 points" in second
+    assert "\n✓ is_long   ✗ rubric\nrubric gives 7 of 10 points. It needs at least 4 for each criterion.\n" in second
     assert second.index("clear   2 of 5 points, and it needs 4") < second.index("Fog 2.") < second.index("It is clear.")
     assert second.index("true   5 of 5 points") < second.index("Yes.")
 
@@ -315,7 +315,7 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     model = open_record(world.out).state().models
     assert [agents for agents in model.values()] == [["writer"], ["judge"], ["solver"]]
     assert re.search(f"writer   {next(iter(model))}   0:00", attempt)
-    assert re.search("✓ item   1   .* 0:00   passed\n", attempt)
+    assert attempt.startswith("\n✓ item   passed   row 1   pipeline   attempt 1 of 3   0:00   $0.0")
     assert kept.keys() >= {"files", "messages"}
     assert "Write about rain." in kept["messages"].read_text()
 
@@ -513,3 +513,88 @@ def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, sho
     events = events_of(RUN, *BEGUN, ("turn_started", {"agent": "writer"}), ("text", {"text": text}))
     page = live_item_page(fold(events).items["a"], History("a", events).parts, 0, 80, 24)
     assert page[-1].plain.endswith(f"   {shown}")
+
+
+def test_the_page_of_an_item_that_runs_keeps_what_the_agent_before_did_while_there_is_room():
+    turns = [("turn_started", {"agent": "writer"}), ("tool", {"text": "bash: ls"}), ("text", {"text": "It is done."})]
+    turns += [
+        ("turn_ended", {"agent": "writer", "error": None}),
+        ("turn_started", {"agent": "judge"}),
+        ("tool", {"text": "read: a.md"}),
+    ]
+    events = events_of(RUN, *BEGUN, *turns)
+    item, parts = fold(events).items["a"], History("a", events).parts
+
+    def told(height: int) -> list[str]:
+        page = [line.plain for line in live_item_page(item, parts, 0, 80, height)]
+        assert len(page) <= height
+        return [word for word in ("bash: ls", "It is done.", "read: a.md") if any(word in line for line in page)]
+
+    assert told(24) == ["bash: ls", "It is done.", "read: a.md"]
+    assert told(11) == ["It is done.", "read: a.md"], "the last that it did"
+    assert told(9) == ["read: a.md"]
+
+
+async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it(world):
+    disk_is_full = True
+
+    @step
+    async def draft(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        await verify(ws, [is_long])
+        if disk_is_full:
+            raise OSError("no space left")
+        await verify(ws, [is_long, is_long])
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    await world.run_one(pipeline)
+    disk_is_full = False
+    await world.run_one(pipeline)
+    parts = [(part.run, part.step) for part in parts_of(world)]
+    assert parts == [(1, "pipeline/draft"), (1, "pipeline"), (2, "pipeline")]
+
+
+def test_what_was_found_stands_below_a_row_when_it_does_not_fit_beside_it():
+    parts = [Part(n, 1, "pipe", 0, 1, passed=False, problems=(text,)) for n, text in ((1, "a" * 50), (2, "short"))]
+    item = ItemState("a", "rejected")
+    beside = [
+        bool(re.search("  (a+|short)$", line)) for line in plain(item_page(item, parts, 0, 100)).splitlines()[3:5]
+    ]
+    assert beside == [True, True]
+    first, below, second = plain(item_page(item, parts, 0, 60)).splitlines()[3:6]
+    assert (first.split()[-1], below) == ("0:01", "    " + "a" * 50)
+    assert second.endswith("   short")
+
+
+def test_a_page_that_is_too_long_shows_first_what_stops_the_item():
+    why = "It names no habitat. " * 40
+    clear = str(Shortfall("clear", 2, 5, "A child can follow it.", why, "a.md: 'x'", needs=4))
+    short = str(Shortfall("short", 4, 5, "It is short.", why, enough=True))
+    lines = [line.plain for line in problem_lines([clear, short], 80, 4)]
+    assert [line.endswith("…") for line in lines] == [False] * 4 + [True] + [False] * 2 + [True]
+    assert max(map(len, lines)) <= 80
+    assert "asked for" not in "".join(lines)
+    whole = "Short enough."
+    assert [line.plain for line in problem_lines([str(Shortfall("clear", 2, 5, "Asked.", whole))], 80, 4)][1:] == [
+        f"  {whole}"
+    ], "nothing is missing from it"
+
+
+async def test_when_only_the_points_in_all_are_too_few_the_pages_say_how_many_are_needed(world, capsys):
+    quality = Rubric(LLM("judge"), {"clear": "It is clear.", "true": "It is true."}, points=5, minimum_total=9)
+
+    @step
+    async def pipeline(ws):
+        (await verify(ws, [quality])).require()
+
+    world.llm("judge", [{"clear": score(4, ("page.md", "Rain")), "true": score(4, ("page.md", "Rain"))}])
+    await world.run_one(pipeline, {"page.md": "Rain."})
+
+    needed = "rubric gives 8 of 10 points. It needs 9 in all."
+    for arguments in ([], ["item"], ["item", "1"]):
+        assert main(["show", str(world.out), *arguments]) == 0
+        assert capsys.readouterr().out.count(needed) == 1

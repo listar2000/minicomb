@@ -65,14 +65,14 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks or the pipeline's own code are running, how many trials of a `solve` have ended, or the error being retried.
+- **A running item** says who works on it, in which step and in which attempt. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, that the checks or the pipeline's own code are running, how many trials of a `solve` have ended, or the error being retried.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
 - **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.
 
-When there are too many items for the screen, each gets one line, and then one that runs shows what the last checks found or what is done just now. If that is still too much, a line says how many are not shown. Those that may need a look then come first: the [quiet](glossary.md#quiet) ones, and the ones being retried. Below the page is the command that follows one item from another terminal.
+When there are too many items for the screen, each gets fewer lines. If it has only one, it shows what the last checks found or what is done just now. If that is still too much, a line says how many are not shown. Those that may need a look then come first: the [quiet](glossary.md#quiet) ones, and the ones being retried. Below the page is the command that follows one item.
 
-When the run ends or you stop it, the page has a row for every item: with what the pipeline returned if it is done, and with where it was if it was cut off. What was found in a rejected item gets more room:
+When the run ends or you stop it, the page has a row for every item: with what the pipeline returned if it is done, and with where it was if it was cut off. Those that wait and that the last run did not get to share one. What was found in a rejected item gets more room:
 
 ```text
 ✓ coot      done        6:01    $0.22   words: 412, photos: 3
@@ -82,7 +82,7 @@ When the run ends or you stop it, the page has a row for every item: with what t
                  Say it as a guess, or leave it out.
 ```
 
-`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. Below the totals are the commands that you may want next. You can copy them as they stand, from the folder you are in, also one that goes on in the next line. Above them is when the last run started, and which models have worked in the record.
+`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. When only the points in all are too few, a line says how many the rubric needs. Below the totals are the commands that you may want next. You can copy them as they stand, from the folder you are in, also one that goes on in the next line. Above them is when the last run started, and which models have worked in the record.
 
 A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
 
@@ -121,18 +121,18 @@ Try it again:
   minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
-The table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number.
+The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
 
 A row that did not come to its own end says why, such as `failed: the service is down`. Checks run in their order until one fails, so a row may also name those that did not run.
 
-Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
+Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
 ## The page of an attempt
 
 `show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. Then come the checks, and what they found:
 
 ```text
-✗ otter   4   draft   attempt 3 of 3   4:20   1 problem
+✗ otter   1 problem   row 4   draft   attempt 3 of 3   4:20   $0.24
 
 writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
   0:04   → read: photos/3.jpg
@@ -141,7 +141,8 @@ writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
 
 editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
 
-✓ has_title   ✗ quality 6 of 10 points
+✓ has_title   ✗ quality
+quality gives 6 of 10 points. It needs at least 4 for each criterion.
 
 honest   2 of 5 points, and it needs 4
   The page says that the otter sleeps in the water, but no photo shows that. Say it as a

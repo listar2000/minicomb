@@ -92,6 +92,7 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
                 if height is None or len(lines) <= height:
                     return lines
 
+    assert height is not None  # Without one, all of it fits.
     grid = _grid([*running, *done], ended, now, width, running=1)
     rows = 2 if grid.room < ROOM else 1
     room = height - len(totals) - 3  # The names of the columns, and an empty line after each list.
@@ -425,9 +426,7 @@ def to_follow(state: RunState, watch: str, now: float) -> Text:
     if not running:
         return Text()
     item = max(running, key=lambda item: quiet_s(item, now))
-    return Text.assemble(
-        ("To follow one item: ", "dim"), typed(f"{watch} {as_argument(item.id)}")
-    )
+    return Text.assemble(("To follow one item: ", "dim"), typed(f"{watch} {as_argument(item.id)}"))
 
 
 # The totals
