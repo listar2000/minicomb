@@ -65,7 +65,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks are running, how many trials of a `solve` have ended, or the error being retried.
+- **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks or the pipeline's own code are running, how many trials of a `solve` have ended, or the error being retried.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
 - **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.

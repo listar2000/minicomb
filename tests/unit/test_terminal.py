@@ -15,7 +15,7 @@ from rich.text import Text
 from minicomb.cli.display import _draw, display
 from minicomb.cli.run_page import final_page, live_page, render, to_follow
 from minicomb.cli.text import first_lines, last_said
-from minicomb.engine.events import Event, ItemState, Place, RunState
+from minicomb.engine.events import Event, ItemState, Place, RunState, fold
 from minicomb.engine.shortfall import Shortfall
 
 
@@ -169,6 +169,25 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     assert rows[1] == "    → bash: ls"
     assert rows[2].endswith("checks in draft, attempt 1/3")
     assert rows[3] == "    the checks are running"
+
+
+def test_between_two_loops_an_item_does_not_seem_to_write():
+    loop = [
+        ("turn_started", {"agent": "judge"}),
+        ("text", {"text": '{"clear": 5}'}),
+        ("turn_ended", {"agent": "judge"}),
+    ]
+    events = [Event("step_started", 0, "a", "pipe"), *(Event(kind, 0, "a", "pipe", data) for kind, data in loop)]
+    events.append(Event("checks_ended", 0, "a", "pipe", {"passed": True, "problems": []}))
+    started = [
+        Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}),
+        Event("item_started", 0, "a"),
+    ]
+
+    page = "\n".join(plain(live_page(fold([*started, *events]), 0, 80)))
+
+    assert "the pipeline's own code runs" in page
+    assert "writing" not in page
 
 
 def test_a_cost_that_may_be_too_low_does_not_look_exact():

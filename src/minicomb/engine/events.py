@@ -230,6 +230,7 @@ class ItemState:
         self._loops.pop(step, None)
         self._checks.pop(step, None)
         self._attempts[step] = 0, 0
+        self._texts.pop(step, None)
 
     def _by_step(self) -> tuple[dict[str | None, Any], ...]:
         texts = self._texts, self._retries, self._trials, self._problems
