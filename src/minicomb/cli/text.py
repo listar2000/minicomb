@@ -95,8 +95,8 @@ def briefly(value: Any) -> str:
     return as_json(value)
 
 
-# A value from another command, such as `$(ls | wc -l)`, is a part of what the agent does.
-_WORD = r"""(?: "(?:[^"`$]|\$(?!\())*" | '[^']*' | [^\s"'`$;&|()] | \$(?!\() )"""
+# A value from another command, such as `$(ls | wc -l)`, is a part of what the agent does. `${A:-a b}` may hold spaces.
+_WORD = r"""(?: "(?:[^"`$\\]|\\.|\$(?![({]))*" | '[^']*' | [^\s"'`$;&|()\\] | \\. | \$(?![({]) )"""
 _SETTING_UP = re.compile(
     rf"""^(→\ \S+:\ )
     (?: (?: cd\ {_WORD}+ | set\ -\w+(?:\ pipefail)? | (?:export\ )?[A-Za-z_]\w*={_WORD}* )(?:\ ?(?:&&|;))?\  )+ """,
@@ -113,14 +113,16 @@ nothing."""
 def last_said(text: str) -> str:
     """The last line of what an agent wrote and used, for a page that has room for only one."""
     lines = [line for line in map(clean, text.splitlines()) if line]
-    if lines and not lines[-1].startswith("→ ") and is_json(lines[-1]):
-        return WRITING
+    if lines and not lines[-1].startswith("→ "):
+        cut_off = len(lines[-1]) > 500 and _KEYS.search(lines[-1])  # Of a long answer, only the end may be there.
+        if cut_off or is_json(lines[-1]):
+            return WRITING
     return without_setting_up(next((line for line in reversed(lines) if any(map(str.isalnum, line))), ""))
 
 
 def is_json(text: str) -> bool:
-    """Whether it is JSON, or a line of it. Of a very long line, only the end may be there."""
-    return bool(_JSON.match(text) or (len(text) > 500 and _KEYS.search(text)))
+    """Whether it is JSON, or begins with a line of it."""
+    return bool(_JSON.match(text))
 
 
 def without_setting_up(tool: str) -> str:

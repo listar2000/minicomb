@@ -498,6 +498,7 @@ def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
     [
         ('{"clear": {"why": "It names no habitat.", "points": 2}', "writing its answer"),
         ('The Node version is too old.\nI will set "node": ">=22".', 'I will set "node": ">=22".'),
+        ("This is the file.\n" * 40 + '{"name": "guide", "version": 2}\nIt is done.', "It is done."),
     ],
 )
 def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, shown):
