@@ -58,9 +58,10 @@ TRANSIENT = (
 MARK = "MINICOMB_COMMAND"
 """The environment variable that tells which command a process in the sandbox belongs to."""
 
-RUN = 'IFS= read -rd "" command; eval "$command"'
+RUN = 'ulimit -n 1048576 2> /dev/null; IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input. Modal does not take a command
-of more than 64 KiB as an argument."""
+of more than 64 KiB as an argument. In a virtual machine, a command could otherwise open only 1,024 files, and a
+container that it starts could not go beyond 4,096."""
 
 KILL = """
 exec 2> /dev/null
