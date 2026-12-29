@@ -95,6 +95,38 @@ def briefly(value: Any) -> str:
     return as_json(value)
 
 
+_SETTING_UP = re.compile(
+    r"""^(→\ \S+:\ )
+    (?: (?: cd\ \S+ | set\ -\w+(?:\ pipefail)? | (?:export\ )?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"';])* )
+        (?:\ ?(?:&&|;))?\  )+ """,
+    re.VERBOSE,
+)
+_JSON = re.compile(r'^[\s{}\[\]",]*$|^\s*(```json|\{|\[\s*["{])|"\w+": ')
+
+WRITING = "writing its answer"
+"""Shown in place of a part of an answer in JSON, such as a judge's. It is for minicomb, and a part of it says
+nothing."""
+
+
+def last_said(text: str) -> str:
+    """The last line of what an agent wrote and used, for a page that has room for only one."""
+    lines = [line for line in map(clean, text.splitlines()) if line]
+    if lines and not lines[-1].startswith("→ ") and is_json(lines[-1]):
+        return WRITING
+    return without_setting_up(next((line for line in reversed(lines) if any(map(str.isalpha, line))), ""))
+
+
+def is_json(text: str) -> bool:
+    """Whether it looks like JSON, or a part of it."""
+    return _JSON.search(text) is not None
+
+
+def without_setting_up(tool: str) -> str:
+    """A tool that an agent used, without how its command gets into its folder, because that is not what it does
+    there."""
+    return _SETTING_UP.sub(r"\1", tool)
+
+
 # Problems
 
 
@@ -168,12 +200,12 @@ def pad(text: Text | str, width: int, *, right: bool = False) -> Text:
 
 def flow(parts: Sequence[Text], width: int) -> list[Text]:
     """Put parts on one line, and on the next when they do not fit."""
-    lines = [part.copy() for part in parts[:1]]
-    for part in parts[1:]:
-        if lines[-1].cell_len + 3 + part.cell_len <= width:
+    lines: list[Text] = []
+    for part in parts:
+        if lines and lines[-1].cell_len + 3 + part.cell_len <= width:
             lines[-1].append("   ").append_text(part)
         else:
-            lines.append(part.copy())
+            lines.append(Text.assemble(part))  # A copy would give its style to what is added to it.
     return lines
 
 

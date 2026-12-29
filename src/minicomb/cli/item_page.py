@@ -9,20 +9,23 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.run_page import ROOM, at_work, cut_off_at
+from minicomb.cli.run_page import ROOM, at_work, cut_off_at, quiet_for, too_many
 from minicomb.cli.text import (
     MARKS,
     READABLE,
+    WRITING,
     clean,
     cost,
     cut,
     duration,
     flow,
     in_short,
+    is_json,
     many,
     pad,
     reason_of,
     tokens,
+    without_setting_up,
     wrap,
 )
 from minicomb.engine.events import ItemState
@@ -37,7 +40,8 @@ def item_page(
     many `lines`."""
     page = [*_head(item, now, width), Text()]
     if parts:
-        page += [*_rows(parts, now, width), Text()]
+        names, *rows = _rows(parts, now, width)
+        page += [*names, *(line for row in rows for line in row), Text()]
     if item.problems:
         page += [*problem_lines(item.problems, width, lines), Text()]
     return page
@@ -48,11 +52,11 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
     page = [*_head(item, now, width), Text()]
     if not parts:
         return page
-    rows = _rows(parts, now, width)
-    room = max((height - len(page)) // 2, 4)
-    if len(rows) > room:
-        rows = [rows[0], Text("  …", "dim"), *rows[2 - room :]]
-    page += [*rows, Text()]
+    names, *rows = _rows(parts, now, width)
+    room = max((height - len(page)) // 2, 4) - 1
+    earlier = too_many([len(row) for row in reversed(rows)], room)
+    page += [*names, *([Text(f"  … {earlier} earlier", "dim")] if earlier else [])]
+    page += [*(line for row in rows[earlier:] for line in row), Text()]
     if turns := [turn for part in parts for turn in part.turns if part.ended_at is None]:
         page.append(_who(turns[-1], now, width)[0])
         page += _did(turns[-1], now, width, last=max(height - len(page), 1))
@@ -64,8 +68,10 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
     figures = [Text(duration(item.seconds(now))), Text(cost(item)), Text(f"{tokens(item.tokens)} tokens", "dim")]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     head = flow([name, Text(item.status, style), *figures], width)
-    if item.status == "running" or item.cut_off:
-        head += flow([Text(f"  {cut_off_at(item) if item.cut_off else at_work(item)}".rstrip())], width)
+    if item.status == "running":
+        head += flow([*filter(None, (Text(f"  {at_work(item)}".rstrip()), quiet_for(item, now)))], width)
+    elif item.cut_off:
+        head.append(Text(f"  {cut_off_at(item)}"))
     reason = reason_of(item)
     if reason in item.problems:  # They stand below.
         return head
@@ -75,8 +81,9 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
 # The rows
 
 
-def _rows(parts: Sequence[Part], now: float, width: int) -> list[Text]:
-    """A row for each part. A column that would say nothing is left out."""
+def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
+    """The names of the columns, and a row for each part, which may have several lines. A column that would say nothing
+    is left out."""
     names = ["", "", "step", "agent", "attempt", "time", "cost", ""]
     rows = [[*_row(part, now)] for part in parts]
     used = [n for n in range(len(names)) if n in (0, len(names) - 1) or any(row[n] for row in rows)]
@@ -86,11 +93,10 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[Text]:
     widths = [max(cell.cell_len for cell in column) for column in zip(*table, strict=True)]
 
     beside = width - 2 - sum(widths[:-1]) - 3 * len(widths[:-1]) + 2
-    lines = []
+    rows_of_lines: list[list[Text]] = []
     runs = [None, *(part.run for part in parts)]
     for row, (before, run) in zip(table, [(None, None), *pairwise(runs)], strict=True):
-        if before not in (None, run):
-            lines.append(Text("  started again", "dim"))
+        lines = [Text("  started again", "dim")] if before not in (None, run) else []
         line = Text()
         for n, cell, size in zip(used[:-1], row[:-1], widths[:-1], strict=True):
             line.append_text(pad(cell, size, right=n in (1, 5, 6))).append(" " if n == 0 else "   ")
@@ -98,9 +104,10 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[Text]:
             line.append_text(cut(row[-1], beside))
         line.rstrip()
         lines.append(line)
-        if row[-1] and beside < ROOM:
+        if row[-1] and beside < ROOM and row[-1].plain != "passed":  # The mark says that already.
             lines.append(Text("    ").append_text(cut(row[-1], width - 6)))
-    return lines
+        rows_of_lines.append(lines)
+    return rows_of_lines
 
 
 def _row(part: Part, now: float) -> list[Text]:
@@ -209,11 +216,14 @@ def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: 
         if last is not None and len(lines) >= last:
             break
         if did.kind == "tool":
-            these = [cut(Text(f"→ {clean(did.text)}", "dim"), room)]
+            tool = f"→ {clean(did.text)}"
+            these = [cut(Text(tool if last is None else without_setting_up(tool), "dim"), room)]
         elif did.kind == "retry":
             these = [Text(f"↻ {clean(did.text)}", "magenta")]
         elif is_verdict and did.text.strip().endswith("}"):
             continue
+        elif last is not None and is_json(did.text):
+            these = [Text(WRITING, "dim")]
         else:
             some = did.text if last is None else "\n".join(did.text.strip().splitlines()[-last:])
             these = [Text(line) for line in paragraphs(some, room)]

@@ -14,7 +14,7 @@ from rich.text import Text
 
 from minicomb.cli.display import _draw, display
 from minicomb.cli.run_page import final_page, live_page, render
-from minicomb.cli.text import first_lines
+from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState
 from minicomb.engine.shortfall import Shortfall
 
@@ -39,7 +39,7 @@ def plain(lines: list[Text]) -> list[str]:
 @pytest.mark.parametrize("height", [12, 24, 60])
 def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
     items = [running(f"running-{n}", text="A long line. " * 30, last_at=1 + n % 3 * 499) for n in range(30)]
-    items += [ItemState(f"failed-{n}", "failed", reason="The endpoint stayed down. " * 9) for n in range(30)]
+    items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down. " * 9) for n in range(30)]
 
     lines = live_page(run_of(*items), 1000, width, height)
 
@@ -59,15 +59,15 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     items.append(running("in-trials", trials=5, trials_ended=2, last_at=100))
     items += [ItemState(f"done-{n}", "done") for n in range(50)]
 
-    shown = plain(live_page(run_of(*items), 1000, 80, 24))
+    shown = plain(live_page(run_of(*items), 1000, 120, 24))
 
     first = next(n for n, line in enumerate(shown) if "quieter" in line)
     rows = [("quieter", "quiet for 10:00", "make world"), ("quiet", "quiet for 5:00", "python tool.py --forever")]
     for n, (id, *texts) in enumerate([*rows, ("retried", "retry 1", "endpoint overloaded")]):
-        assert id in shown[first + 2 * n]
-        assert all(text in shown[first + 2 * n + 1] for text in texts)
-    assert "busy-0" in shown[first + 6]
+        assert all(text in shown[first + n] for text in (id, *texts))
+    assert "busy-0" in shown[first + 3]
     assert "1 retrying   ◷ 2 quiet" in shown[-1]
+    assert not any("done-" in line for line in shown), "they are only counted"
 
 
 def test_items_that_all_fit_stay_where_they_are_when_one_is_quiet():
@@ -75,6 +75,44 @@ def test_items_that_all_fit_stay_where_they_are_when_one_is_quiet():
     shown = plain(live_page(run_of(*items), 1000, 80, 24))
     assert [line[2] for line in shown if "draft, attempt 1/3" in line] == ["a", "b", "c"]
     assert sum("quiet for" in line for line in shown) == 1
+
+
+def test_items_that_are_done_stay_while_there_is_room():
+    items = [ItemState("a", "done", ended_at=9), running("b"), ItemState("c", "done", ended_at=5), ItemState("d")]
+    shown = plain(live_page(run_of(*items), 1000, 80, 24))
+    assert [line[2] for line in shown if re.match("[✓⠋] ", line)][:3] == ["c", "a", "b"], "in the order they ended"
+    assert "2 of 4 items ended" in shown[-2]
+    assert re.findall("[✓▸·] [^✓▸·]+(?<! )", shown[-1]) == ["✓ 2 done", "▸ 1 running", "· 1 waiting"]
+
+
+def test_while_a_run_goes_on_items_that_ended_with_the_same_words_share_a_row():
+    items = [ItemState(f"item-{n}", "failed", reason="No key", cost_usd=0.5, ended_at=n) for n in range(40)]
+    items += [ItemState("other", "failed", reason="KeyError", ended_at=20), running("busy")]
+
+    for width, height in ((100, 24), (40, 14)):
+        lines = live_page(run_of(*items), 1000, width, height)
+        shown = "\n".join(plain(lines))
+        assert len(lines) <= height
+        assert shown.count("No key") == 1
+        assert shown.count("KeyError") + shown.count("… 1 more rejected or failed") == 1
+        assert re.search(r"! 40 items +failed +\$20\.00", shown)
+        assert shown.count("item-") + sum(map(int, re.findall(r"… (\d+) more\n", shown))) == 40
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("I see.\n→ bash: cd /work && set -e; ls\n", "→ bash: ls"),
+        ('→ bash: export URL=http://here A="x y" && B=2 python run.py', "→ bash: python run.py"),
+        ("→ bash: cd /work", "→ bash: cd /work"),
+        ("Two things:\n---\n", "Two things:"),
+        ('{"clear": {"why": "It names', "writing its answer"),
+        ('  "points": 3,\n}\n', "writing its answer"),
+        ("A list: [1, 2]", "A list: [1, 2]"),
+    ],
+)
+def test_the_line_of_what_an_agent_does_leaves_out_what_says_nothing(text, shown):
+    assert last_said(text) == shown
 
 
 def test_nothing_an_agent_writes_can_change_the_terminal():
