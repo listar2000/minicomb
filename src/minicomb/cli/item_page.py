@@ -283,11 +283,11 @@ def paragraphs(text: str, width: int) -> list[str]:
 
 
 def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
-    """What each agent, LLM and solver of an item spent, over all its runs."""
+    """What each agent, LLM and solver of an item spent, over all its runs. The task's own solution uses no model."""
     spent: dict[str, Spent] = {}
     for turn in (turn for part in parts for turn in part.turns):
         each = spent.setdefault(turn.agent, Spent())
         each.tokens += turn.tokens
         each.cost_usd += turn.cost_usd
         each.some_cost_unknown |= turn.some_cost_unknown
-    return spent
+    return {agent: each for agent, each in spent.items() if each != Spent()}

@@ -124,6 +124,9 @@ class History:
                 self._run += 1
                 self._ended = False
             case "item_ended":
+                for part in self._parts:  # Two turns in one step share a key in v0.1.0, so one may still be open.
+                    if part.ended_at is None:
+                        _end(part, event.at)
                 self._ended = True
             case "step_started":
                 self._steps.pop(step.rpartition("/")[0], None)
@@ -163,8 +166,11 @@ class History:
                 _end(part, event.at)
                 part.passed, part.problems = data["passed"], tuple(data["problems"])
                 part.results = tuple(data.get("results", ()))
-            case "call_saved" if last := self._last.get(here):
-                last.saved = data["folder"]
+            case "call_saved":
+                for other in self._parts:  # After `--redo`, a call can get the name of one that was deleted.
+                    other.saved = "" if other.saved == data["folder"] else other.saved
+                if last := self._last.get(here):
+                    last.saved = data["folder"]
             case "call_stopped" if part:  # Otherwise its checks have ended, and they say why.
                 del self._open[here]
                 _end(part, part.ended_at or event.at)

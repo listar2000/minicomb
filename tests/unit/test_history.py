@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -232,9 +233,25 @@ async def test_a_turn_that_is_retried_stays_one_turn_and_tells_the_errors(world)
         assert text == [("text", "Done.")]
 
 
-async def test_what_a_check_verifies_itself_is_not_the_end_of_the_attempt(world):
+async def test_a_turn_that_ran_out_of_time_says_so(world):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    async def writer(turn):
+        if turn.number == 1:
+            await asyncio.Event().wait()
+
+    world.agent("writer", writer, turn_timeout_s=0.1)
+    await world.run_one(pipeline)
+
+    assert parts_of(world)[0].turns[0].error == "The turn took longer than 0.1 seconds, so it was stopped."
+
+
+async def test_what_a_check_does_itself_is_not_the_end_of_the_attempt(world):
     @check
     async def both(ws):
+        await Agent("helper").work(ws.fork(), "Look at page.md.")
         for problem in (await verify(ws, [is_long])).problems:
             yield problem
         yield "it has no title"
@@ -244,9 +261,11 @@ async def test_what_a_check_verifies_itself_is_not_the_end_of_the_attempt(world)
         await Agent("writer").work(ws, "Write page.md.", until=[both], attempts=1)
 
     world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("helper", lambda turn: "Fine.")
     await world.run_one(pipeline)
 
-    (part,) = History("item", open_record(world.out).events()).parts
+    (part,) = parts_of(world)
+    assert [turn.agent for turn in part.turns] == ["writer", "helper"]
     assert part.problems == ("page.md is too short", "it has no title")
 
 
@@ -294,6 +313,40 @@ async def test_the_files_of_an_attempt_are_never_those_of_another(world, capsys)
     assert re.search("files .*writer.work/files/\n", show("2"))
     assert "writer.work/files" not in show("3")
     assert "It failed: OSError: no such disk" in show("3")
+
+
+async def test_after_redo_an_earlier_attempt_does_not_show_what_a_later_one_left(world, capsys):
+    @step
+    async def draft(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+
+    world.agent("writer", lambda turn: turn.write("page.md", f"Rain {len(world.turns('writer'))}."))
+    await world.run_one(pipeline)
+    await world.run_one(pipeline, redo=("draft",))
+
+    kept = []
+    for number in ("1", "2"):
+        assert main(["show", str(world.out), "item", number]) == 0
+        kept.append(re.findall("^(?:files|sessions) +(.*)\n", capsys.readouterr().out, re.MULTILINE))
+    assert [len(paths) for paths in kept] == [0, 2]
+    assert (Path(kept[1][0]) / "page.md").read_text() == "Rain 2."
+
+
+async def test_the_last_attempt_is_named_only_for_a_loop_that_was_turned_down(world, capsys):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+        raise Reject("too shy")
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    await world.run_one(pipeline)
+
+    assert main(["show", str(world.out), "item"]) == 0
+    assert "last attempt" not in capsys.readouterr().out
 
 
 async def test_the_page_says_that_the_files_of_an_earlier_attempt_are_gone(world, capsys):
@@ -374,6 +427,12 @@ def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on(died)
     assert "stopped" in page[3]
     assert page[4].strip() == "started again"
     assert "passed" in page[5]
+
+
+def test_every_turn_of_an_item_that_ended_has_ended_also_in_a_record_of_v0_1_0():
+    turns = [("turn_started", {"agent": agent}) for agent in ("editor", "critic")]
+    events = events_of(RUN, *BEGUN[:2], *turns, ("item_ended", {"status": "done", "reason": None}))
+    assert [part.ended_at for part in History("a", events).parts] == [6, 6]
 
 
 def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_did_last():
