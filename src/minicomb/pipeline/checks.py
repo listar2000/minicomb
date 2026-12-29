@@ -294,12 +294,37 @@ def _state(ws: Workspace, patterns: Sequence[str]) -> dict[str, Sequence[Any]]:
 
 
 def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
-    """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch."""
+    """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. Of a long value, the
+    problem has the start and the length."""
     validator_for(schema).check_schema(dict(schema))
     return replace(_json_matches.bind(name=name, schema=schema), name="json_matches")
 
 
 @check
 def _json_matches(ws: Workspace, name: str, schema: Mapping[str, Any]) -> Iterable[str]:
-    for error in validator_for(schema)(schema).iter_errors(ws.json(name)):
-        yield f"{name} at {error.json_path}: {error.message}"
+    for mismatch in mismatches(ws.json(name), schema):
+        yield f"{name} at {mismatch}"
+
+
+_LONGEST = 200
+"""How many characters of a value a problem repeats, and as many of what the schema says about it."""
+
+
+def mismatches(value: Any, schema: Mapping[str, Any]) -> Iterable[str]:
+    """Where a JSON value does not match a schema, and why, for the model that wrote it.
+
+    What `jsonschema` says of a mismatch can repeat the whole value. Of such a text only the start is kept, and then
+    come the length of the value and the rule that it breaks, whatever rule that is.
+    """
+    for error in validator_for(schema)(schema).iter_errors(value):
+        told = _start(error.message)
+        if told != error.message:
+            facts = [f"its length is {len(error.instance)}"] if isinstance(error.instance, str | list | dict) else []
+            if error.validator:  # A schema that is just `false` has no rule to name.
+                facts.append(_start(f"the schema says {error.validator}: {error.validator_value!r}"))
+            told += f" ({', and '.join(facts)})"
+        yield f"{error.json_path}: {told}"
+
+
+def _start(text: str) -> str:
+    return text if len(text) <= _LONGEST else f"{text[:_LONGEST]}…"

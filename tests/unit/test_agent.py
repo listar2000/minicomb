@@ -421,6 +421,19 @@ async def test_a_wrong_schema_is_an_error_before_the_model_is_asked(world):
     assert "nubmer" in item.reason
 
 
+async def test_a_reply_that_does_not_match_is_not_sent_back_whole(world):
+    @step
+    async def pipeline(ws):
+        return await LLM("editor").ask("Which birds?", schema={"type": "array", "maxItems": 1})
+
+    world.llm("editor", [["heron " * 1000] * 2, ["heron"]])
+    item = await world.run_one(pipeline)
+
+    assert item.value == ["heron"], item.reason
+    correction = world.requests("editor")[1].messages[-1].text
+    assert "maxItems: 1" in correction and len(correction) < 1000
+
+
 async def test_not_a_number_is_not_a_reply_in_json(world):
     @step
     async def pipeline(ws):

@@ -13,6 +13,7 @@ from minicomb import (
     Workspace,
     WorkspaceBusy,
     check,
+    json_matches,
     open_sandbox,
     step,
     unchanged,
@@ -207,6 +208,31 @@ class Titled:
 
     def at(self, folder):
         return self
+
+
+LONG = "heron " * 1000
+
+
+@pytest.mark.parametrize(
+    ("value", "schema", "found", "asked"),
+    [
+        ([LONG] * 31, {"maxItems": 30}, "31", "maxItems: 30"),
+        (LONG, {"maxLength": 10}, "6000", "maxLength: 10"),
+        (LONG, {"pattern": "^owl"}, "'heron heron", "pattern: '^owl'"),
+        ({"bird": LONG}, {"type": "array"}, "'bird'", "type: 'array'"),
+        ("owl", {"enum": [f"heron {n}" for n in range(999)]}, "'owl' is not one of ['heron 0'", "enum: ['heron 0'"),
+        ({f"heron {n}": n for n in range(999)}, {"additionalProperties": False}, "'heron 0'", "Additional properties"),
+        (LONG, False, "'heron heron", "… (its length is 6000)"),
+    ],
+)
+async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(tmp_path, value, schema, found, asked):
+    write_files(tmp_path, {"birds.json": {"seen": value}})
+    result = await json_matches("birds.json", {"properties": {"seen": schema}}).judge(Workspace(tmp_path))
+
+    [problem] = result.problems
+    assert problem.startswith("birds.json at $")
+    assert found in problem and asked in problem
+    assert len(problem) < 500
 
 
 async def test_a_class_can_be_a_check_with_evidence_and_unreadable_files(world):

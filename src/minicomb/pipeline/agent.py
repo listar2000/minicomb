@@ -36,7 +36,7 @@ from minicomb.engine.context import (
     variables_for,
 )
 from minicomb.errors import MinicombError, Reject, TransientError
-from minicomb.pipeline.checks import Checks, Report, check, require_checks, verify
+from minicomb.pipeline.checks import Checks, Report, check, mismatches, require_checks, verify
 from minicomb.pipeline.harness import HarnessChat, setup_of
 from minicomb.pipeline.sandbox import open_agent_sandbox
 from minicomb.protocols import (
@@ -505,8 +505,7 @@ def _json_in(reply: str, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
         value = json.loads(blocks[-1] if blocks else reply, parse_constant=_refuse)
     except ValueError as error:
         return None, [f"it is not JSON: {error}"]
-    errors = validator_for(schema)(schema).iter_errors(value)
-    return value, [f"{error.json_path}: {error.message}" for error in errors]
+    return value, [*mismatches(value, schema)]
 
 
 def _refuse(constant: str) -> None:
