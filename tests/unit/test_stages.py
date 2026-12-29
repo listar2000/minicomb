@@ -266,12 +266,18 @@ async def test_what_ends_a_loop_was_not_sent_back(world):
     async def pipeline(ws):
         with suppress(Reject):
             await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=8, patience=2)
+        with suppress(ValueError):
+            await LLM("critic").ask("Good?")
 
+    def judge(_):
+        raise ValueError("no reply")
+
+    world.llm("critic", judge)
     world.agent("writer", lambda turn: turn.write("page.md", "Fog."))
     await world.run_one(pipeline)
-    (stage,) = read(world)[1].values()
+    stage, critic = read(world)[1].values()
     assert (len(stage.sent_back), stage.attempts, stage.found) == (1, 2, {"is_long": 1})
-    assert stage.items == {"item": "done"}, "the pipeline went on without it"
+    assert stage.items == critic.items == {"item": "done"}, "the pipeline went on without them"
 
 
 async def test_what_comes_after_a_saved_call_comes_from_it(world):
@@ -302,28 +308,76 @@ async def test_what_comes_after_a_saved_call_comes_from_it(world):
 
 
 async def test_a_run_that_goes_on_in_a_later_round_does_not_count_the_earlier_ones_again(world):
-    """The writer's calls of the first two rounds were saved. The other two are asked again."""
+    """The writer's calls and the reviews of the first two rounds were saved, the first review by the second run. The
+    judge is asked again."""
     seen = []
 
     @step
     async def pipeline(ws):
+        await LLM("scout").ask("Where?")
         for n in range(3):
             await Agent("writer").work(ws, f"Write page {n}.")
-            await LLM("critic").ask("Good?")
-            await LLM("editor").ask("Shorter?")
+            await review(ws, n)
+            await LLM("judge").ask("Good?")
+
+    @step
+    async def review(ws, n):
+        await LLM("critic").ask(f"Good, page {n}?")
+        await LLM("editor").ask("Shorter?")
+
+    def reply(name, *, fails):
+        def script(_):
+            if len(world.requests(name)) == fails:
+                raise ValueError("no reply")
+            return "Yes."
+
+        world.llm(name, script)
 
     world.agent("writer", lambda turn: seen.append(read(world)[1]))
-    for name in ("critic", "editor"):
-        world.llm(name, lambda _: "Yes.")
+    for name, fails in {"scout": 3, "critic": 0, "editor": 1, "judge": 0}.items():
+        reply(name, fails=fails)
+    await world.run(pipeline, {"heron": {}})
     await world.interrupt(pipeline, {"heron": {}}, agent="writer", turn=3)
-    writer, critic, editor = (("", name) for name in ("writer", "critic", "editor"))
 
-    for _ in range(2):
+    for run in range(3):
         _, stages = read(world)
-        assert columns(stages) == {writer: 0, critic: 1, editor: 2}
-        assert [stage.back for stage in stages.values()] == [{}, {}, {writer: 2}]
-        await world.run(pipeline, {"heron": {}})
-    assert [stage.items for stage in seen[1].values()] == [{"heron": "running"}, {}, {}], "it has to come to both again"
+        assert [name for _, name in stages] == ["scout", "writer", "critic", "editor", "judge"]
+        assert [list(stage.then) for stage in stages.values()] == [[there] for there in list(stages)[1:]] + [[]]
+        assert [stage.back for stage in stages.values()] == [{}, {}, {}, {}, {("", "writer"): 2}]
+        ended = await world.run(pipeline, {"heron": {}})
+        assert ended["heron"].status == ("failed" if run == 0 else "done")
+    assert [stage.items for stage in seen[1].values()] == [{"heron": "done"}, {"heron": "running"}, {}, {}, {}], (
+        "it has to come to the last three again"
+    )
+
+
+async def test_a_loop_that_begins_with_its_checks_is_one_stage(world):
+    """So is one that was cut off, and one that was rejected and may try again."""
+    waiting = []
+
+    @step
+    async def pipeline(ws):
+        await LLM("scout").ask("Where?")
+        await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2, check_first=True)
+
+    def write(turn):
+        waiting.append(read(world)[1]["", "writer"].items)
+
+    world.llm("scout", lambda _: "Here.")
+    world.agent("writer", write)
+    world.limits["at_once"] = 1
+    items = {"heron": {"page.md": "Fog."}, "otter": {"page.md": "Fog."}}
+    await world.interrupt(pipeline, items, agent="writer", turn=2)
+    await world.run(pipeline, items)
+    await world.run(pipeline, items, again=["rejected"])
+
+    _, stages = read(world)
+    assert columns(stages) == {("", "scout"): 0, ("", "writer"): 1}
+    assert not any(stage.back for stage in stages.values())
+    writer = stages["", "writer"]
+    assert writer.items == {"heron": "rejected", "otter": "rejected"}
+    assert {part.attempt for part in writer.sent_back} == {1}, "before the first one, there was nothing to send back"
+    assert {"heron": "running", "otter": "waiting"} in waiting, "the otter was rejected, and has its turn later"
 
 
 async def test_an_item_can_be_cut_off_at_several_stages(world):

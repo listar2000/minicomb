@@ -109,7 +109,8 @@ class History:
         self.steps: dict[tuple[int, str], tuple[float, float]] = {}
         """When each step began and ended, by the run of the item and the step's name. One without an end has `inf`."""
         self.found: list[Part] = []
-        """For each saved call that a run found again: what it was, and when that was."""
+        """For each saved call that a run found again, what it did when it was made. A loop, a `verify` or a `solve` has
+        the time at which it was found, and so does a step in `steps`."""
         self._parts: list[Part] = []
         self._run = 0
         self._ended = True
@@ -168,11 +169,10 @@ class History:
                 self._end_step(step, event.at, data["outcome"])
             case "call_reused":
                 self._reusing.add(step)
-                was = next(
-                    (part for part in reversed(self._parts) if (part.step, part.call) == (step, event.call)), None
-                )
-                if was:
-                    self.found.append(Part(0, self._run, step, event.at, event.at, event.call, was.agent))
+                made = [part for part in self._parts if (part.step, part.call) == (step, event.call)]
+                for part in (part for part in made if part.run == made[-1].run):
+                    times = (event.at, event.at) if event.call else (part.started_at, part.ended_at)
+                    self.found.append(Part(0, self._run, step, *times, event.call, part.agent))
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":
