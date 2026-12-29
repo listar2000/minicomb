@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import re
 import shlex
 import signal
@@ -392,7 +393,7 @@ def test_the_command_that_goes_on_with_a_run_can_be_pasted_anywhere(capsys, monk
 
     folder = Path.cwd()
     monkeypatch.chdir(tmp_path.parent)
-    assert main(["show", str(folder / "june")]) == 0
+    assert main(["show", os.path.relpath(folder / "june")]) == 0
     assert next_command() == f"cd {folder} && {command.replace('--out june', f'--out {folder}/june')}"
 
 
