@@ -9,7 +9,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 3. A step makes a private copy of the workspace, runs your function on it, and swaps it in.
 4. A loop gets a sandbox from the sandbox provider, with the harness installed. It uploads the workspace, and runs the harness's program for a turn. It downloads the files, runs the checks, and sends the problems back.
 5. When a call finishes, it is saved to the record. On a rerun, the saved call is used instead.
-6. Everything that happens is an event. The record stores events. The run state is folded from them, and the display draws the run state.
+6. Everything that happens is an event. The record stores events. The run state is folded from them, and the page of the run draws the run state.
 
 ## The folders
 

@@ -36,7 +36,7 @@ class Shortfall:
 
     def __str__(self) -> str:
         needs = ", which is enough," if self.enough else f", and it needs {self.needs}," if self.needs else ""
-        asks = self.asks.replace('"', "'")  # `read` looks for the next one to find the end.
+        asks = self.asks.replace('"', "'")  # `read` takes the next double quote for the end.
         return (
             f'{self.criterion}: {self.points} of {self.of} points{needs} for "{asks}" {self.why}'
             f"{_QUOTES + self.quotes if self.quotes else ''}"

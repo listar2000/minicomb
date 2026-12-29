@@ -395,7 +395,7 @@ class _OpenLLM:
 
 @dataclass
 class _Shown:
-    """What the display has been told about a turn."""
+    """What the page of the run has been told about a turn."""
 
     began: bool = False
     counted: bool = False
@@ -425,7 +425,7 @@ def _shown(name: str) -> Iterator[_Shown]:
         if (shown.ended and not shown.counted) or (shown.began and not shown.ended):
             # It may have spent more than it reported, so the run's cost must not look exact.
             emit("usage", **asdict(Usage()))
-        emit("turn_ended")
+        emit("turn_ended", agent=name)
 
 
 @check

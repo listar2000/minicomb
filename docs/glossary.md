@@ -150,7 +150,7 @@ One use of a [record](#record) by `minicomb run`: a [pipeline](#pipeline) called
 
 ## Run state
 
-What the [events](#event) so far add up to: each item's status, steps, attempt and cost. **Display** is the drawing of it in the terminal.
+What the [events](#event) so far add up to: each item's status, steps, attempt and cost. **The page of a run** is the drawing of it in the terminal ([the page of a run](cli.md#the-page-of-a-run)).
 
 ## Sandbox
 
@@ -171,6 +171,10 @@ Everything in a [chat](#chat) with an [agent](#agent), also its reasoning, its c
 ## Settings
 
 `minicomb.toml`, and the `--set` options that override it ([settings](settings.md)).
+
+## Shortfall
+
+A [criterion](#criterion) that did not get all its points, with the [judge](#judge)'s reason. A [rubric](#rubric) that fails makes a [problem](#problem) of each.
 
 ## Solver
 

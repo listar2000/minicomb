@@ -1,6 +1,7 @@
 """The page of a run in a terminal: its size, what comes first, what an agent may write to it, and what it leaves
 behind."""
 
+import dataclasses
 import io
 import re
 import sys
@@ -13,6 +14,7 @@ from rich.text import Text
 
 from minicomb.cli.display import _draw, display
 from minicomb.cli.run_page import final_page, live_page, render
+from minicomb.cli.text import first_lines
 from minicomb.engine.events import Event, ItemState, Place, RunState
 from minicomb.engine.shortfall import Shortfall
 
@@ -171,6 +173,27 @@ def test_a_run_that_ended_says_first_what_was_found():
     assert plain(final_page(run_of(otter), {}, 0, 100, 8))[2].endswith("…"), "one line when the page would be too long"
 
 
+@pytest.mark.parametrize(
+    "found",
+    [
+        Shortfall("clear", 2, 5, "A child can follow it.", "It says 1 of 3.", 'a.md: "wades"; b.md: "hunts"', needs=4),
+        Shortfall("guide: true", 0, 5, "Nothing\nis false.", 'It says "swims" and "sings".'),
+        Shortfall("short", 4, 5, "It is short.", "One word is too many.", enough=True),
+    ],
+)
+def test_a_problem_from_a_rubric_can_be_taken_apart_again(found):
+    assert Shortfall.read(str(found)) == found
+
+
+def test_double_quotes_in_a_criterion_do_not_end_it_early():
+    found = Shortfall("clear", 2, 5, 'It says "wades", not "swims".', "It says neither.")
+    assert Shortfall.read(str(found)) == dataclasses.replace(found, asks="It says 'wades', not 'swims'.")
+
+
+def test_a_long_text_whose_characters_take_no_room_is_cut_too():
+    assert first_lines("e" + "\u0301" * 2000, 20, 1)[0].endswith("…")
+
+
 def test_items_that_ended_with_the_same_words_share_a_row():
     items = [ItemState(f"item-{n}", "failed", reason="No key") for n in range(9)]
     items.append(ItemState("other", "failed", reason="KeyError"))
@@ -244,6 +267,19 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
         "1 of 2 trials ended",
         "retry 1: Modal is down",
         "0 of 2 trials ended  retry 1: Modal is down",
+    ]
+
+
+def test_a_log_begins_with_what_runs_already(capsys):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b", "c"], "only": []})
+    steps = [Event("step_started", 102, "a", path) for path in ("pipe", "pipe/draft")]
+    earlier = [run, Event("item_started", 101, "a"), *steps]
+    ended = Event("item_ended", 103, "b", data={"status": "failed", "reason": "KeyError"})
+    with display([*earlier, ended]) as show:
+        show(Event("item_started", 110, "c"))
+    assert [line.split() for line in capsys.readouterr().out.splitlines()] == [
+        ["0:10", "a", "running", "draft"],
+        ["0:10", "c", "running"],
     ]
 
 

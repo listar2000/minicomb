@@ -44,4 +44,4 @@ Pi then knows nothing about the model:
 
 - For a model that is not in Pi's list for the provider, Pi takes the limits and the price of another model of that provider. Minicomb then shows the cost as unknown. If the ID is only a part of one in the list, the turn fails, and the error names that one.
 - A command is stopped after 10 minutes, unless the agent gives another limit.
-- Pi may send a failed request up to three more times before the turn fails. The display does not show that.
+- Pi may send a failed request up to three more times before the turn fails. The page of the run does not show that.

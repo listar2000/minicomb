@@ -2,7 +2,9 @@
 
 from typing import Any
 
-from minicomb.engine.events import Event, Place, fold, sum_steps
+from minicomb import Agent, check, step, verify
+from minicomb.engine.events import Event, Place, RunState, fold, sum_steps
+from minicomb.errors import TransientError
 
 
 def event(kind: Any, item: str | None = None, step: str | None = None, **data: Any) -> Event:
@@ -134,9 +136,12 @@ def test_an_item_shows_who_works_on_it():
     for change in [
         event("attempt_started", "a", "pipe", **attempt),
         event("turn_started", "a", "pipe", agent="writer"),
-        event("turn_ended", "a", "pipe"),
+        event("turn_ended", "a", "pipe", agent="writer"),
+        event("checks_started", "a", "pipe"),
         event("turn_started", "a", "pipe", agent="judge"),
-        event("turn_ended", "a", "pipe"),
+        event("turn_started", "a", "pipe", agent="reader"),
+        event("turn_ended", "a", "pipe", agent="judge"),
+        event("turn_ended", "a", "pipe", agent="reader"),
         event("checks_ended", "a", "pipe", passed=True, problems=[]),
     ]:
         state.apply(change)
@@ -145,11 +150,47 @@ def test_an_item_shows_who_works_on_it():
     assert seen == [
         ("writer", False, 1),
         ("writer", False, 1),
+        ("writer", False, 1),
         ("", True, 1),
         ("judge", False, 1),
+        ("reader", False, 1),
+        ("reader", False, 1),
         ("", True, 1),
         ("", False, 0),
     ]
+
+
+async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
+    def write(turn):
+        if len(world.turns("writer")) == 1:
+            raise TransientError("overloaded")
+        turn.write("page.md", "A heron.")
+        return "Done."
+
+    @check
+    def exists(ws):
+        return [] if ws.exists("page.md") else ["page.md is missing"]
+
+    @check
+    async def good(ws):
+        return (await verify(ws, [exists])).problems
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[good])
+
+    world.agent("writer", write)
+    state, seen = RunState(), []
+
+    def look(event: Event) -> None:
+        state.apply(event)
+        if event.kind != "run_ended" and (item := state.items["item"]).attempt:
+            now = (item.agent, item.checking, item.retry)
+            seen.extend([now] if seen[-1:] != [now] else [])
+
+    item = await world.run_one(pipeline, on_event=look)
+    assert item.status == "done", item.reason
+    assert seen == [("writer", False, 0), ("writer", False, 1), ("writer", False, 0), ("", True, 0)]
 
 
 def test_an_item_shows_the_trials_that_still_run():

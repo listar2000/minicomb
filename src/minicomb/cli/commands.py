@@ -23,6 +23,7 @@ from rich.text import Text
 from minicomb.cli.display import display
 from minicomb.cli.output import (
     Phase,
+    asked_for,
     describe_item,
     describe_plan,
     describe_run,
@@ -116,6 +117,11 @@ def main(arguments: Sequence[str]) -> int:
     except MinicombError as error:
         print_error(str(error))
         return 2
+    except BrokenPipeError:  # As of `| head`. Python would fail when it writes the rest at the end.
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for stream in (sys.stdout, sys.stderr):  # With `2>&1`, both go to the same pipe.
+            os.dup2(nowhere, stream.fileno())
+        return 1
     except OSError as error:
         print_error(f"{error.filename}: {error.strerror}" if error.filename else str(error))
         return 2
@@ -228,26 +234,27 @@ def _run(options: argparse.Namespace) -> int:
             print_all(Text("The record was not checked."))
         print_all(typed(f"To start it, {'leave out --dry' if options.out else 'put --out RECORD in place of --dry'}."))
         return 0
-    record = Record(Path(options.out))
+    record = Record(Path(options.out).absolute())  # A step may change the current folder.
     run = functools.partial(
         run_pipeline,
         pipeline,
         items,
-        record.path,
+        Path(options.out),
         settings,
         only=options.only,
         again=("failed", "rejected") if options.again else ("failed",),
         redo=options.redo,
         command=Command(os.getcwd(), _to_repeat(options)),
     )
-    note = "Ctrl-C stops the run. What is finished is kept, and the same command goes on from there."
-    with suppress(_Stopped), display(record.events(), note=note) as show:
+    # Of a run that died, nothing runs any more.
+    earlier = _read(record)[1] if (record.path / "events.jsonl").exists() else []
+    with suppress(_Stopped), display(earlier, note="Ctrl-C stops the run. The record keeps what is finished.") as show:
         _follow(run, show)
     return _finish(record)
 
 
 def _to_repeat(options: argparse.Namespace) -> tuple[str, ...]:
-    """What someone would type to go on with this run, without the record."""
+    """What someone would type to go on with this run, without the record and without what holds for this run only."""
     arguments = ["run", options.pipeline, *([options.items] if options.items else [])]
     for flag, value in (("--settings", options.settings), ("--at-once", options.at_once)):
         arguments += [flag, value] if value else []
@@ -268,8 +275,8 @@ class _Stopped(Exception):
 
 
 def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> None:
-    """Call `run` and give its events to `show`. Raise `_Stopped` when it was stopped before its end, or
-    `KeyboardInterrupt` if it had not started.
+    """Call `run` and give its events to `show`. Raise `_Stopped` when it was stopped before its end. If it had not
+    started, that is `KeyboardInterrupt`, and if nobody reads the output any more, `BrokenPipeError`.
 
     Ctrl-C, `kill`, a closed terminal, and a closed pipe such as `| head` stop it. It is cancelled only once, however
     many signals come, because a second time would cut short the stopping of its sandboxes. Only when a pipeline blocks
@@ -329,6 +336,8 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
             signal.signal(number, on_signal)
         asyncio.run(wait())
     except (asyncio.CancelledError, KeyboardInterrupt):
+        if unread:
+            raise BrokenPipeError from None
         if not ended:
             raise (_Stopped if started else KeyboardInterrupt) from None
     finally:
@@ -391,7 +400,7 @@ def _finish(record: Record) -> int:
     phase, events = _read(record)
     state = fold(events)
     print_all(*describe_run(record, phase, state))
-    ids = state.only or tuple(state.items)
+    ids = asked_for(state)
     return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
 
 

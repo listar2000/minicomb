@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
 
-from minicomb.engine.call import Reuse, Start, current_call
+from minicomb.engine.call import Call, Reuse, Start, current_call
 from minicomb.engine.call import in_thread as in_thread
 from minicomb.engine.call import to_the_end as to_the_end
 from minicomb.engine.events import EventKind
@@ -156,8 +156,19 @@ async def kept_folder(group: str, name: str) -> AsyncIterator[Path]:
 @asynccontextmanager
 async def inside_check() -> AsyncIterator[None]:
     """Make this block a call of its own, for running one check. Nothing in it is saved."""
-    async with current_call().open("check").running():
+    async with current_call().open(_CHECK).running():
         yield
+
+
+_CHECK = "check"
+
+
+def is_in_check() -> bool:
+    """Whether a check runs this code, and no step that the check calls."""
+    call: Call | None = current_call()
+    while call and not call.is_step and call.name != _CHECK:
+        call = call.around
+    return call is not None and not call.is_step
 
 
 def at_end(close: Callable[[], Awaitable[None]]) -> None:

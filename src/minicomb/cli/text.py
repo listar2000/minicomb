@@ -143,7 +143,8 @@ def first_lines(text: str, width: int, count: int) -> list[str]:
     """The start of `text`, in at most `count` lines. The last one ends in an ellipsis when something is missing."""
     lines = wrap(text[: count * _LONGEST], width)
     if len(lines) > count or len(text) > count * _LONGEST:
-        lines = [*lines[: count - 1], cut(f"{lines[count - 1 :][0]}…", width).plain]
+        last = min(len(lines), count) - 1  # A character may take no room, so a long text can have few lines.
+        lines = [*lines[:last], cut(f"{lines[last]}…", width).plain]
     return lines
 
 

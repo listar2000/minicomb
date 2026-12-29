@@ -1,4 +1,4 @@
-"""Events, and the run state made from them. The record stores events, and the display draws the state."""
+"""Events, and the run state made from them. The record stores events, and the page of a run draws the state."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ type EventKind = Literal[
     "call_reused",  # name: str
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM
-    "turn_ended",
+    "turn_ended",  # agent: str
     "text",  # text: str
     "tool",  # text: str
+    "checks_started",
     "checks_ended",  # passed: bool, problems: list[str]
     "trials_ended",  # ended: int, so far, trials: int, in a `solve` that has several; both are 0 when none run any more
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
@@ -63,7 +64,7 @@ class ItemState:
     """All the steps running now, outer ones too, in the order they started."""
     attempt: int = 0
     """The attempt that started last in a step that still runs, and how many its loop has. Both are 0 before a step's
-    first loop, and after a loop."""
+    first loop, and once the checks of the attempt have ended."""
     attempts: int = 0
     retrying: str | None = None
     """The error being retried, while minicomb waits or tries again."""
@@ -92,19 +93,22 @@ class ItemState:
     some_cost_unknown: bool = False
     """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
     agent: str = ""
-    """The agent or LLM whose turn it is, in a step that still runs. Between turns, it is empty."""
+    """The agent or LLM at work in a step that still runs. It is empty while code runs that is neither."""
     checking: bool = False
-    """Whether the checks of an attempt run now, and no judge has its turn."""
+    """Whether checks run now, and no judge has its turn."""
     cut_off: Place | None = None
     """For an item that waits because its run stopped before it had ended."""
-    _agents: dict[str | None, str] = field(default_factory=dict, repr=False)
+    _turns: dict[str | None, list[str]] = field(default_factory=dict, repr=False)
+    _loops: dict[str | None, str] = field(default_factory=dict, repr=False)
+    _checks: dict[str | None, bool] = field(default_factory=dict, repr=False)
     _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
     _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
     _trials: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _problems: dict[str | None, tuple[str, ...]] = field(default_factory=dict, repr=False)
-    """The agent, the attempt, the text, the retry, the trials and the problems of each running step, because steps can
-    run at once. The item shows the last entry of each."""
+    """What each running step does, because steps can run at once: the agents that have their turn, the agent of a loop
+    until its checks start, whether checks run, the attempt, the text, the retry, the trials and the problems. The item
+    shows the last entry of each."""
     _rejected_for: tuple[str, ...] = field(default=(), repr=False)
     """The problems of the last step that was rejected, until something else starts."""
     _place: Place = field(default=Place(), repr=False)
@@ -133,24 +137,29 @@ class ItemState:
                 self.reused += 1
             case "attempt_started":
                 _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
-                _set_last(self._agents, event.step, data["agent"])
+                _set_last(self._loops, event.step, data["agent"])
                 self._rejected_for = ()
                 self._place = Place(event.step or "", data["agent"], data["attempt"], data["attempts"])
             case "turn_started":
                 _set_last(self._texts, event.step, "")
-                _set_last(self._agents, event.step, data["agent"])
+                _set_last(self._turns, event.step, [*self._turns.get(event.step, []), data["agent"]])
             case "turn_ended":
-                self._agents.pop(event.step, None)
+                turns = self._turns.pop(event.step, [])
+                if data["agent"] in turns:
+                    turns.remove(data["agent"])
+                if turns:  # Judges can have their turns at the same time.
+                    self._turns[event.step] = turns
             case "text" | "tool":
                 # A long command would push its own start out of the text, and what is left would look like a reply.
                 text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())[:500]}\n"
                 self._texts[event.step] = (self._texts.get(event.step, "") + text)[-2000:]
+            case "checks_started":
+                self._loops.pop(event.step, None)
+                self._checks[event.step] = True
             case "checks_ended":
                 _set_last(self._problems, event.step, tuple(data["problems"]))
-                self._agents.pop(event.step, None)
-                attempt, attempts = self._attempts.get(event.step, (0, 0))
-                if data["passed"] or attempt == attempts:  # The loop is over, and what comes next is no part of it.
-                    self._attempts[event.step] = 0, 0
+                self._checks.pop(event.step, None)
+                self._attempts[event.step] = 0, 0  # The next attempt starts at once, or the loop is over.
             case "trials_ended":
                 self._trials.pop(event.step, None)
                 if data["trials"]:
@@ -182,11 +191,13 @@ class ItemState:
         self.problems = next(reversed(self._problems.values()), ())
         if self.status == "rejected":
             self.problems = self._rejected_for
-        self.agent = next(reversed(self._agents.values()), "")
-        self.checking = bool(self.attempt and not self.agent)
+        turns = next(reversed(self._turns.values()), [])
+        self.agent = turns[-1] if turns else next(reversed(self._loops.values()), "")
+        self.checking = bool(self._checks) and not self.agent
 
     def _by_step(self) -> tuple[dict[str | None, Any], ...]:
-        return self._agents, self._attempts, self._texts, self._retries, self._trials, self._problems
+        texts = self._texts, self._retries, self._trials, self._problems
+        return self._turns, self._loops, self._checks, self._attempts, *texts
 
     def place_at(self, now: float) -> Place:
         return replace(self._place, seconds=now - (self.started_at or now))

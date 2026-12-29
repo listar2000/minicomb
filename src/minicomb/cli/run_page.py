@@ -52,7 +52,7 @@ _STATUS = max(map(len, MARKS))
 
 
 def render(state: RunState, *, now: float) -> RenderableType:
-    """Draw the state of a run. It reads nothing else, so `run`, `watch` and `show` all look the same."""
+    """The page of a run that goes on, for any console."""
     return _Drawing(state, now)
 
 

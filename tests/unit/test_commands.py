@@ -1,7 +1,6 @@
 """What the core suite does not reach: runs that are stopped, die or lose their reader, and mistakes in a command."""
 
 import io
-import os
 import shlex
 import signal
 import subprocess
@@ -30,11 +29,11 @@ def write(name: str, body: str) -> None:
     Path(f"{name}.py").write_text(f"{imports}\n@step\nasync def pipe(ws):\n    Path('started').touch()\n{body}")
 
 
-def start(name: str) -> subprocess.Popen[str]:
+def start(name: str, *options: str) -> subprocess.Popen[str]:
     """Run a pipeline in a process of its own, until it has begun."""
+    entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
     run = subprocess.Popen(
-        [sys.executable, "-c", "from minicomb.cli import entry; entry()", "run", f"{name}.py:pipe", "--out", "june"],
-        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        [*entry, "run", f"{name}.py:pipe", *options, "--out", "june"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -73,6 +72,8 @@ def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short():
     assert Path("stopped").exists(), output
     assert run.returncode == 1
     assert "Traceback" not in output
+    assert "The run was stopped, and 1 item is left." in output
+    assert "minicomb run slow_to_stop.py:pipe --out june   go on with what is left" in output
     state = open_record(Path("june")).state()
     assert state.ended_at is not None
     assert state.items["item"].status == "waiting", "the same command goes on with it"
@@ -135,7 +136,7 @@ def test_a_run_whose_output_nobody_reads_any_more_stops_and_fails_no_item():
     assert run.stdout
     run.stdout.close()
 
-    assert run.wait(timeout=10) == 1
+    assert run.wait(timeout=10) == 1, "and not 120, as when Python cannot write what is left"
     record = open_record(Path("june"))
     assert not record.live
     assert record.state().items["item"].status == "waiting"
@@ -151,6 +152,27 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     assert "died" in capsys.readouterr().out
     assert main(["show", "june", "item"]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
+
+
+def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
+    write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
+    for name in ("heron", "newt/sleeps"):
+        Path("items", name).mkdir(parents=True)
+    run = start("dies_early", "items")
+    run.kill()
+    run.communicate()
+
+    main(["run", "dies_early.py:pipe", "items", "--out", "june", "--only", "heron"])
+
+    shown = capsys.readouterr().out
+    assert "newt  running" not in shown
+    assert "The run was stopped" not in shown, "nobody asked for newt"
+
+
+def test_a_step_may_change_the_current_folder(capsys):
+    write("moves", "    import os\n    os.chdir('/')\n")
+    assert main(["run", "moves.py:pipe", "--out", "june"]) == 0
+    assert "✓ 1 done" in capsys.readouterr().out
 
 
 def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
@@ -201,7 +223,8 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
 
 def test_the_command_that_goes_on_with_a_run_can_be_pasted_anywhere(capsys, monkeypatch, tmp_path):
     write("shy", "    raise Reject('too shy')\n")
-    Path("my items/heron").mkdir(parents=True)
+    for id in ("heron", "owl"):
+        Path("my items", id).mkdir(parents=True)
     given = ["--set", "run.attempts=5", "--at-once", "2"]
     assert main(["run", "shy.py:pipe", "my items", *given, "--only", "heron", "--out", "june"]) == 1
 
@@ -209,10 +232,13 @@ def test_the_command_that_goes_on_with_a_run_can_be_pasted_anywhere(capsys, monk
         """The last line has it, before what it does."""
         return capsys.readouterr().out.splitlines()[-1].rpartition("   ")[0].strip()
 
-    command = "minicomb run shy.py:pipe 'my items' --at-once 2 --set run.attempts=5 --out june --again rejected"
+    command = (
+        "minicomb run shy.py:pipe 'my items' --at-once 2 --set run.attempts=5 --out june --only heron --again rejected"
+    )
     assert next_command() == command
     assert main(shlex.split(command)[1:]) == 1
     assert next_command() == command
+    assert list(open_record(Path("june")).state().items) == ["heron"], "it starts nothing that nobody asked for"
 
     folder = Path.cwd()
     monkeypatch.chdir(tmp_path.parent)

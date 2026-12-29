@@ -123,7 +123,7 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
     height = max(_console().height, 40) if sys.stdout.isatty() else None
     lines = [Text(), *final_page(state, returned, time.time(), width, height), Text()]
 
-    left = state.count("waiting")
+    left = sum(state.items[id].status == "waiting" for id in asked_for(state))
     if phase == "died":
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and left:
@@ -133,8 +133,14 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
     return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width)]
 
 
+def asked_for(state: RunState) -> Sequence[str]:
+    """The items that the last run was for. Others in the record may wait, but nobody asked for them."""
+    return state.only or tuple(state.items)
+
+
 def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Text]:
-    ids = {status: [item.id for item in state.items.values() if item.status == status] for status in MARKS}
+    ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
+    only = [option for id in state.only for option in _only(id)]
     here = path_here(record.path)
     rows = []
     if phase == "live":
@@ -146,16 +152,20 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
     if phase != "live" and (ids["waiting"] or ids["failed"]):
         does = ["go on with what is left"] if ids["waiting"] else []
         does += ["try what failed again"] if ids["failed"] else []
-        rows.append((typed(_again(record)), ", and ".join(does)))
+        rows.append((typed(_again(record, *only)), ", and ".join(does)))
     if phase != "live" and ids["rejected"]:
         rest = ids["waiting"] or ids["failed"]
         rows.append(
             (
-                typed(_again(record, "--again", "rejected")),
+                typed(_again(record, *only, "--again", "rejected")),
                 f"{'the same, and ' if rest else ''}try what was rejected again",
             )
         )
     return in_columns(*rows, width=width) if rows else []
+
+
+def _only(id: str) -> Sequence[str]:
+    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
 
 
 def _again(record: Record, *options: str) -> str:

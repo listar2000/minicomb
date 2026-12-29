@@ -14,7 +14,7 @@ from typing import Any, Protocol, overload, runtime_checkable
 from jsonschema.validators import validator_for
 
 from minicomb.engine.codec import source_of
-from minicomb.engine.context import changing, emit, in_thread, inside_check, retrying, saved_call
+from minicomb.engine.context import changing, emit, in_thread, inside_check, is_in_check, retrying, saved_call
 from minicomb.errors import FileProblem, Reject
 from minicomb.workspace import Workspace, patterns_of
 
@@ -210,6 +210,9 @@ type _Evidence = tuple[Workspace, set[str]]
 
 
 async def _run(ws: Workspace, checks: Checks) -> Report:
+    shown = not is_in_check()  # What a check finds with a `verify` of its own is not what the loop's checks found.
+    if shown:
+        emit("checks_started")
     report = Report(())
     evidence: list[_Evidence] = []
     for entry in checks:
@@ -223,7 +226,8 @@ async def _run(ws: Workspace, checks: Checks) -> Report:
         else:
             results = [CheckResult(checker.name, None) for checker in group]
         report = Report((*report.results, *results))
-    emit("checks_ended", passed=report.passed, problems=list(report.problems))
+    if shown:
+        emit("checks_ended", passed=report.passed, problems=list(report.problems))
     await in_thread(_add, evidence, ws)
     return report
 
