@@ -309,7 +309,7 @@ class _OpenAgent:
             raise failure
 
         with changing(self._ws):
-            with _shown(self.name) as shown:
+            with _shown(self.name, mine.model) as shown:
                 reply, left = await retrying(turn)
                 shown.unfinished = reply.unfinished
             self._is_new = False
@@ -381,7 +381,7 @@ class _OpenLLM:
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
         mine = llm_settings(self.name)
         messages = (*self._messages, Message("user", message))
-        with _shown(self.name) as shown, shown.counting():
+        with _shown(self.name, mine.model) as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("endpoint", mine.endpoint).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
@@ -430,10 +430,10 @@ class _Shown:
 
 
 @contextmanager
-def _shown(name: str) -> Iterator[_Shown]:
+def _shown(name: str, model: str) -> Iterator[_Shown]:
     """Emit the events of one turn of an agent or an LLM, with all its tries: its start, what it writes and does, what
     it spent, and how it ended."""
-    emit("turn_started", agent=name)
+    emit("turn_started", agent=name, model=model)
     shown = _Shown(name)
     outcome, told = "done", None
     try:

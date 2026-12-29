@@ -32,6 +32,8 @@ from minicomb.cli.text import (
     only_option,
     path_here,
     typed,
+    when,
+    wrap,
 )
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, spent_by_agent
@@ -142,9 +144,18 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and left:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
+    if state.started_at:
+        lines += map(Text, wrap(_started(state, state.started_at), min(width, READABLE) if height else width))
     if state.count("done"):
         lines.append(Text(f"The results are in {path_here(record.path / 'results')}/"))
     return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width)]
+
+
+def _started(state: RunState, at: float) -> str:
+    """When the last run started, and which models have worked."""
+    who = {clean(model): f" ({', '.join(map(clean, agents))})" for model, agents in state.models.items()}
+    models = [f"{model}{agents if len(who) > 1 else ''}" for model, agents in who.items()]
+    return f"{'Resumed' if state.last_run(at) else 'Started'} {when(at)}{' with ' if models else ''}{', '.join(models)}"
 
 
 def asked_for(state: RunState) -> Sequence[str]:
@@ -245,9 +256,11 @@ def describe_part(record: Record, state: RunState, id: str, parts: Sequence[Part
     """What happened in one attempt, or in another part with a number, and where to read more."""
     part = numbered(id, parts, number)
     width = width_here()
-    facts = [(name, f"{path_here(path)}/") for name, path in folders_of(record, id, part, parts)]
-    below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width) if facts else []
-    if part.attempt and part.call and part.ended_at and "files" not in dict(facts):  # v0.1.0 did not name the call.
+    kept = kept_of(record, id, part, parts)
+    facts = [("started", when(part.started_at))]
+    facts += [(name, f"{path_here(path)}{'/' if path.is_dir() else ''}") for name, path in kept]
+    below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
+    if part.attempt and part.call and part.ended_at and "files" not in dict(kept):  # v0.1.0 did not name the call.
         below.append(Text("The record has no files of this attempt, only of the last one whose turn ended.", "dim"))
     return [Text(), *part_page(state.items[id], part, time.time(), width), *below]
 
@@ -263,18 +276,20 @@ def numbered(id: str, parts: Sequence[Part], number: str) -> Part:
     return part
 
 
-def folders_of(record: Record, id: str, part: Part, parts: Sequence[Part]) -> list[tuple[str, Path]]:
-    """Where the record keeps the files that an attempt left, and the sessions of its loop. Each time a loop is saved,
-    that replaces what was saved before, so there are files only of the last attempt whose turn ended."""
-    if not part.attempt:
-        return []
+def kept_of(record: Record, id: str, part: Part, parts: Sequence[Part]) -> list[tuple[str, Path]]:
+    """What the record keeps of a part: the files that an attempt left, what minicomb told the agents of its call and
+    what they replied, their sessions, and the trials of a `solve`. Each time a loop is saved, that replaces what was
+    saved before, so there are files only of the last attempt whose turn ended."""
     calls = {call.folder.name: call for call in record.saved_calls(id)}
-    folders = []
-    if (own := calls.get(part.saved)) and (own.outcome == "done" or own.attempts is not None):
-        folders.append(("files", own.files.path))
-    loop = [other for other in parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)]
-    folders += [("sessions", calls[other.saved].folder / "sessions") for other in loop if other.saved in calls]
-    return [(name, path) for name, path in folders if path.exists()]
+    kept = []
+    if part.attempt and (own := calls.get(part.saved)) and (own.outcome == "done" or own.attempts is not None):
+        kept.append(("files", own.files.path))
+    if part.call:
+        same = [other for other in parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)]
+        for folder in [calls[other.saved].folder for other in same if other.saved in calls]:
+            kept += [("messages", folder / "chat.json"), ("sessions", folder / "sessions")]
+    kept += [("trials", record.path / folder) for turn in part.turns for folder in turn.folders]
+    return [(name, path) for name, path in kept if path.exists()]
 
 
 def _whole(text: str) -> Text:

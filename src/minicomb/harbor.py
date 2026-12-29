@@ -81,7 +81,7 @@ async def _solve(
         )
 
     async def body(start: Start | None) -> _Ran:
-        emit("solve_started", agent=name)
+        emit("solve_started", agent=name, model=agent_settings(solver.name).model if solver else "")
         ran = await _run_trials(ws, solver, name, times, replacements)
         valid = _valid(ran)
         emit("solve_ended", agent=name, passed=sum(trial.passed for trial, _ in ran), valid=valid, trials=len(ran))
@@ -142,6 +142,7 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
         spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
         try:
             async with kept_folder("harbor", name) as out:
+                emit("trials_started", folder=f"harbor/{out.name}")
                 if followed:
                     on_ended(0)
                     ran = await runner.run(copy.path, settings, endpoint, times=count, out=out, on_ended=on_ended)
