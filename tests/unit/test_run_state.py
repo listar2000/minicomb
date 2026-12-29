@@ -288,34 +288,61 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
     assert state.items["a"].cut_off is None
 
 
-def test_an_item_that_was_cut_off_after_a_loop_was_not_in_its_attempt():
-    loop = [
-        *started("a"),
-        event("step_started", "a", "pipe"),
-        event("attempt_started", "a", "pipe", attempt=1, attempts=3, agent="writer"),
-        event("turn_started", "a", "pipe", agent="writer"),
-        event("turn_ended", "a", "pipe", agent="writer", outcome="done"),
+def attempt(step: str, agent: str = "writer") -> list[Event]:
+    return [
+        event("attempt_started", "a", step, attempt=2, attempts=3, agent=agent),
+        event("turn_started", "a", step, agent=agent),
     ]
-    checked = [
-        *loop,
-        event("checks_started", "a", "pipe"),
-        event("checks_ended", "a", "pipe", passed=True, problems=[]),
-    ]
-    solving = [*checked, event("solve_started", "a", "pipe", agent="solver")]
-    solved = [*solving, event("solve_ended", "a", "pipe", agent="solver")]
-    asked = [*checked, event("turn_started", "a", "pipe", agent="namer")]
-    stopped = [*asked, event("turn_ended", "a", "pipe", agent="namer", outcome="stopped")]
-    places = [
-        (loop, Place("pipe", "writer", 1, 3)),
-        (checked, Place("pipe")),
-        (solving, Place("pipe", "solver")),
-        (solved, Place("pipe")),
-        (asked, Place("pipe", "namer")),
-        (stopped, Place("pipe", "namer")),
-    ]
-    for events, place in places:
-        ends = [event("step_ended", "a", "pipe", outcome="failed"), event("run_ended")]
-        assert fold([*events, *ends]).items["a"].cut_off == place
+
+
+def ends(step: str, outcome: str, agent: str = "writer") -> Event:
+    return event("turn_ended", "a", step, agent=agent, outcome=outcome)
+
+
+CHECKS = [ends("pipe", "done"), event("checks_started", "a", "pipe")]
+PASSED = event("checks_ended", "a", "pipe", passed=True, problems=[])
+FAILED = event("checks_ended", "a", "pipe", passed=False, problems=["Too short."])
+
+
+@pytest.mark.parametrize(
+    ("events", "place"),
+    [
+        ([], Place("pipe")),
+        (attempt("pipe"), Place("pipe", "writer", 2, 3)),
+        ([*attempt("pipe"), *CHECKS], Place("pipe", "", 2, 3, checking=True)),
+        ([*attempt("pipe"), *CHECKS, event("turn_started", "a", "pipe", agent="judge")], Place("pipe", "judge", 2, 3)),
+        ([*attempt("pipe"), *CHECKS, PASSED], Place("pipe")),
+        ([*attempt("pipe"), *CHECKS, FAILED], Place("pipe")),
+        ([event("solve_started", "a", "pipe", agent="solver")], Place("pipe", "solver")),
+        ([event("solve_started", "a", "pipe", agent="s"), event("solve_ended", "a", "pipe", agent="s")], Place("pipe")),
+        ([event("turn_started", "a", "pipe", agent="namer")], Place("pipe", "namer")),
+        ([event("turn_started", "a", "pipe", agent="namer"), ends("pipe", "failed", "namer")], Place("pipe")),
+        ([event("step_started", "a", "pipe/one"), *attempt("pipe/one")], Place("pipe/one", "writer", 2, 3)),
+        (
+            [
+                *[event("step_started", "a", step) for step in ("pipe/one", "pipe/two")],
+                *attempt("pipe/one"),
+                event("turn_started", "a", "pipe/two", agent="namer"),
+                ends("pipe/two", "done", "namer"),
+                event("step_ended", "a", "pipe/two", outcome="done"),
+            ],
+            Place("pipe/one", "writer", 2, 3),
+        ),
+    ],
+)
+def test_an_item_was_cut_off_where_it_was_when_its_run_began_to_stop(events, place):
+    state = fold([*started("a"), event("step_started", "a", "pipe"), *events])
+    item = state.items["a"]
+    assert item.place == place
+    for path in item.steps[::-1]:
+        for agent in (item.agent, "other"):
+            state.apply(event("trials_ended", "a", path, ended=0, trials=0))
+            state.apply(event("usage", "a", path, agent=agent, input_tokens=1, output_tokens=1, cost_usd=0.1))
+            state.apply(ends(path, "stopped", agent))
+        state.apply(event("call_stopped", "a", path, name="writer.work", outcome="stopped", error=None))
+        state.apply(event("step_ended", "a", path, outcome="failed"))
+    state.apply(event("run_ended"))
+    assert state.items["a"].cut_off == place
 
 
 def test_items_that_were_cut_off_wait_to_run_again():

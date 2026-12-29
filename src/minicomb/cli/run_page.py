@@ -330,8 +330,9 @@ def at_work(item: ItemState) -> str:
 def cut_off_at(item: ItemState) -> str:
     """Where an item was when its run stopped."""
     assert item.cut_off
-    step = item.cut_off.step.partition("/")[2]
-    place = _place(clean(step), item.cut_off.agent, item.cut_off.attempt, item.cut_off.attempts)
+    was = item.cut_off
+    step = clean(was.step.partition("/")[2])
+    place = _place(step, was.agent or ("checks" if was.checking else ""), was.attempt, was.attempts)
     return f"stopped at {place}" if place else "stopped"
 
 

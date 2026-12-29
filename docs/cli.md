@@ -174,8 +174,8 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 | --- | --- |
 | a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
-| an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts` |
-| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `checking`, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
+| an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
+| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
 | `show RECORD ITEM` | those of the item, `last_attempt`, `spent_by` each agent, and `history`, with the rows of its page |
 | a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
 | `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |

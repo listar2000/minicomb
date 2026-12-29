@@ -76,6 +76,8 @@ class Place:
     agent: str = ""
     attempt: int = 0
     attempts: int = 0
+    checking: bool = False
+    """Whether it is at checks, and at no judge of theirs."""
 
 
 @dataclass
@@ -141,7 +143,7 @@ class ItemState:
     _rejected_for: tuple[str, ...] = field(default=(), repr=False)
     """The problems of the last step that was rejected, until something else starts."""
     place: Place = field(default=Place(), repr=False)
-    """Where it is. A step that failed does not change this, because stopping a run makes every step fail."""
+    """Where it is, or was when its run began to stop."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -153,13 +155,10 @@ class ItemState:
                 self.steps.append(event.step or "")
                 self._attempts[event.step] = 0, 0
                 self._rejected_for = ()
-                self.place = Place(event.step or "")
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
                 if data.get("outcome") == "rejected":
                     self._rejected_for = self._rejected_for or self._problems.get(event.step, ())
-                if data.get("outcome") != "failed":
-                    self.place = Place(event.step.rpartition("/")[0] if event.step else "")
                 for doing in self._by_step():
                     doing.pop(event.step, None)
             case "call_reused":
@@ -169,15 +168,10 @@ class ItemState:
                 _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, event.step, data["agent"])
                 self._rejected_for = ()
-                self.place = Place(event.step or "", data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":
                 _set_last(self._texts, event.step, "")
                 _set_last(self._turns, event.step, [*self._turns.get(event.step, []), data["agent"]])
-                if self._is_alone(event.step):
-                    self.place = Place(event.step or "", data["agent"])
             case "turn_ended" | "solve_ended":
-                if self._is_alone(event.step) and data.get("outcome", "done") == "done":
-                    self.place = Place(event.step or "")
                 turns = self._turns.pop(event.step, [])
                 if data["agent"] in turns:
                     turns.remove(data["agent"])
@@ -197,8 +191,6 @@ class ItemState:
                 self._end_loop(event.step)
             case "checks_ended":
                 self.checks = tuple(data.get("results", ()))
-                if data.get("passed"):
-                    self.place = Place(event.step or "")
                 _set_last(self._problems, event.step, tuple(data["problems"]))
                 self._end_loop(event.step)  # Or the next attempt starts at once.
             case "trials_ended":
@@ -235,10 +227,12 @@ class ItemState:
         turns = next(reversed(self._turns.values()), [])
         self.agent = turns[-1] if turns else next(reversed(self._loops.values()), "")
         self.checking = bool(self._checks) and not self.agent
-
-    def _is_alone(self, step: str | None) -> bool:
-        """Whether a turn or `solve` that starts or ends in this step belongs to no loop and no checks."""
-        return step not in self._loops and step not in self._checks
+        # What comes while a run stops says nothing about where the item was. Then every turn and call ends as stopped,
+        # every step ends as failed, and these three kinds come between.
+        stops = data.get("outcome") == ("failed" if event.kind == "step_ended" else "stopped")
+        if not stops and event.kind not in ("usage", "retry_ended", "trials_ended"):
+            busy = [*reversed(self._turns), *reversed(self._loops), *reversed(self._checks), *reversed(self.steps), ""]
+            self.place = Place(busy[0] or "", self.agent, *self._attempts.get(busy[0], (0, 0)), self.checking)
 
     def _end_loop(self, step: str | None) -> None:
         self._loops.pop(step, None)
