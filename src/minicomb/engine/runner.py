@@ -19,7 +19,7 @@ from typing import Any, Literal
 from minicomb.engine.call import Call, Run, in_thread, unwrapped
 from minicomb.engine.events import Event, RunState, Status
 from minicomb.engine.plugins import Plugins, key_of
-from minicomb.engine.record import Record, RecordWriter, readable
+from minicomb.engine.record import Command, Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
 from minicomb.errors import MinicombError, Reject, SettingsError
@@ -60,13 +60,14 @@ async def run_pipeline(
     only: Collection[str] = (),
     again: Collection[Literal["rejected", "failed"]] = ("failed",),
     redo: Collection[str] = (),
+    command: Command | None = None,
 ) -> RunState:
     """Run `pipeline` once for each folder in `items` and keep the record in `out`. See docs/record.md for resuming.
 
     `items` None gives one item named `item` with an empty workspace. The folders in `items` are never changed.
     One item's rejection or failure does not stop the others. An item that already ended keeps its status, unless
     `again` names that status. `redo` names steps whose saved calls are not reused; an item that called one runs again
-    however it ended.
+    however it ended. `command` is what someone typed to start this, and the record keeps it.
 
     Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of an endpoint or
@@ -108,7 +109,7 @@ async def run_pipeline(
 
     try:
         await in_thread(record.open, pipeline.name)
-        await in_thread(record.describe, pipeline.name, settings, folders)
+        await in_thread(record.describe, pipeline.name, settings, folders, command)
         chosen = await in_thread(make_ready)
         run.publish("run_started", pipeline=pipeline.name, items=chosen, only=list(only))
         try:

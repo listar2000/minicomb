@@ -20,21 +20,21 @@ from pathlib import Path
 from dotenv import load_dotenv
 from rich.text import Text
 
-from minicomb.cli.display import display, render
+from minicomb.cli.display import display
 from minicomb.cli.output import (
     Phase,
-    describe_done,
+    asked_for,
     describe_item,
-    describe_next,
     describe_plan,
-    in_columns,
+    describe_run,
     print_all,
     print_bug,
     print_error,
-    typed,
+    width_here,
 )
+from minicomb.cli.text import READABLE, in_columns, typed
 from minicomb.engine.events import Event, RunState, fold, sum_steps
-from minicomb.engine.record import Record, open_record
+from minicomb.engine.record import Command, Record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.settings import load_settings
@@ -117,6 +117,11 @@ def main(arguments: Sequence[str]) -> int:
     except MinicombError as error:
         print_error(str(error))
         return 2
+    except BrokenPipeError:  # As of `| head`. Python would fail when it writes the rest at the end.
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for stream in (sys.stdout, sys.stderr):  # With `2>&1`, both go to the same pipe.
+            os.dup2(nowhere, stream.fileno())
+        return 1
     except OSError as error:
         print_error(f"{error.filename}: {error.strerror}" if error.filename else str(error))
         return 2
@@ -164,7 +169,8 @@ def _meant(word: str, known: Collection[str]) -> str:
 
 
 def _overview() -> list[Text]:
-    commands = in_columns(*((typed(f"  minicomb {command.usage}"), command.summary) for command in _COMMANDS.values()))
+    rows = ((typed(f"  minicomb {command.usage}"), command.summary) for command in _COMMANDS.values())
+    commands = in_columns(*rows, width=_help_width())
     return [
         Text("Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough.\n"),
         *commands,
@@ -182,11 +188,15 @@ def _help(command: _Command) -> list[Text]:
         rows += [(), ("", "* can be repeated")]
     return [
         typed(f"minicomb {command.usage}"),
-        *in_columns((), (command.about,), ()),
-        *in_columns(*rows),
+        *in_columns((), (command.about,), (), width=_help_width()),
+        *in_columns(*rows, width=_help_width()),
         Text("\nFor example:\n"),
         *(typed(f"  minicomb {example}") for example in command.examples),
     ]
+
+
+def _help_width() -> int:
+    return min(width_here(), READABLE)
 
 
 # The commands
@@ -224,20 +234,33 @@ def _run(options: argparse.Namespace) -> int:
             print_all(Text("The record was not checked."))
         print_all(typed(f"To start it, {'leave out --dry' if options.out else 'put --out RECORD in place of --dry'}."))
         return 0
-    record = Record(Path(options.out))
+    record = Record(Path(options.out).absolute())  # A step may change the current folder.
     run = functools.partial(
         run_pipeline,
         pipeline,
         items,
-        record.path,
+        Path(options.out),
         settings,
         only=options.only,
         again=("failed", "rejected") if options.again else ("failed",),
         redo=options.redo,
+        command=Command(os.getcwd(), _to_repeat(options)),
     )
-    with display(record.events()) as show:
-        state = _follow(run, show)
-    return _finish(record.path, "ended", state)
+    # Of a run that died, nothing runs any more.
+    earlier = _read(record)[1]
+    with suppress(_Stopped), display(earlier, note="Ctrl-C stops the run. The record keeps what is finished.") as show:
+        _follow(run, show)
+    return _finish(record)
+
+
+def _to_repeat(options: argparse.Namespace) -> tuple[str, ...]:
+    """What someone would type to go on with this run, without the record and without what holds for this run only."""
+    arguments = ["run", options.pipeline, *([options.items] if options.items else [])]
+    for flag, value in (("--settings", options.settings), ("--at-once", options.at_once)):
+        arguments += [flag, value] if value else []
+    for value in options.set:
+        arguments += ["--set", value]
+    return tuple(arguments)
 
 
 def _override(text: str) -> tuple[str, str]:
@@ -247,31 +270,37 @@ def _override(text: str) -> tuple[str, str]:
     return key, value
 
 
-def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> RunState:
-    """Call `run`, give its events to `show`, and return its state. Raise `KeyboardInterrupt` when it was stopped before
-    its end.
+class _Stopped(Exception):
+    """A run was stopped before its end, and its record is closed."""
+
+
+def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> None:
+    """Call `run` and give its events to `show`. Raise `_Stopped` when it was stopped before its end. If it had not
+    started, that is `KeyboardInterrupt`, and if nobody reads the output any more, `BrokenPipeError`.
 
     Ctrl-C, `kill`, a closed terminal, and a closed pipe such as `| head` stop it. It is cancelled only once, however
     many signals come, because a second time would cut short the stopping of its sandboxes. Only when a pipeline blocks
     the event loop for a second does the next signal interrupt it where it is.
     """
     task: asyncio.Task[None] | None = None
-    state: RunState | None = None
+    started = ended = False
     asked_at: float | None = None
     unread = False
     still_busy = threading.Timer(2, _say, ["The run has ended, but code in a thread is still running. Ctrl-C ends it."])
     still_busy.daemon = True
 
     async def wait() -> None:
-        nonlocal task, state
+        nonlocal task, ended
         task = asyncio.current_task()
         try:
-            state = await run(on_event=on_event)
+            await run(on_event=on_event)
+            ended = True
         finally:
             still_busy.start()  # `asyncio.run` waits for every thread, and nothing can stop one.
 
     def on_event(event: Event) -> None:
-        nonlocal unread
+        nonlocal started, unread
+        started = True
         try:
             if not unread:
                 show(event)
@@ -307,14 +336,14 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
             signal.signal(number, on_signal)
         asyncio.run(wait())
     except (asyncio.CancelledError, KeyboardInterrupt):
-        if state is None:
-            raise KeyboardInterrupt from None
+        if unread:
+            raise BrokenPipeError from None
+        if not ended:
+            raise (_Stopped if started else KeyboardInterrupt) from None
     finally:
         still_busy.cancel()
         for number, handler in before.items():
             signal.signal(number, handler)
-    assert state
-    return state
 
 
 def _say(text: str) -> None:
@@ -325,21 +354,21 @@ def _say(text: str) -> None:
 def _watch(options: argparse.Namespace) -> int:
     record = open_record(Path(options.record))
     phase, events = _read(record)
-    # What happened in earlier runs is no news.
-    seen = max((number for number, event in enumerate(events) if event.kind == "run_started"), default=0)
-    reading_s = 0.0
-    with suppress(KeyboardInterrupt), display(events[:seen]) as show:
-        while True:
-            for event in events[seen:]:
-                show(event)
-            seen = len(events)
-            if phase != "live":
-                break
-            time.sleep(max(0.2, 4 * reading_s))  # Reading a long record takes a while, so rest longer after one.
-            started = time.monotonic()
-            phase, events = _read(record)
-            reading_s = time.monotonic() - started
-    return _finish(record.path, phase, fold(events))
+    if phase == "live":
+        note = "Ctrl-C stops only the watching. The run goes on."
+        with display(events[:-1], note=note) as show:
+            seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
+            while True:
+                started = time.monotonic()
+                for event in events[seen:]:
+                    show(event)
+                seen = len(events)
+                if phase != "live":
+                    break
+                phase, events = _read(record)
+                # Reading a long record takes a while, so rest longer after one.
+                time.sleep(max(0.2, 4 * (time.monotonic() - started)))
+    return _finish(record)
 
 
 def _show(options: argparse.Namespace) -> int:
@@ -349,11 +378,8 @@ def _show(options: argparse.Namespace) -> int:
     if options.item:
         item = record.item(options.item, state)
         print_all(*describe_item(item, state.items[item.id], sum_steps(events, item.id)))
-        return 0
-    print_all(render(state, now=time.time()))
-    if done := describe_done(record, state):
-        print_all(Text(), *done)
-    print_all(*describe_next(record.path, phase, state))
+    else:
+        print_all(*describe_run(record, phase, state))
     return 0
 
 
@@ -366,13 +392,15 @@ def _read(record: Record) -> tuple[Phase, list[Event]]:
         return "live", events
     if events and events[-1].kind == "run_ended":
         return "ended", events
-    return "died", [*events, Event("run_ended", at=events[-1].at if events else 0)]
+    return "died", [*events, Event("run_ended", at=events[-1].at)] if events else []
 
 
-def _finish(record: Path, phase: Phase, state: RunState) -> int:
-    """Say what to do next, and return the exit code of the run."""
-    print_all(*describe_next(record, phase, state))
-    ids = state.only or tuple(state.items)
+def _finish(record: Record) -> int:
+    """Show how a run went, and return its exit code."""
+    phase, events = _read(record)
+    state = fold(events)
+    print_all(*describe_run(record, phase, state))
+    ids = asked_for(state)
     return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
 
 

@@ -17,6 +17,7 @@ MAY_IMPORT = {
     "pipeline": rf"({SHARED}|engine|pipeline)\b",
     "harbor.py": rf"({SHARED}|engine|pipeline)\b",
     "cli": rf"({SHARED}|engine|cli)\b",
+    "cli/run_page.py": rf"({SHARED}|engine\.events|cli)\b",
     "cli/display.py": rf"({SHARED}|engine\.events|cli)\b",
     "plugins": r"(archive|errors|protocols)\b|settings\.\w*Settings$",
 }

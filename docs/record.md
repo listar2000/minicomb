@@ -4,7 +4,7 @@ For anyone looking into a run, or building on what it saved.
 
 ```text
 runs/june/
-├── run.json              the pipeline, settings and items
+├── run.json              the pipeline, settings and items, and the command
 ├── events.jsonl          every event, one on each line
 ├── results/<id>/         what the pipeline made, for each item that is done
 ├── harbor/               what Harbor wrote about each trial, if there were any

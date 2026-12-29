@@ -9,7 +9,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 3. A step makes a private copy of the workspace, runs your function on it, and swaps it in.
 4. A loop gets a sandbox from the sandbox provider, with the harness installed. It uploads the workspace, and runs the harness's program for a turn. It downloads the files, runs the checks, and sends the problems back.
 5. When a call finishes, it is saved to the record. On a rerun, the saved call is used instead.
-6. Everything that happens is an event. The record stores events. The run state is folded from them, and the display draws the run state.
+6. Everything that happens is an event. The record stores events. The run state is folded from them, and the page of the run draws the run state.
 
 ## The folders
 
@@ -44,6 +44,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
 | `engine/record.py` | Writes and reads the record. |
+| `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
 | `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
 | `engine/plugins.py` | Makes each plug-in of a run once, and reads the keys that the settings name. |
@@ -53,8 +54,10 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/runner.py` | Runs a pipeline over items. |
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
 | `cli/commands.py` | The command line and its commands. |
-| `cli/output.py` | What the commands print, apart from the display. |
-| `cli/display.py` | Draws the run state. |
+| `cli/output.py` | What the commands print. |
+| `cli/display.py` | Follows a run while it goes on, in a terminal and elsewhere. |
+| `cli/run_page.py` | Draws the run state. |
+| `cli/text.py` | How every page writes numbers, texts by others, columns and commands. |
 
 ## Boundaries
 
@@ -63,7 +66,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **A plug-in imports only `protocols`, `errors`, `archive`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli/display.py` draws only the run state.** It imports nothing else from `engine/` than `events.py`, so `watch` shows what `run` shows.
+- **`cli/display.py` and `cli/run_page.py` draw only the run state.** They import nothing else from `engine/` than `events.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.

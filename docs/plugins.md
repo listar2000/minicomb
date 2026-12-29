@@ -28,7 +28,7 @@ For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` b
 
 ## Errors and retries
 
-Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the display could not show it. Minicomb retries creating a sandbox, copying folders, a turn, a completion and a trial run, but never a command in a sandbox.
+Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the page of the run could not show it. Minicomb retries creating a sandbox, copying folders, a turn, a completion and a trial run, but never a command in a sandbox.
 
 There are two exceptions, because minicomb can only repeat the whole:
 

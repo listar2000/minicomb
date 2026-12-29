@@ -66,13 +66,33 @@ class ItemRecord:
 
 
 @dataclass(frozen=True)
+class Command:
+    """How a run was started, so that the command line can show how to go on with it."""
+
+    folder: str
+    """The folder in which it was typed."""
+    arguments: tuple[str, ...]
+    """What stood after `minicomb`, except for the record and what holds for one run only, such as `--redo`."""
+
+
+@dataclass(frozen=True)
 class Record:
     path: Path
 
     @property
+    def command(self) -> Command | None:
+        """What started its last run, or None if that was not the command line."""
+        told = json.loads((self.path / "run.json").read_bytes()).get("command")
+        return Command(told["folder"], tuple(told["arguments"])) if told else None
+
+    @property
     def live(self) -> bool:
-        """Whether a process is running it now. A record that is neither live nor ended belongs to a run that died."""
-        with (self.path / "events.jsonl").open("rb") as events:
+        """Whether a process is running it now. A record that is neither live nor ended belongs to a run that died, or
+        no run has begun in it."""
+        path = self.path / "events.jsonl"
+        if not path.exists():
+            return False
+        with path.open("rb") as events:
             return not _lock(events, fcntl.LOCK_SH)
 
     def events(self) -> list[Event]:
@@ -400,9 +420,9 @@ class RecordWriter:
         self.state = Record(self.path).state()
         self.path = self.path.absolute()  # A step may change the current folder. The errors above name it as typed.
 
-    def describe(self, pipeline: str, settings: Settings, items: Collection[str]) -> None:
+    def describe(self, pipeline: str, settings: Settings, items: Collection[str], command: Command | None) -> None:
         known = sorted({*self.state.items, *items})
-        described = {"pipeline": pipeline, "settings": readable(settings), "items": known}
+        described = {"pipeline": pipeline, "command": readable(command), "settings": readable(settings), "items": known}
         _write_json(self.path / "run.json", self.secrets.clean(described))
 
     def add(self, event: Event) -> Event:
