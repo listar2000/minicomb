@@ -1,8 +1,10 @@
 """The parts of an item's work, as its page and that of an attempt show them."""
 
 import asyncio
+import dataclasses
 import json
 import re
+import sys
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,7 @@ from rich.text import Text
 from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, verify
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page, problem_lines
+from minicomb.cli.text import needed_in_all
 from minicomb.engine.events import Event, ItemState, fold
 from minicomb.engine.history import History, Part
 from minicomb.engine.record import open_record
@@ -535,7 +538,7 @@ def test_the_page_of_an_item_that_runs_keeps_what_the_agent_before_did_while_the
     assert told(9) == ["read: a.md"]
 
 
-async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it(world):
+async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it_unless_it_fails(world):
     disk_is_full = True
 
     @step
@@ -543,19 +546,25 @@ async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it(world):
         await Agent("writer").work(ws, "Write page.md.")
 
     @step
-    async def pipeline(ws):
-        await draft(ws)
+    async def measure(ws):
         await verify(ws, [is_long])
         if disk_is_full:
             raise OSError("no space left")
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        await measure(ws)
         await verify(ws, [is_long, is_long])
 
     world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
     await world.run_one(pipeline)
+    await world.run_one(pipeline)
     disk_is_full = False
     await world.run_one(pipeline)
-    parts = [(part.run, part.step) for part in parts_of(world)]
-    assert parts == [(1, "pipeline/draft"), (1, "pipeline"), (2, "pipeline")]
+    parts = [(part.run, part.step, part.status) for part in parts_of(world)]
+    first = [(1, "pipeline/draft", "done"), (1, "pipeline/measure", "rejected")]
+    assert parts == [*first, (2, "pipeline/measure", "failed"), (3, "pipeline", "rejected")]
 
 
 def test_what_was_found_stands_below_a_row_when_it_does_not_fit_beside_it():
@@ -568,6 +577,20 @@ def test_what_was_found_stands_below_a_row_when_it_does_not_fit_beside_it():
     first, below, second = plain(item_page(item, parts, 0, 60)).splitlines()[3:6]
     assert (first.split()[-1], below) == ("0:01", "    " + "a" * 50)
     assert second.endswith("   short")
+
+
+def test_columns_that_leave_no_room_make_no_empty_lines():
+    part = Part(1, 1, "pipe/write_the_introduction_of_the_guide", 0, 1, agent="the_writer_of_introductions")
+    page = plain(item_page(ItemState("a", "done"), [part, dataclasses.replace(part, number=2)], 0, 60)).splitlines()
+    assert "" not in page[2:]
+
+
+def test_only_a_rubric_tells_its_points_in_its_own_words():
+    own = {"name": "links", "passed": False, "problems": ["dead"], "scores": {"a": 3, "b": 4}, "out_of": 5}
+    part = Part(1, 1, "pipe", 0, 1, passed=False, problems=("dead",), results=({**own, "note": "Two\nlinks."},))
+    page = plain(part_page(ItemState("a", "rejected"), part, 0, 80))
+    assert "✗ links 7 of 10 points" in page
+    assert "Two" not in page
 
 
 def test_a_page_that_is_too_long_shows_first_what_stops_the_item():
@@ -598,3 +621,39 @@ async def test_when_only_the_points_in_all_are_too_few_the_pages_say_how_many_ar
     for arguments in ([], ["item"], ["item", "1"]):
         assert main(["show", str(world.out), *arguments]) == 0
         assert capsys.readouterr().out.count(needed) == 1
+
+
+def test_when_a_criterion_lacks_points_that_says_enough():
+    problems = (
+        str(Shortfall("clear", 3, 5, "Asked.", "Vague.", needs=4)),
+        str(Shortfall("true", 5, 5, "", "", enough=True)),
+    )
+    note = "rubric gives 8 of 10 points. It needs 9 in all and at least 4 for each criterion."
+    item = ItemState("a", "rejected", problems=problems, checks=({"problems": [*problems], "note": note},))
+    assert not needed_in_all(item)
+    assert needed_in_all(dataclasses.replace(item, problems=problems[1:])) == note
+
+
+async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(world, capsys, monkeypatch):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[has_much_to_say], attempts=1)
+
+    @check
+    def has_much_to_say(ws):
+        return [f"{n}: {'It says too little about the otter. ' * 30}" for n in range(3)]
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    await world.run_one(pipeline)
+
+    def lines() -> int:
+        capsys.readouterr()
+        assert main(["show", str(world.out), "item"]) == 0
+        return len(capsys.readouterr().out.splitlines())
+
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("LINES", "100")
+    assert lines() > 45
+    monkeypatch.setenv("LINES", "45")
+    assert lines() <= 45

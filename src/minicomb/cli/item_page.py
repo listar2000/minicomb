@@ -109,7 +109,7 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
         line = Text()
         for n, cell, size in zip(used[:-1], row[:-1], widths[:-1], strict=True):
             line.append_text(pad(cell, size, right=n in (1, 5, 6))).append(" " if n == 0 else "   ")
-        fits = row[-1].cell_len <= beside
+        fits = not row[-1] or row[-1].cell_len <= beside
         if fits:
             line.append_text(row[-1])
         line.rstrip()
@@ -181,7 +181,7 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     found = many(len(part.problems), "problem") if part.problems else "passed" if part.passed else part.outcome
     title = [f"row {part.number}", _step(part), attempt, duration((part.ended_at or now) - part.started_at), cost(part)]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
-    page = flow([name, Text(found, style), *(Text(text) for text in title if text)], width)
+    page = flow([name, *filter(None, [Text(found, style), *map(Text, title)])], width)
     page.append(Text())
     for turn in part.turns:
         page += [*_turn(turn, now, width, is_verdict=part.passed is not None and turn.agent != part.agent), Text()]

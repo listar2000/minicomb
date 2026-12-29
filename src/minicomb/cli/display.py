@@ -99,7 +99,7 @@ _ENDS = ("checks_ended", "call_saved", "call_stopped", "step_ended")
 def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     printed: dict[str, tuple[object, ...]] = {}
-    agents: dict[tuple[str | None, str | int | None], str] = {}
+    agents: dict[tuple[str | None, int | None], str] = {}
     """Who has each turn, because a judge uses tools too, and several can work at once."""
 
     def know(event: Event) -> None:

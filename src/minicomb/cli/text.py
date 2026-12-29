@@ -167,8 +167,11 @@ def needed_in_all(item: ItemState) -> str:
 
 
 def points_of(result: Mapping[str, Any]) -> str:
-    """How many points a rubric that did not pass gave and needs, in its own words."""
-    return clean(result.get("note", "").partition("\n")[0].removesuffix(" What is good already:"))
+    """How many points a rubric that did not pass gave and needs, in its own words. For another check, nothing."""
+    points = re.match(
+        r".* gives \d+ of \d+ points\. It needs .*?\.(?= What is good already:$|$)", result.get("note", ""), re.M
+    )
+    return clean(points[0]) if points else ""
 
 
 def reason_of(item: ItemState) -> str:

@@ -66,6 +66,8 @@ def test_a_running_item_gets_as_many_lines_as_there_is_room_for():
     assert page(80, 12)[2].startswith("⠋ item-1 "), "one line for each"
     assert page(140, 12)[2:4] != [f"    {found}", "    → bash: ls"]
     assert page(140, 14)[1].endswith(f"   {found}"), "beside it, if it fits there"
+    items[0].last_at = -400
+    assert page(80, 14)[2].startswith("    quiet for 6:40   → bash: ls   4 problems"), "first what may need a look"
 
 
 def test_in_a_very_small_terminal_the_totals_stay():
@@ -468,5 +470,5 @@ def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_us
 
     tools = [f"   0:03  a  running   {agent} → bash: ls a pwd" for agent in ("writer", "judge", "critic")]
     assert told("a") == tools
-    assert told("a", earlier=3) == tools, "who works already is known"
+    assert told("a", earlier=8) == tools[1:], "who works already is known"
     assert told(None) == []

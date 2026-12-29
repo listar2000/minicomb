@@ -72,7 +72,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 
 When there are too many items for the screen, each gets fewer lines. If it has only one, it shows what the last checks found or what is done just now. If that is still too much, a line says how many are not shown. Those that may need a look then come first: the [quiet](glossary.md#quiet) ones, and the ones being retried. Below the page is the command that follows one item.
 
-When the run ends or you stop it, the page has a row for every item: with what the pipeline returned if it is done, and with where it was if it was cut off. Those that wait and that the last run did not get to share one. What was found in a rejected item gets more room:
+When the run ends or you stop it, the page has a row for every item: with what the pipeline returned if it is done, and with where it was if it was cut off. Items that the run did not get to have a row too, and three or more of them share one. What was found in a rejected item gets more room:
 
 ```text
 ✓ coot      done        6:01    $0.22   words: 412, photos: 3
@@ -125,7 +125,7 @@ The table has a row for each attempt of a loop, over all runs of the record, wit
 
 A row that did not come to its own end says why, such as `failed: the service is down`. Checks run in their order until one fails, so a row may also name those that did not run.
 
-Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
+Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
 ## The page of an attempt
 
