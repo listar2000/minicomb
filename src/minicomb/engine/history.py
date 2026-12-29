@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from math import inf
 from typing import Any, Literal
 
 from minicomb.engine.events import Event
@@ -105,6 +106,11 @@ class History:
 
     def __init__(self, id: str, events: Iterable[Event] = ()) -> None:
         self.id = id
+        self.steps: dict[tuple[int, str], tuple[float, float]] = {}
+        """When each step began and ended, by the run of the item and the step's name. One without an end has `inf`."""
+        self.found: list[Part] = []
+        """For each saved call that a run found again, what it did when it was made. A loop, a `verify` or a `solve` has
+        the time at which it was found, and so does a step in `steps`."""
         self._parts: list[Part] = []
         self._run = 0
         self._ended = True
@@ -126,6 +132,11 @@ class History:
     def parts(self) -> list[Part]:
         """In the order they started."""
         return sorted(self._parts, key=lambda part: part.started_at)
+
+    @property
+    def begun(self) -> list[Part]:
+        """The steps that run now and in which nothing else happened yet, without the pipeline's own around them."""
+        return [Part(0, self._run, step, at) for step, at in self._steps.items() if "/" in step]
 
     def apply(self, event: Event) -> None:
         if event.item == self.id:
@@ -152,10 +163,16 @@ class History:
             case "step_started":
                 self._steps.pop(step.rpartition("/")[0], None)
                 self._steps[step] = event.at
+                self.steps[self._run, step] = event.at, inf
             case "step_ended":
+                self.steps[self._run, step] = self.steps[self._run, step][0], event.at
                 self._end_step(step, event.at, data["outcome"])
             case "call_reused":
                 self._reusing.add(step)
+                made = [part for part in self._parts if (part.step, part.call) == (step, event.call)]
+                for part in (part for part in made if part.run == made[-1].run):
+                    times = (event.at, event.at) if event.call else (part.started_at, part.ended_at)
+                    self.found.append(Part(0, self._run, step, *times, event.call, part.agent))
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":

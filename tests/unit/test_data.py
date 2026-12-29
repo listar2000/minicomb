@@ -17,7 +17,19 @@ from tests.support.fakes import FakeTrialRunner
 from tests.support.world import score
 
 ROOT = Path(__file__).parents[2]
-NAMED_BY_THE_RUN = {"heron", "writer", "judge", "editor", "painter", "solver", "clear", "true", "rain", "title"}
+NAMED_BY_THE_RUN = {
+    "heron",
+    "is_long",
+    "writer",
+    "judge",
+    "editor",
+    "painter",
+    "solver",
+    "clear",
+    "true",
+    "rain",
+    "title",
+}
 
 
 @check

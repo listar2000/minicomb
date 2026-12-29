@@ -45,6 +45,7 @@ from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
 from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
+from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, closest, instead
 from minicomb.settings import load_settings
 
@@ -69,6 +70,7 @@ class _Command:
 _DOCS = f"https://github.com/listar2000/minicomb/blob/v{version('minicomb')}/docs"
 _RECORD = "the folder that --out named"
 _ITEM = "an item's ID, which is the name of its folder"
+_GRAPH = "draw the stages of the pipeline, with how its items stand in each and how they moved"
 
 _COMMANDS = {
     "run": _Command(
@@ -98,16 +100,17 @@ _COMMANDS = {
         ),
     ),
     "watch": _Command(
-        usage="watch RECORD [ITEM]",
+        usage="watch RECORD [ITEM | --graph]",
         summary="follow a run or an item as it goes",
         about="Follow a run from another terminal until it ends. With an item, follow what its agents do. Ctrl-C stops "
         "the watching, not the run.",
         arguments={"RECORD": _RECORD, "ITEM": _ITEM},
+        options={"--graph": _GRAPH},
         exit_code="that of the run; with an item, 0 if it is done and 1 if not",
-        examples=("watch runs/june", "watch runs/june heron"),
+        examples=("watch runs/june", "watch runs/june --graph", "watch runs/june heron"),
     ),
     "show": _Command(
-        usage="show RECORD [ITEM [ATTEMPT]] [--json]",
+        usage="show RECORD [ITEM [ATTEMPT] | --graph] [--json]",
         summary="see how a run, an item or an attempt went",
         about="Show how a run went. With an item, show each of its attempts, what stopped it, what it returned and "
         "where its files are. With an attempt, show what the agent did and what the checks found.",
@@ -116,9 +119,15 @@ _COMMANDS = {
             "ITEM": _ITEM,
             "ATTEMPT": "the number that the item's page gives it",
         },
-        options={"--json": "print all of it as JSON, for a program"},
+        options={"--graph": _GRAPH, "--json": "print all of it as JSON, for a program"},
         exit_code="0, or 2 if there is no such record, item or attempt",
-        examples=("show runs/june", "show runs/june heron", "show runs/june heron 2", "show runs/june --json"),
+        examples=(
+            "show runs/june",
+            "show runs/june --graph",
+            "show runs/june heron",
+            "show runs/june heron 2",
+            "show runs/june --json",
+        ),
     ),
 }
 
@@ -415,6 +424,8 @@ def _say(text: str) -> None:
 
 def _open(command: str, options: argparse.Namespace) -> Record:
     """The record that was named. For an item in its place, raise an error with the command that was probably meant."""
+    if options.graph and options.item:
+        raise SettingsError("--graph draws a whole run, so it takes no item")
     path = Path(os.path.abspath(options.record))  # Without `..`, because a folder around it may be a record.
     item, *attempt = [options.item, *filter(None, [vars(options).get("attempt")])]
     if is_record(path):
@@ -445,7 +456,9 @@ def _watch(options: argparse.Namespace) -> int:
     if goes_on():
         note = "Ctrl-C stops only the watching. The run goes on."
         try:
-            with display(events[:-1], item=options.item, note=lambda: note, watch=_watching(record)) as show:
+            with display(
+                events[:-1], item=options.item, graph=options.graph, note=lambda: note, watch=_watching(record)
+            ) as show:
                 seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
                 while True:
                     started = time.monotonic()
@@ -458,9 +471,10 @@ def _watch(options: argparse.Namespace) -> int:
                     time.sleep(max(0.2, 4 * (time.monotonic() - started)))
                     phase, events = _read(record)
         except KeyboardInterrupt:
-            _say(f"The run goes on. To follow it again: {_watching(record, options.item)}")
+            again = _watching(record, options.item) + (" --graph" if options.graph else "")
+            _say(f"The run goes on. To follow it again: {again}")
             raise
-    return _finish(record, options.item)
+    return _finish(record, options.item, graph=options.graph)
 
 
 def _watching(record: Record, item: str | None = None) -> str:
@@ -483,14 +497,14 @@ def _show(options: argparse.Namespace) -> int:
         elif options.item:
             data = history_data(record, state.items[options.item], parts, now)
         else:
-            data = run_data(record, phase, state, now)
+            data = run_data(record, phase, state, Stages(events), now)
         print_json(data)
     elif options.attempt:
         print_all(*describe_part(record, state, options.item, parts, options.attempt))
     elif options.item:
         print_all(*describe_item(record, phase, state, options.item, parts))
     else:
-        print_all(*describe_run(record, phase, state))
+        print_all(*describe_run(record, phase, state, Stages(events) if options.graph else None))
     return 0
 
 
@@ -506,14 +520,14 @@ def _read(record: Record) -> tuple[Phase, list[Event]]:
     return "died", [*events, Event("run_ended", at=events[-1].at)] if events else []
 
 
-def _finish(record: Record, item: str | None = None) -> int:
+def _finish(record: Record, item: str | None = None, *, graph: bool = False) -> int:
     """Show how a run or an item went, and return its exit code."""
     phase, events = _read(record)
     state = fold(events)
     if item:
         print_all(*describe_item(record, phase, state, item, History(item, events).parts))
     else:
-        print_all(*describe_run(record, phase, state))
+        print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
     ids = [item] if item else asked_for(state)
     return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
 

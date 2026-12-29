@@ -1722,6 +1722,7 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
+    { name = "netext" },
     { name = "python-dotenv" },
     { name = "rich" },
 ]
@@ -1753,6 +1754,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "modal", marker = "extra == 'modal'", specifier = ">=1.7.1" },
+    { name = "netext", specifier = ">=0.5,<0.6" },
     { name = "python-dotenv", specifier = ">=1.2" },
     { name = "rich", specifier = ">=13.7" },
     { name = "sail", marker = "extra == 'sail'", specifier = ">=0.26" },
@@ -1927,6 +1929,26 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2d/ad/11baabd93bdc6ca729f0efe23d574c70b0eea50093db9271a5fdd1732207/multidict-7.3.0-cp315-cp315t-win_amd64.whl", hash = "sha256:609d6f1156188a662abda8cac37c1ed4f74f775f31c85a67f3e41368cd57acd8", size = 106548, upload-time = "2026-12-15T17:15:04.08Z" },
     { url = "https://files.pythonhosted.org/packages/d9/33/1c927987e5700493261dcfc5cfde49f086550d104aed180099b54ba70c70/multidict-7.3.0-cp315-cp315t-win_arm64.whl", hash = "sha256:0aebbce539ddc55734906497433aecb4b3229d4729551818cbd04c0e72227483", size = 104313, upload-time = "2026-12-15T17:14:41.705Z" },
     { url = "https://files.pythonhosted.org/packages/ec/38/b3f8b95b76e9d02532d6fffce4ff475ab2e0968b9d25fbcb1041424f5fac/multidict-7.3.0-py3-none-any.whl", hash = "sha256:d1d864bdcc5bc0e1cbd1d0c2a4ade7ce7e5474955440a60fb1fd6d0196657fdb", size = 29875, upload-time = "2026-12-15T17:14:39.641Z" },
+]
+
+[[package]]
+name = "netext"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cachetools" },
+    { name = "rich" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b1/7b/d34a88ba97472fa1ddbe8a1904777008690ed5fa43474855c59e79f0c948/netext-0.5.0.tar.gz", hash = "sha256:621bfd5153d3f3f17c8caee7bada7dbd6d05b209e4afb59498e1292a924d61bd", size = 301911, upload-time = "2026-06-02T08:07:52.256Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f7/7e/af1fe0ec385d73a32cbec971d2b3c17ed3a4344e7d4bc513cb906c3cafab/netext-0.5.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:aacf4d8e821560bd9cfb4d15541423d6489cb9c398d68d40dbdb25af3975f879", size = 601140, upload-time = "2026-06-02T08:07:42.435Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/bd/1ba5a9c200c09c9c38303c0d1a590cbef2e6e83e14940205a19975172dd6/netext-0.5.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:190c4c4375a537f4aeece8a0ef98c5a602248c0ad5d96359587270a7c7a59a4a", size = 584317, upload-time = "2026-06-02T08:07:44.069Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/5e/e657252d4845165fe3027c8efecca96dcd77bbe21aca2f7cb58c487ed2ad/netext-0.5.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:298dc2511c3901178000636f1c99e6299b97fae536936c208bcb4eef4514cda7", size = 627386, upload-time = "2026-06-02T08:07:45.475Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/87/5ba293a3588c2e5ad4afa77f724055ec16324ab2bcd3156d32a1888c7f95/netext-0.5.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:3e44a04401bc0911d5cadcfec4d15ae494327b4ac9208c99c49ff9255c68ce64", size = 634614, upload-time = "2026-06-02T08:07:46.831Z" },
+    { url = "https://files.pythonhosted.org/packages/64/d2/8a648584e0cbee6e78187f370d956d7ac5e5bf6419a41bfc2617454cfb7b/netext-0.5.0-cp310-abi3-musllinux_1_1_aarch64.whl", hash = "sha256:e12e75cc47238a566f83fed8b39a3d06afe3b2e52040d0109ef8c750a32f621a", size = 803263, upload-time = "2026-06-02T08:07:48.306Z" },
+    { url = "https://files.pythonhosted.org/packages/20/21/eded3ce214e11cd18b6bc618cebfd1b06f589f05fbbacf7d4df23b12eed5/netext-0.5.0-cp310-abi3-musllinux_1_1_x86_64.whl", hash = "sha256:5922b1d909ab8162ec6f6c4ed564eff2f8906fa7c21541a0d12e69ecda55ded0", size = 844830, upload-time = "2026-06-02T08:07:49.642Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/0d/1dee9354716a3bfc73b9694410ad02007e6b80b419da0cb6f1ea1ba97af5/netext-0.5.0-cp310-abi3-win_amd64.whl", hash = "sha256:d3a7bb0e50b75c1e06de8398ef0f210d1f4ab181da325d7baed1f78c9680b769", size = 478893, upload-time = "2026-06-02T08:07:50.913Z" },
 ]
 
 [[package]]

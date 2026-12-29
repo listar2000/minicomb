@@ -14,15 +14,22 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
 
+from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import at_work, doing, goes_on, live_page, quiet_for, quiet_s, retry_or_trials, to_follow
-from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, in_short, pad, reason_of
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.history import History
+from minicomb.engine.stages import Stages
 
 
 def display(
-    earlier: Sequence[Event] = (), *, item: str | None = None, note: Callable[[], str] = str, watch: str = ""
+    earlier: Sequence[Event] = (),
+    *,
+    item: str | None = None,
+    graph: bool = False,
+    note: Callable[[], str] = str,
+    watch: str = "",
 ) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
     thread.
@@ -38,7 +45,7 @@ def display(
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console, earlier, item, note, watch) if in_terminal else _print_changes(earlier, item)
+    return _draw(console, earlier, item, graph, note, watch) if in_terminal else _print_changes(earlier, item)
 
 
 @contextmanager
@@ -46,11 +53,13 @@ def _draw(
     console: Console,
     earlier: Sequence[Event] = (),
     item: str | None = None,
+    graph: bool = False,
     note: Callable[[], str] = str,
     watch: str = "",
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = History(item, earlier) if item else None
+    stages = Stages(earlier) if graph else None
     lock = threading.Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
     last_width = console.width
 
@@ -62,13 +71,15 @@ def _draw(
         last_width = width
         with lock:
             now = time.time()
-            follow = to_follow(state, watch, now) if watch and not item else Text()
-            notes = [follow] if follow and follow.cell_len < width else []  # A command that is cut helps nobody.
+            hints = to_follow(state, watch, now, graph=bool(stages)) if watch and not item else []
+            notes = [hint for hint in flow(hints, width) if hint.cell_len < width]  # One that is cut helps nobody.
             notes += [Text(note(), "dim")] if note() else []
             below = [Text(), *notes] if notes and height > 12 else []
             room = height - 1 - len(below)
             if history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
+            elif stages:
+                lines = graph_page(state, stages.read(state.items), now, width, room)
             else:
                 lines = live_page(state, now, width, room)
         return Group(Text(), *(cut(line, width) for line in [*lines, *below]))
@@ -85,8 +96,8 @@ def _draw(
             state.apply(event)
             if resumed:
                 console.print(*goes_on(state), sep="\n", soft_wrap=True)
-            if history:
-                history.apply(event)
+            for reader in filter(None, (history, stages)):
+                reader.apply(event)
         live.start()
 
     try:

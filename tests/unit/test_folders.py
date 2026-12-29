@@ -11,14 +11,15 @@ FILES = sorted(path.relative_to(SOURCE).as_posix() for path in SOURCE.rglob("*.p
 FILES.remove("__init__.py")  # It passes on names from everywhere.
 
 SHARED = "archive|errors|protocols|settings|workspace"
-EVENTS = "(events|history|shortfall)"
+EVENTS = "(events|history|shortfall|stages)"
+PAGES = ("display", "run_page", "graph_page", "item_page")
 MAY_IMPORT = {
     **{f"{name}.py": rf"({SHARED})\b" for name in SHARED.split("|")},
     "engine": rf"({SHARED}|engine)\b",
     "pipeline": rf"({SHARED}|engine|pipeline)\b",
     "harbor.py": rf"({SHARED}|engine|pipeline)\b",
     "cli": rf"({SHARED}|engine|cli)\b",
-    **{f"cli/{name}.py": rf"({SHARED}|engine\.{EVENTS}|cli)\b" for name in ("display", "run_page", "item_page")},
+    **{f"cli/{name}.py": rf"({SHARED}|engine\.{EVENTS}|cli)\b" for name in PAGES},
     "plugins": r"(archive|errors|protocols)\b|settings\.\w*Settings$",
 }
 
