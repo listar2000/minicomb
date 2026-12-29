@@ -135,6 +135,68 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
         assert trial.error is None if reason is None else reason in trial.error
 
 
+@pytest.mark.parametrize("folder", ["agent", "steps/second/agent"])
+@pytest.mark.parametrize(
+    ("replies", "is_cut_off"),
+    [
+        (["", '402: {"message":"Insufficient credits"}'], True),
+        (['harbor-endpoint API error (429): {"message":"Slow down"}'], True),
+        (["Connection error.: read ECONNRESET"], True),
+        (["Stream ended without finish_reason"], True),
+        (["Provider returned error"], True),
+        (["503: overloaded", ""], False),
+        (["400: maximum context length is 32768 tokens"], False),
+        (["Provider finish_reason: content_filter"], False),
+        (['403: {"message":"Your input was flagged"}'], False),
+        (['403: {"message":"No","metadata":{"error_type":"content_policy_violation"}}'], False),
+        (['400: {"message":"Provider returned error","metadata":{"raw":"maximum context length"}}'], False),
+        ([], False),
+    ],
+    ids=[
+        "no money",
+        "too many requests, in the words of another API",
+        "no connection",
+        "half an answer",
+        "half an answer, in the words of a gateway",
+        "a call that worked when repeated",
+        "a full context",
+        "a refusal",
+        "a refusal with a status",
+        "a refusal with a status and a type",
+        "a full context, in the words of a gateway",
+        "no reply",
+    ],
+)
+@pytest.mark.parametrize("reward", [0, 1])
+async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(
+    run, folder, replies, is_cut_off, reward
+):
+    # What `pi` prints. It exits with 0 after any of these, so Harbor reports no error.
+    good = {"stopReason": "stop", "content": "One line\u2028and another."}
+    ends = [{"stopReason": "error", "errorMessage": reply} if reply else good for reply in replies]
+    said = [json.dumps({"type": "turn_end", "message": end}, separators=(",", ":"), ensure_ascii=False) for end in ends]
+    # Harbor breaks the line at U+2028 when it filters the log.
+    log = "\n".join([*said, '{"type":"agent_settled"}']).replace("\u2028", "\u2028\n")
+    write = f"""
+for trial in folder.glob("task__*"):
+    (trial / {folder!r}).mkdir(parents=True)
+    (trial / {folder!r} / "pi.txt").write_text({log!r})
+"""
+    for trial in await run(result({"reward": reward}) + write):
+        assert trial.reward == (None if is_cut_off else reward)
+        assert not is_cut_off or replies[-1] in trial.error
+
+
+async def test_a_solver_that_was_too_slow_keeps_its_reward_although_its_last_call_had_failed(run):
+    log = '{"type":"turn_end","message":{"stopReason":"error","errorMessage":"503: overloaded"}}'
+    write = f"""
+for trial in folder.glob("task__*"):
+    (trial / "agent").mkdir()
+    (trial / "agent/pi.txt").write_text({log!r})
+"""
+    assert [trial.reward for trial in await run(result({"reward": 0}, "AgentTimeoutError") + write)] == [0, 0]
+
+
 @pytest.mark.parametrize(
     "script",
     [

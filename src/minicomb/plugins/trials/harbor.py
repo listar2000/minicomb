@@ -48,6 +48,13 @@ _LOG_S = 60
 _LATE_S = 12
 """How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
+_SERVICE_FAILED = re.compile(
+    r"^(\S+ API error \()?(40[1-489]|429|5\d\d)\b(?!.*(flagged|refusal|content_policy))"
+    r"|(connection|network|server).?error|timed out|stream ended|^provider returned error",
+    re.IGNORECASE | re.DOTALL,
+)
+"""How `pi` says that the model's service is at fault. A refusal or a full context, often a 400, is the solver's own."""
+
 
 class HarborRunner:
     def __init__(self, *, env: Mapping[str, str] | None = None, **job: Any) -> None:
@@ -228,11 +235,26 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     # Harbor does not notice every fault of the service: Claude Code tries a refused key again until its time is up.
     if any(part["exception_info"] and (part["agent_result"] or {}).get("n_output_tokens") == 0 for part in parts):
         return Trial(None, folder, f"the solver's model never answered: {error}", usage)
+    # And `pi` ends without an error when it gives up on a call to its model.
+    for log in [] if faults else [*folder.glob("agent/pi.txt"), *folder.glob("steps/*/agent/pi.txt")]:
+        if _SERVICE_FAILED.search(reason := _last_error(log)):
+            return Trial(None, folder, f"the solver's model stopped answering: {reason}", usage)
     if len(rewards) > 1 and "reward" not in rewards:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
         return Trial(None, folder, error, usage)
     reward = rewards["reward"] if "reward" in rewards else next(iter(rewards.values()))
     return Trial(float(reward), folder, usage=usage)
+
+
+def _last_error(log: Path) -> str:
+    """Why the last call in a log of `pi` failed. It is empty if the call did not fail."""
+    last: dict[str, Any] = {}
+    for line in log.read_text(errors="replace").split("\n"):
+        if line.startswith('{"type":"turn_end"'):
+            last = {}
+            with suppress(ValueError):  # Harbor breaks a line at some characters of the answer in it.
+                last = json.loads(line)["message"]
+    return last.get("errorMessage") or "" if last.get("stopReason") == "error" else ""
 
 
 async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:
