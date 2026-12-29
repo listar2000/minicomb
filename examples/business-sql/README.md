@@ -44,7 +44,7 @@ The task's tests compare the rows of the solver's query and of the right one on 
 
 ## What one run made
 
-All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol as the judge and DeepSeek V4.1 Flash as the solver. The first pass took 9:50 minutes and $4.39, and 3 of 8 were done. A judge had misread two sentences of ours. We corrected them and had the five rejected drafts judged again: 5 of 8 were done. We also corrected how the tests compare accented letters, and repeated item 4 from step 5. In all, it cost $6.69: $4.98 for the author, $1.37 for the judge, and an estimated $0.33 for the solver and the sandboxes.
+All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol as the judge and DeepSeek V4.1 Flash as the solver. The first pass took 9:50 minutes and $4.39, and 3 of 8 were done. A judge had misread two sentences of ours. We corrected them and had the five rejected drafts judged again: 5 of 8 were done. We also corrected how the tests compare accented letters, and repeated item 4 from step 5. In all, it cost $6.69: $4.98 for the author, $1.37 for the judge, and an estimated $0.33 for the solver and the sandboxes. After the run, a review changed some checks and the tests' comparison of rows, and the author is now told that no column may have a default that reads the clock. The finished tasks and the solver's answers pass with the new code too.
 
 | Item | Outcome |
 | --- | --- |

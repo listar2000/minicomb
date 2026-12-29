@@ -8,7 +8,7 @@ Minicomb is a Python framework for pipelines in which AI agents do the work and 
 
 ## What you can build
 
-- **RL environments and benchmarks.** Agents write tasks for [Harbor](https://www.harborframework.com), which runs other agents at them and grades the work. Minicomb has Harbor prove that a task's own solution passes and an empty one does not, and let a model try the task several times. It shows your agent how that went, so that it can make the task harder or fairer.
+- **RL environments and benchmarks.** Agents write tasks for [Harbor](https://www.harborframework.com), which runs other agents at them and grades the work. Minicomb has Harbor prove that a task's own solution passes and an empty one does not, and let a model try the task several times. It shows your agent how that went, so that it can make the task harder or fairer. Some of [the examples](examples/README.md) follow processes that labs have published.
 - **Sources and ideas.** Agents research a question, and checks compare each quote with the saved source. [This example](examples/cloud-task-sourcing/README.md) turns questions about how real systems fail into ideas for tasks.
 - **Anything else that is files and can be checked,** such as datasets, documentation, websites, reports or ported code.
 
@@ -170,7 +170,7 @@ For a pipeline that makes tasks, such as the one at the top, [Harbor](docs/harbo
 | [Endpoints](docs/endpoints/README.md) | Vercel AI Gateway, Amazon Bedrock, another service, or your own. |
 | [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, Sail, or your own. |
 | [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
-| [Example](examples/cloud-task-sourcing/README.md) | A whole pipeline, with its prompt, checks, rubric and settings. |
+| [Examples](examples/README.md) | Whole pipelines, with their prompts, checks, settings and inputs. |
 | [Glossary](docs/glossary.md) | The one name we use for each concept. |
 
 Minicomb is young. Until version 1.0, settings and interfaces may change from one version to the next, and the [release notes](https://github.com/listar2000/minicomb/releases) say how.
