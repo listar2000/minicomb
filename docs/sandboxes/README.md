@@ -14,7 +14,7 @@ image = "python:3.12"
 | What you need | Docker | An account, and the extra `modal` | An account, and the extra `sail` |
 | What it costs | Nothing | What Modal charges | What Sail charges |
 | Images | Any with bash | Any with bash | Those based on Debian or Ubuntu |
-| Docker inside a sandbox | Does not work | Works with `runtime = "vm"` | Works |
+| Docker inside a sandbox | Does not work | Works | Works |
 | An agent with `network = false` | Does not work | Reaches only the service of its model | Reaches only the service of its model |
 
 These three are built in. For any other platform, [write your own](custom.md).

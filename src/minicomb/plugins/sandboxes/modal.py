@@ -98,11 +98,11 @@ LATE_S = 12
 
 
 class ModalProvider:
-    def __init__(self, runtime: SandboxRuntime | None = None) -> None:
-        """`runtime` "vm" gives each sandbox its own Linux kernel, which Docker needs. None lets Modal choose."""
-        if runtime not in (None, *get_args(SandboxRuntime)):
+    def __init__(self, runtime: SandboxRuntime = "vm") -> None:
+        """`runtime` "vm" gives each sandbox its own Linux kernel. "gvisor" imitates one, and Docker fails there."""
+        if runtime not in get_args(SandboxRuntime):
             raise SettingsError(f'no such runtime "{runtime}"; use {" or ".join(get_args(SandboxRuntime))}')
-        self._runtime: SandboxRuntime | None = runtime
+        self._runtime: SandboxRuntime = runtime
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         policy = None if spec.network or not spec.reachable else _only(spec.reachable)

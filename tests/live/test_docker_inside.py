@@ -21,14 +21,8 @@ services:
 """
 
 
-@pytest.mark.parametrize(
-    ("cloud", "options"),
-    [
-        pytest.param("modal", {"runtime": "vm"}, id="modal", marks=needs(*CLOUDS["modal"])),
-        pytest.param("sail", {}, id="sail", marks=needs(*CLOUDS["sail"])),
-    ],
-)
-async def test_containers_in_a_sandbox_can_talk_to_each_other(cloud, options, tmp_path):
+@pytest.mark.parametrize("cloud", [pytest.param(name, marks=needs(*keys)) for name, keys in CLOUDS.items()])
+async def test_containers_in_a_sandbox_can_talk_to_each_other(cloud, tmp_path):
     (tmp_path / "Dockerfile").write_text(
         "FROM python:3.12\nRUN apt-get update && apt-get install -y docker.io docker-compose\n"
     )
@@ -37,7 +31,7 @@ async def test_containers_in_a_sandbox_can_talk_to_each_other(cloud, options, tm
     (files / "Dockerfile").write_text("FROM python:3.12-slim\nRUN echo built > /built\n")
     (files / "compose.yaml").write_text(COMPOSE)
 
-    sandbox = await load_plugin("sandbox", cloud, options).create(SandboxSpec(build=tmp_path, lifetime_s=600))
+    sandbox = await load_plugin("sandbox", cloud, {}).create(SandboxSpec(build=tmp_path, lifetime_s=600))
     try:
         await sandbox.upload(files, "/workspace")
         started = await sandbox.exec(
