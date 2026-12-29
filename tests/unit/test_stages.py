@@ -280,6 +280,19 @@ async def test_what_ends_a_loop_was_not_sent_back(world):
     assert stage.items == critic.items == {"item": "done"}, "the pipeline went on without them"
 
 
+async def test_a_round_can_begin_with_checks(world):
+    @step
+    async def pipeline(ws):
+        while not (await verify(ws, [is_long])).passed:
+            await Agent("writer").work(ws, "Write page.md.")
+
+    world.agent(
+        "writer", lambda turn: turn.write("page.md", "Fog." if len(world.turns("writer")) < 2 else "Rain falls.")
+    )
+    await world.run_one(pipeline, {"page.md": ""})
+    assert "↺ 2 back to checks" in draw(world)
+
+
 async def test_what_comes_after_a_saved_call_comes_from_it(world):
     seen = []
 

@@ -101,7 +101,7 @@ def _cards(state: RunState, stages: Mapping[Name, Stage], now: float, width: int
     """What there is to say about each stage. All have as many lines, so that the arrows between them are straight."""
     at = Counter(id for stage in stages.values() for id, status in stage.items.items() if status == "running")
     alone = {id for id, count in at.items() if count == 1}
-    cards = {name: _card(state, stages[name], alone, now, width) for name in stages}
+    cards = {name: _card(state, stages, name, alone, now, width) for name in stages}
     longest = max(map(len, cards.values()))
     lines = [n for n in range(longest) if n != 1 or any(card[1] for card in cards.values())]
     if len(lines) > most:
@@ -110,9 +110,12 @@ def _cards(state: RunState, stages: Mapping[Name, Stage], now: float, width: int
     return {name: [pad(cut(card[n], width), width) for n in lines[:most]] for name, card in filled.items()}
 
 
-def _card(state: RunState, stage: Stage, alone: Set[str], now: float, width: int) -> list[Text]:
+def _card(
+    state: RunState, stages: Mapping[Name, Stage], name: Name, alone: Set[str], now: float, width: int
+) -> list[Text]:
     """What matters most comes first, because the end may be cut. Whether an item retries or is quiet is known only for
     all that it does, so a card says it of those that are at this stage `alone`."""
+    stage = stages[name]
     title, step = _named(state, stage)
     stand = Counter(stage.items.values())
     running = [state.items[id] for id, status in stage.items.items() if status == "running" and id in alone]
@@ -125,7 +128,7 @@ def _card(state: RunState, stage: Stage, alone: Set[str], now: float, width: int
         figures.append(Text(cost(stage)))
     lines += flow(figures, width)
     for (there, agent), times in stage.back.items():
-        to = agent or there.rpartition("/")[2] or state.pipeline
+        to = agent or there.rpartition("/")[2] or _named(state, stages[there, agent])[0]
         lines.append(Text(f"↺ {times} back to {clean(to)}", _SENT_BACK))
     if stage.sent_back:
         lines.append(Text(f"↺ {len(stage.sent_back)}/{stage.attempts} sent back", _SENT_BACK))
