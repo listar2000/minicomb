@@ -47,11 +47,34 @@ def load_pipeline(reference: str) -> Step:
     return found
 
 
-def check_run(pipeline: Step, items: Path | None, settings: Settings, *, only: Collection[str] = ()) -> list[str]:
-    """The IDs of the items that `run_pipeline` would run in a new record. Start nothing, and raise `SettingsError` for
-    what it would."""
+def check_run(
+    pipeline: Step,
+    items: Path | None,
+    settings: Settings,
+    out: Path | None = None,
+    *,
+    only: Collection[str] = (),
+    again: Collection[Literal["rejected", "failed"]] = ("failed",),
+    redo: Collection[str] = (),
+) -> list[str]:
+    """The IDs of the items that `run_pipeline` would run, in a new record if `out` is None. Start nothing, and raise
+    `SettingsError` for what it would."""
     folders, _ = _prepare(pipeline, items, settings, only)
-    return list(folders)
+    if out is None:
+        return list(folders)
+    record = RecordWriter(out, Secrets(()))
+    record.check(pipeline.name)
+    return _to_run(record, folders, again, _items_that_called(redo, out))
+
+
+def _to_run(
+    record: RecordWriter,
+    folders: Collection[str],
+    again: Collection[Literal["rejected", "failed"]],
+    redone: Collection[str],
+) -> list[str]:
+    status = {id: record.item(id).status() for id in folders}
+    return [id for id in folders if status[id] is None or status[id] in again or id in redone]
 
 
 async def run_pipeline(
@@ -88,13 +111,10 @@ async def run_pipeline(
 
     def make_ready() -> list[str]:
         """The items to run, after forgetting what they should not reuse."""
-        chosen = []
-        for id in folders:
+        chosen = _to_run(record, folders, again, redone)
+        for id in chosen:
             item = record.item(id)
-            status = item.status()
-            if status is None or status in again or id in redone:
-                item.restart(forgive=status == "rejected" and status in again, redo=redo)
-                chosen.append(id)
+            item.restart(forgive=item.status() == "rejected" and "rejected" in again, redo=redo)
         return chosen
 
     async def run_item(id: str) -> None:

@@ -163,7 +163,7 @@ def pad(text: Text | str, width: int, *, right: bool = False) -> Text:
 
 def flow(parts: Sequence[Text], width: int) -> list[Text]:
     """Put parts on one line, and on the next when they do not fit."""
-    lines = [parts[0].copy()]
+    lines = [part.copy() for part in parts[:1]]
     for part in parts[1:]:
         if lines[-1].cell_len + 3 + part.cell_len <= width:
             lines[-1].append("   ").append_text(part)

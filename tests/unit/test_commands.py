@@ -223,12 +223,57 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
     capsys.readouterr()
 
     assert main(command) == 1, "newt is still rejected"
-    resumed = capsys.readouterr().out
+    first, _, resumed = capsys.readouterr().out.partition("\n")
+    assert first == "There is nothing left to run. 1 done and 1 rejected stay as they are."
     assert "✓ 1 done   ✗ 1 rejected" in resumed
     assert "too shy" in resumed, "it is why the exit code is 1"
     assert "0:00  heron" not in resumed, "that was in the first run"
     assert main(["watch", "june"]) == 1
     assert capsys.readouterr().out == resumed
+
+
+def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
+    write("improves", "    if not ws.exists('good'):\n        raise Reject('too shy')\n")
+    for id in ("heron", "newt", "owl"):
+        Path("items", id).mkdir(parents=True)
+    Path("items/heron/good").touch()
+    command = ["run", "improves.py:pipe", "items", "--out", "june"]
+
+    def said(*options: str) -> str:
+        main([*command, *options])
+        return capsys.readouterr().out
+
+    assert "goes on" not in said("--only", "heron", "--only", "newt")
+    assert "last run" not in said("--dry")
+    plan = "This run goes on with 1 item. 1 done and 1 rejected stay as they are."
+    assert f"\n{plan}\nReady to run." in said("--dry")
+    assert "with 1 item. 1 rejected stays as it is." in said("--dry", "--only", "newt", "--only", "owl")
+    assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
+    assert "There is nothing left to run. 1 done stays as it is.\n" in said("--dry", "--only", "heron")
+    assert "with 1 item.\n" in said("--dry", "--only", "heron", "--redo", "pipe")
+    assert list(open_record(Path("june")).state().items) == ["heron", "newt"], "--dry started nothing"
+
+    resumed = said()
+    assert resumed.startswith(f"{plan}\n")
+    assert re.search(r"3 items +0:00 +\$0\.00 +0 tokens +last run 0:00 \$0\.00", resumed)
+
+
+def test_dry_finds_a_record_that_a_run_could_not_use(capsys):
+    for name in ("sings", "swims"):
+        write(f"{name}_first", "    pass\n")
+    source = Path("swims_first.py").read_text().replace("def pipe", "def swim")
+    Path("swims_first.py").write_text(source)
+    assert main(["run", "sings_first.py:pipe", "--out", "june"]) == 0
+    Path("notes").mkdir()
+    Path("notes/a.md").touch()
+    capsys.readouterr()
+
+    assert main(["run", "swims_first.py:swim", "--out", "june", "--dry"]) == 2
+    assert "june is a record of pipe, not of swim" in capsys.readouterr().err
+    assert main(["run", "sings_first.py:pipe", "--out", "notes", "--dry"]) == 2
+    assert "notes is not empty and holds no record" in capsys.readouterr().err
+    assert main(["run", "sings_first.py:pipe", "--out", "june", "--dry", "--redo", "swim"]) == 2
+    assert "has called swim" in capsys.readouterr().err
 
 
 def test_only_visible_folders_are_items():

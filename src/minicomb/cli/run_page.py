@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import accumulate
 from typing import Any
@@ -33,6 +33,7 @@ from minicomb.cli.text import (
     tokens,
 )
 from minicomb.engine.events import ItemState, RunState, Status
+from minicomb.engine.history import Spent
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
@@ -172,7 +173,7 @@ def _grid(items: Sequence[ItemState], now: float, width: int, alike: Sequence[Te
         return max(Text(text).cell_len for text in (*texts, least))
 
     width = max(width - 2, 1)  # A terminal may draw a character wider than expected, and it shows ^C at the end.
-    times = widest((duration(_seconds(item, now)) for item in items), "time")
+    times = widest((duration(item.seconds(now)) for item in items), "time")
     costs = widest((cost(item) for item in items), "$0.00+")
     ids = widest([clean(item.id) for item in items] + [each.plain for each in alike], "item")
     without = _Grid(width, 0, times, costs)
@@ -212,7 +213,7 @@ def _row(
         "   ",
         pad(Text(item.status, "" if item.status == "running" else style), _STATUS),
         "   ",
-        pad(duration(_seconds(item, now)) if figures else "", grid.times, right=True),
+        pad(duration(item.seconds(now)) if figures else "", grid.times, right=True),
         "   ",
         pad(cost(item) if figures else "", grid.costs, right=True),
     )
@@ -226,12 +227,6 @@ def _row(
 
 def _indented(grid: _Grid, text: Text | str) -> Text:
     return Text("    ").append_text(cut(text, grid.page - 4))
-
-
-def _seconds(item: ItemState, now: float) -> float:
-    if item.cut_off:
-        return item.cut_off.seconds
-    return (item.ended_at or now) - (item.started_at or now)
 
 
 def _running(grid: _Grid, item: ItemState, now: float, *, below: bool) -> list[Text]:
@@ -350,9 +345,25 @@ def _too_many(rows: list[int], room: int) -> int:
 # The totals
 
 
+def goes_on(before: RunState, ids: Collection[str], only: Collection[str]) -> str:
+    """What a run does in a record that has one already: which items it runs, and which it leaves as they are."""
+    kept = [item.status for id, item in before.items.items() if id not in ids and (id in only or not only)]
+    counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
+    runs = f"This run goes on with {many(len(ids), 'item')}." if ids else "There is nothing left to run."
+    if not counts:
+        return runs
+    return f"{runs} {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
+
+
 def _totals(state: RunState, now: float, width: int) -> list[Text]:
     title = [Text(clean(state.pipeline), "bold"), Text(many(len(state.items), "item"))]
     title += [Text(duration(state.seconds(now))), Text(cost(state)), Text(f"{tokens(state.tokens)} tokens", "dim")]
+    if state.some_cost_unknown:
+        title.append(Text("a part of the cost was not reported", "dim"))
+    if last := state.last_run(now):
+        seconds, usd, unknown = last
+        spent = cost(Spent(cost_usd=usd, some_cost_unknown=unknown))
+        title.append(Text(f"{'last' if state.ended_at else 'this'} run {duration(seconds)} {spent}", "dim"))
     counts = [
         Text(f"{mark} {count} {status}", style)
         for status, (mark, style) in MARKS.items()

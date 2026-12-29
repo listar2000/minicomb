@@ -206,7 +206,7 @@ def test_items_that_ended_with_the_same_words_share_a_row():
 
 
 def test_a_run_that_was_stopped_says_where_each_item_was():
-    cut_off = ItemState("a", cut_off=Place("pipe/draft", "writer", 2, 3, 95), cost_usd=0.5)
+    cut_off = ItemState("a", earlier_s=95, cut_off=Place("pipe/draft", "writer", 2, 3), cost_usd=0.5)
     page = plain(final_page(run_of(cut_off, ItemState("b")), {}, 0, 100, 40))
     assert re.split(" {2,}", page[1]) == ["· a", "waiting", "1:35", "$0.50", "stopped at writer in draft, attempt 2/3"]
     assert "2 waiting" in page[-1]

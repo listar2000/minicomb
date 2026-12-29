@@ -37,6 +37,7 @@ from minicomb.cli.output import (
     print_note,
     width_here,
 )
+from minicomb.cli.run_page import goes_on
 from minicomb.cli.text import READABLE, in_columns, typed
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
@@ -253,25 +254,25 @@ def _run(options: argparse.Namespace) -> int:
         print_bug(error)
         return 2
 
+    out = Path(options.out) if options.out else None
+    chosen = {
+        "only": options.only,
+        "again": ("failed", "rejected") if options.again else ("failed",),
+        "redo": options.redo,
+    }
     if options.dry:
-        ids = check_run(pipeline, items, settings, only=options.only)
-        print_all(*describe_plan(pipeline.name, ids, settings), Text("\nReady to run. Nothing was started."))
-        if options.redo or (options.out and Path(options.out).exists()):
-            print_all(Text("The record was not checked."))
-        print_all(typed(f"To start it, {'leave out --dry' if options.out else 'put --out RECORD in place of --dry'}."))
+        ids = check_run(pipeline, items, settings, out, **chosen)
+        print_all(*describe_plan(pipeline.name, ids, settings), Text())
+        if out and (before := Record(out).state()).items:
+            print_all(goes_on(before, ids, options.only))
+        if ids:
+            print_all("Ready to run. Nothing was started.")
+            print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0
-    record = Record(Path(options.out).absolute())  # A step may change the current folder.
-    run = functools.partial(
-        run_pipeline,
-        pipeline,
-        items,
-        Path(options.out),
-        settings,
-        only=options.only,
-        again=("failed", "rejected") if options.again else ("failed",),
-        redo=options.redo,
-        command=Command(os.getcwd(), _to_repeat(options)),
-    )
+    assert out
+    record = Record(out.absolute())  # A step may change the current folder.
+    command = Command(os.getcwd(), _to_repeat(options))
+    run = functools.partial(run_pipeline, pipeline, items, out, settings, command=command, **chosen)
     # Of a run that died, nothing runs any more.
     earlier = _read(record)[1]
     with suppress(_Stopped), display(earlier, note="Ctrl-C stops the run. The record keeps what is finished.") as show:

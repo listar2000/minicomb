@@ -18,12 +18,14 @@ from minicomb.engine.shortfall import Shortfall
 def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[str, Any]:
     status = "running" if phase == "live" else "stopped" if phase == "ended" and count_left(state) else phase
     left = phase != "live" and any(state.items[id].status in ("waiting", "failed") for id in asked_for(state))
+    last = state.last_run(now)
     return {
         "record": str(record.path.absolute()),
         "pipeline": state.pipeline,
         "status": status,
         "seconds": round(state.seconds(now), 1),
         **_spent(state),
+        "last_run": None if last is None else _run_alone(*last),
         "counts": {status: state.count(status) for status in MARKS},
         "resume": to_resume(record, state) if left and record.command else None,
         "items": [item_data(record, item, now) for item in state.items.values()],
@@ -32,7 +34,7 @@ def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[
 
 def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
     folder, results = record.path.absolute() / "items" / item.id, record.path.absolute() / "results" / item.id
-    place = item.cut_off or item.place_at(now)
+    place = item.cut_off or item.place
     data: dict[str, Any] = {
         "id": item.id,
         "status": item.status,
@@ -41,7 +43,7 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
         "checks": [_check(result) for result in item.checks],
         "attempts_used": item.attempts_used,
         "returned": record.value(item.id),
-        "seconds": round(item.ended_at - item.started_at if item.ended_at and item.started_at else place.seconds, 1),
+        "seconds": round(item.seconds(now), 1),
         **_spent(item),
         "files": str(folder / "workspace"),
         "results": str(results) if item.status == "done" and results.exists() else None,
@@ -110,6 +112,14 @@ def _turn(turn: Turn, now: float) -> dict[str, Any]:
         "trials": turn.trials,
         "error": turn.error,
         "did": [{kind: text} for kind, text in turn.did],
+    }
+
+
+def _run_alone(seconds: float, cost_usd: float, some_cost_unknown: bool) -> dict[str, Any]:
+    return {
+        "seconds": round(seconds, 1),
+        "cost_usd": round(cost_usd, 6),
+        "some_cost_unknown": some_cost_unknown,
     }
 
 

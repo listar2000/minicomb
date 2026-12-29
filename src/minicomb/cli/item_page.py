@@ -61,8 +61,7 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
 
 def _head(item: ItemState, now: float, width: int) -> list[Text]:
     mark, style = MARKS[item.status]
-    seconds = item.cut_off.seconds if item.cut_off else (item.ended_at or now) - (item.started_at or now)
-    figures = [Text(duration(seconds)), Text(cost(item)), Text(f"{tokens(item.tokens)} tokens", "dim")]
+    figures = [Text(duration(item.seconds(now))), Text(cost(item)), Text(f"{tokens(item.tokens)} tokens", "dim")]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     head = flow([name, Text(item.status, style), *figures], width)
     if item.status == "running" or item.cut_off:

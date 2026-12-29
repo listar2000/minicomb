@@ -416,9 +416,13 @@ class RecordWriter:
         self.state = RunState()
         self._events: BinaryIO | None = None
 
-    def open(self, pipeline: str) -> None:
-        """Take the record for a run of `pipeline`, and make it if there is none. Raise `SettingsError` if it is in use
-        or holds something else."""
+    def check(self, pipeline: str) -> None:
+        """Raise `SettingsError` if `open` would."""
+        self._check_content(pipeline)
+        if Record(self.path).live:
+            raise SettingsError(f"{self.path} is in use by another run")
+
+    def _check_content(self, pipeline: str) -> None:
         run = self.path / "run.json"
         if run.exists():
             other = json.loads(run.read_bytes())["pipeline"]
@@ -426,6 +430,11 @@ class RecordWriter:
                 raise SettingsError(f"{self.path} is a record of {other}, not of {pipeline}; choose another --out")
         elif self.path.exists() and not (self.path.is_dir() and _is_unused(self.path)):
             raise SettingsError(f"{self.path} is not empty and holds no record; choose another --out")
+
+    def open(self, pipeline: str) -> None:
+        """Take the record for a run of `pipeline`, and make it if there is none. Raise `SettingsError` if it is in use
+        or holds something else."""
+        self._check_content(pipeline)
         try:
             self.path.mkdir(parents=True, exist_ok=True)
             self._events = (self.path / "events.jsonl").open("ab", buffering=0)

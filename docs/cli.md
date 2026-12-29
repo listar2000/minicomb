@@ -14,9 +14,15 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
-| `--dry` | Load the pipeline and the settings, see that there are items and that no key is missing, print them, and start nothing. It needs no `--out`, and does not look into the record, so it does not check `--redo`. What an item needs shows only when it runs: an agent that the settings lack, the extra `harbor`, a wrong key, or a file that is not there. |
+| `--dry` | Load the pipeline and the settings, see that there are items and that no key is missing, print them, and start nothing. With `--out`, it also says which items would run in that record. What an item needs shows only when it runs: an agent that the settings lack, the extra `harbor`, a wrong key, or a file that is not there. |
 
-Running the same command again resumes the run. It then shows all items of the record, also those that had ended before.
+Running the same command again resumes the run. The first line then says how many items run, and how many stay as they are:
+
+```text
+This run goes on with 3 items. 5 done and 1 rejected stay as they are.
+```
+
+A change to the folder of an item that is done does not run it again. For that, add `--redo` with the pipeline's own step, and `--only` with the item. The page at the end shows all items of the record, also those that had ended before, and what this run took and cost by itself.
 
 Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
@@ -59,7 +65,7 @@ field_guide   12 items   14:05   $3.41   1.0M tokens
 
 - **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks are running, how many trials of a `solve` have ended, or the error being retried.
 - **An item that was rejected or failed** says why.
-- **The totals** are at the bottom. They count all runs of the record. Items that are done or waiting are only counted here.
+- **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others. Items that are done or waiting are only counted here.
 
 When the run ends or you stop it, the page also has a row for each item that is done, with what the pipeline returned, and for each that was cut off, with where it was. What was found in a rejected item gets more room:
 
@@ -151,7 +157,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, and `resume`, the command that goes on with it, if items wait or failed |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, and `resume`, the command that goes on with it, if items wait or failed |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts` |
 | an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `checking`, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
