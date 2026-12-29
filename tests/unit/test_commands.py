@@ -2,6 +2,7 @@
 
 import io
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -188,7 +189,9 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     id = "-a-rather-long-name-for-an-item-that-nobody-will-want-to-type"
     Path("items", id).mkdir(parents=True)
     assert main(["run", "rejects.py:pipe", "items", "--out", "june"]) == 1
-    assert f"minicomb show june -- {id}\n" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert f"minicomb show june -- {id} " in shown
+    assert "minicomb run rejects.py:pipe items --out june --again rejected " in shown
 
     assert main(["show", "june", "--", id]) == 0
     shown = capsys.readouterr().out
@@ -196,8 +199,28 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     assert reason in " ".join(shown.split())
 
 
-def test_only_a_value_that_is_too_long_for_its_line_is_cut(capsys, monkeypatch):
-    monkeypatch.setenv("COLUMNS", "60")
+def test_the_command_that_goes_on_with_a_run_can_be_pasted_anywhere(capsys, monkeypatch, tmp_path):
+    write("shy", "    raise Reject('too shy')\n")
+    Path("my items/heron").mkdir(parents=True)
+    given = ["--set", "run.attempts=5", "--at-once", "2"]
+    assert main(["run", "shy.py:pipe", "my items", *given, "--only", "heron", "--out", "june"]) == 1
+
+    def next_command() -> str:
+        """The last line has it, before what it does."""
+        return capsys.readouterr().out.splitlines()[-1].rpartition("   ")[0].strip()
+
+    command = "minicomb run shy.py:pipe 'my items' --at-once 2 --set run.attempts=5 --out june --again rejected"
+    assert next_command() == command
+    assert main(shlex.split(command)[1:]) == 1
+    assert next_command() == command
+
+    folder = Path.cwd()
+    monkeypatch.chdir(tmp_path.parent)
+    assert main(["show", str(folder / "june")]) == 0
+    assert next_command() == f"cd {folder} && {command.replace('--out june', f'--out {folder}/june')}"
+
+
+def test_the_page_of_a_run_has_what_the_pipeline_returned(capsys):
     write("sings", "    return ws.read('song') if ws.exists('song') else None\n")
     for id, song in {"heron": "kraak", "wren": "a long and loud trill " * 5}.items():
         Path("items", id).mkdir(parents=True)
@@ -210,7 +233,7 @@ def test_only_a_value_that_is_too_long_for_its_line_is_cut(capsys, monkeypatch):
     heron, newt, wren = (line for line in capsys.readouterr().out.splitlines() if line.startswith("✓ ") and "$" in line)
     assert heron.endswith('"kraak"')
     assert newt.endswith("$0.00")
-    assert wren.endswith("…")
+    assert wren.endswith('trill "'), "nothing is cut where there is no edge"
 
     assert main(["show", "june", "heron"]) == 0
     assert "june/results/heron/\n" in capsys.readouterr().out

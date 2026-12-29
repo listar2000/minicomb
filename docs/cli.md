@@ -28,13 +28,13 @@ If the pipeline's file has a bug, `run` shows the line that broke. A bug that on
 
 ## `minicomb watch RECORD`
 
-Shows the same display as `run`, from another terminal, until the run ends. Its exit code is that of the run, or 2 if there is no such record. Ctrl-C stops the watching, not the run.
+Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. Its exit code is that of the run, or 2 if there is no such record. Ctrl-C stops the watching, not the run.
 
 If the process of the run died before it could end the record, `watch` and `show` say so.
 
 ## `minicomb show RECORD [ITEM]`
 
-Shows how a run went, and what the pipeline returned for each item that is done. With an item, shows its steps, the problems that stopped it, the value it returned and where its files are. The exit code is 0, or 2 if there is no such record or item.
+Shows the [page](#the-page-of-a-run) of a run, also of one that still goes on. With an item, shows its steps, the problems that stopped it, the value it returned and where its files are. The exit code is 0, or 2 if there is no such record or item.
 
 ```text
 ✗ otter   rejected   writer left problems after attempt 3 of 3: photos/ is empty
@@ -48,36 +48,60 @@ files          runs/june/items/otter/workspace/
 last attempt   runs/june/items/otter/calls/0002-writer.work/files/
 ```
 
-It cuts no path, ID or command, so you can copy them. Without an item, a long value is cut at the end of its line, and a reason after four lines.
-
 A step's figures include the steps inside it, and what earlier runs of the same record spent on it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md). When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
-## The display
+## The page of a run
+
+`run`, `watch` and `show` all show a run in the same way. While it goes on, the page keeps up with it:
 
 ```text
-field_guide   12 items                                   1.2M tokens     14:05     $3.41
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────────────  7 / 12
-✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting            ↻ 1 retrying
+  item      status      time     cost
+⠋ heron     running     4:10    $0.31   writer in draft, attempt 2/3   1 problem: clear 3/5
+    I'll rewrite the opening so that it names the habitat
+⠋ kestrel   running     2:37    $0.12   painter in photos, attempt 1/3
+    → Bash: ls images/
+↻ osprey    running     9:42    $0.88   writer in draft, attempt 1/3
+    retry 1: endpoint overloaded
 
-⠹ heron     draft                                        attempt 2/3      4:10     $0.31
-  I'll rewrite the opening so that it names the habitat
-⠹ kestrel   photos                                       attempt 1/3      2:37     $0.12
-  → Bash: ls images/
-↻ osprey    revise                                       attempt 1/3      9:42     $0.88
-  retry 1: endpoint overloaded
+! wren      failed      0:22    $0.00   KeyError: 'habitat' (guide.py:31, in photos)
+✗ otter     rejected   12:40    $0.88   honest 2/5: The page says that the otter sleeps in…
 
-✗ otter     rejected   still too vague after three rounds
-! wren      failed     KeyError: 'habitat'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────────────────────────
+field_guide   12 items   14:05   $3.41   1.0M tokens
+✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-It always shows the number of items with each status, and the time, the tokens and the cost of all runs of the record so far. For each running item it shows its innermost step, its attempt, its time and its cost. A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends. Below that is what it is doing: the end of what the agent is writing, the last tool it used, how many trials of a `solve` have ended, a problem that the last checks found, or the error being retried. It lists why each item was rejected or failed.
+- **A running item** says who works on it, in which step and in which attempt, and what the last checks found. The line below says what is done just now: the end of what the agent is writing, the last tool it used, that the checks are running, how many trials of a `solve` have ended, or the error being retried.
+- **An item that was rejected or failed** says why.
+- **The totals** are at the bottom. They count all runs of the record. Items that are done or waiting are only counted here.
 
-A narrow terminal leaves out the cost of each item. When not everything fits on the screen, the text moves into the item's row, or is left out, and the last lines say how many items are not shown. If some running items are left out, those that may need a look come first and keep their text: the ones being retried, and the [quiet](glossary.md#quiet) ones.
+When the run ends or you stop it, the page also has a row for each item that is done, with what the pipeline returned, and for each that was cut off, with where it was. What was found in a rejected item gets more room:
+
+```text
+✓ coot      done        6:01    $0.22   words: 412, photos: 3
+
+✗ otter     rejected   12:40    $0.88   draft left problems after attempt 3 of 3
+    honest 2/5   The page says that the otter sleeps in the water, but no photo shows that.
+                 Say it as a guess, or leave it out.
+```
+
+`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. Three or more items that ended with the same words share a row. Below the totals are the commands that you may want next. They work as they stand, from the folder you are in.
+
+A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
+
+In a terminal, a text that does not fit ends in `…`, and `show` with the item has all of it. When not all items fit on the screen, a line says how many are not shown. Those that may need a look then come first: the ones being retried, and the [quiet](glossary.md#quiet) ones. When the run has ended, no item, ID, path or command is left out or cut.
 
 An item is quiet when nothing has happened in it for two minutes. `◷ 2 quiet` counts them, and each says for how long. Its agent may wait for a command that never ends or think for a long time, or a check or a single trial may be slow, so look at what it did last. An item that waits for several trials of a `solve` is not called quiet, because trials take long.
 
-When the run ends or you stop it, a summary stays, with the whole ID of every rejected and failed item.
-
 Control characters in what an agent writes are left out, so it cannot change your terminal.
 
-When the output is not a terminal, `run` prints one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. The same summary follows at the end.
+### When the output is not a terminal
+
+`run` and `watch` print one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. Each begins with how long the run has taken. `watch` begins with what is running already.
+
+```text
+   4:12  heron    running   writer in draft, attempt 2/3  1 problem: clear 3/5
+  12:50  otter    rejected  12:40  $0.88  7/12 ended  draft left problems after attempt 3 of 3  1 problem: honest 2/5
+```
+
+The page of the run follows at the end. Its lines are as long as they need to be, up to 300 characters for one text.

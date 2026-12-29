@@ -1,11 +1,10 @@
-"""What the commands print, apart from the display. Nothing that someone may copy is ever cut: a path, an ID, a reason
-or a command."""
+"""What the commands print, apart from the page of a run. Nothing that someone may copy is ever cut: a path, an ID or a
+command."""
 
 from __future__ import annotations
 
 import dataclasses
 import io
-import json
 import shlex
 import sys
 import time
@@ -17,7 +16,23 @@ from typing import Any, Literal
 from rich.console import Console, RenderableType
 from rich.text import Text
 
-from minicomb.cli.display import MARKS, WIDEST, clean, cost, duration, flow, many, tokens
+from minicomb.cli.run_page import final_page
+from minicomb.cli.text import (
+    ENDLESS,
+    MARKS,
+    READABLE,
+    as_argument,
+    as_json,
+    clean,
+    cost,
+    duration,
+    flow,
+    in_columns,
+    many,
+    path_here,
+    tokens,
+    typed,
+)
 from minicomb.engine.events import ItemState, RunState, StepSum
 from minicomb.engine.record import ItemRecord, Record
 from minicomb.settings import Settings
@@ -27,7 +42,7 @@ type Phase = Literal["live", "ended", "died"]
 
 
 def print_all(*parts: RenderableType) -> None:
-    """Print the display's drawing, or lines. The terminal wraps a line that is too long, so it can still be copied."""
+    """Print lines. The terminal wraps one that is too long, so it can still be copied."""
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     for part in parts:
@@ -53,48 +68,9 @@ def _console(*, stderr: bool = False) -> Console:
     return Console(stderr=stderr, highlight=False, markup=False, emoji=False)
 
 
-def typed(text: str) -> Text:
-    """Colour what is typed as it stands. The rest stands for something else."""
-    colored = Text(text)
-    colored.highlight_regex(r"\bminicomb [a-z]+|--[a-z-]+( rejected)?", "bold cyan")
-    return colored
-
-
-def _whole(text: str) -> Text:
-    """A cell that is not wrapped, for what someone may copy."""
-    return Text(text, no_wrap=True, overflow="ignore")
-
-
-def in_columns(*rows: Sequence[str | Text], right: Collection[int] = ()) -> list[Text]:
-    """Rows of cells that line up, and an empty line for a row without cells. The columns in `right` line up there.
-
-    The last cell of a row is wrapped beside the others, or below them when they leave it too little room.
-    """
-    console = _console()
-    table = [[Text(cell) if isinstance(cell, str) else cell for cell in row] for row in rows]
-    widths = [max(cell.cell_len for cell in column) for column in zip(*filter(None, table), strict=True)]
-    indent = sum(widths[:-1]) + 3 * len(widths[:-1])
-    below = console.width - indent < min(widths[-1], 24)
-    if below:
-        indent = 4
-
-    lines = []
-    for row in table:
-        cells = []
-        for number, (cell, width) in enumerate(zip(row, widths, strict=False)):
-            space = " " * (width - cell.cell_len)
-            cells.append(Text(space) + cell if number in right else cell + space)
-        start = Text("   ").join([*cells[:-1], Text()])
-        last = cells[-1] if cells else Text()
-        last.rstrip()  # Otherwise a short cell would be cut in the space behind it.
-        if below and last:
-            lines.append(start)
-            start = Text(" " * indent)
-        first, *others = last.wrap(console, console.width - indent) or [Text()]
-        lines += [start + first, *(Text(" " * indent) + other for other in others)]
-    for line in lines:
-        line.rstrip()
-    return lines
+def width_here() -> int:
+    """How wide a page may be. What does not go to a terminal has no edge."""
+    return _console().width if sys.stdout.isatty() else ENDLESS
 
 
 def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Text]:
@@ -114,7 +90,7 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
     if trials := _given(settings.trials):
         tables["trials"] = trials
 
-    width = min(_console().width, WIDEST)
+    width = min(_console().width, READABLE)
     room = width - max(map(len, tables)) - 3
     first = [Text(clean(id)) for id in ids[:20]] + ([Text(f"and {len(ids) - 20} more")] if ids[20:] else [])
     pairs = [
@@ -122,7 +98,7 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
         for key, given in tables.items()
     ]
     title = Text.assemble((name, "bold"), (f"   {many(len(ids), 'item')}", "dim"))
-    return [title, Text(), *flow(first, width), Text(), *in_columns(*pairs)]
+    return [title, Text(), *flow(first, width), Text(), *in_columns(*pairs, width=width)]
 
 
 def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
@@ -137,38 +113,71 @@ def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
 
 
 def _pair(key: str, value: Any) -> str:
-    return f"{key} = {_json(value)}"
+    return f"{key} = {as_json(value)}"
 
 
-def _json(value: Any, *, indent: int | None = None) -> str:
-    """A value as JSON. An agent may have written the text in it, so nothing in it can change the terminal."""
-    text = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
-    return "".join(c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1] for c in text)
+def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
+    """The page of a run, how it stands, and what one can do about it."""
+    returned = {item.id: record.value(item.id) for item in state.items.values() if item.status == "done"}
+    width = width_here()
+    height = max(_console().height, 40) if sys.stdout.isatty() else None
+    lines = [Text(), *final_page(state, returned, time.time(), width, height), Text()]
+
+    left = state.count("waiting")
+    if phase == "died":
+        lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
+    elif phase == "ended" and left:
+        lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
+    if state.count("done"):
+        lines.append(Text(f"The results are in {path_here(record.path / 'results')}/"))
+    return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width)]
 
 
-def describe_done(record: Record, state: RunState) -> list[Text]:
-    """The items that are done, and what the pipeline returned for each. A value that is too long for its line is cut,
-    because `describe_item` has all of it."""
+def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Text]:
+    ids = {status: [item.id for item in state.items.values() if item.status == status] for status in MARKS}
+    here = path_here(record.path)
     rows = []
-    for item in state.items.values():
-        if item.status == "done":
-            value = record.value(item.id)
-            rows.append(
-                (
-                    Text.assemble(MARKS["done"], " ", (clean(item.id), "bold")),
-                    duration((item.ended_at or 0) - (item.started_at or 0)),
-                    cost(item.cost_usd, some_unknown=item.some_cost_unknown),
-                    Text("" if value is None else _json(value), no_wrap=True, overflow="ellipsis"),
-                )
+    if phase == "live":
+        rows.append((typed(f"minicomb watch {here}"), "follow the run"))
+    if stopped := ids["rejected"] + ids["failed"]:
+        rows.append((typed(f"minicomb show {here} {as_argument(stopped[0])}"), "what stopped it"))
+    elif ids["done"]:
+        rows.append((typed(f"minicomb show {here} {as_argument(ids['done'][0])}"), "its steps and its files"))
+    if phase != "live" and (ids["waiting"] or ids["failed"]):
+        does = ["go on with what is left"] if ids["waiting"] else []
+        does += ["try what failed again"] if ids["failed"] else []
+        rows.append((typed(_again(record)), ", and ".join(does)))
+    if phase != "live" and ids["rejected"]:
+        rest = ids["waiting"] or ids["failed"]
+        rows.append(
+            (
+                typed(_again(record, "--again", "rejected")),
+                f"{'the same, and ' if rest else ''}try what was rejected again",
             )
-    return in_columns(*rows, right=(1, 2)) if rows else []
+        )
+    return in_columns(*rows, width=width) if rows else []
+
+
+def _again(record: Record, *options: str) -> str:
+    """The command that goes on with a run."""
+    command = record.command
+    if command is None:
+        return shlex.join(["minicomb", "run", "...", *options])
+    path = record.path.absolute()
+    if Path(command.folder) == Path.cwd():
+        return (
+            shlex.join(["minicomb", *command.arguments, "--out"]) + f" {path_here(path)} {shlex.join(options)}".rstrip()
+        )
+    whole = shlex.join(["minicomb", *command.arguments, "--out", str(path), *options])
+    return f"cd {shlex.quote(command.folder)} && {whole}"
 
 
 def describe_item(item: ItemRecord, state: ItemState, steps: Mapping[str, StepSum]) -> list[Text]:
     """How an item ended, its steps, its problems, what it returned and where its files are."""
+    width = _console().width
     mark, style = MARKS[state.status]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
-    title = in_columns((name, Text(state.status, style), clean(state.reason or "")))
+    title = in_columns((name, Text(state.status, style), clean(state.reason or "")), width=width)
 
     rows = [[Text(name, "dim") for name in ("  step", "time", "attempts", "tokens", "cost")]]
     for path, step in steps.items():
@@ -181,7 +190,7 @@ def describe_item(item: ItemRecord, state: ItemState, steps: Mapping[str, StepSu
                 Text(duration(step.seconds + now)),
                 Text(str(step.attempts or "")),
                 Text(tokens(step.tokens) if step.tokens else ""),
-                Text(cost(step.cost_usd, some_unknown=step.some_cost_unknown) if spent else ""),
+                Text(cost(step) if spent else ""),
             ]
         )
 
@@ -189,43 +198,18 @@ def describe_item(item: ItemRecord, state: ItemState, steps: Mapping[str, StepSu
     told = len(item.problems) == 1 and (state.reason or "").endswith(item.problems)  # As the reason of a loop does.
     facts += [("problem", clean(problem)) for problem in item.problems if not told]
     if item.value is not None:
-        value = _json(item.value)
-        facts.append(("returned", _whole(value if len(value) <= 60 else _json(item.value, indent=2))))
+        value = as_json(item.value)
+        facts.append(("returned", _whole(value if len(value) <= 60 else as_json(item.value, indent=2))))
     if item.results:
-        facts.append(("results", _whole(f"{_name_of(item.results.path)}/")))
-    facts.append(("files", _whole(f"{_name_of(item.workspace.path)}/")))
+        facts.append(("results", _whole(f"{path_here(item.results.path)}/")))
+    facts.append(("files", _whole(f"{path_here(item.workspace.path)}/")))
     last = item.calls[-1] if item.calls else None
     if state.status == "rejected" and last and last.outcome == "rejected" and last.name.endswith(".work"):
-        facts.append(("last attempt", _whole(f"{_name_of(last.files.path)}/")))
-    below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts))
-    return [*title, Text(), *in_columns(*rows, right=(1, 2, 3, 4)), Text(), *below]
+        facts.append(("last attempt", _whole(f"{path_here(last.files.path)}/")))
+    below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
+    return [*title, Text(), *in_columns(*rows, width=width, right=(1, 2, 3, 4)), Text(), *below]
 
 
-def describe_next(record: Path, phase: Phase, state: RunState) -> list[Text]:
-    """What one can do after a run."""
-    show = f"minicomb show {_name_of(record)}"
-    ended = {status: [item.id for item in state.items.values() if item.status == status] for status in MARKS}
-    rows = []
-    if phase == "live":
-        rows.append((typed(f"minicomb watch {_name_of(record)}"), "follow the run, which goes on"))
-    if stopped := ended["rejected"] + ended["failed"]:
-        rows.append((typed(f"{show} {_as_argument(stopped[0])}"), "what stopped it"))
-    elif ended["done"]:
-        rows.append((typed(f"{show} {_as_argument(ended['done'][0])}"), "its steps, its files and what it returned"))
-    if phase != "live" and ended["rejected"]:
-        which = "rejected and failed" if ended["failed"] else "rejected"
-        rows.append((typed("minicomb run ... --again rejected"), f"run the {which} items again"))
-    elif phase != "live" and ended["failed"]:
-        rows.append((typed("minicomb run ..."), "the same command runs the failed items again"))
-    died = [Text(), Text("This run died before it could end. What it had saved is kept.")] if phase == "died" else []
-    return [*died, *([Text(), *in_columns(*rows)] if rows else [])]
-
-
-def _name_of(path: Path) -> str:
-    """A path as one would type it here."""
-    path = path.absolute()
-    return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
-
-
-def _as_argument(id: str) -> str:
-    return f"-- {shlex.quote(id)}" if id.startswith("-") else shlex.quote(id)
+def _whole(text: str) -> Text:
+    """A cell that is not wrapped, for what someone may copy."""
+    return Text(text, no_wrap=True, overflow="ignore")

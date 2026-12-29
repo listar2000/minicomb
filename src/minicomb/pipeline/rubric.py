@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from minicomb.engine.context import in_thread
+from minicomb.engine.shortfall import Shortfall
 from minicomb.errors import FileProblem, MinicombError
 from minicomb.pipeline.agent import LLM, Agent
 from minicomb.pipeline.checks import CheckResult
@@ -144,16 +145,20 @@ class Rubric:
             points, minimum = int(verdict[criterion]["points"]), minimums.get(criterion, 0)
             if points == self._points:
                 continue
-            if points < minimum:
-                group, needs = stops, f", and it needs {minimum}," if minimum < self._points else ""
-            else:
-                group, needs = (good_enough, ", which is enough,") if sum_is_reached else (lacks, "")
-            why = verdict[criterion]["why"]
-            problem = f'{criterion}: {points} of {self._points} points{needs} for "{meaning}" {why}'
             right = [quote for quote in verdict[criterion]["quotes"] if not _mistake(quote, given)]
-            quotes = [f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right]
-            # Without them, the agent has to guess which places the judge means.
-            group.append(f"{problem} The judge quotes {'; '.join(quotes)}" if quotes else problem)
+            short = Shortfall(
+                criterion,
+                points,
+                self._points,
+                asks=meaning,
+                why=verdict[criterion]["why"],
+                # Without them, the agent has to guess which places the judge means.
+                quotes="; ".join(f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right),
+                needs=minimum if points < minimum < self._points else None,
+                enough=points >= minimum and sum_is_reached,
+            )
+            group = stops if points < minimum else good_enough if short.enough else lacks
+            group.append(str(short))
         return stops + lacks + good_enough
 
     def _note(self, scores: Mapping[str, int], reasons: Mapping[str, str]) -> str:

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from minicomb.engine.events import Event, fold, sum_steps
+from minicomb.engine.events import Event, Place, fold, sum_steps
 
 
 def event(kind: Any, item: str | None = None, step: str | None = None, **data: Any) -> Event:
@@ -112,6 +112,46 @@ def test_problems_go_when_their_step_ends():
     assert state.items["a"].problems == (), "the pipeline caught the rejection, and the next agent has another task"
 
 
+def test_an_item_that_was_rejected_keeps_the_problems_it_was_rejected_for():
+    draft = [event("step_started", "a", "pipe"), event("step_started", "a", "pipe/draft")]
+    found = event("checks_ended", "a", "pipe/draft", passed=False, problems=["the title is missing"])
+    ends = [event("step_ended", "a", step, outcome="rejected") for step in ("pipe/draft", "pipe")]
+    rejected = event("item_ended", "a", status="rejected", reason="draft left problems")
+
+    assert fold([*started("a"), *draft, found, *ends, rejected]).items["a"].problems == ("the title is missing",)
+
+    photos = [event("step_started", "a", "pipe/photos"), event("step_ended", "a", "pipe/photos", outcome="done")]
+    state = fold([*started("a"), *draft, found, ends[0], *photos, ends[1], rejected])
+    assert state.items["a"].problems == (), "the pipeline went on, and rejected it for something else"
+
+
+def test_an_item_shows_who_works_on_it():
+    attempt = {"attempt": 1, "attempts": 2, "agent": "writer"}
+    state = fold([*started("a"), event("step_started", "a", "pipe")])
+    item = state.items["a"]
+
+    seen = []
+    for change in [
+        event("attempt_started", "a", "pipe", **attempt),
+        event("turn_started", "a", "pipe", agent="writer"),
+        event("turn_ended", "a", "pipe"),
+        event("turn_started", "a", "pipe", agent="judge"),
+        event("turn_ended", "a", "pipe"),
+        event("checks_ended", "a", "pipe", passed=True, problems=[]),
+    ]:
+        state.apply(change)
+        seen.append((item.agent, item.checking, item.attempt))
+
+    assert seen == [
+        ("writer", False, 1),
+        ("writer", False, 1),
+        ("", True, 1),
+        ("judge", False, 1),
+        ("", True, 1),
+        ("", False, 0),
+    ]
+
+
 def test_an_item_shows_the_trials_that_still_run():
     state = fold([*started("a"), event("step_started", "a", "pipe")])
     item = state.items["a"]
@@ -151,6 +191,27 @@ def test_a_tool_is_a_line_of_its_own_in_the_text():
         ]
     )
     assert state.items["a"].text.splitlines() == ["I'll look.", "→ Bash: ls images/", "Found it."]
+
+
+def test_an_item_that_was_cut_off_knows_where_it_was():
+    state = fold(
+        [
+            *started("b", "a"),
+            Event("item_started", 10, "a"),
+            event("step_started", "a", "pipe"),
+            event("step_started", "a", "pipe/draft"),
+            event("attempt_started", "a", "pipe/draft", attempt=2, attempts=3, agent="writer"),
+            event("step_ended", "a", "pipe/draft", outcome="failed"),
+            event("step_ended", "a", "pipe", outcome="failed"),
+            event("item_ended", "b", status="done", reason=None),
+            Event("run_ended", 60),
+        ]
+    )
+    assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3, 50), "stopping makes every step fail"
+    assert state.items["b"].cut_off is None
+
+    state.apply(event("run_started", pipeline="pipe", items=["a"], only=[]))
+    assert state.items["a"].cut_off is None
 
 
 def test_items_that_were_cut_off_wait_to_run_again():

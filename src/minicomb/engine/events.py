@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
@@ -16,6 +16,7 @@ type EventKind = Literal[
     "call_reused",  # name: str
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM
+    "turn_ended",
     "text",  # text: str
     "tool",  # text: str
     "checks_ended",  # passed: bool, problems: list[str]
@@ -42,6 +43,18 @@ class Event:
     data: Mapping[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Place:
+    """Where an item was when its run stopped."""
+
+    step: str = ""
+    agent: str = ""
+    attempt: int = 0
+    attempts: int = 0
+    seconds: float = 0
+    """How long it had run."""
+
+
 @dataclass
 class ItemState:
     id: str
@@ -50,7 +63,7 @@ class ItemState:
     """All the steps running now, outer ones too, in the order they started."""
     attempt: int = 0
     """The attempt that started last in a step that still runs, and how many its loop has. Both are 0 before a step's
-    first loop."""
+    first loop, and after a loop."""
     attempts: int = 0
     retrying: str | None = None
     """The error being retried, while minicomb waits or tries again."""
@@ -65,7 +78,7 @@ class ItemState:
     trials_ended: int = 0
     """How many trials a `solve` that runs now has, and how many of them have ended. Otherwise both are 0."""
     problems: tuple[str, ...] = ()
-    """What the last checks found, in a step that still runs."""
+    """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
     reason: str | None = None
     """Why the item was rejected or failed."""
     reused: int = 0
@@ -78,13 +91,24 @@ class ItemState:
     cost_usd: float = 0.0
     some_cost_unknown: bool = False
     """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
+    agent: str = ""
+    """The agent or LLM whose turn it is, in a step that still runs. Between turns, it is empty."""
+    checking: bool = False
+    """Whether the checks of an attempt run now, and no judge has its turn."""
+    cut_off: Place | None = None
+    """For an item that waits because its run stopped before it had ended."""
+    _agents: dict[str | None, str] = field(default_factory=dict, repr=False)
     _attempts: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _texts: dict[str | None, str] = field(default_factory=dict, repr=False)
     _retries: dict[str | None, tuple[str, int]] = field(default_factory=dict, repr=False)
     _trials: dict[str | None, tuple[int, int]] = field(default_factory=dict, repr=False)
     _problems: dict[str | None, tuple[str, ...]] = field(default_factory=dict, repr=False)
-    """The attempt, the text, the retry, the trials and the problems of each running step, because steps can run at
-    once. The item shows the last entry of each."""
+    """The agent, the attempt, the text, the retry, the trials and the problems of each running step, because steps can
+    run at once. The item shows the last entry of each."""
+    _rejected_for: tuple[str, ...] = field(default=(), repr=False)
+    """The problems of the last step that was rejected, until something else starts."""
+    _place: Place = field(default=Place(), repr=False)
+    """Where it is. A step that failed does not change this, because stopping a run makes every step fail."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -95,21 +119,38 @@ class ItemState:
             case "step_started":
                 self.steps.append(event.step or "")
                 self._attempts[event.step] = 0, 0
+                self._rejected_for = ()
+                self._place = Place(event.step or "")
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
-                for doing in (self._attempts, self._texts, self._retries, self._trials, self._problems):
+                if data.get("outcome") == "rejected":
+                    self._rejected_for = self._rejected_for or self._problems.get(event.step, ())
+                if data.get("outcome") != "failed":
+                    self._place = Place(event.step.rpartition("/")[0] if event.step else "")
+                for doing in self._by_step():
                     doing.pop(event.step, None)
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
                 _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
+                _set_last(self._agents, event.step, data["agent"])
+                self._rejected_for = ()
+                self._place = Place(event.step or "", data["agent"], data["attempt"], data["attempts"])
             case "turn_started":
                 _set_last(self._texts, event.step, "")
+                _set_last(self._agents, event.step, data["agent"])
+            case "turn_ended":
+                self._agents.pop(event.step, None)
             case "text" | "tool":
-                text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())}\n"
+                # A long command would push its own start out of the text, and what is left would look like a reply.
+                text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())[:500]}\n"
                 self._texts[event.step] = (self._texts.get(event.step, "") + text)[-2000:]
             case "checks_ended":
                 _set_last(self._problems, event.step, tuple(data["problems"]))
+                self._agents.pop(event.step, None)
+                attempt, attempts = self._attempts.get(event.step, (0, 0))
+                if data["passed"] or attempt == attempts:  # The loop is over, and what comes next is no part of it.
+                    self._attempts[event.step] = 0, 0
             case "trials_ended":
                 self._trials.pop(event.step, None)
                 if data["trials"]:
@@ -128,7 +169,8 @@ class ItemState:
                 self.status = data["status"]
                 self.reason = data["reason"]
                 self.ended_at = event.at
-                for doing in (self.steps, self._attempts, self._texts, self._retries, self._trials, self._problems):
+                self.steps.clear()
+                for doing in self._by_step():
                     doing.clear()
             case _:
                 return
@@ -138,6 +180,16 @@ class ItemState:
         self.retrying, self.retry = next(reversed(self._retries.values()), (None, 0))
         self.trials, self.trials_ended = next(reversed(self._trials.values()), (0, 0))
         self.problems = next(reversed(self._problems.values()), ())
+        if self.status == "rejected":
+            self.problems = self._rejected_for
+        self.agent = next(reversed(self._agents.values()), "")
+        self.checking = bool(self.attempt and not self.agent)
+
+    def _by_step(self) -> tuple[dict[str | None, Any], ...]:
+        return self._agents, self._attempts, self._texts, self._retries, self._trials, self._problems
+
+    def place_at(self, now: float) -> Place:
+        return replace(self._place, seconds=now - (self.started_at or now))
 
 
 def _set_last[T](doing: dict[str | None, T], step: str | None, value: T) -> None:
@@ -178,7 +230,10 @@ class RunState:
                 self._set_waiting([*self._running(), *event.data["items"]])
             case "run_ended":
                 self.ended_at = event.at
-                self._set_waiting(self._running())
+                places = {id: self.items[id].place_at(event.at) for id in self._running()}
+                self._set_waiting(places)
+                for id, place in places.items():
+                    self.items[id].cut_off = place
             case _ if event.item in self.items:
                 self.items[event.item]._apply(event)
         self._last_at = event.at

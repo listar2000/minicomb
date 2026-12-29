@@ -425,6 +425,7 @@ def _shown(name: str) -> Iterator[_Shown]:
         if (shown.ended and not shown.counted) or (shown.began and not shown.ended):
             # It may have spent more than it reported, so the run's cost must not look exact.
             emit("usage", **asdict(Usage()))
+        emit("turn_ended")
 
 
 @check
