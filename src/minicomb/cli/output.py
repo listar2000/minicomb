@@ -29,6 +29,7 @@ from minicomb.cli.text import (
     flow,
     in_columns,
     many,
+    offered,
     only_option,
     path_here,
     typed,
@@ -166,44 +167,41 @@ def count_left(state: RunState) -> int:
 def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Text]:
     ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
     here = path_here(record.path)
-    rows = []
-    if phase == "live":
-        rows.append((typed(f"minicomb watch {here}"), "follow the run"))
+    offers = [("Follow the run", f"minicomb watch {here}")] if phase == "live" else []
     if stopped := ids["rejected"] + ids["failed"]:
-        rows.append((typed(f"minicomb show {here} {as_argument(stopped[0])}"), "what stopped it"))
-    elif ids["done"]:
-        rows.append((typed(f"minicomb show {here} {as_argument(ids['done'][0])}"), "its attempts and its files"))
+        offers.append((f"See what stopped {clean(stopped[0])}", f"minicomb show {here} {as_argument(stopped[0])}"))
+    elif done := ids["done"]:
+        offers.append((f"See how {clean(done[0])} went", f"minicomb show {here} {as_argument(done[0])}"))
     if phase != "live" and (ids["waiting"] or ids["failed"]):
-        does = ["go on with what is left"] if ids["waiting"] else []
-        does += ["try what failed again"] if ids["failed"] else []
-        rows.append((typed(to_resume(record, state)), ", and ".join(does)))
+        does = ["Go on with what is left"] if ids["waiting"] else []
+        does += ["and try what failed again" if does else "Try what failed again"] if ids["failed"] else []
+        offers.append((", ".join(does), to_resume(record, state)))
     if phase != "live":
-        rows += _run_again(record, state)
-    return in_columns(*rows, width=width) if rows else []
+        offers += _run_again(record, state)
+    return offered(offers, width)
 
 
 def describe_resumed(record: Record, state: RunState, command: Command) -> list[Text]:
     """What `command` would do in a record that has a run already, and how to run more than that. `state` is the one
     just after its start."""
-    rows = _run_again(record, state, command)
-    return [*goes_on(state), Text(), *(in_columns(*rows, (), width=width_here()) if rows else [])]
+    offers = offered(_run_again(record, state, command), width_here())
+    return [*goes_on(state), Text(), *([*offers, Text()] if offers else [])]
 
 
-def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[Text, str]]:
+def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[str, str]]:
     """The commands for items that ended and that a run leaves as they are, for `command` or else for the last run."""
     ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
-    rows = []
+    offers = []
     if ids["rejected"]:
-        rest = ids["waiting"] or ids["failed"]
-        does = f"{'the same, and ' if rest else ''}try what was rejected again"
-        rows.append((typed(to_resume(record, state, "--again", "rejected", command=command)), does))
+        does = "Also try what was rejected again" if ids["waiting"] or ids["failed"] else "Try what was rejected again"
+        offers.append((does, to_resume(record, state, "--again", "rejected", command=command)))
     changed = [id for id in ids["done"] if id in state.plan.changed]
     named = ids["done"] if state.only and not state.plan.items else []
     if changed or named:
-        does = "run again what has changed since it was done" if changed else "run again what is done already"
+        does = "Run again what has changed since it was done" if changed else "Run again what is done already"
         only = [option for id in changed or named for option in only_option(id)]
-        rows.append((typed(_again(record, "--redo", state.pipeline, *only, command=command)), does))
-    return rows
+        offers.append((does, _again(record, "--redo", state.pipeline, *only, command=command)))
+    return offers
 
 
 def to_resume(record: Record, state: RunState, *options: str, command: Command | None = None) -> str:
@@ -216,12 +214,10 @@ def _again(record: Record, *options: str, command: Command | None = None) -> str
     command = command or record.command
     if command is None:
         return shlex.join(["minicomb", "run", "...", *options])
-    path = record.path.absolute()
     if Path(command.folder) == Path.cwd():
-        return (
-            shlex.join(["minicomb", *command.arguments, "--out"]) + f" {path_here(path)} {shlex.join(options)}".rstrip()
-        )
-    whole = shlex.join(["minicomb", *command.arguments, "--out", str(path), *options])
+        start = shlex.join(["minicomb", *command.arguments, "--out"])
+        return f"{start} {path_here(record.path)} {shlex.join(options)}".rstrip()
+    whole = shlex.join(["minicomb", *command.arguments, "--out", str(record.path.resolve()), *options])
     return f"cd {shlex.quote(command.folder)} && {whole}"
 
 
@@ -245,13 +241,13 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
 
     here = f"{path_here(record.path)} {as_argument(id)}"
-    rows = [(typed(f"minicomb watch {here}"), "follow it")] if item.status == "running" else []
+    offers = [("Follow it", f"minicomb watch {here}")] if item.status == "running" else []
     if numbers := [part.number for part in parts if part.number]:
-        rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "what the agent did, and all that was found"))
+        offers.append((f"See all that happened in row {numbers[-1]}", f"minicomb show {here} {numbers[-1]}"))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
-        rows.append((typed(_again(record, *options, *only_option(id))), "try it again"))
-    below += [Text(), *in_columns(*rows, width=width)] if rows else []
+        offers.append(("Try it again", _again(record, *options, *only_option(id))))
+    below += [Text(), *offered(offers, width)] if offers else []
 
     page = item_page(item, parts, now, width)
     if sys.stdout.isatty() and len(page) + len(below) > max(_console().height, 40):

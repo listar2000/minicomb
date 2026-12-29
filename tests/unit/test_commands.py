@@ -14,6 +14,7 @@ import pytest
 
 from minicomb.cli import main
 from minicomb.cli.output import print_all
+from minicomb.cli.text import offered
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
 
@@ -76,7 +77,7 @@ def test_pressing_ctrl_c_again_does_not_cut_the_clean_up_short(capsys):
     assert run.returncode == 1
     assert "Traceback" not in output
     assert "The run was stopped, and 1 item is left." in output
-    assert "minicomb run slow_to_stop.py:pipe --out june   go on with what is left" in output
+    assert "Go on with what is left:\n  minicomb run slow_to_stop.py:pipe --out june\n" in output
     state = open_record(Path("june")).state()
     assert state.ended_at is not None
     assert state.items["item"].status == "waiting", "the same command goes on with it"
@@ -294,16 +295,17 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
     said()
     assert "changed" not in said()
     whole = "minicomb run tells.py:pipe items --out june"
-    assert f"\n{whole} --redo pipe --only owl   run again what is done already\n" in said("--only", "owl", "--dry")
+    assert f"\nRun again what is done already:\n  {whole} --redo pipe --only owl\n" in said("--only", "owl", "--dry")
     rejected = said("--only", "newt")
-    assert f"\n{whole} --only newt --again rejected   try what was rejected again\n" in rejected
+    assert f"\nTry what was rejected again:\n  {whole} --only newt --again rejected\n" in rejected
     assert "--redo" not in rejected, "that would throw away what the item can go on with"
 
     Path("items/heron/topic.md").write_text("snow")
     for options in ([], ["--dry"], ["--only", "heron", "--only", "owl", "--dry"]):
         told = said(*options)
         assert "The folder of heron has changed since then.\n" in told
-        assert f"\n{whole} --redo pipe --only heron   run again what has changed" in told, "owl has not"
+        again = f"\nRun again what has changed since it was done:\n  {whole} --redo pipe --only heron\n"
+        assert again in told, "owl has not"
     assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
 
     Path("items/newt/topic.md").write_text("ice")
@@ -356,8 +358,8 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     Path("items", id).mkdir(parents=True)
     assert main(["run", "rejects.py:pipe", "items", "--out", "june"]) == 1
     shown = capsys.readouterr().out
-    assert f"minicomb show june -- {id} " in shown
-    assert "minicomb run rejects.py:pipe items --out june --again rejected " in shown
+    assert f"  minicomb show june -- {id}\n" in shown
+    assert "  minicomb run rejects.py:pipe items --out june --again rejected\n" in shown
 
     assert main(["show", "june", "--", id]) == 0
     shown = capsys.readouterr().out
@@ -373,8 +375,8 @@ def test_the_command_that_goes_on_with_a_run_can_be_pasted_anywhere(capsys, monk
     assert main(["run", "shy.py:pipe", "my items", *given, "--only", "heron", "--out", "june"]) == 1
 
     def next_command() -> str:
-        """The last line has it, before what it does."""
-        return capsys.readouterr().out.splitlines()[-1].rpartition("   ")[0].strip()
+        """The last line has it, and nothing else."""
+        return capsys.readouterr().out.splitlines()[-1].strip()
 
     command = (
         "minicomb run shy.py:pipe 'my items' --at-once 2 --set run.attempts=5 --out june --only heron --again rejected"
@@ -395,7 +397,21 @@ def test_the_command_after_a_failure_starts_only_what_was_asked_for(capsys):
     for id in ("heron", "owl"):
         Path("items", id).mkdir(parents=True)
     assert main(["run", "breaks.py:pipe", "items", "--out", "june", "--only", "heron"]) == 1
-    assert "minicomb run breaks.py:pipe items --out june --only heron   try" in capsys.readouterr().out
+    assert capsys.readouterr().out.endswith("  minicomb run breaks.py:pipe items --out june --only heron\n")
+
+
+@pytest.mark.parametrize("width", [10, 30, 50, 80, 200])
+def test_a_command_that_is_wider_than_the_page_goes_on_in_lines_that_a_shell_joins_again(width):
+    command = """cd '/my notes' && minicomb run a.py:pipe 'the "wild" ones' --set 'x="a  b"' --out it\\'s --only=-a"""
+    says, *lines = offered([("Try it again", command)], width)
+
+    assert says.plain == "Try it again:"
+    joined = "\n".join(line.plain for line in lines).replace("\\\n", "")
+    assert "\n" not in joined, "a shell would take the rest for another command"
+    assert shlex.split(joined) == shlex.split(command)
+    assert not any(re.search(r"--(set|out) \\$", line.plain) for line in lines), "a value stays with its option"
+    longest = len("    'the \"wild\" ones' \\")
+    assert max(line.cell_len for line in lines) <= max(width, longest)
 
 
 def test_the_page_of_a_run_has_what_the_pipeline_returned(capsys):

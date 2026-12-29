@@ -251,6 +251,32 @@ def typed(text: str) -> Text:
     return colored
 
 
+def offered(offers: Sequence[tuple[str, str]], width: int) -> list[Text]:
+    """What one may want to do next, each with its command on lines of its own, so that it can be copied. One that is
+    wider than the page goes on in the next line, as a shell reads it."""
+    lines = []
+    for does, command in offers:
+        lines += [Text(f"{does}:"), *(typed(f"  {line}") for line in _in_shell_lines(command, width - 2))]
+    return lines
+
+
+_SHELL_WORD = re.compile(r"""(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+
+
+def _in_shell_lines(command: str, width: int) -> list[str]:
+    if Text(command).cell_len <= width:
+        return [command]
+    parts: list[str] = []
+    for word in _SHELL_WORD.findall(command):
+        belongs = parts and (word == "&&" or (parts[-1].startswith("--") and " " not in parts[-1] and word[0] != "-"))
+        parts[-1:] = [f"{parts[-1]} {word}"] if belongs else [*parts[-1:], word]
+    lines = parts[:1]
+    for part in parts[1:]:
+        fits = Text(f"{lines[-1]} {part}").cell_len <= width - 2 and not lines[-1].endswith("&&")
+        lines[-1:] = [f"{lines[-1]} {part}"] if fits else [f"{lines[-1]} \\", f"  {part}"]
+    return lines
+
+
 def path_here(path: Path) -> str:
     """A path as one would type it here."""
     path = path.absolute()
