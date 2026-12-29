@@ -1,7 +1,10 @@
 """The examples still run on this version of minicomb, with scripted agents in place of real ones."""
 
 import json
+import re
 from pathlib import Path
+
+import pytest
 
 from minicomb.settings import load_settings
 from tests.support.world import score
@@ -45,3 +48,15 @@ async def test_cloud_task_sourcing_goes_on_until_the_checks_and_the_judge_are_co
     assert "which is not in sources/leader.md" in after[1]
     assert "nothing is refused" in after[2], "the emulator cannot do what the task needs"
     assert "Too easy." in after[3]
+
+
+@pytest.mark.parametrize("name", ["business-sql"])
+def test_the_readme_of_an_example_follows_the_template(name):
+    def headings(page: Path) -> list[str]:
+        return re.findall(r"^## (.+)$", page.read_text(), re.MULTILINE)
+
+    page = EXAMPLES / name / "README.md"
+    assert headings(page) == headings(EXAMPLES / "TEMPLATE.md")
+    settings = load_settings(EXAMPLES / name / "minicomb.toml")
+    models = {role.model for role in (*settings.agents.values(), *settings.llms.values())}
+    assert [model for model in sorted(models) if f"`{model}`" not in page.read_text()] == []
