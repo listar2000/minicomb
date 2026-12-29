@@ -45,7 +45,7 @@ On 2026-12-29 we ran the pipeline as it stands with two sets of models. The solv
 
 The costs of the two rows with `month-old-mail` have our estimates for the trials and the sandboxes in them.
 
-In the finished task, the wrong figures come from a rule that nobody wrote down: what the office enters stands, also when a driver's mail comes later. One can see it from what was paid in the months before. Three of the four failures missed that. The last one ran out of its 30 minutes, in the middle of an experiment with the mail system.
+In the finished task, the wrong figures come from a rule that nobody wrote down: what the office enters stands, also when a driver's mail comes later. One can see it from what was paid in the months before. Two of the four tries that failed missed that. A third saw the rule, but not the mails in which the office gives the figures. The fourth is a mishap: a command that stops the mail system never returned, and the 30 minutes ran out. So the third variant was really solved in one of three tries.
 
 Before that, four threads from Stack Overflow went through earlier versions. Two got through all stages, and their tasks were too easy or had an unclear sentence that failed the solver. That is why the author now puts rules into records and damage into data that no rewrite repairs, why there is a second, harder round, why the author gets all remarks of the judge, and why an investigator reads the failures.
 
