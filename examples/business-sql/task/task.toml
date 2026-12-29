@@ -1,0 +1,12 @@
+schema_version = "1.1"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 180
+
+[environment]
+build_timeout_sec = 600
+cpus = 1
+memory_mb = 2048

@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Education",
+  "topic": "Course Enrollment",
+  "sql_complexity": "Beginner",
+  "sql_concept": "Basic SELECT Statements",
+  "sql_task_type": "Foundational Queries & DML",
+  "sql_task_concept": "Ranked retrieval",
+  "data_quality_challenge": "NULL Handling",
+  "data_quality_concept": "Optional FKs with NULL references",
+  "knowledge_dependency": "Implicit Logic",
+  "knowledge_concept": "Fiscal year vs calendar year reasoning",
+  "instruction_style": "contextual",
+  "linguistic_register": "conversational",
+  "politeness_level": "none"
+}

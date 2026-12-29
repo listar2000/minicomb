@@ -1,0 +1,160 @@
+# What a blueprint is drawn from. The lists are those of enterprise_text_to_sql.py in NeMo Data Designer,
+# Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES, licensed under Apache 2.0:
+# https://github.com/NVIDIA-NeMo/DataDesigner/blob/main/docs/assets/recipes/code_generation/enterprise_text_to_sql.py
+#
+# Changed: three values are left out, because they ask for work that returns no rows to compare. They are the concept
+# "INSERT, UPDATE, DELETE", the task "Conditional insert/update", and the kind of task "Schema, DDL & Performance".
+
+instruction_style = ["imperative", "declarative", "interrogative", "contextual", "abbreviated"]
+linguistic_register = ["formal", "conversational", "technical", "academic", "direct"]
+politeness_level = ["none", "minimal", "polite", "very polite"]
+
+[industry_sector]  # and the topic of each
+"Healthcare" = [
+  "Electronic Health Records",
+  "Telemedicine Platforms",
+  "Clinical Trials",
+  "Patient Scheduling",
+  "Insurance Claims",
+]
+"Financial Services" = [
+  "Fraud Detection",
+  "Trading Systems",
+  "Risk Assessment",
+  "Portfolio Management",
+  "Regulatory Compliance",
+]
+"Retail" = [
+  "Inventory Management",
+  "Customer Segmentation",
+  "Pricing Optimization",
+  "Supply Chain",
+  "Returns Processing",
+]
+"Technology" = ["Cloud Platforms", "ML Pipelines", "DevOps Tools", "API Gateway Logs", "User Analytics"]
+"Manufacturing" = [
+  "Quality Control",
+  "Production Scheduling",
+  "Equipment Maintenance",
+  "Supply Chain Optimization",
+  "Safety Compliance",
+]
+"Aerospace" = [
+  "Flight Operations",
+  "Satellite Systems",
+  "Parts Procurement",
+  "Maintenance Scheduling",
+  "Crew Management",
+]
+"Energy" = [
+  "Grid Management",
+  "Renewable Forecasting",
+  "Asset Monitoring",
+  "Trading and Markets",
+  "Regulatory Reporting",
+]
+"Telecommunications" = [
+  "Network Operations",
+  "Customer Billing",
+  "Service Provisioning",
+  "Call Detail Records",
+  "Churn Prediction",
+]
+"Transportation" = [
+  "Fleet Management",
+  "Route Optimization",
+  "Freight Tracking",
+  "Driver Scheduling",
+  "Maintenance Records",
+]
+"Education" = [
+  "Student Records",
+  "Course Enrollment",
+  "Learning Analytics",
+  "Financial Aid",
+  "Faculty Management",
+]
+
+[sql_complexity]  # and the sql_concept of each
+"Beginner" = [
+  "Basic SELECT Statements",
+  "WHERE Clauses",
+  "Simple Aggregations",
+  "Basic JOINs",
+  "ORDER BY and LIMIT",
+]
+"Intermediate" = [
+  "Window Functions",
+  "Correlated Subqueries",
+  "Multiple JOINs with Aggregations",
+  "CASE Expressions",
+  "GROUP BY with HAVING",
+  "Set Operations (UNION, INTERSECT, EXCEPT)",
+]
+"Advanced" = [
+  "Recursive CTEs",
+  "Frame Clauses",
+  "Pivot/Unpivot Patterns",
+  "Complex Analytical Functions",
+  "Self-Joins for Hierarchies",
+  "Conditional Aggregation",
+]
+
+[task_types_at]  # each sql_complexity
+"Beginner" = ["Foundational Queries & DML", "Data Quality & Validation"]
+"Intermediate" = ["Foundational Queries & DML", "Data Quality & Validation", "Advanced Analytics & Windowing"]
+"Advanced" = ["Advanced Analytics & Windowing", "Data Quality & Validation"]
+
+[sql_task_type]  # and the sql_task_concept of each
+"Foundational Queries & DML" = ["Multi-table retrieval", "Filtered aggregation", "Ranked retrieval"]
+"Data Quality & Validation" = [
+  "NULL detection and handling",
+  "Duplicate detection",
+  "Data type casting and cleanup",
+  "Referential integrity check",
+]
+"Advanced Analytics & Windowing" = [
+  "Running totals and moving averages",
+  "Ranking and percentile computation",
+  "Gap and island detection",
+  "Year-over-year comparison",
+]
+
+[data_quality_challenge]  # and the data_quality_concept of each
+"Type Mismatches" = [
+  "Currency stored as text with symbols ($57,500)",
+  "Boolean stored as string (yes/no/true/false/1/0)",
+]
+"Temporal Drift" = [
+  "Dates stored as text in mixed formats (01-Jan-2023 vs 2023/01/01)",
+  "Timestamps with inconsistent timezone handling",
+]
+"Embedded Special Characters" = [
+  "Newlines or tabs inside text fields",
+  "Unicode or accented characters in names",
+]
+"Mixed Formats" = [
+  "Phone numbers in mixed formats (555-1234 vs (555) 123-4567)",
+  "Addresses with inconsistent abbreviations",
+]
+"NULL Handling" = [
+  "NULLs disguised as empty strings or sentinel values (-1, N/A)",
+  "Optional FKs with NULL references",
+]
+
+[knowledge_dependency]  # and the knowledge_concept of each
+"Domain Knowledge" = [
+  "Industry-specific business rules",
+  "Regulatory thresholds and compliance criteria",
+  "Domain-specific KPI definitions",
+]
+"Implicit Logic" = [
+  "Fiscal year vs calendar year reasoning",
+  "Business-day exclusion logic",
+  "Implied sort/filter criteria from context",
+]
+"Common Sense" = [
+  "Unit conversion (e.g., cents to dollars)",
+  "Age or duration calculation from dates",
+  "Geographic or hierarchical inference",
+]

@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Financial Services",
+  "topic": "Risk Assessment",
+  "sql_complexity": "Advanced",
+  "sql_concept": "Self-Joins for Hierarchies",
+  "sql_task_type": "Advanced Analytics & Windowing",
+  "sql_task_concept": "Ranking and percentile computation",
+  "data_quality_challenge": "NULL Handling",
+  "data_quality_concept": "Optional FKs with NULL references",
+  "knowledge_dependency": "Common Sense",
+  "knowledge_concept": "Geographic or hierarchical inference",
+  "instruction_style": "contextual",
+  "linguistic_register": "direct",
+  "politeness_level": "very polite"
+}

@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Telecommunications",
+  "topic": "Call Detail Records",
+  "sql_complexity": "Advanced",
+  "sql_concept": "Self-Joins for Hierarchies",
+  "sql_task_type": "Data Quality & Validation",
+  "sql_task_concept": "Referential integrity check",
+  "data_quality_challenge": "Embedded Special Characters",
+  "data_quality_concept": "Unicode or accented characters in names",
+  "knowledge_dependency": "Implicit Logic",
+  "knowledge_concept": "Business-day exclusion logic",
+  "instruction_style": "declarative",
+  "linguistic_register": "technical",
+  "politeness_level": "polite"
+}

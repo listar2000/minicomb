@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Financial Services",
+  "topic": "Portfolio Management",
+  "sql_complexity": "Advanced",
+  "sql_concept": "Self-Joins for Hierarchies",
+  "sql_task_type": "Data Quality & Validation",
+  "sql_task_concept": "Referential integrity check",
+  "data_quality_challenge": "NULL Handling",
+  "data_quality_concept": "Optional FKs with NULL references",
+  "knowledge_dependency": "Implicit Logic",
+  "knowledge_concept": "Implied sort/filter criteria from context",
+  "instruction_style": "contextual",
+  "linguistic_register": "direct",
+  "politeness_level": "none"
+}

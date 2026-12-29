@@ -1,0 +1,37 @@
+{
+  "deliverable": {
+    "type": "object",
+    "properties": {
+      "columns": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {"name": {"type": "string"}, "holds": {"type": "string"}},
+          "required": ["name", "holds"],
+          "additionalProperties": false
+        }
+      },
+      "order": {"type": "string"},
+      "settled": {"type": "array", "items": {"type": "string"}}
+    },
+    "required": ["columns", "order", "settled"],
+    "additionalProperties": false
+  },
+  "second_copy": {
+    "type": "object",
+    "properties": {
+      "wrong_queries": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {"mistake": {"type": "string"}, "query": {"type": "string"}},
+          "required": ["mistake", "query"],
+          "additionalProperties": false
+        }
+      },
+      "inserts": {"type": "string"}
+    },
+    "required": ["wrong_queries", "inserts"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Retail",
+  "topic": "Returns Processing",
+  "sql_complexity": "Intermediate",
+  "sql_concept": "Window Functions",
+  "sql_task_type": "Advanced Analytics & Windowing",
+  "sql_task_concept": "Gap and island detection",
+  "data_quality_challenge": "Embedded Special Characters",
+  "data_quality_concept": "Unicode or accented characters in names",
+  "knowledge_dependency": "Implicit Logic",
+  "knowledge_concept": "Fiscal year vs calendar year reasoning",
+  "instruction_style": "contextual",
+  "linguistic_register": "direct",
+  "politeness_level": "very polite"
+}
