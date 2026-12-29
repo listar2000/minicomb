@@ -211,18 +211,23 @@ class Titled:
 
 
 LONG = "heron " * 1000
+KINDS = [f"heron number {n}" for n in range(20)]
+MANY = [f"heron {n}" for n in range(999)]
 
 
 @pytest.mark.parametrize(
     ("value", "schema", "found", "asked"),
     [
-        ([LONG] * 31, {"maxItems": 30}, "31", "maxItems: 30"),
-        (LONG, {"maxLength": 10}, "6000", "maxLength: 10"),
-        (LONG, {"pattern": "^owl"}, "'heron heron", "pattern: '^owl'"),
-        ({"bird": LONG}, {"type": "array"}, "'bird'", "type: 'array'"),
-        ("owl", {"enum": [f"heron {n}" for n in range(999)]}, "'owl' is not one of ['heron 0'", "enum: ['heron 0'"),
-        ({f"heron {n}": n for n in range(999)}, {"additionalProperties": False}, "'heron 0'", "Additional properties"),
-        (LONG, False, "'heron heron", "… (its length is 6000)"),
+        ([LONG] * 31, {"maxItems": 30}, "['heron", "… (the value has length 31, and the schema says maxItems: 30)"),
+        (LONG, {"maxLength": 10}, "'heron", "… (the value has length 6000, and the schema says maxLength: 10)"),
+        (LONG, {"pattern": "^owl"}, "'heron", "… (the value has length 6000, and the schema says pattern: '^owl')"),
+        ({"bird": LONG}, {"type": "array"}, "{'bird'", "… (the value has length 1, and the schema says type: 'array')"),
+        (10**300, {"maximum": 5}, "1000", "0… (the schema says maximum: 5)"),
+        (LONG, {"enum": KINDS}, "'heron", f"… (the value has length 6000, and the schema says enum: {KINDS})"),
+        ("owl", {"enum": MANY}, "'owl' is not one of ['heron 0'", "'heron 998']"),
+        ("owl", {"const": MANY}, "['heron 0'", "'heron 998'] was expected"),
+        (dict.fromkeys(MANY, 1), {"additionalProperties": False}, "Additional properties", "were unexpected)"),
+        (LONG, False, "'heron", "… (the value has length 6000, and the schema says False)"),
     ],
 )
 async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(tmp_path, value, schema, found, asked):
@@ -230,9 +235,24 @@ async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(t
     result = await json_matches("birds.json", {"properties": {"seen": schema}}).judge(Workspace(tmp_path))
 
     [problem] = result.problems
-    assert problem.startswith("birds.json at $")
-    assert found in problem and asked in problem
-    assert len(problem) < 500
+    assert problem.removeprefix("birds.json at $").removeprefix(".seen").startswith(f": {found}")
+    assert problem.endswith(asked)
+    assert len(problem) < 1300
+
+
+@pytest.mark.parametrize(
+    ("value", "schema", "problem"),
+    [
+        ([1, 2, 3], {"maxItems": 2}, "[1, 2, 3] is too long"),
+        ("owl", {"enum": KINDS}, f"'owl' is not one of {KINDS}"),
+        ("owl", {"const": KINDS}, f"{KINDS} was expected"),
+        ({"a": LONG}, {"additionalProperties": False}, "Additional properties are not allowed ('a' was unexpected)"),
+    ],
+)
+async def test_a_short_value_and_an_ordinary_rule_are_told_whole(tmp_path, value, schema, problem):
+    write_files(tmp_path, {"birds.json": {"seen": value}})
+    result = await json_matches("birds.json", {"properties": {"seen": schema}}).judge(Workspace(tmp_path))
+    assert result.problems == (f"birds.json at $.seen: {problem}",)
 
 
 async def test_a_class_can_be_a_check_with_evidence_and_unreadable_files(world):
