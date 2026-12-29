@@ -1,0 +1,217 @@
+{
+  "ACHC": {
+    "name": "Acadia Healthcare Company, Inc.",
+    "cik": "1520697",
+    "sha256": "949b0419adbdb2567fd3d82b79157283880ec76bad49c35a31f9e1dcd0208222"
+  },
+  "ADC": {
+    "name": "Agree Realty Corporation",
+    "cik": "917251",
+    "sha256": "d296a4129d80e33cb5b4681115ba3b404cdc507f7c00ee112c64cb80266635f3"
+  },
+  "AME": {
+    "name": "AMETEK, Inc.",
+    "cik": "1037868",
+    "sha256": "12f1a55afaf71ecc5db3af497fc062ea11df094457ec9e4d256f1ded89ca5c69"
+  },
+  "APTV": {
+    "name": "Aptiv PLC",
+    "cik": "1521332",
+    "sha256": "6b0226a95a396e8f0ff63a257547e5f6c2107fcf403446632cc1f68d7ef9dc9d"
+  },
+  "ATNI": {
+    "name": "ATN International, Inc.",
+    "cik": "879585",
+    "sha256": "abf9bf18c3929489d0baeeec0f2616649019a9bc8de44edef8eda68bff962efd"
+  },
+  "BLTE": {
+    "name": "Belite Bio, Inc",
+    "cik": "1889109",
+    "sha256": "44937322f3437ca053ce00904fe4a88b0b5e013600800c530301c2383a769407"
+  },
+  "BWA": {
+    "name": "BorgWarner Inc.",
+    "cik": "908255",
+    "sha256": "a47c02a4743770c49760a18bcc288e2898ef9e27fd4b8848bce8266843ceb8be"
+  },
+  "CABO": {
+    "name": "Cable One, Inc.",
+    "cik": "1632127",
+    "sha256": "fd04a001ec69c730a8680222bc005e58e6f3832d9e0334c16f12baa700226761"
+  },
+  "CIM": {
+    "name": "Chimera Investment Corporation",
+    "cik": "1409493",
+    "sha256": "e5febe2224063c6d906011a6979e3c10a6d6e4a3c17f8a6be098aeee37a21079"
+  },
+  "CMPS": {
+    "name": "COMPASS Pathways plc",
+    "cik": "1816590",
+    "sha256": "42779718b2d58d7660bf4e222a358382bf388ce5e0e2348bc2f733c3b638b613"
+  },
+  "CNS": {
+    "name": "Cohen & Steers, Inc.",
+    "cik": "1284812",
+    "sha256": "f89d8fef7fcf88cd73aa17ffc64aa8afa7b7e81445481cc5354b7e453c49de48"
+  },
+  "DX": {
+    "name": "Dynex Capital, Inc.",
+    "cik": "826675",
+    "sha256": "ba6cc5a4aae5f09f9231ad8073d3bcf4b6daba43e9b60553f14951352bff8990"
+  },
+  "EHC": {
+    "name": "Encompass Health Corporation",
+    "cik": "785161",
+    "sha256": "e4ec9600ea5724ef55204fe21b886d452a58d6313a40e3c5986a0284a71e7ebe"
+  },
+  "EMR": {
+    "name": "Emerson Electric Co.",
+    "cik": "32604",
+    "sha256": "d14e8c9c7cfa85d79c5865ad9684d98447ac9a9597510e2afa764dc54cfd9006"
+  },
+  "ENSG": {
+    "name": "The Ensign Group, Inc.",
+    "cik": "1125376",
+    "sha256": "a31c13471b7ed05ed82ca913c37e602fe171a03db9ec823f45ea36b4f3a3d40b"
+  },
+  "EPRT": {
+    "name": "Essential Properties Realty Trust, Inc.",
+    "cik": "1728951",
+    "sha256": "a63128fb9fa066296d1b96499c2e3ecbd26e75d8c95aacccc3863277abb0d4ac"
+  },
+  "FCPT": {
+    "name": "Four Corners Property Trust, Inc.",
+    "cik": "1650132",
+    "sha256": "18a89ec7a0244317252db7dda188fa57d58053352d9d46bce97e01367f506fdb"
+  },
+  "FITB": {
+    "name": "Fifth Third Bancorp",
+    "cik": "35527",
+    "sha256": "b2e523f5adc21eb53613d7da5a1cc02bd1a697d2b134db56b2bd84efa89bf139"
+  },
+  "GHRS": {
+    "name": "GH Research PLC",
+    "cik": "1855129",
+    "sha256": "a756e5cddb6eea0da6ff9c7fa3fb000e8d1cfabd9c42a67f9cdf317a85d98e72"
+  },
+  "GTY": {
+    "name": "Getty Realty Corp.",
+    "cik": "1052752",
+    "sha256": "7b4ca196be078b62e4839ed4a4b3c668cd777da9cf3037ed74b22c89ac79ab4f"
+  },
+  "HUBB": {
+    "name": "Hubbell Incorporated",
+    "cik": "48898",
+    "sha256": "ae486f8a0f397ba60b20357b5eb8e4271f2465de110a742e8fcc2fb5f0e41320"
+  },
+  "INDP": {
+    "name": "Indaptus Therapeutics, Inc.",
+    "cik": "1857044",
+    "sha256": "bbd5c29ff86fdb31be16bdaa6c6d3044acd879d501d7828e278abaf9d118e50f"
+  },
+  "IPHYF": {
+    "name": "Innate Pharma SA",
+    "cik": "1598599",
+    "sha256": "05114a813be13bcf81a6a6a25de31b5a2a009e7adabf0edc9b332505a4592a0b"
+  },
+  "KEY": {
+    "name": "KeyCorp",
+    "cik": "91576",
+    "sha256": "dc73b4d56f51bc5f7e6f957f3ad622fef180b0aca0c994abddfc4885b65188c3"
+  },
+  "LBRDK": {
+    "name": "Liberty Broadband Corporation",
+    "cik": "1611983",
+    "sha256": "9bbabf06a825b9e0f68c48cf725605c2b4c696fbefdff070487ac8f61804d3ec"
+  },
+  "LEA": {
+    "name": "Lear Corporation",
+    "cik": "842162",
+    "sha256": "dac6a81afefc72aea719cc20abef44b77961dd8dbc0b7c45e80a96f65ff2ff3f"
+  },
+  "LEGT": {
+    "name": "Legato Merger Corp. III",
+    "cik": "2002038",
+    "sha256": "7c2b57ccf478b188f49c08605a633161690646d831242378eea4c620556bb8bc"
+  },
+  "LGND": {
+    "name": "Ligand Pharmaceuticals Incorporated",
+    "cik": "886163",
+    "sha256": "dac2b956c8b978cba703176042c70b1797eea69163849331da1f25d43fdde343"
+  },
+  "MFA": {
+    "name": "MFA Financial, Inc.",
+    "cik": "1055160",
+    "sha256": "827776e5e4ffd17e348d2189ce1670e56071af1ed526de483d43cd171ad8a67c"
+  },
+  "MGRE": {
+    "name": "Affiliated Managers Group, Inc.",
+    "cik": "1004434",
+    "sha256": "6b702e09b0904f67fc632189b1c5d326faa22f0cd4bc269760f46f7aaffcb7eb"
+  },
+  "MNMD": {
+    "name": "Mind Medicine (MindMed) Inc.",
+    "cik": "1813814",
+    "sha256": "a075f3cbc1c09dabb1f154897ad74f416ddf4eb709a971c3fe3756866162ffba"
+  },
+  "NNN": {
+    "name": "NNN REIT, Inc.",
+    "cik": "751364",
+    "sha256": "0aff325f0ef82ea47cf740042868c5da7664abc2f8c54d31d0719f8fd3ff15ed"
+  },
+  "ROK": {
+    "name": "Rockwell Automation, Inc.",
+    "cik": "1024478",
+    "sha256": "01c9ff3ffabe1f2c00320479cf73cbec48485af224e1909c9fd60c0745ced520"
+  },
+  "RWT-PA": {
+    "name": "Redwood Trust, Inc.",
+    "cik": "930236",
+    "sha256": "7026a54a6b8d9bdbc34a2e53561090f59c87ad8db1f866e0cc37c5e7052e8252"
+  },
+  "SEM": {
+    "name": "Select Medical Holdings Corporation",
+    "cik": "1320414",
+    "sha256": "86e40bc1a016c9ac64557dc7c6285f06add585b6b3f47ebe2f5d816cc969e225"
+  },
+  "SWKH": {
+    "name": "SWK Holdings Corporation",
+    "cik": "1089907",
+    "sha256": "2c46dcb31cc410cece7f8e54740d4d6955ec5acc70a7e9e8823d7c4651b335a2"
+  },
+  "USB-PA": {
+    "name": "U.S. Bancorp",
+    "cik": "36104",
+    "sha256": "1e8db8bf5eeedb17505090af39db170079d7af2f7fb51b75135d144125c1313b"
+  },
+  "VC": {
+    "name": "Visteon Corporation",
+    "cik": "1111335",
+    "sha256": "6e7b112033f7650ff2e97943a8228bde2ad31ad19028742bc29f80fb9d416f26"
+  },
+  "VCTR": {
+    "name": "Victory Capital Holdings, Inc.",
+    "cik": "1570827",
+    "sha256": "5ed0f4e97970a92e85a6f5c9cccad4d1bded7336fc040757dc02cf042afd808f"
+  },
+  "VRTS": {
+    "name": "Virtus Investment Partners, Inc.",
+    "cik": "883237",
+    "sha256": "762805b26410fa6251c820257cfa8fcaaad8eaeed52e8a927820888355a2c76b"
+  },
+  "WOW": {
+    "name": "WideOpenWest, Inc.",
+    "cik": "1701051",
+    "sha256": "afc02fd31ea6f5649f61cb2bae33083ab6ad80e3cfa36e479bf95710c48b526d"
+  },
+  "XOMA": {
+    "name": "XOMA Royalty Corporation",
+    "cik": "791908",
+    "sha256": "f419ada169d7fc862c8b6d66ef1453a0efa469e94f1f248da408eb2718eca8fc"
+  },
+  "ZURA": {
+    "name": "Zura Bio Limited",
+    "cik": "1855644",
+    "sha256": "878c777786d2ec77d5864a5fc7c38dbd28142abdb789014a5d11d7535f7f3245"
+  }
+}
