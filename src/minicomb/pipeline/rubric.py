@@ -31,8 +31,8 @@ Answer with one JSON object that has an entry for every criterion, under its exa
 
 - `quotes` are the passages that your points rest on, and those that show what is wrong. Copy each word for word and \
 in one piece. A criterion that gets points needs at least one. What is missing cannot be quoted, so say it in `why`.
-- `why` is for whoever improves the files. If you do not give full points, say what is wrong, where it is, and what \
-would make it right."""
+- `why` is for whoever improves the files. If you do not give full points, begin with one sentence that says what is \
+wrong. Then say where it is, and what would make it right."""
 
 
 class Rubric:
@@ -42,8 +42,9 @@ class Rubric:
     when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every
     criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none.
     When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it
-    quoted, and the `note` has the points in all, what is needed, and the reasons of the others. Once the judge has
-    answered, the `CheckResult` has the points and the reasons, also when the rubric passes.
+    quoted. Those that the rubric fails for come first. The `note` has the points in all, what is needed, and the
+    reasons of the others. Once the judge has answered, the `CheckResult` has the points and the reasons, also when
+    the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 
@@ -116,7 +117,7 @@ class Rubric:
         minimums = dict.fromkeys(self._criteria, each) if isinstance(each, int) else each
         if all(scores[name] >= minimums[name] for name in minimums) and sum(scores.values()) >= self._minimum_total:
             return CheckResult(self.name, True, scores=scores, reasons=reasons)
-        problems = await in_thread(self._problems, verdict, given)
+        problems = await in_thread(self._problems, verdict, minimums, given)
         return self._failed(problems, scores, reasons, self._note(scores, reasons))
 
     def at(self, folder: str) -> Rubric:
@@ -135,18 +136,25 @@ class Rubric:
         note = place + note if note else ""
         return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores, reasons, note)
 
-    def _problems(self, verdict: Mapping[str, Any], given: Workspace) -> list[str]:
-        """One for each criterion below full points."""
-        problems = []
+    def _problems(self, verdict: Mapping[str, Any], minimums: Mapping[str, int], given: Workspace) -> list[str]:
+        """One for each criterion below full points. Those that the rubric fails for come first."""
+        stops, lacks, good_enough = [], [], []
+        sum_is_reached = sum(score["points"] for score in verdict.values()) >= self._minimum_total
         for criterion, meaning in self._criteria.items():
-            score = verdict[criterion]
-            if score["points"] < self._points:
-                problem = f'{criterion}: {int(score["points"])} of {self._points} points for "{meaning}" {score["why"]}'
-                right = [quote for quote in score["quotes"] if not _mistake(quote, given)]
-                quotes = [f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right]
-                # Without them, the agent has to guess which places the judge means.
-                problems.append(f"{problem} The judge quotes {'; '.join(quotes)}" if quotes else problem)
-        return problems
+            points, minimum = int(verdict[criterion]["points"]), minimums.get(criterion, 0)
+            if points == self._points:
+                continue
+            if points < minimum:
+                group, needs = stops, f", and it needs {minimum}," if minimum < self._points else ""
+            else:
+                group, needs = (good_enough, ", which is enough,") if sum_is_reached else (lacks, "")
+            why = verdict[criterion]["why"]
+            problem = f'{criterion}: {points} of {self._points} points{needs} for "{meaning}" {why}'
+            right = [quote for quote in verdict[criterion]["quotes"] if not _mistake(quote, given)]
+            quotes = [f'{quote["file"]}: "{_one_line(quote["text"])}"' for quote in right]
+            # Without them, the agent has to guess which places the judge means.
+            group.append(f"{problem} The judge quotes {'; '.join(quotes)}" if quotes else problem)
+        return stops + lacks + good_enough
 
     def _note(self, scores: Mapping[str, int], reasons: Mapping[str, str]) -> str:
         each = {"each criterion": self._minimum_each} if isinstance(self._minimum_each, int) else self._minimum_each

@@ -104,6 +104,30 @@ async def test_a_problem_shows_the_passages_that_the_judge_means(world):
     )
 
 
+@pytest.mark.parametrize(
+    ("each", "total", "problems"),
+    [
+        (4, 0, ["true: 3 of 5 points, and it needs 4,", "clear: 4 of 5 points, which is enough,"]),
+        (2, 13, ["clear: 4 of 5 points for", "true: 3 of 5 points for"]),
+        (4, 13, ["true: 3 of 5 points, and it needs 4,", "clear: 4 of 5 points for"]),
+        (5, 0, ["clear: 4 of 5 points for", "true: 3 of 5 points for"]),
+        ({"true": 4}, 0, ["true: 3 of 5 points, and it needs 4,", "clear: 4 of 5 points, which is enough,"]),
+    ],
+)
+async def test_what_a_rubric_fails_for_comes_first(world, each, total, problems):
+    @step
+    async def pipeline(ws):
+        criteria = {"clear": "A child can follow it.", "true": "It says nothing false.", "short": "It is short."}
+        rubric = Rubric(LLM("judge"), criteria, points=5, minimum_each=each, minimum_total=total)
+        return list((await verify(ws, [rubric])).problems)
+
+    quote = ("page.md", "Rain")
+    world.llm("judge", [{"clear": score(4, quote), "true": score(3, quote), "short": score(5, quote)}])
+    item = await world.run_one(pipeline, PAGE)
+
+    assert [problem[: len(start)] for problem, start in zip(item.value, problems, strict=True)] == problems
+
+
 async def test_a_criterion_can_have_a_minimum_of_its_own(world):
     @step
     async def pipeline(ws):
