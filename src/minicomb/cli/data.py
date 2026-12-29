@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
-from minicomb.cli.output import Phase, asked_for, count_left, folders_of, last_attempt, to_resume
+from minicomb.cli.output import Phase, asked_for, count_left, kept_of, last_attempt, to_resume
 from minicomb.cli.text import MARKS, reason_of
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.history import Part, Spent, Turn, spent_by_agent
@@ -23,8 +24,11 @@ def run_data(record: Record, phase: Phase, state: RunState, now: float) -> dict[
         "record": str(record.path.absolute()),
         "pipeline": state.pipeline,
         "status": status,
+        "started_at": _iso(state.started_at),
+        "ended_at": _iso(state.ended_at),
         "seconds": round(state.seconds(now), 1),
         **_spent(state),
+        "models": state.models,
         "last_run": None if last is None else _run_alone(*last),
         "changed": state.plan.changed,
         "counts": {status: state.count(status) for status in MARKS},
@@ -44,6 +48,8 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
         "checks": [_check(result) for result in item.checks],
         "attempts_used": item.attempts_used,
         "returned": record.value(item.id),
+        "started_at": _iso(item.started_at),
+        "ended_at": _iso(item.ended_at),
         "seconds": round(item.seconds(now), 1),
         **_spent(item),
         "files": str(folder / "workspace"),
@@ -77,13 +83,15 @@ def history_data(record: Record, item: ItemState, parts: Sequence[Part], now: fl
 
 def attempt_data(record: Record, id: str, part: Part, parts: Sequence[Part], now: float) -> dict[str, Any]:
     """An attempt with all that its agents did."""
-    folders = folders_of(record, id, part, parts)
+    kept = [(name, str(path.absolute())) for name, path in kept_of(record, id, part, parts)]
     return {
         "item": id,
         **part_data(part, now),
         "turns": [_turn(turn, now) for turn in part.turns],
-        "files": next((str(path.absolute()) for name, path in folders if name == "files"), None),
-        "sessions": [str(path.absolute()) for name, path in folders if name == "sessions"],
+        "files": next((path for name, path in kept if name == "files"), None),
+        "messages": [path for name, path in kept if name == "messages"],
+        "sessions": [path for name, path in kept if name == "sessions"],
+        "trial_folders": [path for name, path in kept if name == "trials"],
     }
 
 
@@ -97,6 +105,7 @@ def part_data(part: Part, now: float) -> dict[str, Any]:
         "attempts": part.attempts or None,
         "status": part.status,
         "error": part.error,
+        "started_at": _iso(part.started_at),
         "seconds": round((part.ended_at or now) - part.started_at, 1),
         **_spent(part),
         "trials": next((turn.trials for turn in part.turns if turn.trials), None),
@@ -108,12 +117,18 @@ def part_data(part: Part, now: float) -> dict[str, Any]:
 def _turn(turn: Turn, now: float) -> dict[str, Any]:
     return {
         "agent": turn.agent,
+        "model": turn.model or None,
+        "started_at": _iso(turn.started_at),
         "seconds": round((turn.ended_at or now) - turn.started_at, 1),
         **_spent(turn),
         "trials": turn.trials,
         "error": turn.error,
-        "did": [{kind: text} for kind, text in turn.did],
+        "did": [{did.kind: did.text, "after": round(did.at - turn.started_at, 1)} for did in turn.did],
     }
+
+
+def _iso(at: float | None) -> str | None:
+    return datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds") if at else None
 
 
 def _run_alone(seconds: float, cost_usd: float, some_cost_unknown: bool) -> dict[str, Any]:

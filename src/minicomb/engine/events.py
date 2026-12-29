@@ -17,13 +17,14 @@ type EventKind = Literal[
     "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
     "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
-    "turn_started",  # agent: str, the agent or LLM
+    "turn_started",  # agent: str, the agent or LLM, model: str
     "turn_ended",  # agent: str, outcome and error: see below
     "text",  # text: str
     "tool",  # text: str
     "checks_started",
     "checks_ended",  # passed: bool, problems: list[str], results: list, as `Report.as_json` gives them
-    "solve_started",  # agent: str, the solver, or "solution" for the task's own
+    "solve_started",  # agent: str, the solver, or "solution" for the task's own, model: str, or empty for that
+    "trials_started",  # folder: str, in the record, where the trial runner writes
     "solve_ended",  # agent: str, passed: int, valid: int, trials: int
     "trials_ended",  # ended: int, so far, trials: int, in a `solve` that has several; both are 0 when none run any more
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
@@ -255,6 +256,8 @@ class RunState:
     """That of the last run."""
     started_at: float | None = None
     ended_at: float | None = None
+    models: dict[str, list[str]] = field(default_factory=dict)
+    """The agents, LLMs and solvers that worked with each model, over all runs."""
     _earlier_s: float = 0
     _last_run_usd: float = 0
     _last_run_unknown: bool = False
@@ -297,6 +300,9 @@ class RunState:
                     self.items[id].cut_off = place
             case _ if event.item in self.items:
                 self.items[event.item]._apply(event)
+                if model := event.data.get("model"):
+                    agents = self.models.setdefault(model, [])
+                    agents += [event.data["agent"]] if event.data["agent"] not in agents else []
                 if event.kind == "usage":
                     self._last_run_usd += event.data["cost_usd"] or 0
                     self._last_run_unknown |= event.data["cost_usd"] is None

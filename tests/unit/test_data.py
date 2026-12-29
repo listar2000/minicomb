@@ -45,7 +45,7 @@ def show(world, capsys) -> Callable[..., Any]:
         capsys.readouterr()
         assert main(["show", str(world.out), *arguments, "--json"]) == 0
         shown = json.loads(capsys.readouterr().out)
-        assert _names(shown) <= _documented() | NAMED_BY_THE_RUN
+        assert _names(shown) <= _documented() | NAMED_BY_THE_RUN | set(shown.get("models", ()))
         return shown
 
     return show
@@ -96,7 +96,7 @@ async def test_every_page_can_be_had_as_json(world, show):
 
     assert attempt.items() >= item["history"][1].items()
     assert [turn["agent"] for turn in attempt["turns"]] == ["writer", "judge"]
-    assert attempt["turns"][0]["did"] == [{"text": "I wrote it."}]
+    assert [did["text"] for did in attempt["turns"][0]["did"]] == ["I wrote it."]
     assert attempt["files"] == item["last_attempt"]
     assert show("heron", "1")["files"] is None, "the record keeps only those of the last attempt"
 
@@ -153,6 +153,7 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     assert item["history"][0]["checks"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     assert [row["trials"] for row in item["history"]][-2:] == [None, {"passed": 2, "valid": 2, "trials": 2}]
+    assert [Path(folder).is_dir() for folder in show("heron", "6")["trial_folders"]] == [True]
 
     capsys.readouterr()
     assert main(["show", str(world.out), "heron", "1"]) == 0

@@ -32,7 +32,7 @@ def parts_of(world: World) -> list[Part]:
 
 
 def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
-    return [(turn.agent, turn.did) for turn in part.turns]
+    return [(turn.agent, [(each.kind, each.text) for each in turn.did]) for turn in part.turns]
 
 
 def told(part: Part) -> tuple[Any, ...]:
@@ -92,9 +92,9 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     assert sum(part.tokens for part in parts) == item.tokens
     assert sum(part.cost_usd for part in parts) == pytest.approx(item.cost_usd)
 
-    page = plain(item_page(item, parts, 0, 100)).splitlines()
+    page = plain(item_page(item, parts, 0, 120)).splitlines()
     assert page[2].split() == ["step", "agent", "attempt", "time", "cost"]
-    assert page[4].endswith("1 problem: page.md is too short")
+    assert page[4].endswith("1 problem: page.md is too short; rubric not run")
     assert page[5].endswith("1 problem: clear 2/5")
     assert page[8].split() == ["✓", "5", "pipeline", "checks", "0:00", "passed"]
     assert page[9].endswith("1 of 2 trials passed")
@@ -291,6 +291,37 @@ async def test_the_pages_say_where_the_files_are_that_the_checks_turned_down(wor
     assert "item has no attempt 3; the last is 2" in capsys.readouterr().err
 
 
+async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that_is_kept_of_it_is(world, capsys):
+    quality = Rubric(LLM("judge"), {"clear": "It is clear."}, points=5, minimum_each=4)
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write about rain.", until=[quality])
+        await verify(ws, [quality])
+        await solve(ws, Agent("solver"), times=1)
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("solver")
+    world.llm("judge", [{"clear": score(5, ("page.md", "Rain"))}] * 2)
+    world.trials(lambda trial: 1)
+    await world.run_one(pipeline)
+
+    def show(*arguments: str) -> tuple[str, dict[str, Path]]:
+        assert main(["show", str(world.out), "item", *arguments]) == 0
+        page = capsys.readouterr().out
+        return page, {name: Path(path) for name, path in re.findall(r"^(\w+) +(/.+)$", page, re.MULTILINE)}
+
+    attempt, kept = show("1")
+    model = open_record(world.out).state().models
+    assert [agents for agents in model.values()] == [["writer"], ["judge"], ["solver"]]
+    assert re.search(f"writer   {next(iter(model))}   0:00", attempt)
+    assert kept.keys() >= {"files", "messages"}
+    assert "Write about rain." in kept["messages"].read_text()
+
+    assert show("2")[1].keys() == {"messages"}, "a `verify` changes no files"
+    assert [path.is_dir() for name, path in show("3")[1].items() if name == "trials"] == [True]
+
+
 async def test_the_files_of_an_attempt_are_never_those_of_another(world, capsys):
     @step
     async def pipeline(ws):
@@ -451,5 +482,5 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
         page = live_item_page(item, History("a", events).parts, 0, width, height)
         assert len(page) <= height
         assert max(line.cell_len for line in page) <= width
-        assert page[-1].plain == "  → bash: ls 49"
+        assert page[-1].plain == "  0:50   → bash: ls 49", "how long after its start"
         assert any(" 8 " in line.plain for line in page), "the attempt that runs"

@@ -77,7 +77,7 @@ When the run ends or you stop it, the page also has a row for each item that is 
                  Say it as a guess, or leave it out.
 ```
 
-`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. Three or more items that ended with the same words share a row. Below the totals are the commands that you may want next. They work as they stand, from the folder you are in.
+`honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. Three or more items that ended with the same words share a row. Below the totals are the commands that you may want next. They work as they stand, from the folder you are in. Above them is when the last run started, and which models have worked in the record.
 
 A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
 
@@ -116,23 +116,23 @@ minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only
 
 The table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number.
 
-A row that did not come to its own end says why, such as `failed: the service is down`.
+A row that did not come to its own end says why, such as `failed: the service is down`. Checks run in their order until one fails, so a row may also name those that did not run.
 
 Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
 ## The page of an attempt
 
-`show` with the number in front of a row shows what each agent did there, one after the other: every tool it used, and all that it wrote. Then come the checks, and what they found:
+`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. Then come the checks, and what they found:
 
 ```text
-✗ otter   4   draft   attempt 3 of 3   4:20
+✗ otter   4   draft   attempt 3 of 3   4:20   1 problem
 
-writer   3:50   $0.21   61.0k tokens   2 tool calls
-  → read: photos/3.jpg
-  → edit: page.md
-  I took out the claim about the winter, and I say now where each photo was taken.
+writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
+  0:04   → read: photos/3.jpg
+  1:12   → edit: page.md
+  3:41   I took out the claim about the winter, and I say now where each photo was taken.
 
-editor   0:28   $0.030   9.0k tokens
+editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
 
 ✓ has_title   ✗ quality 6 of 10 points
 
@@ -145,11 +145,13 @@ honest   2 of 5 points, and it needs 4
 clear   4 of 5 points
   Short sentences, and each new word is explained.
 
+started    2026-12-22 10:05:49
 files      runs/june/items/otter/calls/0003-writer.work/files/
+messages   runs/june/items/otter/calls/0003-writer.work/chat.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
-`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it.
+`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
 
 ## As JSON
 
@@ -157,17 +159,17 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts` |
 | an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `checking`, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
 | `show RECORD ITEM` | those of the item, `last_attempt`, `spent_by` each agent, and `history`, with the rows of its page |
 | a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
-| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `sessions`, and `turns`, each with its `agent`, its `error`, its `trials`, and what it `did`: every `text`, `tool` and `retry` |
+| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
 | a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note` |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 
-A run, an item, a row and a turn also have `seconds`, `tokens`, `cost_usd`, and `some_cost_unknown`, which says that the cost may be higher. A field without a value is `null`.
+A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, and `some_cost_unknown`, which says that the cost may be higher. A run and an item have `ended_at` too. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
 
 This prints each rejected item with the criteria that lack points:
 

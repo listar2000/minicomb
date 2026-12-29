@@ -23,19 +23,31 @@ class Spent:
 
 
 @dataclass
+class Did:
+    """Something that an agent wrote, a tool that it used, or an error that was retried."""
+
+    kind: Literal["text", "tool", "retry"]
+    text: str
+    at: float
+    """When it began."""
+
+
+@dataclass
 class Turn(Spent):
     """One turn of an agent or an LLM, or all trials of a `solve`."""
 
     agent: str
     """For a `solve`, its solver."""
     started_at: float
+    model: str = ""
     ended_at: float | None = None
-    did: list[tuple[Literal["text", "tool", "retry"], str]] = field(default_factory=list)
-    """What it wrote, the tools it used, and the errors that were retried."""
+    did: list[Did] = field(default_factory=list)
     error: str | None = None
     """Why it has no whole reply."""
     trials: Mapping[str, int] | None = None
     """How many trials it has and how many `ended`, or once all have, how many `passed` and how many are `valid`."""
+    folders: list[str] = field(default_factory=list)
+    """Where in the record its trials are."""
 
 
 @dataclass
@@ -145,10 +157,12 @@ class History:
             case "turn_started" | "solve_started":
                 if not part or part.is_turn:
                     part = self._begin(event, data["agent"])
-                self._turns[step, event.turn] = Turn(data["agent"], event.at)
+                self._turns[step, event.turn] = Turn(data["agent"], event.at, data.get("model", ""))
                 part.turns.append(self._turns[step, event.turn])
             case "text" | "tool" | "retry_started" if turn:
-                _add(turn, "retry" if event.kind == "retry_started" else event.kind, data)
+                _add(turn, event)
+            case "trials_started" if turn:
+                turn.folders.append(data["folder"])
             case "trials_ended" if turn and data["trials"]:
                 turn.trials = data
             case "usage":
@@ -224,11 +238,14 @@ def _end(part: Part, at: float) -> None:
         turn.ended_at = turn.ended_at or at
 
 
-def _add(turn: Turn, kind: Literal["text", "tool", "retry"], data: Mapping[str, Any]) -> None:
-    if kind == "text" and turn.did and turn.did[-1][0] == "text":
-        turn.did[-1] = "text", turn.did[-1][1] + data["text"]
-    else:
-        turn.did.append((kind, data["error"] if kind == "retry" else data["text"]))
+def _add(turn: Turn, event: Event) -> None:
+    match event.kind:
+        case "text" if turn.did and turn.did[-1].kind == "text":
+            turn.did[-1].text += event.data["text"]
+        case "text" | "tool":
+            turn.did.append(Did(event.kind, event.data["text"], event.at))
+        case "retry_started":
+            turn.did.append(Did("retry", event.data["error"], event.at))
 
 
 def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
