@@ -26,7 +26,7 @@ from typing import Any, BinaryIO, Literal
 from minicomb.engine.codec import decode, encode
 from minicomb.engine.events import Event, RunState, Status, fold
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import MinicombError, Reject, SettingsError, instead
+from minicomb.errors import MinicombError, Reject, SettingsError, instead, nearest
 from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copy_folder
@@ -144,11 +144,15 @@ def open_record(path: Path) -> Record:
     if inside := _records_in(path):
         raise MinicombError(f"{path} is not a record itself; {instead('', inside)}")
     beside = _records_in(path.parent)
-    raise MinicombError(f"{path} holds no record" + (f"; {instead(str(path), beside)}" if beside else ""))
+    others = f"; {instead('', beside)}" if beside else ""
+    raise MinicombError(f"{path} holds no record{nearest(path, map(Path, beside)) or others}")
 
 
 def _is_record(path: Path) -> bool:
-    return (path / "run.json").is_file()
+    try:
+        return (path / "run.json").is_file()
+    except PermissionError:  # Before Python 3.14, as for a folder of someone else beside it.
+        return False
 
 
 def _records_in(folder: Path) -> list[str]:

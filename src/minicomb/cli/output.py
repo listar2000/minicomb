@@ -61,6 +61,12 @@ def print_error(text: str) -> None:
     console.print(Text.assemble(("error: ", "bold red"), typed(text)), soft_wrap=not console.is_terminal)
 
 
+def print_note(text: str) -> None:
+    """Something that may be a mistake, but does not have to be."""
+    console = _console(stderr=True)
+    console.print(Text.assemble(("note: ", "bold yellow"), typed(text)), soft_wrap=not console.is_terminal)
+
+
 def print_bug(error: Exception) -> None:
     """Show where the pipeline's own code broke while it was imported."""
     around = ("importlib", str(Path(__file__).parents[1]))

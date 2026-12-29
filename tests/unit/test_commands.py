@@ -358,14 +358,32 @@ def test_a_wrong_name_is_answered_with_the_right_one(capsys):
         return capsys.readouterr().err
 
     assert 'did you mean "Heron"?' in error("show", "runs/june", "heron")
+    assert 'did you mean "Heron"?' in error("show", "runs/june", "he"), "it begins like that"
     assert "there is Heron" in error("show", "runs/june", "x")
     assert 'did you mean "owl"?' in error(*run, "--only", "olw")
     assert 'did you mean "runs/june"?' in error("show", "runs/jun")
+    assert "holds no record; there is runs/june" in error("show", "runs/x"), "that it is in runs says nothing"
     assert "there is runs/june" in error("watch", "runs")
     assert "such as birds.py:pipe; there is pipe" in error("run", "birds.py", "items/", "--out", "runs/july")
     assert 'did you mean "pipe"?' in error("run", "birds.py:pip", "items/", "--out", "runs/july")
-    wrong = error(*run, "--set", "agent.writter.model=other/model")
-    assert 'did you mean "agent.writer"? If not, add a table [agent.writter]' in wrong
+    assert 'did you mean "birds.py"?' in error("run", "bird.py:pipe", "items/", "--out", "runs/july")
+    assert 'did you mean "items"?' in error("run", "birds.py:pipe", "item", "--out", "runs/july")
+    assert "there is no such folder\n" in error("run", "birds.py:pipe", "elsewhere/animals", "--out", "runs/july")
+    assert 'a run without ITEMS has no item "x"' in error("run", "birds.py:pipe", "--only", "x", "--dry")
+
+
+def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(capsys):
+    write("sets", "    pass\n")
+    Path("minicomb.toml").write_text('[agent.default]\nmodel = "some/model"\n[agent.writer]\nmodel = "some/model"\n')
+
+    def notes(*names: str) -> list[str]:
+        options = [part for name in names for part in ("--set", f"agent.{name}.model=other/model")]
+        assert main(["run", "sets.py:pipe", "--dry", *options]) == 0
+        return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
+
+    assert notes("writter") == ["note: --set makes a new table agent.writter; did you mean agent.writer?"]
+    assert notes("defualt") == ["note: --set makes a new table agent.defualt; did you mean agent.default?"]
+    assert notes("judge_a", "judge_b", "painter", "writer", "default") == []
 
 
 def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys):

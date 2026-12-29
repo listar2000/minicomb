@@ -28,6 +28,7 @@ def load(tmp_path):
     [
         ('[agent.writer]\nmodle = "some/model"', 'did you mean "model"?'),
         ('[agents.writer]\nmodel = "some/model"', 'did you mean "agent"?'),
+        ("attempts = 5", 'did you mean "run.attempts"?'),
         ("[agent.writer]\ntemperature = 0", "options"),
         ('[agent.writer]\nname = "editor"', "model"),
         ('[agent]\nmodel = "some/model"', "[agent.default]"),

@@ -34,6 +34,7 @@ from minicomb.cli.output import (
     print_bug,
     print_error,
     print_json,
+    print_note,
     width_here,
 )
 from minicomb.cli.text import READABLE, in_columns, typed
@@ -42,7 +43,7 @@ from minicomb.engine.history import History
 from minicomb.engine.record import Command, Record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
 from minicomb.errors import MinicombError, SettingsError, instead
-from minicomb.settings import load_settings
+from minicomb.settings import load_settings, misspelt
 
 
 @dataclass(frozen=True)
@@ -239,6 +240,8 @@ def _run(options: argparse.Namespace) -> int:
             raise SettingsError(f"--at-once {options.at_once}: expected a whole number, at least 1")
         overrides["run.at_once"] = options.at_once
     settings = load_settings(file if options.settings or file.exists() else None, overrides)
+    for new, meant in misspelt(file, overrides):
+        print_note(f"--set makes a new table {new}; did you mean {meant}?")
     load_dotenv(file.parent / ".env")
     items = Path(options.items) if options.items else None
     options.only = list(map(_id, options.only))

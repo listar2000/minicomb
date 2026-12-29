@@ -22,7 +22,7 @@ from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.record import Command, Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
-from minicomb.errors import MinicombError, Reject, SettingsError, instead
+from minicomb.errors import MinicombError, Reject, SettingsError, instead, nearest
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copies, new_folder
 
@@ -201,7 +201,8 @@ def _prepare(
     record."""
     folders = _item_folders(items)
     if unknown := [id for id in only if id not in folders]:
-        raise SettingsError(f'{items} has no item "{unknown[0]}"; {instead(unknown[0], folders)}')
+        where = items or "a run without ITEMS"
+        raise SettingsError(f'{where} has no item "{unknown[0]}"; {instead(unknown[0], folders)}')
     if settings.run.at_once < 1:
         raise SettingsError(f"at_once has to be at least 1, not {settings.run.at_once}")
     try:
@@ -219,6 +220,9 @@ def _prepare(
 def _item_folders(items: Path | None) -> dict[str, Path | None]:
     if items is None:
         return {"item": None}
+    if not items.exists():
+        beside = [path for path in items.parent.glob("*") if path.is_dir()]
+        raise SettingsError(f"{items}: there is no such folder{nearest(items, beside)}")
     if not items.is_dir():
         raise SettingsError(f"{items} is not a folder of items")
     folders = sorted(path for path in items.iterdir() if path.is_dir() and not path.name.startswith("."))
@@ -246,7 +250,7 @@ def _items_that_called(steps: Collection[str], out: Path) -> set[str]:
 
 def _import_file(path: Path) -> Any:
     if not path.is_file():
-        raise SettingsError(f"{path}: there is no such file")
+        raise SettingsError(f"{path}: there is no such file{nearest(path, path.parent.glob('*.py'))}")
     if "." in path.stem:
         raise SettingsError(f"{path}: Python cannot import a file with a dot in its name; rename it")
     module = _import_from(path.resolve().parent, path.stem)

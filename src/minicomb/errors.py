@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import difflib
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -56,10 +57,19 @@ class WorkspaceBusy(MinicombError):
     """Two calls tried to change one workspace, or a folder in it, at the same time. Give each its own fork."""
 
 
-def closest(name: str, known: Collection[str]) -> str | None:
-    """The name that someone probably meant who wrote `name`."""
+def closest(name: str, known: Iterable[str], *, alike: float = 0.6) -> str | None:
+    """The name that someone probably meant who wrote `name`, or the beginning of one. `alike` is from 0 to 1."""
     by_letters = {each.lower(): each for each in known}
-    return next((by_letters[close] for close in difflib.get_close_matches(name.lower(), by_letters, n=1)), None)
+    begin = [letters for letters in by_letters if name and letters.startswith(name.lower())]
+    close = begin if len(begin) == 1 else difflib.get_close_matches(name.lower(), by_letters, n=1, cutoff=alike)
+    return by_letters[close[0]] if close else None
+
+
+def nearest(path: Path, others: Iterable[Path]) -> str:
+    """The end of an error about a file or folder that is not there: which of the `others` was meant, if any."""
+    by_name = {other.name: other for other in others}
+    meant = closest(path.name, by_name)
+    return f'; did you mean "{by_name[meant]}"?' if meant else ""
 
 
 def instead(name: str, known: Collection[str]) -> str:

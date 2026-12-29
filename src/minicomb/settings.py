@@ -6,7 +6,7 @@ import importlib
 import inspect
 import operator
 import tomllib
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from importlib.metadata import version
@@ -197,6 +197,18 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     return settings
 
 
+def misspelt(path: Path, overrides: Iterable[str]) -> list[tuple[str, str]]:
+    """The tables that `overrides` add to the file, such as `agent.writter`, each with the one that was probably meant.
+    A new table changes nothing for the old one, and nobody would notice."""
+    tables = _read_file(path) if path.exists() else {}
+    found = []
+    for kind, name in dict.fromkeys(tuple(key.split(".")[:2]) for key in overrides if key.count(".") > 1):
+        known = {*tables.get(kind, {}), DEFAULT}
+        if kind in _NAMED and name not in known and (meant := closest(name, known, alike=0.75)):
+            found.append((f"{kind}.{name}", f"{kind}.{meant}"))
+    return found
+
+
 def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
     """Make the plug-in that `use` names. `kind` is `endpoint`, `harness`, `sandbox` or `trials`.
 
@@ -250,12 +262,6 @@ def _override(tables: dict[str, Any], key: str, value: str) -> None:
     *parents, last = key.split(".")
     if len(parents) > 1 and parents[0] in _NAMED:
         named = tables.setdefault(parents[0], {})
-        meant = closest(parents[1], [name for name in named if name != DEFAULT])
-        if parents[1] not in named and meant:  # Otherwise the misspelt one would change nothing, and nobody notices.
-            table = ".".join(parents[:2])
-            raise SettingsError(
-                f'--set {key}: did you mean "{parents[0]}.{meant}"? If not, add a table [{table}] to the settings'
-            )
         named.setdefault(parents[1], deepcopy(named.get(DEFAULT, {})))
     table = tables
     for part in parents:
@@ -275,7 +281,9 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
     """
     for key, table in tables.items():
         if key not in _TABLES:
-            raise SettingsError(f'{source}: no such table "{key}"; {instead(key, _TABLES)}')
+            of_run = key in {each.name for each in fields(RunSettings)}
+            meant = f'did you mean "run.{key}"?' if of_run else instead(key, _TABLES)
+            raise SettingsError(f'{source}: no such table "{key}"; {meant}')
         _check_type(table, (dict,), f"{source}: {key}")
 
     def one[T](kind: type[T], key: str) -> T:
