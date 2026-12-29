@@ -1,0 +1,14 @@
+artifacts = ["/app/deliverables"]
+
+[agent]
+timeout_sec = 3600
+
+[environment]
+cpus = 2
+memory_mb = 4096
+build_timeout_sec = 1800
+
+# The grader runs in a sandbox of its own, which gets only what was handed in.
+[verifier]
+environment_mode = "separate"
+timeout_sec = 900

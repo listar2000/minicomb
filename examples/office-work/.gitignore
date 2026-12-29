@@ -1,0 +1,3 @@
+# `fetch.py` downloads the documents.
+/items/*/*
+!/items/*/item.json

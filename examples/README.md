@@ -12,5 +12,6 @@ If you are new here, start with the cloud task ideas, because that pipeline has 
 | [Business apps](business-apps/README.md) | A small working copy of a company's app, and up to ten tasks for somebody who operates it. | Snowflake and UNC-Chapel Hill, [Agent World Model](https://arxiv.org/abs/2602.10090) |
 | [Feature rebuilding](feature-rebuilding/README.md) | Tasks in which the solver builds a feature again that was taken out of an open-source project. | Xiaomi, [CodeMidas](https://arxiv.org/abs/2609.22068) |
 | [Terminal tasks](terminal-tasks/README.md) | Tasks in which the solver repairs a machine, from questions on Server Fault. | MiniMax, [M2](https://arxiv.org/abs/2605.26494), and [SETA](https://arxiv.org/abs/2607.10891) |
+| [Office work](office-work/README.md) | Tasks in which a manager asks for a memo or a workbook that rests on a real document. | Reflection AI, [Beam](https://arxiv.org/abs/2611.26358) |
 
 Each README follows [one template](TEMPLATE.md): what the pipeline makes, a picture of its flow, its roles and their models, what else you can change, how to run it, and the source. It also says how to make more inputs.

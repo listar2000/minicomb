@@ -1,0 +1,29 @@
+{
+  "seed": "FDIC-QBP-2026Q3-community-banks.pdf",
+  "occupation": {
+    "sector": "Finance and Insurance",
+    "group": "Business and Financial Operations Occupations",
+    "title": "Financial and Investment Analysts",
+    "onet_code": "13-2051.00",
+    "tasks": [
+      "Analyze financial or operational performance of companies facing financial difficulties to identify or recommend remedies.",
+      "Draw charts and graphs, using computer spreadsheets, to illustrate technical reports.",
+      "Employ financial models to develop solutions to financial problems or to assess the financial or capital impact of transactions."
+    ]
+  },
+  "knobs": {
+    "specificity": "low",
+    "style": "a short e-mail written between two meetings",
+    "tone": "friendly and informal"
+  },
+  "source": {
+    "title": "Quarterly Banking Profile, Third Quarter 2026",
+    "publisher": "Federal Deposit Insurance Corporation",
+    "url": "https://www.fdic.gov/quarterly-banking-profile/quarterly-banking-profile-third-quarter-2026.pdf",
+    "sha256": "18d030366aa818e320f5bf5d37fb1e01e38ff6a4d2c9652fb0cb8d6fa1cddad0",
+    "pages": [[3, 3], [19, 29]],
+    "part": "the overview and the section on community banks, 12 of 42 pages",
+    "licence": "Work of the United States Government, in the public domain (17 U.S.C. 105)",
+    "retrieved": "2026-12-29"
+  }
+}
