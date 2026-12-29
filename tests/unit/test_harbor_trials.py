@@ -140,22 +140,36 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
     ("replies", "is_cut_off"),
     [
         (["", '402: {"message":"Insufficient credits"}'], True),
+        (['harbor-endpoint API error (429): {"message":"Slow down"}'], True),
         (["Connection error.: read ECONNRESET"], True),
+        (["Stream ended without finish_reason"], True),
         (["503: overloaded", ""], False),
         (["400: maximum context length is 32768 tokens"], False),
         (["Provider finish_reason: content_filter"], False),
+        (['403: {"message":"Your input was flagged"}'], False),
         ([], False),
     ],
-    ids=["no money", "no connection", "a call that worked when repeated", "a full context", "a refusal", "no reply"],
+    ids=[
+        "no money",
+        "too many requests, in the words of another API",
+        "no connection",
+        "half an answer",
+        "a call that worked when repeated",
+        "a full context",
+        "a refusal",
+        "a refusal with a status",
+        "no reply",
+    ],
 )
 @pytest.mark.parametrize("reward", [0, 1])
 async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(
     run, folder, replies, is_cut_off, reward
 ):
     # What `pi` prints. It exits with 0 after any of these, so Harbor reports no error.
-    ends = [{"stopReason": "error", "errorMessage": reply} if reply else {"stopReason": "stop"} for reply in replies]
-    lines = [json.dumps({"type": "turn_end", "message": end}, separators=(",", ":")) for end in ends]
-    log = "\n".join([*lines, '{"type":"agent_settled"}', '{"type":"turn_end","mess'])
+    good = {"stopReason": "stop", "content": "One line\u2028and another."}
+    ends = [{"stopReason": "error", "errorMessage": reply} if reply else good for reply in replies]
+    said = [json.dumps({"type": "turn_end", "message": end}, separators=(",", ":"), ensure_ascii=False) for end in ends]
+    log = "\n".join([*said, '{"type":"agent_settled"}'])
     write = f"""
 for trial in folder.glob("task__*"):
     (trial / {folder!r}).mkdir(parents=True)

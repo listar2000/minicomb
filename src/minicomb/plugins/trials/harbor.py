@@ -48,7 +48,11 @@ _LOG_S = 60
 _LATE_S = 12
 """How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
-_SERVICE_FAILED = re.compile(r"^(40[1-489]|429|5\d\d)\b|(connection|network).?error|timed out", re.IGNORECASE)
+_SERVICE_FAILED = re.compile(
+    r"^(\S+ API error \()?(40[1-489]|429|5\d\d)\b(?!.*flagged)"
+    r"|(connection|network|server).?error|timed out|stream ended|returned error",
+    re.IGNORECASE | re.DOTALL,
+)
 """How `pi` says that the model's service is at fault. A refusal or a full context, often a 400, is the solver's own."""
 
 
@@ -245,8 +249,9 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
 def _last_error(log: Path) -> str:
     """Why the last call in a log of `pi` failed. It is empty if the call did not fail."""
     last: dict[str, Any] = {}
-    for line in log.read_text(errors="replace").splitlines():
+    for line in log.read_text(errors="replace").split("\n"):
         if line.startswith('{"type":"turn_end"'):
+            last = {}
             with suppress(ValueError):  # Half a line, when the sandbox ended.
                 last = json.loads(line)["message"]
     return last.get("errorMessage") or "" if last.get("stopReason") == "error" else ""
