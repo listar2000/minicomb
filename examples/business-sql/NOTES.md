@@ -45,7 +45,7 @@ All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol 
 - **A wrong query can still pass.** Of 25 small changes we made to the right queries, the tests refused 22.
 - **The request is dense.** The source's examples have 10 to 18 words, ours 40 to 47.
 
-With the default models we ran only item 6, once. It took 6 minutes and $0.60, and the solver passed 1 of 4 tries. The other three also counted enrollments in an archive table. Nothing in the task says that this table does not count, so read such a task before you use it.
+With the default models we ran only item 6, once. It took 6 minutes and about $0.60, of which $0.04 are our estimate for solver and sandboxes. The solver passed 1 of 4 tries. The other three also counted enrollments in an archive table. Nothing in the task says that this table does not count, so read such a task before you use it.
 
 `items/` has the inputs 1 and 6. `python draw.py eight 8 2026` draws all eight again, and none was exchanged.
 

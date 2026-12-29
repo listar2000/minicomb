@@ -8,7 +8,7 @@ The input that is here asks what a leader can still do when it was paused for lo
 
 ![From a question to the idea for a task: the researcher reads and writes, code checks the quotes and what the emulator can do, and a judge scores the idea](flow.svg)
 
-What a check or the judge finds is the researcher's next message. The checks in code cost nothing and come first, so the judge reads only what passed them.
+What a check or the judge finds is the researcher's next message. The checks in code cost nothing and come first, so the judge reads only what passed them. The idea needs 14 of the judge's 20 points, and at least 2 of 4 for each criterion.
 
 ## Roles and models
 

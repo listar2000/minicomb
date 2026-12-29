@@ -6,7 +6,7 @@ One of the tasks that it made begins like this: "I'm heading into the budget rev
 
 ## How it works
 
-![From a blueprint to a Harbor task: the author writes, code and a judge can drop the draft, Harbor proves it, and a solver tries it](flow.svg)
+![From a blueprint to a Harbor task: the author writes, code and a judge can drop the draft, Harbor tries the right and a wrong query, and a solver tries the task](flow.svg)
 
 A blueprint says, for example, which industry the company is in, what is wrong with its data, and what the request only implies. The tests run every query on two copies of the database, because a wrong query can be right on one of them by luck.
 
@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 - **Inputs.** An input is one `blueprint.json`, and two are here. `python draw.py more-items 20 7` draws 20 more, and another number than 7 draws others.
 - **Tries of the solver.** `--set pipeline.tries=8`.
-- **Where the trials run.** On Sail by default. For Docker or Modal, change `environment` in `minicomb.toml`. We have not tried them here.
+- **Where the trials run.** On Sail by default. For Docker or Modal, change `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
@@ -36,7 +36,7 @@ minicomb run pipeline.py:make_task items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 6 minutes and $0.60.
+A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 6 minutes and about $0.60.
 
 ## Source
 

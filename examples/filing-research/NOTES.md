@@ -42,14 +42,14 @@ On 29 December 2026 we ran four items on Sail. GLM 5.4 was the author, GPT-6.2 S
 | Getty Realty | KeyCorp: an interest rate of 5.76% in both | In which other city did it own two buildings? | Brooklyn, Ohio | 26 min |
 | Rockwell Automation | Aptiv: a meeting for investors, on the day of a new credit agreement here | What face value of bonds did it pay off in the summer? | $148 million | 22 min |
 
-- **Cost:** $5.48 for the four, of which $4.98 for the author and $0.50 for the verifier. Solver and sandboxes were not reported; we estimate them at $0.15 a task.
+- **Cost:** $5.48 for the four, of which $4.98 for the author and $0.50 for the verifier. The broken start of Rockwell Automation took $0.52 more. Solver and sandboxes were not reported; we estimate them at $0.15 a task.
 - **Attempts:** the twelve drafts needed fifteen attempts. Two repeats were for a year in the text, and one was for an answer of the wrong kind. No clue was contradicted, so none had to be written again for that.
 - **Verifier:** it accepted every draft that reached it, in this run and in the ones before. It turned down 7 of the 79 collected chunks. Chroma found that people agreed with its verifier on 93 of 100 tasks; we did not test ours.
 - **Solver:** right in all 16 trials, after 11 to 31 commands and 38 to 112 seconds. It found 97% of the evidence, and 96% of what it cited was evidence.
 
 The run was made before the last repairs of the grader and the checks. We applied both to the first three tasks: all pass, and the solver gets the same rewards.
 
-With the default models we ran only Getty Realty, once. The second company was Victory Capital, because one amount is in the reports of both. It took 8 minutes and $2.26, and the solver passed all 4 tries.
+With the default models we ran only Getty Realty, once. The second company was Victory Capital, because one amount is in the reports of both. It took 8 minutes and about $2.30, with our estimate for solver and sandboxes. The solver passed all 4 tries.
 
 With Claude Opus 5.6 as the author, the provider refused the step that collects further evidence. The default author did it.
 

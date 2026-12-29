@@ -14,8 +14,8 @@ licences.
 
 <!--
 One picture of five to nine steps, as `flow.svg` beside this file: who does what, and what happens if it is not good
-enough. A step with an outline can stop a task. Start from the picture of another example, which is plain text inside,
-and change its `<desc>` too. Write at most three sentences below it.
+enough. A step with an outline can stop a task. Start from the picture of another example, which is plain text inside
+and brings its font for all characters of ASCII, and change its `<desc>` too. Write at most three sentences below it.
 -->
 
 ![The flow in one sentence, for those who cannot see it](business-sql/flow.svg)

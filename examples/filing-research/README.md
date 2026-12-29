@@ -6,7 +6,7 @@ One of the tasks that it made asks: "On what date was Company B's newly recruite
 
 ## How it works
 
-![From a company to a Harbor task: one agent writes clues, code and a verifier check them, other agents find the second company, Harbor proves the task, and a solver tries it](flow.svg)
+![From a company to a Harbor task: one agent writes clues, code and a verifier check them, other agents find the second company, Harbor tries the right and the halfway answer, and a solver tries the task](flow.svg)
 
 Code searches the reports with each sentence, as a solver would. If one search is enough to find the place, the clues are too direct.
 
@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 - **Inputs.** An input is one `company.json`, and two are here. Copy one and name another of the 43 companies in [`companies.json`](companies.json), or change its `seed` to get another task. [The notes](NOTES.md#add-a-company) say how to add a company.
 - **Tries of the solver.** `--set pipeline.trials=8`.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
@@ -37,7 +37,7 @@ minicomb run pipeline.py:research items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 8 minutes and $2.26.
+A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 8 minutes and about $2.30.
 
 ## Source
 
