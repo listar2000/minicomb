@@ -130,7 +130,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     await world.run_one(pipeline)
 
     parts = parts_of(world)
-    assert [part.passed for part in parts[:2]] == [False, True]
+    assert sorted((part.passed, part.problems) for part in parts[:2]) == [(False, ("there is no page",)), (True, ())]
     assert [did(part) for part in parts[2:5]] == [[("editor", [("text", said)])] for said in ("RAIN", "WIND", "SNOW")]
     assert len({part.tokens for part in parts[2:5]}) == 1, "each has only its own"
     assert [part.turns[0].trials for part in parts[5:]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
@@ -157,7 +157,7 @@ async def test_judges_that_work_at_once_keep_apart_also_two_of_one_name(world):
     (part,) = parts_of(world)
     assert [agent for agent, _ in did(part)] == ["writer", "judge", "judge"]
     said = ["".join(text for _, text in done) for _, done in did(part)[1:]]
-    assert [sorted(json.loads(text)) for text in said] == [["clear"], ["true"]]
+    assert sorted([*json.loads(text)] for text in said) == [["clear"], ["true"]]
 
 
 async def test_a_part_that_failed_says_so_and_why(world):
