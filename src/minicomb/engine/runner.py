@@ -231,8 +231,9 @@ def _prepare(
     folders = _item_folders(items)
     if unknown := [id for id in only if id not in folders]:
         where = items or "a run without ITEMS"
-        several = {Path(part).name for part in unknown[0].split(",")} <= folders.keys()
-        meant = "repeat --only for each one" if several else instead(unknown[0], folders)
+        parts = unknown[0].split(",")
+        several = len(parts) > 1 and {Path(part).name for part in parts} <= folders.keys()
+        meant = "repeat --only for each one" if several else instead(Path(unknown[0]).name, folders)
         raise SettingsError(f'{where} has no item "{unknown[0]}"; {meant}')
     if settings.run.at_once < 1:
         raise SettingsError(f"at_once has to be at least 1, not {settings.run.at_once}")

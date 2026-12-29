@@ -173,7 +173,11 @@ class ItemState:
             case "turn_started" | "solve_started":
                 _set_last(self._texts, event.step, "")
                 _set_last(self._turns, event.step, [*self._turns.get(event.step, []), data["agent"]])
+                if self._is_alone(event.step):
+                    self.place = Place(event.step or "", data["agent"])
             case "turn_ended" | "solve_ended":
+                if self._is_alone(event.step) and data.get("outcome", "done") == "done":
+                    self.place = Place(event.step or "")
                 turns = self._turns.pop(event.step, [])
                 if data["agent"] in turns:
                     turns.remove(data["agent"])
@@ -193,6 +197,8 @@ class ItemState:
                 self._end_loop(event.step)
             case "checks_ended":
                 self.checks = tuple(data.get("results", ()))
+                if data.get("passed"):
+                    self.place = Place(event.step or "")
                 _set_last(self._problems, event.step, tuple(data["problems"]))
                 self._end_loop(event.step)  # Or the next attempt starts at once.
             case "trials_ended":
@@ -229,6 +235,10 @@ class ItemState:
         turns = next(reversed(self._turns.values()), [])
         self.agent = turns[-1] if turns else next(reversed(self._loops.values()), "")
         self.checking = bool(self._checks) and not self.agent
+
+    def _is_alone(self, step: str | None) -> bool:
+        """Whether a turn or `solve` that starts or ends in this step belongs to no loop and no checks."""
+        return step not in self._loops and step not in self._checks
 
     def _end_loop(self, step: str | None) -> None:
         self._loops.pop(step, None)

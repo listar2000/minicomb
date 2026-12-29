@@ -425,6 +425,8 @@ def _open(command: str, options: argparse.Namespace) -> Record:
         record, rest = around, [*path.relative_to(around).parts[1:2], *filter(None, [item, *attempt])]  # items/heron
     else:
         return open_record(Path(options.record))  # It says what there is.
+    if command == "watch":
+        rest = rest[:1]  # It has no attempts.
     meant = " ".join(["minicomb", command, path_here(record), *map(as_argument, rest)])
     raise SettingsError(f"{options.record} is not a record. Did you mean this?\n\n  {meant}")
 

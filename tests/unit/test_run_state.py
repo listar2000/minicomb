@@ -288,6 +288,36 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
     assert state.items["a"].cut_off is None
 
 
+def test_an_item_that_was_cut_off_after_a_loop_was_not_in_its_attempt():
+    loop = [
+        *started("a"),
+        event("step_started", "a", "pipe"),
+        event("attempt_started", "a", "pipe", attempt=1, attempts=3, agent="writer"),
+        event("turn_started", "a", "pipe", agent="writer"),
+        event("turn_ended", "a", "pipe", agent="writer", outcome="done"),
+    ]
+    checked = [
+        *loop,
+        event("checks_started", "a", "pipe"),
+        event("checks_ended", "a", "pipe", passed=True, problems=[]),
+    ]
+    solving = [*checked, event("solve_started", "a", "pipe", agent="solver")]
+    solved = [*solving, event("solve_ended", "a", "pipe", agent="solver")]
+    asked = [*checked, event("turn_started", "a", "pipe", agent="namer")]
+    stopped = [*asked, event("turn_ended", "a", "pipe", agent="namer", outcome="stopped")]
+    places = [
+        (loop, Place("pipe", "writer", 1, 3)),
+        (checked, Place("pipe")),
+        (solving, Place("pipe", "solver")),
+        (solved, Place("pipe")),
+        (asked, Place("pipe", "namer")),
+        (stopped, Place("pipe", "namer")),
+    ]
+    for events, place in places:
+        ends = [event("step_ended", "a", "pipe", outcome="failed"), event("run_ended")]
+        assert fold([*events, *ends]).items["a"].cut_off == place
+
+
 def test_items_that_were_cut_off_wait_to_run_again():
     cancelled = fold([*started("a", "b"), event("item_ended", "a", status="done", reason=None), event("run_ended")])
     assert (cancelled.count("done"), cancelled.count("running"), cancelled.count("waiting")) == (1, 0, 1)
