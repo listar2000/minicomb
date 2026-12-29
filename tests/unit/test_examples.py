@@ -1,6 +1,5 @@
 """The examples still run on this version of minicomb, with scripted agents in place of real ones."""
 
-import importlib
 import json
 from pathlib import Path
 
@@ -11,10 +10,9 @@ EXAMPLES = Path(__file__).parents[2] / "examples"
 QUOTE = "It does not guarantee that only one client is acting as a leader."
 
 
-async def test_cloud_task_sourcing_goes_on_until_the_checks_and_the_judge_are_content(world, monkeypatch):
+async def test_cloud_task_sourcing_goes_on_until_the_checks_and_the_judge_are_content(world, load_example):
     example = EXAMPLES / "cloud-task-sourcing"
-    monkeypatch.syspath_prepend(example)
-    pipeline = importlib.import_module("pipeline")
+    pipeline = load_example("cloud-task-sourcing")
     world.limits["attempts"] = load_settings(example / "minicomb.toml").run.attempts
     seed = json.loads((example / "seeds/leader-lease/seed.json").read_text())
     emulator = (example / "emulator.json").read_text()
