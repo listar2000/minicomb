@@ -1,0 +1,143 @@
+# The five judges and their 15 scores, from enterprise_text_to_sql.py in NeMo Data Designer,
+# Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES, licensed under Apache 2.0:
+# https://github.com/NVIDIA-NeMo/DataDesigner/blob/main/docs/assets/recipes/code_generation/enterprise_text_to_sql.py
+#
+# Changed: a judge gets the request, the database and the query as files, so the instructions name those files. The last
+# paragraph for the query, the database and the knowledge is ours: without it, a strict judge takes points off for what
+# the author's prompts demand.
+
+[judge.request]
+scores = "wording"
+reading = ["request.txt"]
+instruction = """
+You are an expert product analyst who writes and reviews natural, human-like data requests. Evaluate the quality of \
+the request in request.txt."""
+
+[judge.query]
+scores = "craft"
+reading = ["request.txt", "database.sql", "query.sql"]
+instruction = """
+You are a SQL data expert. Grade the quality of the SQL in query.sql, based on the request in request.txt and the \
+database in database.sql.
+
+When scoring, pay special attention to:
+- **Minimal Table Usage:** Penalize queries that unnecessarily join distractor tables.
+- **Minimal Column Usage:** Distractor columns should be ignored unless explicitly needed.
+- **Correctness:** The query must produce the correct result.
+- **Efficiency:** Prefer simple, readable solutions over unnecessarily complex ones.
+
+The query had to be written for SQLite 3.46, to clean the messy data while it runs, and to do without the clock. So \
+take nothing off for what only SQLite has, for an index that cleaning keeps it from using, or for counting a time such \
+as "last year" back from the latest date in the data."""
+
+[judge.database]
+scores = "craft"
+reading = ["request.txt", "database.sql"]
+instruction = """
+You are a SQL database architect. Evaluate the quality of the database (SQLite) in database.sql, which was generated \
+for the request in request.txt.
+
+When scoring, verify:
+- **Sufficient Tables:** 3-5 core tables plus 1-2 distractor tables. Penalize bare-minimum schemas.
+- **Distractor Columns:** Each table should include realistic columns beyond those needed for the query.
+- **Realistic Relationships:** Appropriate PK/FK relationships. Distractor tables should have logical FK links.
+- **Sample Data Quality:** Realistic, varied INSERT data.
+- **Executability:** Syntactically correct for SQLite.
+
+The script had to consist of CREATE TABLE and INSERT statements only. So take nothing off for missing indexes or \
+settings."""
+
+[judge.data_quality]
+scores = "cleaning"
+reading = ["request.txt", "database.sql", "query.sql"]
+instruction = """
+You are an expert in data quality and validation. Score how the SQL in query.sql, written for the request in \
+request.txt, handles the messy data in database.sql.
+
+The data quality challenge is: {data_quality_challenge} / {data_quality_concept}"""
+
+[judge.knowledge]
+scores = "inference"
+reading = ["request.txt", "database.sql", "query.sql"]
+instruction = """
+You are an expert in business intelligence and semantic interpretation. Score how the SQL in query.sql, written for \
+the request in request.txt and the database in database.sql, applies implicit business knowledge.
+
+The knowledge dependency is: {knowledge_dependency} / {knowledge_concept}
+
+The query had to do without the clock. So take nothing off for counting a time such as "last year" back from the \
+latest date in the data."""
+
+[scores.wording]
+naturalness_of_wording = """How human-like, colloquial, and non-robotic the phrasing is.
+  4: Reads like a native speaker; concise, fluent, and natural.
+  3: Generally natural; minor stiffness or formalism.
+  2: Somewhat stilted or templated; noticeable artifacts.
+  1: Robotic or awkward; obviously machine-generated.
+  0: Unnatural and hard to read."""
+specificity_and_clarity = """Is the request specific about outputs, filters, and operations?
+  4: Very specific and clear outputs/filters/aggregations; minimal ambiguity.
+  3: Mostly specific; minor ambiguity remains.
+  2: Partially specific; key details are missing.
+  1: Vague; unclear what should be returned or computed.
+  0: Completely ambiguous."""
+absence_of_sql_jargon = """Avoids explicit SQL terms, table/column names, or schema hints.
+  4: No SQL jargon at all; entirely tool-agnostic phrasing.
+  3: Tiny hints but no explicit SQL or schema leakage.
+  2: Occasional SQL terms or schema leakage present.
+  1: Frequent SQL jargon and schema references.
+  0: Reads like a SQL spec; heavy jargon."""
+
+[scores.craft]
+relevance = """Uses only necessary tables/columns; ignores distractors.
+  4: Perfectly meets all requirements; uses only strictly necessary tables and columns.
+  3: Meets most requirements with minor deviations; may include a slightly unnecessary column.
+  2: Moderate deviation; joins an unnecessary table or selects several irrelevant columns.
+  1: Significant deviations; multiple unnecessary table joins or largely irrelevant output.
+  0: Does not adhere to instructions; query is unrelated or joins many unnecessary tables."""
+readability = """Formatting, clarity, and maintainability.
+  4: Excellently formatted, meaningful aliases, high readability and ease of maintenance.
+  3: Well-formatted, relatively easy to understand; uses aliases with some organization.
+  2: Somewhat readable with basic formatting but needs improvement.
+  1: Minimal formatting, hard to understand; lacks meaningful names.
+  0: Unreadable, no attempt at formatting."""
+scalability = """Scales well with larger datasets; avoids inefficient patterns.
+  4: Highly scalable; avoids Cartesian joins and unnecessary table joins.
+  3: Scales well; minor areas for optimization such as an extra join.
+  2: Moderately scalable; includes unnecessary joins or suboptimal access patterns.
+  1: Poor scalability; joins multiple unnecessary tables or uses inefficient patterns.
+  0: Does not scale; overlooks fundamental scalability practices."""
+standards = """Compliance with SQL standards and best practices.
+  4: Strictly adheres to SQL standards and best practices.
+  3: Closely follows SQL standards and many best practices.
+  2: Generally follows standards but has room for better alignment.
+  1: Loosely follows standards, with several deviations.
+  0: Does not follow standards; uses deprecated or non-standard syntax."""
+
+[scores.cleaning]
+correctness_of_cleaning_logic = """Does the query correctly and fully clean the messy data?
+  4: Flawless cleaning logic; handles all transformations and edge cases perfectly.
+  3: Correctly cleans data for most cases but might miss minor edge cases.
+  2: Attempts to clean data, but logic is only partially correct.
+  1: Cleaning logic is fundamentally flawed.
+  0: No attempt to clean the data."""
+efficiency_of_cleaning_method = """Uses efficient, standard functions for cleaning?
+  4: Highly efficient, optimal SQL functions for the task.
+  3: Correct and standard functions, but a more performant approach exists.
+  2: Convoluted or inefficient method where a simpler one would suffice.
+  1: Very inefficient or non-standard method that would scale poorly.
+  0: Completely inappropriate or non-functional method."""
+
+[scores.inference]
+correctness_of_knowledge_application = """Does the query correctly translate the implicit knowledge into SQL logic?
+  4: Flawlessly translates abstract concept into precise, correct SQL logic.
+  3: Logic correctly reflects the knowledge concept but could be expressed more directly.
+  2: Partially applies the logic, misinterpreting some nuances.
+  1: Fundamentally misinterprets the knowledge concept.
+  0: No attempt to apply the required knowledge."""
+clarity_of_inference = """Is the applied logic clear and self-explanatory within the query?
+  4: Logic is immediately obvious through well-chosen aliases, CTEs, or clear filtering.
+  3: Logic is correct but requires some inspection to understand.
+  2: Logic is technically correct but obscure, using magic numbers or hard-to-read conditions.
+  1: Logic is convoluted and appears incorrect.
+  0: Query is completely opaque, with no discernible link to the required knowledge."""

@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Energy",
+  "topic": "Asset Monitoring",
+  "sql_complexity": "Intermediate",
+  "sql_concept": "Multiple JOINs with Aggregations",
+  "sql_task_type": "Data Quality & Validation",
+  "sql_task_concept": "NULL detection and handling",
+  "data_quality_challenge": "Embedded Special Characters",
+  "data_quality_concept": "Newlines or tabs inside text fields",
+  "knowledge_dependency": "Common Sense",
+  "knowledge_concept": "Geographic or hierarchical inference",
+  "instruction_style": "interrogative",
+  "linguistic_register": "technical",
+  "politeness_level": "very polite"
+}

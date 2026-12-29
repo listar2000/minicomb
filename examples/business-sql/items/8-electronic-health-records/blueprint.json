@@ -1,0 +1,15 @@
+{
+  "industry_sector": "Healthcare",
+  "topic": "Electronic Health Records",
+  "sql_complexity": "Beginner",
+  "sql_concept": "ORDER BY and LIMIT",
+  "sql_task_type": "Data Quality & Validation",
+  "sql_task_concept": "Referential integrity check",
+  "data_quality_challenge": "Embedded Special Characters",
+  "data_quality_concept": "Newlines or tabs inside text fields",
+  "knowledge_dependency": "Implicit Logic",
+  "knowledge_concept": "Implied sort/filter criteria from context",
+  "instruction_style": "contextual",
+  "linguistic_register": "academic",
+  "politeness_level": "very polite"
+}
