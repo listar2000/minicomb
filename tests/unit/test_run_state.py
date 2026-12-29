@@ -11,8 +11,16 @@ from minicomb.errors import TransientError
 from tests.support.fakes import FakeSandbox
 
 
-def event(kind: Any, item: str | None = None, step: str | None = None, **data: Any) -> Event:
-    return Event(kind, 0, item, step, data)
+def event(
+    kind: Any,
+    item: str | None = None,
+    step: str | None = None,
+    *,
+    call: str | None = None,
+    turn: int | None = None,
+    **data: Any,
+) -> Event:
+    return Event(kind, 0, item, step, data, call, turn)
 
 
 def started(*ids: str) -> list[Event]:
@@ -142,10 +150,10 @@ def test_an_item_shows_who_works_on_it():
         event("turn_started", "a", "pipe", agent="writer"),
         event("turn_ended", "a", "pipe", agent="writer"),
         event("checks_started", "a", "pipe"),
-        event("turn_started", "a", "pipe", agent="judge"),
-        event("turn_started", "a", "pipe", agent="reader"),
-        event("turn_ended", "a", "pipe", agent="judge"),
-        event("turn_ended", "a", "pipe", agent="reader"),
+        event("turn_started", "a", "pipe", turn=2, agent="judge"),
+        event("turn_started", "a", "pipe", turn=3, agent="reader"),
+        event("turn_ended", "a", "pipe", turn=2, agent="judge"),
+        event("turn_ended", "a", "pipe", turn=3, agent="reader"),
         event("checks_ended", "a", "pipe", passed=True, problems=[]),
     ]:
         state.apply(change)
@@ -162,6 +170,42 @@ def test_an_item_shows_who_works_on_it():
         ("", True, 1),
         ("", False, 0),
     ]
+
+
+def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
+    def of(call: str | None, turn: int, kind: str, **data: Any) -> Event:
+        return event(kind, "a", "pipe", call=call, turn=turn, **data)
+
+    def attempt(agent: str, turn: int, number: int) -> list[Event]:
+        call = f"{agent}.work"
+        started = event("attempt_started", "a", "pipe", call=call, attempt=number, attempts=3, agent=agent)
+        return [started, of(call, turn, "turn_started", agent=agent), of(call, turn, "text", text=f"I am {agent}.")]
+
+    def retry(call: str, turn: int) -> Event:
+        return of(call, turn, "retry_started", retry=1, retries=3, wait_s=5, error=f"{call} broke off")
+
+    def trials(call: str, turn: int, ended: int) -> Event:
+        return of(call, turn, "trials_ended", ended=ended, trials=4)
+
+    state = fold([*started("a"), event("step_started", "a", "pipe")])
+    item = state.items["a"]
+    for events, shown in [
+        ([*attempt("heron", 1, 2), *attempt("owl", 2, 1)], ("owl", 1, "I am owl.", None, 0)),
+        ([retry("heron.work", 1)], ("heron", 2, "", "heron.work broke off", 0)),
+        ([of(None, 3, "turn_started", agent="namer")], ("heron", 2, "", "heron.work broke off", 0)),
+        ([retry("owl.work", 2)], ("owl", 1, "", "owl.work broke off", 0)),
+        ([of("owl.work", 2, "retry_ended")], ("heron", 2, "", "heron.work broke off", 0)),
+        ([of("heron.work", 1, "retry_ended")], ("namer", 0, "", None, 0)),
+        ([of(None, 3, "turn_ended", agent="namer")], ("owl", 1, "", None, 0)),
+        ([event("checks_ended", "a", "pipe", call="owl.work", passed=True, problems=[])], ("heron", 2, "", None, 0)),
+        ([of("solve", 4, "solve_started", agent="lynx")], ("lynx", 0, "", None, 0)),
+        ([of("solve#2", 5, "solve_started", agent="newt"), trials("solve#2", 5, 1)], ("newt", 0, "", None, 1)),
+        ([trials("solve", 4, 3)], ("lynx", 0, "", None, 3)),
+        ([event("call_stopped", "a", "pipe", call="solve", name="solve")], ("newt", 0, "", None, 1)),
+    ]:
+        for each in events:
+            state.apply(each)
+        assert (item.agent, item.attempt, item.text, item.retrying, item.trials_ended) == shown
 
 
 async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):

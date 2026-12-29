@@ -1,6 +1,7 @@
 """The page of a run in a terminal: its size, what comes first, what an agent may write to it, and what it leaves
 behind."""
 
+import asyncio
 import dataclasses
 import io
 import re
@@ -13,6 +14,7 @@ import pytest
 from rich.console import Console
 from rich.text import Text
 
+from minicomb import LLM, TransientError, step
 from minicomb.cli.display import _draw, display
 from minicomb.cli.run_page import final_page, live_page, render, to_follow
 from minicomb.cli.text import first_lines, last_said
@@ -210,10 +212,10 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
 
 
 def test_an_item_seems_to_write_only_while_someone_has_a_turn():
-    def page(*happened: tuple[Any, dict[str, Any]]) -> str:
+    def page(*happened: tuple[Any, ...]) -> str:
         run = Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []})
         events = [run, Event("item_started", 0, "a"), Event("step_started", 0, "a", "pipe")]
-        events += [Event(kind, 0, "a", "pipe", data) for kind, data in happened]
+        events += [Event(kind, 0, "a", "pipe", *data_and_call) for kind, *data_and_call in happened]
         return "\n".join(plain(live_page(fold(events), 0, 80)))
 
     def turn(agent: str) -> list[tuple[Any, dict[str, Any]]]:
@@ -225,7 +227,8 @@ def test_an_item_seems_to_write_only_while_someone_has_a_turn():
     for events in ([*turn("judge"), ended], [*turn("judge"), ended, passed]):
         assert "the pipeline's own code runs" in page(*events)
         assert "writing" not in page(*events)
-    assert "writer\n    writing its answer" in page(*turn("judge"), ended, *turn("writer"), passed), "two loops at once"
+    beside = *turn("judge"), ended, *turn("writer"), (*passed, "verify")
+    assert "writer\n    writing its answer" in page(*beside), "the checks of another call"
 
 
 def test_a_cost_that_may_be_too_low_does_not_look_exact():
@@ -438,6 +441,33 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
         "solver  retry 1: Modal is down",
         "solver  0 of 2 trials ended  retry 1: Modal is down",
     ]
+
+
+async def test_a_log_names_the_llm_that_is_retried_when_several_are_asked_at_once(world, capsys):
+    both_asked, asked_again = asyncio.Event(), asyncio.Event()
+
+    async def weak(request):
+        if len(world.requests("weak")) == 1:
+            await both_asked.wait()
+            raise TransientError("the line is busy")
+        asked_again.set()
+        return "Yes."
+
+    async def strong(request):
+        both_asked.set()
+        await asked_again.wait()
+        return "No."
+
+    @step
+    async def pipeline(ws):
+        await asyncio.gather(LLM("weak").ask("Is it a heron?"), LLM("strong").ask("Is it a heron?"))
+
+    world.llm("weak", weak)
+    world.llm("strong", strong)
+    with display() as show:
+        assert (await world.run_one(pipeline, on_event=show)).status == "done"
+    lines = [line for line in capsys.readouterr().out.splitlines() if "retry" in line]
+    assert [line.split("running")[1].strip() for line in lines] == ["weak  retry 1: the line is busy"]
 
 
 def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long(capsys, monkeypatch):

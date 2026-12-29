@@ -117,16 +117,10 @@ _LOOK_S = 10
 def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     printed: dict[str, tuple[object, ...]] = {}
-    agents: dict[tuple[str | None, int | None], str] = {}
-    """Who has each turn, because a judge uses tools too, and several can work at once."""
     told: dict[tuple[str, float | None], float] = {}
     """How long an item had been quiet when a line said so, by its ID and when something last happened in it."""
     lock = threading.Lock()
     over = threading.Event()
-
-    def know(event: Event) -> None:
-        if event.kind == "turn_started":
-            agents[event.step, event.turn] = event.data["agent"]
 
     def write(item: ItemState, now: float, what: str) -> None:
         id = pad(clean(item.id), min(max(Text(clean(id)).cell_len for id in state.items), 40))
@@ -171,17 +165,11 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         if resumed:
             print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
         item = state.items.get(event.item or "")
-        if item and only == item.id:
-            know(event)
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
             if only and event.kind == "tool":
-                who = clean(agents.get((event.step, event.turn), item.agent))
-                write(item, event.at, cut(f"{who} → {clean(event.data['text'])}", ENDLESS).plain)
+                write(item, event.at, cut(f"{clean(item.whose(event))} → {clean(event.data['text'])}", ENDLESS).plain)
 
-    for event in earlier:
-        if event.item == only:
-            know(event)
     looking = threading.Thread(target=keep_looking, daemon=True)
     looking.start()
     try:
