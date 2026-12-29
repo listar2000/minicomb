@@ -45,7 +45,7 @@ async def environment(ws):
     return {"pass_rate": trials.pass_rate}
 ```
 
-`author.work` is a loop. The author works, then the checks run: the task's files are valid, its own solution passes, an empty one does not, and the judge is content. What they find goes back to the author as its next message, for up to three attempts. `solve` has a model try the finished task.
+`author.work` is a loop. The author works, then the checks run: the task's files are valid, its own solution passes, an empty one does not, and the judge is content. What they find goes back to the author as its next message, for up to three attempts. If there are still problems then, the idea is given up, with the reason. `solve` has a model try the finished task.
 
 In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles. Afterwards, `minicomb show` said:
 
@@ -172,7 +172,7 @@ To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to in
 - Read [Pipelines](docs/pipelines.md) before you write one. The docstrings in [`src/minicomb`](src/minicomb) give every argument.
 - Put cheap checks in code first and the judge last. Word each problem as an instruction to the agent that has to fix it.
 - `minicomb run … --dry` checks the pipeline and the settings for free. After that, try one item with `--only`. A real run costs money, so ask first.
-- `minicomb show runs/june --json` gives you the results [as data](docs/cli.md#as-json). `runs/june/results/` has only the items that passed.
+- `minicomb show runs/june --json` prints the page of the run [as data](docs/cli.md#as-json). `runs/june/results/` has only the items that passed.
 
 ## Documentation
 
