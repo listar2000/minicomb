@@ -8,6 +8,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 CORPUS = HERE / "corpus"
 TOOL = HERE / "tool"
+EVERYONE = CORPUS / "everyone"
+"""All filings in one file, `all.jsonl`, sorted by their numbers."""
 COMPANIES = json.loads((HERE / "companies.json").read_text())
 
 
@@ -18,6 +20,11 @@ def chunks(ticker: str) -> dict[str, str]:
     if not path.exists():
         raise FileNotFoundError(f"{path} is missing; run `uv run index.py` first")
     return {chunk["id"]: chunk["text"] for chunk in map(json.loads, path.read_text().splitlines())}
+
+
+def everyone() -> list[dict[str, str]]:
+    """The chunks of all companies."""
+    return [{"id": chunk_id, "text": text} for ticker in COMPANIES for chunk_id, text in chunks(ticker).items()]
 
 
 def company_of(chunk_id: str) -> str | None:
@@ -34,7 +41,7 @@ def shown(chunk_ids: list[str]) -> str:
 
 
 def folders(*tickers: str) -> dict[str, Path]:
-    """What an agent gets to read: the search command, and the filings of these companies only."""
+    """What an agent gets to read: the programs for it, and the filings of these companies only."""
     return {"tool": TOOL} | {ticker: CORPUS / ticker for ticker in tickers}
 
 

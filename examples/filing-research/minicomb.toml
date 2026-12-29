@@ -1,6 +1,6 @@
 [run]
 at_once = 3
-attempts = 3
+attempts = 5
 
 [endpoint.default]
 url = "https://ai-gateway.vercel.sh/v1"

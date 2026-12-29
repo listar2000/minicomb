@@ -7,14 +7,13 @@ Below are some random chunks of its filings to start from. From them, go on sear
 They are in `/reading/$ticker`, cut into chunks of about 400 words. Search them with `python3 /reading/tool/filings.py`:
 
 ```
-filings.py list                     each filing: its number, date and form
-filings.py random [--in FILING]     5 random chunks
-filings.py search WORDS [--in FILING]   the 10 chunks that fit the words best; it counts words, not meaning
-filings.py grep PATTERN [--in FILING]   the first 10 chunks that match a regular expression
-filings.py read CHUNK_ID            one chunk; or a whole short filing, by its number
+filings.py random [--in FILING]           5 random chunks
+filings.py search WORDS [--in FILING]     the 10 chunks that fit the words best; it counts words, not meaning
+filings.py grep PATTERN [--in FILING]     the first 10 chunks that match a regular expression
+filings.py read CHUNK_ID                  one chunk; or a whole short filing, by its number
 ```
 
-Begin with `random` to explore and to discover filings that could hold something useful. Then use `search`, `grep` and `read` for the details. Aim to finish in 10 to 15 of these calls, and never use more than 20.
+Begin with `random` to explore and to discover filings that could hold something useful. `--in` takes the number of a filing, which is the first part of a chunk ID. Then use `search`, `grep` and `read` for the details. Aim to finish in 10 to 15 of these calls, and never use more than 20.
 
 ## What to make
 
@@ -30,9 +29,10 @@ Make the clues subtle and inferential, so that nobody can find them by looking f
   - Bad: "2021" becomes "twenty twenty-one". Good: "the early 2020s".
   - Bad: "May" becomes "the fifth month of the year". Good: "late spring".
   - Bad: "200" becomes "two hundred". Good: "a few hundred".
-- Call the company "a company" or "the company", without saying what industry it is in.
+- Call the company "a company" where it first comes up and then "the company", without saying what industry it is in.
 - Do not use common knowledge that is easy to infer, such as major events and famous people.
-- Together, the clues have to fit this company and no other.
+- Say as of when a clue holds, because the filings are from a whole year and a later one often changes a fact: "in its annual report", "in the spring", "by the third quarter". Or take a fact that the latest filing still supports. Look for a later filing that says otherwise: if one contradicts a clue, the draft comes back.
+- Together, the clues have to fit this company and no other. Some of the other companies are in the same trade.
 
 Never name a company, person, place or organisation in the clues or the question.
 
@@ -40,6 +40,7 @@ The truth is always one fact, such as "47" and not "47 and San Francisco". It ne
 
 The question has one right answer. Say what is asked for so exactly that someone who has found the right company and the right chunk cannot give another answer, for example which period, which of several amounts, or from when.
 
+$tried
 ## An example, for a truth that is a location
 
 - clues: "There is a company with a board member appointed in the late 1990s who previously ran a nonprofit for low-income students in a west coast state. They also posted a multi-billion dollar quarter in the mid 2020s. In that same quarter, they released a new product related to a personal device as the sole release in its product category and expanded to a new country."
@@ -57,7 +58,7 @@ Write `$file`, and no other file:
 
 ```json
 {
-  "clues": "The three clues that point to the truth, in at most 3 concise sentences.",
+  "clues": "The three clues that point to the truth, in at most 3 concise sentences, together no more than 90 words.",
   "question": "The question that asks for the truth. It names no company, identifier or keyword, and is no shortcut around the clues.",
   "truth": "The one and only exact answer.",
   "supporting_items": [

@@ -10,6 +10,11 @@ import unicodedata
 from pathlib import Path
 
 SCALES = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+UNITS = {"$": "$", "dollar": "$", "usd": "$", "€": "€", "euro": "€", "eur": "€", "£": "£", "pound": "£", "gbp": "£"}
+UNITS |= {"%": "%", "percent": "%", "per cent": "%"}
+AMOUNT = re.compile(
+    rf"([$€£]|usd|eur|gbp)?\s*(\d[\d,]*)(\.\d+)?[\s-]*({'|'.join(SCALES)})?\s*({'|'.join(map(re.escape, UNITS))})?"
+)
 MONTHS = [
     "january",
     "february",
@@ -34,26 +39,28 @@ def same(truth: str, answer: str, kind: str) -> bool:
         return all(asked in (None, given) for asked, given in zip(_date(truth), _date(answer), strict=True))
     if kind == "location":  # `Lyon`, `Lyon, France` and `the city of Lyon` are the same place.
         return _place(truth) == _place(answer)
-    (asked, step, scale), (given, _, given_scale) = _number(truth), _number(answer)
-    # A table may say `1,250` under the heading `in millions`, so a missing scale is not an error.
-    factors = [1.0] if scale and given_scale else [1000.0**n for n in range(-4, 5)]
-    return any(abs(given * factor - asked) <= step / 2 * 1.000001 for factor in factors)
+    # `600 million` is taken for `$600 million`, but `$600`, `600%` and `€600 million` are something else.
+    (asked, step, unit), (given, _, given_unit) = _number(truth), _number(answer)
+    return abs(given - asked) <= step / 2 * 1.000001 and (unit == given_unit or not unit or not given_unit)
 
 
 def is_readable(text: str, kind: str) -> bool:
     if kind == "date":
         return any(_date(text))
-    return bool(_place(text)) if kind == "location" else _number(text) is not None
+    if kind == "location":
+        return bool(_place(text))
+    return _number(text) is not None and not _date(text)[1]
 
 
 def _number(text: str) -> tuple[float, float, str] | None:
-    """The first number in `text`, what one step of its last digit is worth, and the word for its scale."""
-    found = re.search(r"(\d[\d,]*)(\.\d+)?[\s-]*(thousand|million|billion|trillion)?", text.lower())
+    """The first number in `text`, what one step of its last digit is worth, and its unit."""
+    found = AMOUNT.search(text.lower())
     if not found:
         return None
-    whole, decimals, scale = found[1].replace(",", ""), found[2] or "", found[3] or ""
+    before, whole, decimals, scale, after = (part or "" for part in found.groups())
     size = SCALES.get(scale, 1.0)
-    return float(whole + decimals) * size, size * 10.0 ** -len(decimals[1:]), scale
+    value = float(whole.replace(",", "") + decimals) * size
+    return value, size * 10.0 ** -len(decimals[1:]), UNITS.get(before or after, "")
 
 
 def _date(text: str) -> tuple[int | None, int | None, int | None]:

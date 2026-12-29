@@ -8,6 +8,8 @@ $truth_rule
 
 Do not list chunks that only mention related facts, that have only a part and could not support the clue by themselves, or that are about the same topic without the details.
 
+Also list a chunk that contradicts the clue: a later filing, for example, in which the fact has changed, although the clue says it without a limit in time. Say so in its `reasoning`.
+
 ## The task
 
 Question: $question

@@ -13,13 +13,12 @@ The companies are not named on purpose. Work out from the filings which ones are
 The command `filings` searches them. They are annual, quarterly and current reports, with the press releases that were filed with these, cut into chunks of about 400 words. Each chunk has an ID.
 
 ```
-filings list                          each company and its filings
 filings search WORDS [--in PLACE]     the 10 chunks that fit the words best; it counts words, not meaning
 filings grep PATTERN [--in PLACE]     the first 10 chunks that match a regular expression
 filings read PLACE                    a chunk by its ID, or a short filing by its number
 ```
 
-PLACE is a company's ticker, the number of a filing, or the ID of a chunk. The text is in `/opt/filings`, with a folder for each company, if you prefer your own tools.
+PLACE is the number of a filing, or the ID of a chunk. The text is in `/opt/filings/all/chunks.jsonl`, with a chunk on each line, if you prefer your own tools.
 
 ## What to hand in
 

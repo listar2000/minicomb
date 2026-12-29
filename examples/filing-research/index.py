@@ -50,14 +50,21 @@ def main() -> None:
             number = numbers[accession] = numbers.get(accession, -1) + 1
             head = f"Company: {companies[ticker]['name']}\nFiling Date: {filed}\nForm: {name}\nChunk {number}\n---\n"
             chunks[ticker].append({"id": f"{accession}_{number}", "text": head + piece})
+    everyone = sorted((chunk for found in chunks.values() for chunk in found), key=lambda chunk: chunk["id"])
+    save("everyone/all.jsonl", everyone)  # As the solver gets them, without a sign of which belong together.
     for ticker, found in chunks.items():
-        content = "".join(json.dumps(chunk, ensure_ascii=False) + "\n" for chunk in found)
-        sha256 = hashlib.sha256(content.encode()).hexdigest()
-        path = HERE / "corpus" / ticker / "chunks.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        sha256 = save(f"{ticker}/chunks.jsonl", found)
         same = {"": "not known yet", sha256: "as expected"}.get(companies[ticker].get("sha256", ""), "DIFFERENT")
         print(f"{ticker:7} {len(found):5} chunks  sha256 {sha256}  {same}")
+
+
+def save(name: str, chunks: list[dict[str, str]]) -> str:
+    """Write the chunks into `corpus/`, one to a line, and return the hash of the file."""
+    content = "".join(json.dumps(chunk, ensure_ascii=False) + "\n" for chunk in chunks)
+    path = HERE / "corpus" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    return hashlib.sha256(content.encode()).hexdigest()
 
 
 def filings(ciks: list[str]):
