@@ -8,3 +8,4 @@ Whole pipelines, each with its prompts, checks, settings and inputs. An example 
 | [Business SQL](business-sql/README.md) | Tasks in which the solver answers a manager's question with one query to a messy database. | NVIDIA |
 | [Filing research](filing-research/README.md) | Tasks in which a question leads through the reports of two listed companies. | Chroma |
 | [Business apps](business-apps/README.md) | A small working copy of a company's app, and up to ten tasks for somebody who operates it. | Snowflake and UNC-Chapel Hill |
+| [Feature rebuilding](feature-rebuilding/README.md) | Tasks in which the solver builds a feature again that was taken out of an open-source project. | Xiaomi |
