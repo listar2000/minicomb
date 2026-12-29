@@ -27,7 +27,7 @@ Each finished task is in `runs/first/results/<item>/task/`, and `research.json` 
 6. **Extend.** An agent writes two more clues and a new question about the company that the bridge leads to. The bridge and the new clues are searched, verified and collected in the same way.
 7. **Package and try.** Code writes a Harbor task with the filings of all 43 companies and a search command. The reference solution has to pass. An empty answer has to fail, and so has the answer of the first half with the right chunks. Then a solver tries it four times.
 
-The task is graded by [code](grade.py). The answer has to be right, in any usual form, and one of the cited chunks has to state it, as the verifier confirmed. So code refuses a draft with an answer that it could compare only in part, such as "early 2026". How much of the evidence was found, and how much of what was cited is evidence, is measured beside it.
+The task is graded by [code](grade.py). The answer has to be right, in any usual form, and one of the cited chunks has to state it, as the verifier confirmed. So code refuses a draft with an answer that it could compare only in part, such as "early 2026". Of two places with one name, code tells apart only those in different states of the U.S.: "Dublin, Ohio" passes for "Dublin, Ireland". How much of the evidence was found, and how much of what was cited is evidence, is measured beside it.
 
 ## What comes from the source, and what is ours
 

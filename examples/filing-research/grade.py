@@ -10,10 +10,12 @@ import unicodedata
 from pathlib import Path
 
 SCALES = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+SHORT_SCALES = {"k": 1e3, "m": 1e6, "b": 1e9, "bn": 1e9}
 UNITS = {"$": "$", "dollar": "$", "usd": "$", "€": "€", "euro": "€", "eur": "€", "£": "£", "pound": "£", "gbp": "£"}
 UNITS |= {"%": "%", "percent": "%", "per cent": "%"}
 AMOUNT = re.compile(
-    rf"([$€£]|usd|eur|gbp)?\s*(\d[\d,]*)(\.\d+)?[\s-]*({'|'.join(SCALES)})?\s*({'|'.join(map(re.escape, UNITS))})?"
+    rf"([$€£]|usd|eur|gbp)?\s*(\d[\d,]*|(?=\.\d))(\.\d+)?"  # `$.90` is an amount too.
+    rf"[\s-]*({'|'.join(SCALES)}|(?:{'|'.join(SHORT_SCALES)})\b)?\s*({'|'.join(map(re.escape, UNITS))})?"
 )
 MONTHS = [
     "january",
@@ -77,7 +79,7 @@ def _number(text: str) -> tuple[float, float, str] | None:
     if not found:
         return None
     before, whole, decimals, scale, after = (part or "" for part in found.groups())
-    size = SCALES.get(scale, 1.0)
+    size = (SCALES | SHORT_SCALES).get(scale, 1.0)
     value = float(whole.replace(",", "") + decimals) * size
     return value, size * 10.0 ** -len(decimals[1:]), UNITS.get(before or after, "")
 

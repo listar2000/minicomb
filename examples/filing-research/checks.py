@@ -70,7 +70,7 @@ def gives_away(text: str, answer: str) -> bool:
     if states(text, answer if re.search(r"\d", answer) else answer.split(",")[0]):
         return True
     if grade.is_readable(answer, "number"):
-        amounts = re.findall(r"[$€£]\s?\d[\d,.]*(?:\s\w+)?|\d[\d,.]*(?:\s\w+illion|\s?%|\spercent)", text)
+        amounts = re.findall(r"[$€£]\s?\.?\d[\d,.]*(?:\s?\w+)?|\d[\d,.]*(?:\s\w+illion|\s?%|\spercent)", text)
         return any(grade.same(answer, amount, "number") for amount in amounts)
     months = "|".join(grade.MONTHS)
     days = re.findall(rf"(?:{months}) \d{{1,2}}|\d{{1,2}} (?:{months})", text, re.IGNORECASE)

@@ -79,7 +79,7 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
         if turn.chat == 3:
             bridge_again = [SECOND["supporting_items"][0], {"chunk_id": BRIDGE["chunk_id"], "reasoning": "It says so."}]
             drafts = [
-                SECOND | {"supporting_items": bridge_again},
+                SECOND | {"supporting_items": bridge_again, "truth": "$400 to $450 million"},
                 SECOND | {"clues": SECOND["clues"].replace("few buyers", "two customers for most of its sales")},
                 SECOND,
             ]
@@ -172,6 +172,7 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
     assert "does not support any clue" in messages[4]
     assert "chunk 0001-25-3_0 says ['We opened all eleven stores again.']" in messages[5], "a second round"
     assert "the bridge's chunk, 0002-25-1_0, must not be a supporting chunk" in messages[7]
+    assert "the truth has to be one number, but it is '$400 to $450 million'" in messages[7]
     assert "finds chunk 0002-25-1_2 as hit 1" in messages[8]
     assert "gives an answer away" in world.turns("bridger")[1].message
     assert "finds chunk 0002-25-1_0 as hit 1" in world.turns("bridger")[2].message
@@ -212,9 +213,10 @@ async def test_a_task_without_a_second_company_is_refused_at_the_start(world, ex
         (
             "number",
             "$600 million",
-            ["600 million", "USD 0.6 billion"],
-            ["$600", "600%", "\u20ac600 million", "$300 million"],
+            ["600 million", "USD 0.6 billion", "$600M", "$.6bn"],
+            ["$600", "600%", "\u20ac600 million", "$300 million", "600 miles"],
         ),
+        ("number", "$.90", ["$0.90", "0.9 dollars"], ["$90", "$.09"]),
         ("number", "8.3%", ["8.3 percent", "8.30%"], ["8.8%", "$8.3"]),
         ("date", "July 7, 2025", ["2025-07-07", "7 July 2025"], ["2025", "July 2025", "July 8, 2025", "July 7, 2024"]),
         ("date", "2025", ["2025", "third quarter of 2025"], ["2024", "soon"]),
