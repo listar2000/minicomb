@@ -155,10 +155,43 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
 
+def test_watching_an_item_tells_only_of_it_and_ends_with_it(capsys):
+    write(
+        "watched",
+        """
+    if ws.exists('sleeps'):
+        await asyncio.sleep(60)
+    await tick(ws)
+    if ws.exists('shy'):
+        raise Reject('too shy')
+
+@step
+async def tick(ws):
+    await asyncio.sleep(0.8)
+""",
+    )
+    for file in ("heron/brave", "newt/shy", "owl/sleeps"):
+        Path("items", file).parent.mkdir(parents=True)
+        Path("items", file).touch()
+    run = start("watched", "items")
+    try:
+        assert main(["watch", "june", "newt"]) == 1, "it was rejected"
+        told = capsys.readouterr().out
+        assert re.search(r"newt +running +tick", told)
+        assert "too shy" in told
+        assert "heron" not in told and "owl" not in told
+        assert main(["watch", "june", "heron"]) == 0, "whatever the others do"
+        assert open_record(Path("june")).live, "the run goes on"
+    finally:
+        run.kill()
+        run.communicate()
+
+
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
     write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
-    for name in ("heron", "newt/sleeps"):
-        Path("items", name).mkdir(parents=True)
+    for id in ("heron", "newt"):
+        Path("items", id).mkdir(parents=True)
+    Path("items/newt/sleeps").touch()
     run = start("dies_early", "items", "--only", "newt")
     run.kill()
     run.communicate()

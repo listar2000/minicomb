@@ -227,7 +227,7 @@ async def _run(ws: Workspace, checks: Checks) -> Report:
             results = [CheckResult(checker.name, None) for checker in group]
         report = Report((*report.results, *results))
     if shown:
-        emit("checks_ended", passed=report.passed, problems=list(report.problems))
+        emit("checks_ended", problems=list(report.problems), **report.as_json())
     await in_thread(_add, evidence, ws)
     return report
 

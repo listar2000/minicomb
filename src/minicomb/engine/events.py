@@ -14,21 +14,26 @@ type EventKind = Literal[
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
-    "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that a rejection or an error ended
+    "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
+    "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM
-    "turn_ended",  # agent: str
+    "turn_ended",  # agent: str, outcome and error: see below
     "text",  # text: str
     "tool",  # text: str
     "checks_started",
-    "checks_ended",  # passed: bool, problems: list[str]
+    "checks_ended",  # passed: bool, problems: list[str], results: list, as `Report.as_json` gives them
+    "solve_started",  # agent: str, the solver, or "solution" for the task's own
+    "solve_ended",  # agent: str, passed: int, valid: int, trials: int
     "trials_ended",  # ended: int, so far, trials: int, in a `solve` that has several; both are 0 when none run any more
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
     "retry_ended",
-    "usage",  # input_tokens: int, output_tokens: int, cost_usd: float | None
+    "usage",  # agent: str, whose turn or trials it was, input_tokens: int, output_tokens: int, cost_usd: float | None
     "item_ended",  # status: Status, reason: str | None
     "run_ended",
 ]
+"""The outcome of a turn or a stopped call is "done", "rejected", "failed", or "stopped" when it was cancelled. The
+error says what was wrong, or is None."""
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,11 @@ class Event:
     """The names of the steps around it, outermost first, such as `field_guide/draft`. A second call of the same step
     within the same parent is `draft#2`."""
     data: Mapping[str, Any] = field(default_factory=dict)
+    call: str | None = None
+    """The loop, `verify` or `solve` of that step in which it happened, such as `writer.work` or `verify#2`. A judge's
+    turn belongs to the call whose checks asked it."""
+    turn: int | None = None
+    """Which turn or `solve` of the run it is about, because several can go on at once."""
 
 
 @dataclass(frozen=True)
@@ -94,7 +104,8 @@ class ItemState:
     some_cost_unknown: bool = False
     """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
     agent: str = ""
-    """The agent or LLM at work in a step that still runs. It is empty while code runs that is neither."""
+    """The agent or LLM at work, or the solver that runs, in a step that still runs. It is empty while code runs that is
+    none of them."""
     checking: bool = False
     """Whether checks run now, and no judge has its turn."""
     cut_off: Place | None = None
@@ -141,10 +152,10 @@ class ItemState:
                 _set_last(self._loops, event.step, data["agent"])
                 self._rejected_for = ()
                 self._place = Place(event.step or "", data["agent"], data["attempt"], data["attempts"])
-            case "turn_started":
+            case "turn_started" | "solve_started":
                 _set_last(self._texts, event.step, "")
                 _set_last(self._turns, event.step, [*self._turns.get(event.step, []), data["agent"]])
-            case "turn_ended":
+            case "turn_ended" | "solve_ended":
                 turns = self._turns.pop(event.step, [])
                 if data["agent"] in turns:
                     turns.remove(data["agent"])
@@ -158,6 +169,7 @@ class ItemState:
                 self._loops.pop(event.step, None)
                 self._checks[event.step] = True
             case "call_stopped":
+                self._turns.pop(event.step, None)
                 self._end_loop(event.step)
             case "checks_ended":
                 _set_last(self._problems, event.step, tuple(data["problems"]))
@@ -289,54 +301,3 @@ def fold(events: Iterable[Event]) -> RunState:
     for event in events:
         state.apply(event)
     return state
-
-
-@dataclass
-class StepSum:
-    """What a step of an item came to, with the steps inside it, over all runs."""
-
-    status: Status = "running"
-    started_at: float = 0
-    seconds: float = 0
-    attempts: int = 0
-    tokens: int = 0
-    cost_usd: float = 0
-    some_cost_unknown: bool = False
-
-
-def sum_steps(events: Iterable[Event], id: str) -> dict[str, StepSum]:
-    """The steps that an item called when it last ran, by their path, in the order they started."""
-    steps: dict[str, StepSum] = {}
-    called: list[str] = []
-    ended = True
-    for event in events:
-        path = event.step or ""
-        around = [step for outer, step in steps.items() if f"{path}/".startswith(f"{outer}/")]
-        if event.kind == "run_ended" and not ended:
-            for step in (steps[path] for path in called):
-                if step.status == "running":
-                    step.seconds += event.at - step.started_at
-                if step.status in ("running", "failed"):  # A step that is cut off ends as failed, if it can end at all.
-                    step.status = "waiting"
-        elif event.item != id:
-            continue
-        elif event.kind == "item_started":
-            called, ended = [], False
-        elif event.kind == "item_ended":
-            ended = True
-        elif event.kind == "step_started":
-            called.append(path)
-            step = steps.setdefault(path, StepSum())
-            step.status, step.started_at = "running", event.at
-        elif event.kind == "step_ended":
-            steps[path].status = event.data["outcome"]
-            steps[path].seconds += event.at - steps[path].started_at
-        elif event.kind == "attempt_started":
-            for step in around:
-                step.attempts += 1
-        elif event.kind == "usage":
-            for step in around:
-                step.tokens += event.data["input_tokens"] + event.data["output_tokens"]
-                step.cost_usd += event.data["cost_usd"] or 0
-                step.some_cost_unknown |= event.data["cost_usd"] is None
-    return {path: steps[path] for path in called}

@@ -84,6 +84,10 @@ A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [chec
 
 An AI model, by the ID its [endpoint](#endpoint) uses.
 
+## Part
+
+What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [turn](#turn), a `verify` or a `solve`. They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
+
 ## Pattern
 
 A file name, a folder name ending in `/`, or a glob, that names files in a [workspace](#workspace).

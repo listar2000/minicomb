@@ -132,6 +132,10 @@ class Record:
             calls=[call.as_record() for call in _saved_calls(folder) if call.outcome != "cut off"],
         )
 
+    def saved_calls(self, id: str) -> list[SavedCall]:
+        """The saved calls of an item, also those that were cut off and can go on."""
+        return _saved_calls(self.path / "items" / id)
+
 
 def open_record(path: Path) -> Record:
     """Raise `MinicombError` when `path` holds no record."""

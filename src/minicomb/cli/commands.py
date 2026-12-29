@@ -25,6 +25,7 @@ from minicomb.cli.output import (
     Phase,
     asked_for,
     describe_item,
+    describe_part,
     describe_plan,
     describe_run,
     print_all,
@@ -33,7 +34,8 @@ from minicomb.cli.output import (
     width_here,
 )
 from minicomb.cli.text import READABLE, in_columns, typed
-from minicomb.engine.events import Event, RunState, fold, sum_steps
+from minicomb.engine.events import Event, RunState, fold
+from minicomb.engine.history import History
 from minicomb.engine.record import Command, Record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
@@ -57,6 +59,7 @@ class _Command:
 
 
 _RECORD = "the folder that --out named"
+_ITEM = "an item's ID, which is the name of its folder"
 
 _COMMANDS = {
     "run": _Command(
@@ -84,18 +87,24 @@ _COMMANDS = {
         ),
     ),
     "watch": _Command(
-        usage="watch RECORD",
-        summary="follow a run as it goes",
-        about="Follow a run from another terminal until it ends. Ctrl-C stops the watching, not the run.",
-        arguments={"RECORD": _RECORD},
-        examples=("watch runs/june",),
+        usage="watch RECORD [ITEM]",
+        summary="follow a run or an item as it goes",
+        about="Follow a run from another terminal until it ends. With an item, follow what its agents do. Ctrl-C stops "
+        "the watching, not the run.",
+        arguments={"RECORD": _RECORD, "ITEM": _ITEM},
+        examples=("watch runs/june", "watch runs/june heron"),
     ),
     "show": _Command(
-        usage="show RECORD [ITEM]",
-        summary="see how a run or an item went",
-        about="Show how a run went. With an item, show its steps, its problems, what it returned and its files.",
-        arguments={"RECORD": _RECORD, "ITEM": "an item's ID, which is the name of its folder"},
-        examples=("show runs/june", "show runs/june heron"),
+        usage="show RECORD [ITEM [ATTEMPT]]",
+        summary="see how a run, an item or an attempt went",
+        about="Show how a run went. With an item, show each of its attempts, what stopped it, what it returned and "
+        "where its files are. With an attempt, show what the agent did and what the checks found.",
+        arguments={
+            "RECORD": _RECORD,
+            "ITEM": _ITEM,
+            "ATTEMPT": "the number that the item's page gives it",
+        },
+        examples=("show runs/june", "show runs/june heron", "show runs/june heron 2"),
     ),
 }
 
@@ -354,21 +363,28 @@ def _say(text: str) -> None:
 def _watch(options: argparse.Namespace) -> int:
     record = open_record(Path(options.record))
     phase, events = _read(record)
-    if phase == "live":
+    if options.item:
+        record.item(options.item)  # Raises an error for an unknown one.
+
+    def goes_on() -> bool:
+        ended = options.item and fold(events).items[options.item].ended_at is not None
+        return phase == "live" and not ended
+
+    if goes_on():
         note = "Ctrl-C stops only the watching. The run goes on."
-        with display(events[:-1], note=note) as show:
+        with display(events[:-1], item=options.item, note=note) as show:
             seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
             while True:
                 started = time.monotonic()
                 for event in events[seen:]:
                     show(event)
                 seen = len(events)
-                if phase != "live":
+                if not goes_on():
                     break
-                phase, events = _read(record)
                 # Reading a long record takes a while, so rest longer after one.
                 time.sleep(max(0.2, 4 * (time.monotonic() - started)))
-    return _finish(record)
+                phase, events = _read(record)
+    return _finish(record, options.item)
 
 
 def _show(options: argparse.Namespace) -> int:
@@ -376,8 +392,12 @@ def _show(options: argparse.Namespace) -> int:
     phase, events = _read(record)
     state = fold(events)
     if options.item:
-        item = record.item(options.item, state)
-        print_all(*describe_item(item, state.items[item.id], sum_steps(events, item.id)))
+        record.item(options.item, state)  # Raises an error for an unknown one.
+    if options.attempt:
+        parts = History(options.item, events).parts
+        print_all(*describe_part(record, state, options.item, parts, options.attempt))
+    elif options.item:
+        print_all(*describe_item(record, phase, state, options.item, History(options.item, events).parts))
     else:
         print_all(*describe_run(record, phase, state))
     return 0
@@ -395,12 +415,15 @@ def _read(record: Record) -> tuple[Phase, list[Event]]:
     return "died", [*events, Event("run_ended", at=events[-1].at)] if events else []
 
 
-def _finish(record: Record) -> int:
-    """Show how a run went, and return its exit code."""
+def _finish(record: Record, item: str | None = None) -> int:
+    """Show how a run or an item went, and return its exit code."""
     phase, events = _read(record)
     state = fold(events)
-    print_all(*describe_run(record, phase, state))
-    ids = asked_for(state)
+    if item:
+        print_all(*describe_item(record, phase, state, item, History(item, events).parts))
+    else:
+        print_all(*describe_run(record, phase, state))
+    ids = [item] if item else asked_for(state)
     return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
 
 
