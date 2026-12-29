@@ -218,16 +218,31 @@ MANY = [f"heron {n}" for n in range(999)]
 @pytest.mark.parametrize(
     ("value", "schema", "found", "asked"),
     [
-        ([LONG] * 31, {"maxItems": 30}, "['heron", "… (the value has length 31, and the schema says maxItems: 30)"),
-        (LONG, {"maxLength": 10}, "'heron", "… (the value has length 6000, and the schema says maxLength: 10)"),
-        (LONG, {"pattern": "^owl"}, "'heron", "… (the value has length 6000, and the schema says pattern: '^owl')"),
-        ({"bird": LONG}, {"type": "array"}, "{'bird'", "… (the value has length 1, and the schema says type: 'array')"),
-        (10**300, {"maximum": 5}, "1000", "0… (the schema says maximum: 5)"),
-        (LONG, {"enum": KINDS}, "'heron", f"… (the value has length 6000, and the schema says enum: {KINDS})"),
+        (
+            [LONG] * 31,
+            {"maxItems": 30},
+            "['heron",
+            "… is too long (the value has length 31, and the schema says maxItems: 30)",
+        ),
+        (
+            LONG,
+            {"maxLength": 10},
+            "'heron",
+            "… is too long (the value has length 6000, and the schema says maxLength: 10)",
+        ),
+        (LONG, {"pattern": "^owl"}, "'heron", "(the value has length 6000, and the schema says pattern: '^owl')"),
+        ({"bird": LONG}, {"type": "array"}, "{'bird'", "(the value has length 1, and the schema says type: 'array')"),
+        (10**300, {"maximum": 5}, "1000", "0… is greater than the maximum of 5 (the schema says maximum: 5)"),
+        (
+            LONG,
+            {"enum": KINDS},
+            "'heron",
+            f"… is not one of {KINDS} (the value has length 6000, and the schema says enum: {KINDS})",
+        ),
         ("owl", {"enum": MANY}, "'owl' is not one of ['heron 0'", "'heron 998']"),
         ("owl", {"const": MANY}, "['heron 0'", "'heron 998'] was expected"),
         (dict.fromkeys(MANY, 1), {"additionalProperties": False}, "Additional properties", "were unexpected)"),
-        (LONG, False, "'heron", "… (the value has length 6000, and the schema says False)"),
+        (LONG, False, "False schema does not allow 'heron", "… (the value has length 6000, and the schema says False)"),
     ],
 )
 async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(tmp_path, value, schema, found, asked):
@@ -253,6 +268,21 @@ async def test_a_short_value_and_an_ordinary_rule_are_told_whole(tmp_path, value
     write_files(tmp_path, {"birds.json": {"seen": value}})
     result = await json_matches("birds.json", {"properties": {"seen": schema}}).judge(Workspace(tmp_path))
     assert result.problems == (f"birds.json at $.seen: {problem}",)
+
+
+@pytest.mark.parametrize(
+    ("schemas", "why"),
+    [
+        ([{"type": "array"}, {"type": "null"}], "… is not valid under any of the given schemas"),
+        ([{"type": "string"}, {"minLength": 9}], "… is valid under each of {'minLength': 9}, {'type': 'string'}"),
+    ],
+)
+async def test_whether_a_long_value_matches_none_or_several_of_the_schemas_is_told(tmp_path, schemas, why):
+    """The first needs another value, and the second a value or a schema that is more exact."""
+    write_files(tmp_path, {"birds.json": {"seen": LONG}})
+    result = await json_matches("birds.json", {"properties": {"seen": {"oneOf": schemas}}}).judge(Workspace(tmp_path))
+    [problem] = result.problems
+    assert why in problem
 
 
 async def test_a_class_can_be_a_check_with_evidence_and_unreadable_files(world):
