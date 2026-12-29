@@ -159,7 +159,7 @@ def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the
     write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
     for name in ("heron", "newt/sleeps"):
         Path("items", name).mkdir(parents=True)
-    run = start("dies_early", "items")
+    run = start("dies_early", "items", "--only", "newt")
     run.kill()
     run.communicate()
 
