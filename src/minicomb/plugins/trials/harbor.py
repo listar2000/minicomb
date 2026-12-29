@@ -49,8 +49,8 @@ _LATE_S = 12
 """How long to wait for the lines before the last one. Modal's log can have the last one first."""
 
 _SERVICE_FAILED = re.compile(
-    r"^(\S+ API error \()?(40[1-489]|429|5\d\d)\b(?!.*flagged)"
-    r"|(connection|network|server).?error|timed out|stream ended|returned error",
+    r"^(\S+ API error \()?(40[1-489]|429|5\d\d)\b(?!.*(flagged|refusal|content_policy))"
+    r"|(connection|network|server).?error|timed out|stream ended|^provider returned error",
     re.IGNORECASE | re.DOTALL,
 )
 """How `pi` says that the model's service is at fault. A refusal or a full context, often a 400, is the solver's own."""
@@ -252,7 +252,7 @@ def _last_error(log: Path) -> str:
     for line in log.read_text(errors="replace").split("\n"):
         if line.startswith('{"type":"turn_end"'):
             last = {}
-            with suppress(ValueError):  # Half a line, when the sandbox ended.
+            with suppress(ValueError):  # Harbor breaks a line at some characters of the answer in it.
                 last = json.loads(line)["message"]
     return last.get("errorMessage") or "" if last.get("stopReason") == "error" else ""
 
