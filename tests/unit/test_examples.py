@@ -50,7 +50,7 @@ async def test_cloud_task_sourcing_goes_on_until_the_checks_and_the_judge_are_co
     assert "Too easy." in after[3]
 
 
-@pytest.mark.parametrize("name", ["business-sql"])
+@pytest.mark.parametrize("name", sorted(page.parent.name for page in EXAMPLES.glob("*/pipeline.py")))
 def test_the_readme_of_an_example_follows_the_template(name):
     def headings(page: Path) -> list[str]:
         return re.findall(r"^## (.+)$", page.read_text(), re.MULTILINE)

@@ -1,12 +1,34 @@
-# Finding cloud tasks
+# Cloud task ideas
 
-This pipeline takes a question about how a real system fails, such as "what can a leader still do after it lost its lease?". It answers the question from public sources and turns the answer into the idea for a programming task that runs on [Floci](https://github.com/floci-io/floci), an emulator of AWS that starts without an account.
+This pipeline takes a question about how a real system fails. It answers the question from public sources, and turns the answer into the idea for a programming task on [Floci](https://github.com/floci-io/floci), an emulator of AWS that starts without an account. It makes the idea, not the finished task. It is the example to read first, because it has a single step.
 
-It shows a loop in which code checks what code can check, and a judge reads only what passed.
+The input that is here asks what a leader can still do when it was paused for longer than its lease. One idea that came out: two workers share a lease in DynamoDB, the grader freezes one of them until the other has taken over, and the first may not overwrite anything when it wakes up. The fix that most people try first, a longer lease, would fail every time.
+
+## How it works
+
+![From a question to the idea for a task: the researcher reads and writes, code checks the quotes and what the emulator can do, and a judge scores the idea](flow.svg)
+
+What a check or the judge finds is the researcher's next message. The checks in code cost nothing and come first, so the judge reads only what passed them.
+
+## Roles and models
+
+| Role | What it does | Default model | Setting |
+| --- | --- | --- | --- |
+| Researcher | Reads the sources, saves them, and writes the idea | `deepseek/deepseek-v4.1-flash-1214` | `[agent.default]` |
+| Judge | Scores the idea: is it clear, true, hard, buildable and gradable? | the same | `[agent.default]` |
+
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.default.model=vendor/model`. To give the judge its own, use `--set agent.judge.model=vendor/model`.
+
+## What else you can change
+
+- **Inputs.** An input is one `seed.json` with a question and links to start from, and one is here. Copy `seeds/leader-lease/` under another name and change it. A good question asks how something fails, and has at least one link where that is discussed.
+- **The emulator.** [`emulator.json`](emulator.json) lists what works in Floci 2.2.0. Change it for a newer version, or for another emulator.
+- **The judge's bar.** The criteria and the points are in [`pipeline.py`](pipeline.py).
+- **Where it runs.** On Modal by default. With `--set sandbox.default.use=docker`, it runs on your machine.
 
 ## Run it
 
-From this folder, with a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](https://modal.com) account:
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a [Modal](../../docs/sandboxes/modal.md) account. Then, from this folder:
 
 ```sh
 export AI_GATEWAY_API_KEY=... MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=...
@@ -14,24 +36,14 @@ minicomb run pipeline.py:find_task seeds/ --out runs/first
 minicomb show runs/first
 ```
 
-The result is in `runs/first/results/leader-lease/`. Start with its `README.md`.
+The result is in `runs/first/results/leader-lease/`. Start with its `README.md`. Our last run took about 6 minutes and $0.09.
 
-To use another model, endpoint or sandbox, change [`minicomb.toml`](minicomb.toml). With `use = "docker"`, the sandbox runs on your machine and needs no Modal account.
+## Source
 
-## How it works
+Ours.
 
-One agent does the research, as [`research.md`](research.md) tells it. It has five attempts. After each one, these run in order, and what they find is the agent's next message:
+## Good to know
 
-1. `seed.json` and `emulator.json` are as they were, because the later checks rely on them.
-2. `idea.json` has the format in [`idea.schema.json`](idea.schema.json).
-3. Each quote in it is in the source it names, and each source has its address and is quoted.
-4. The task uses only what works in the emulator, as [`emulator.json`](emulator.json) lists it.
-5. A judge scores the idea on five criteria. It needs 14 of 20 points, and at least 2 for each.
-
-The first four are code and cost nothing, so the judge reads only what passed them. They compare a quote with the copy that the agent saved, not with the page itself. Open the addresses in `sources/` before you build on an idea.
-
-## Ask your own question
-
-Copy `seeds/leader-lease/` under another name and change its [`seed.json`](seeds/leader-lease/seed.json). A good question asks how something fails, and has at least one link where that is discussed.
-
-[`emulator.json`](emulator.json) describes Floci 2.2.0. To build tasks for a newer version, or for another emulator such as [LocalStack](https://docs.localstack.cloud/aws/getting-started/auth-token/), which needs a token to start, change that file.
+- **Quotes are compared with the copy that the researcher saved,** not with the page itself. Open the addresses in `sources/` before you build on an idea.
+- **Nobody has tried the idea.** That the emulator can do what it needs is looked up in a list, not tested.
+- **By default the judge is the same model as the researcher,** so it may miss what the researcher missed.
