@@ -16,7 +16,7 @@ from rich.text import Text
 
 from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import at_work, goes_on, live_page, retry_or_trials, to_follow
-from minicomb.cli.text import clean, cost, duration, in_short, pad, reason_of
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
 from minicomb.engine.history import History
 
@@ -101,14 +101,17 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
     state = fold(earlier)
     printed: dict[str, tuple[object, ...]] = {}
 
+    def write(item: ItemState, now: float, what: str) -> None:
+        id = pad(clean(item.id), min(max(Text(clean(id)).cell_len for id in state.items), 40))
+        parts = [f"{duration(state.seconds(now)):>7}", id.plain, f"{item.status:<8}", what]
+        print("  ".join(parts).rstrip(), flush=True)
+
     def tell(item: ItemState, now: float) -> None:
         change = item.status, tuple(item.steps), item.attempt, item.retries, item.trials, item.trials_ended
         if printed.get(item.id) != change:
             what = _what(state, item, now)
             if what or item.id not in printed:
-                id = pad(clean(item.id), min(max(Text(clean(id)).cell_len for id in state.items), 40))
-                parts = [f"{duration(state.seconds(now)):>7}", id.plain, f"{item.status:<8}", what]
-                print("  ".join(parts).rstrip(), flush=True)
+                write(item, now, what)
             printed[item.id] = change
 
     def show(event: Event) -> None:
@@ -122,6 +125,8 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         item = state.items.get(event.item or "")
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at)
+            if only and event.kind == "tool":
+                write(item, event.at, cut(f"→ {clean(event.data['text'])}", ENDLESS).plain)
 
     yield show
 

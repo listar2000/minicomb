@@ -154,7 +154,8 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     run.communicate()
 
     assert main(["watch", "june"]) == 1
-    assert "died" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "died" in shown and "`lifetime_s`" in shown, "nobody stopped its sandboxes"
     assert main(["show", "june", "item"]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 

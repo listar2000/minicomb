@@ -140,13 +140,15 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
     height = max(_console().height, 40) if sys.stdout.isatty() else None
     lines = [Text(), *final_page(state, returned, time.time(), width, height), Text()]
 
+    if state.started_at:
+        lines += map(Text, wrap(_started(state, state.started_at), min(width, READABLE) if height else width))
     left = count_left(state)
     if phase == "died":
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
+        if any(item.cut_off for item in state.items.values()):
+            lines.append(Text("A sandbox that it left behind stops by itself when its `lifetime_s` is over."))
     elif phase == "ended" and left:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
-    if state.started_at:
-        lines += map(Text, wrap(_started(state, state.started_at), min(width, READABLE) if height else width))
     if state.count("done"):
         lines.append(Text(f"The results are in {path_here(record.path / 'results')}/"))
     return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width)]
