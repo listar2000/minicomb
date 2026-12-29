@@ -301,7 +301,7 @@ def _quiet_s(item: ItemState, now: float) -> float:
 
 def _ended_live(grid: _Grid, item: ItemState, now: float) -> list[Text]:
     """One row, with as much of the reason as fits."""
-    reason, problems = reason_of(item), those_that_stop(item.problems)
+    reason, problems = clean(reason_of(item)), those_that_stop(item.problems)
     if problems and reason != clean(item.reason or ""):
         reason = ": ".join(filter(None, finding(problems[0]))) if len(problems) == 1 else in_short(problems)
     id = Text(clean(item.id), "bold")
@@ -325,7 +325,7 @@ def _with_reason(
 ) -> list[Text]:
     """The reason, and below it what was found."""
     indent = grid.page - grid.room if grid.room >= ROOM else 4
-    first, *more = first_lines(reason_of(item), min(grid.page - indent, READABLE), 3)
+    first, *more = first_lines(clean(reason_of(item)), min(grid.page - indent, READABLE), 3)
     below = [Text(" " * indent + line) for line in more]
     problems = those_that_stop(item.problems)
     found = [finding(problem) for problem in problems[:_PROBLEMS]]

@@ -21,11 +21,12 @@ from minicomb.cli.text import (
     in_short,
     many,
     pad,
+    reason_of,
     tokens,
     wrap,
 )
-from minicomb.engine.events import ItemState, Status
-from minicomb.engine.history import Part, Spent, Turn
+from minicomb.engine.events import ItemState
+from minicomb.engine.history import Part, Turn
 from minicomb.engine.shortfall import Shortfall
 
 
@@ -66,9 +67,9 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
     head = flow([name, Text(item.status, style), *figures], width)
     if item.status == "running" or item.cut_off:
         head += flow([Text(f"  {cut_off_at(item) if item.cut_off else at_work(item)}".rstrip())], width)
-    reason = item.reason or ""
-    if item.problems and reason.endswith(item.problems[0]):  # They stand below.
-        reason = reason.removesuffix(item.problems[0]).rstrip().removesuffix(":")
+    reason = reason_of(item)
+    if reason in item.problems:  # They stand below.
+        return head
     return head + [Text(f"  {line}") for line in paragraphs(reason, width - 2)]
 
 
@@ -105,7 +106,7 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[Text]:
 
 def _row(part: Part, now: float) -> list[Text]:
     return [
-        Text(*MARKS[_status(part)]),
+        Text(*_mark(part)),
         Text(str(part.number) if part.number else "", "bold"),
         Text(_step(part)),
         Text(clean(part.agent)) if part.agent or not part.number else Text("checks", "dim"),
@@ -116,18 +117,14 @@ def _row(part: Part, now: float) -> list[Text]:
     ]
 
 
+def _mark(part: Part) -> tuple[str, str]:
+    return MARKS["waiting" if part.status == "stopped" else part.status]
+
+
 def _step(part: Part) -> str:
     """Without the pipeline's own step, which is around all of them."""
     outer, _, inner = part.step.partition("/")
     return clean(inner or outer)
-
-
-def _status(part: Part) -> Status:
-    if part.ended_at is None:
-        return "running"
-    if part.outcome:
-        return "waiting" if part.outcome == "stopped" else part.outcome
-    return "rejected" if part.passed is False else "done"
 
 
 def _found(part: Part) -> Text:
@@ -162,7 +159,7 @@ def _last_words(turn: Turn) -> str:
 
 def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]:
     """What happened in a part: what each agent did, one after the other, and then what the checks found."""
-    mark, style = MARKS[_status(part)]
+    mark, style = _mark(part)
     attempt = f"attempt {part.attempt} of {part.attempts}" if part.attempt else ""
     title = [clean(item.id), str(part.number), _step(part), attempt, duration((part.ended_at or now) - part.started_at)]
     head = Text("   ").join([Text(text) for text in title if text])
@@ -226,11 +223,9 @@ def _result(result: Mapping[str, Any]) -> Text:
 
 
 def _points(points: int, result: Mapping[str, Any], criteria: int = 1) -> str:
-    """Only a criterion that lacks some says how many there are."""
-    for problem in result.get("problems", ()):
-        if short := Shortfall.read(problem):
-            return f"{points} of {criteria * short.of} points"
-    return many(points, "point")
+    """A check of one's own may give points without saying of how many."""
+    out_of = result.get("out_of")
+    return f"{points} of {criteria * out_of} points" if out_of else many(points, "point")
 
 
 def _good(part: Part, width: int) -> list[Text]:
@@ -280,14 +275,3 @@ def paragraphs(text: str, width: int) -> list[str]:
     """What someone wrote, wrapped, with its own lines. In a pipe, each of them stays whole."""
     width = width if width > READABLE * 100 else min(width, READABLE)
     return [line for each in text.strip().splitlines() for line in wrap(clean(each), width)]
-
-
-def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
-    """What each agent, LLM and solver of an item spent, over all its runs. The task's own solution uses no model."""
-    spent: dict[str, Spent] = {}
-    for turn in (turn for part in parts for turn in part.turns):
-        each = spent.setdefault(turn.agent, Spent())
-        each.tokens += turn.tokens
-        each.cost_usd += turn.cost_usd
-        each.some_cost_unknown |= turn.some_cost_unknown
-    return {agent: each for agent, each in spent.items() if each != Spent()}

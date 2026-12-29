@@ -30,6 +30,8 @@ class CheckResult:
     problems: tuple[str, ...] = ()
     scores: Mapping[str, int] | None = None
     """A rubric's points for each criterion."""
+    out_of: int | None = None
+    """The most points that one criterion can get."""
     reasons: Mapping[str, str] | None = None
     """Why its judge gave these points, for each criterion, also when the rubric passed."""
     note: str = ""
@@ -74,8 +76,8 @@ class Report:
         return tuple(problem for result in self.results for problem in result.problems)
 
     def as_json(self) -> dict[str, Any]:
-        """The report as a JSON value: `passed`, and `results` with each check's fields. A result has `reasons` only if
-        a judge gave some, and `note` only if it is not empty."""
+        """The report as a JSON value: `passed`, and `results` with each check's fields. A result has `out_of` and
+        `reasons` only if a judge gave points, and `note` only if it is not empty."""
         results = [
             {
                 "name": result.name,
@@ -83,6 +85,7 @@ class Report:
                 "problems": list(result.problems),
                 "scores": None if result.scores is None else dict(result.scores),
             }
+            | ({} if result.out_of is None else {"out_of": result.out_of})
             | ({} if result.reasons is None else {"reasons": dict(result.reasons)})
             | ({"note": result.note} if result.note else {})
             for result in self.results

@@ -16,7 +16,7 @@ from typing import Any, Literal
 from rich.console import Console, RenderableType
 from rich.text import Text
 
-from minicomb.cli.item_page import item_page, part_page, spent_by_agent
+from minicomb.cli.item_page import item_page, part_page
 from minicomb.cli.run_page import final_page
 from minicomb.cli.text import (
     ENDLESS,
@@ -32,8 +32,8 @@ from minicomb.cli.text import (
     path_here,
     typed,
 )
-from minicomb.engine.events import RunState
-from minicomb.engine.history import Part
+from minicomb.engine.events import ItemState, RunState
+from minicomb.engine.history import Part, spent_by_agent
 from minicomb.engine.record import Record
 from minicomb.errors import MinicombError
 from minicomb.settings import Settings
@@ -48,6 +48,12 @@ def print_all(*parts: RenderableType) -> None:
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     for part in parts:
         _console().print(part, soft_wrap=True)
+
+
+def print_json(value: Any) -> None:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # As JSON has to be, wherever it goes.
+    print(as_json(value, indent=2), flush=True)
 
 
 def print_error(text: str) -> None:
@@ -124,7 +130,7 @@ def describe_run(record: Record, phase: Phase, state: RunState) -> list[Text]:
     height = max(_console().height, 40) if sys.stdout.isatty() else None
     lines = [Text(), *final_page(state, returned, time.time(), width, height), Text()]
 
-    left = sum(state.items[id].status == "waiting" for id in asked_for(state))
+    left = count_left(state)
     if phase == "died":
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and left:
@@ -139,9 +145,13 @@ def asked_for(state: RunState) -> Sequence[str]:
     return state.only or tuple(state.items)
 
 
+def count_left(state: RunState) -> int:
+    """How many items still wait that the last run was for."""
+    return sum(state.items[id].status == "waiting" for id in asked_for(state))
+
+
 def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Text]:
     ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
-    only = [option for id in state.only for option in _only(id)]
     here = path_here(record.path)
     rows = []
     if phase == "live":
@@ -153,16 +163,21 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
     if phase != "live" and (ids["waiting"] or ids["failed"]):
         does = ["go on with what is left"] if ids["waiting"] else []
         does += ["try what failed again"] if ids["failed"] else []
-        rows.append((typed(_again(record, *only)), ", and ".join(does)))
+        rows.append((typed(to_resume(record, state)), ", and ".join(does)))
     if phase != "live" and ids["rejected"]:
         rest = ids["waiting"] or ids["failed"]
         rows.append(
             (
-                typed(_again(record, *only, "--again", "rejected")),
+                typed(to_resume(record, state, "--again", "rejected")),
                 f"{'the same, and ' if rest else ''}try what was rejected again",
             )
         )
     return in_columns(*rows, width=width) if rows else []
+
+
+def to_resume(record: Record, state: RunState, *options: str) -> str:
+    """The command that goes on with a run, and starts only what the last one was for."""
+    return _again(record, *(option for id in state.only for option in _only(id)), *options)
 
 
 def _only(id: str) -> Sequence[str]:
@@ -198,8 +213,8 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     if saved.results:
         facts.append(("results", _whole(f"{path_here(saved.results.path)}/")))
     facts.append(("files", _whole(f"{path_here(saved.workspace.path)}/")))
-    if item.status != "done" and (loops := [call for call in record.saved_calls(id) if call.attempts is not None]):
-        facts.append(("last attempt", _whole(f"{path_here(loops[-1].files.path)}/")))
+    if left := last_attempt(record, item):
+        facts.append(("last attempt", _whole(f"{path_here(left)}/")))
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
 
     here = f"{path_here(record.path)} {as_argument(id)}"
@@ -217,20 +232,32 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     return [Text(), *page, *below]
 
 
+def last_attempt(record: Record, item: ItemState) -> Path | None:
+    """The files that a loop left which has not passed, for an item that is not done."""
+    calls = record.saved_calls(item.id) if item.status != "done" else []
+    return next((call.files.path for call in reversed(calls) if call.attempts is not None), None)
+
+
 def describe_part(record: Record, state: RunState, id: str, parts: Sequence[Part], number: str) -> list[Text]:
     """What happened in one attempt, or in another part with a number, and where to read more."""
-    part = next((part for part in parts if str(part.number) == number and part.number), None)
-    if part is None:
-        count = sum(part.number > 0 for part in parts)
-        raise MinicombError(
-            f"{id} has no attempt {number}; " + (f"it has 1 to {count}" if count else "it has none yet")
-        )
+    part = numbered(id, parts, number)
     width = width_here()
     facts = [(name, f"{path_here(path)}/") for name, path in folders_of(record, id, part, parts)]
     below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width) if facts else []
     if part.attempt and part.call and part.ended_at and "files" not in dict(facts):  # v0.1.0 did not name the call.
         below.append(Text("The record has no files of this attempt, only of the last one whose turn ended.", "dim"))
     return [Text(), *part_page(state.items[id], part, time.time(), width), *below]
+
+
+def numbered(id: str, parts: Sequence[Part], number: str) -> Part:
+    """The part with that number. Raise `MinicombError` if there is none."""
+    part = next((part for part in parts if str(part.number) == number and part.number), None)
+    if part is None:
+        count = sum(part.number > 0 for part in parts)
+        raise MinicombError(
+            f"{id} has no attempt {number}; " + (f"it has 1 to {count}" if count else "it has none yet")
+        )
+    return part
 
 
 def folders_of(record: Record, id: str, part: Part, parts: Sequence[Part]) -> list[tuple[str, Path]]:

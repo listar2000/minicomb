@@ -121,5 +121,5 @@ def _what(state: RunState, item: ItemState, now: float) -> str:
     else:
         ended = sum(each.ended_at is not None for each in state.items.values())
         parts = [duration(now - (item.started_at or now)), cost(item), f"{ended}/{len(state.items)} ended"]
-        parts.append(reason_of(item))
+        parts.append(clean(reason_of(item)))
     return "  ".join(part for part in [*parts, in_short(item.problems) if item.problems else ""] if part)

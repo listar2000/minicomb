@@ -388,6 +388,7 @@ def test_a_good_criterion_is_shown_when_its_name_ends_like_that_of_a_bad_one():
         "passed": False,
         "problems": [str(problem)],
         "scores": scores,
+        "out_of": 5,
         "reasons": {"style": "Neat."},
     }
     part = Part(1, 1, "pipe", 0, 1, passed=False, problems=(str(problem),), results=(result,))

@@ -91,6 +91,10 @@ class ItemState:
     """How many trials a `solve` that runs now has, and how many of them have ended. Otherwise both are 0."""
     problems: tuple[str, ...] = ()
     """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
+    checks: tuple[Mapping[str, Any], ...] = ()
+    """What each of the last checks found, over all runs, as `Report.as_json` gives it."""
+    attempts_used: int = 0
+    """In all loops, over all runs."""
     reason: str | None = None
     """Why the item was rejected or failed."""
     reused: int = 0
@@ -148,6 +152,7 @@ class ItemState:
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
+                self.attempts_used += 1
                 _set_last(self._attempts, event.step, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, event.step, data["agent"])
                 self._rejected_for = ()
@@ -172,6 +177,7 @@ class ItemState:
                 self._turns.pop(event.step, None)
                 self._end_loop(event.step)
             case "checks_ended":
+                self.checks = tuple(data.get("results", ()))
                 _set_last(self._problems, event.step, tuple(data["problems"]))
                 self._end_loop(event.step)  # Or the next attempt starts at once.
             case "trials_ended":
@@ -275,7 +281,12 @@ class RunState:
         for id in ids:
             old = self.items.get(id, ItemState(id))
             self.items[id] = ItemState(
-                id, tokens=old.tokens, cost_usd=old.cost_usd, some_cost_unknown=old.some_cost_unknown
+                id,
+                checks=old.checks,
+                attempts_used=old.attempts_used,
+                tokens=old.tokens,
+                cost_usd=old.cost_usd,
+                some_cost_unknown=old.some_cost_unknown,
             )
 
     def count(self, status: Status) -> int:
@@ -296,7 +307,7 @@ class RunState:
 
 def fold(events: Iterable[Event]) -> RunState:
     """The state after `events`. When a record holds several runs of one command, the last `run_started` resets
-    every item it names to `waiting`. Only its tokens and cost stay, because they were spent."""
+    every item it names to `waiting`. What it used stays, because it was spent, and what its last checks found."""
     state = RunState()
     for event in events:
         state.apply(event)

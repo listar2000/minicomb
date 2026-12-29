@@ -117,7 +117,7 @@ class Rubric:
         each = self._minimum_each
         minimums = dict.fromkeys(self._criteria, each) if isinstance(each, int) else each
         if all(scores[name] >= minimums[name] for name in minimums) and sum(scores.values()) >= self._minimum_total:
-            return CheckResult(self.name, True, scores=scores, reasons=reasons)
+            return CheckResult(self.name, True, scores=scores, out_of=self._points, reasons=reasons)
         problems = await in_thread(self._problems, verdict, minimums, given)
         return self._failed(problems, scores, reasons, self._note(scores, reasons))
 
@@ -135,7 +135,9 @@ class Rubric:
     ) -> CheckResult:
         place = "" if self._folder == "." else f"{self._folder}: "
         note = place + note if note else ""
-        return CheckResult(self.name, False, tuple(place + problem for problem in problems), scores, reasons, note)
+        told = tuple(place + problem for problem in problems)
+        out_of = self._points if scores else None
+        return CheckResult(self.name, False, told, scores, out_of, reasons, note)
 
     def _problems(self, verdict: Mapping[str, Any], minimums: Mapping[str, int], given: Workspace) -> list[str]:
         """One for each criterion below full points. Those that the rubric fails for come first."""

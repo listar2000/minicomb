@@ -20,6 +20,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from rich.text import Text
 
+from minicomb.cli.data import attempt_data, history_data, run_data
 from minicomb.cli.display import display
 from minicomb.cli.output import (
     Phase,
@@ -28,9 +29,11 @@ from minicomb.cli.output import (
     describe_part,
     describe_plan,
     describe_run,
+    numbered,
     print_all,
     print_bug,
     print_error,
+    print_json,
     width_here,
 )
 from minicomb.cli.text import READABLE, in_columns, typed
@@ -95,7 +98,7 @@ _COMMANDS = {
         examples=("watch runs/june", "watch runs/june heron"),
     ),
     "show": _Command(
-        usage="show RECORD [ITEM [ATTEMPT]]",
+        usage="show RECORD [ITEM [ATTEMPT]] [--json]",
         summary="see how a run, an item or an attempt went",
         about="Show how a run went. With an item, show each of its attempts, what stopped it, what it returned and "
         "where its files are. With an attempt, show what the agent did and what the checks found.",
@@ -104,7 +107,8 @@ _COMMANDS = {
             "ITEM": _ITEM,
             "ATTEMPT": "the number that the item's page gives it",
         },
-        examples=("show runs/june", "show runs/june heron", "show runs/june heron 2"),
+        options={"--json": "print all of it as JSON, for a program"},
+        examples=("show runs/june", "show runs/june heron", "show runs/june heron 2", "show runs/june --json"),
     ),
 }
 
@@ -393,11 +397,20 @@ def _show(options: argparse.Namespace) -> int:
     state = fold(events)
     if options.item:
         record.item(options.item, state)  # Raises an error for an unknown one.
-    if options.attempt:
-        parts = History(options.item, events).parts
+    parts = History(options.item, events).parts if options.item else []
+    if options.json:
+        now = time.time()
+        if options.attempt:
+            data = attempt_data(record, options.item, numbered(options.item, parts, options.attempt), parts, now)
+        elif options.item:
+            data = history_data(record, state.items[options.item], parts, now)
+        else:
+            data = run_data(record, phase, state, now)
+        print_json(data)
+    elif options.attempt:
         print_all(*describe_part(record, state, options.item, parts, options.attempt))
     elif options.item:
-        print_all(*describe_item(record, phase, state, options.item, History(options.item, events).parts))
+        print_all(*describe_item(record, phase, state, options.item, parts))
     else:
         print_all(*describe_run(record, phase, state))
     return 0

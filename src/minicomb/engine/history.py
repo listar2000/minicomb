@@ -3,7 +3,7 @@ stand now."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -70,6 +70,13 @@ class Part(Spent):
     """What was raised, if `outcome` comes from that."""
     saved: str = ""
     """The folder in `calls/` where its call was saved last, if that is still there."""
+
+    @property
+    def status(self) -> Literal["running", "done", "rejected", "failed", "stopped"]:
+        """An attempt whose checks found problems is `rejected`, also when there was another one after it."""
+        if self.ended_at is None:
+            return "running"
+        return self.outcome or ("rejected" if self.passed is False else "done")
 
     @property
     def is_turn(self) -> bool:
@@ -222,3 +229,14 @@ def _add(turn: Turn, kind: Literal["text", "tool", "retry"], data: Mapping[str, 
         turn.did[-1] = "text", turn.did[-1][1] + data["text"]
     else:
         turn.did.append((kind, data["error"] if kind == "retry" else data["text"]))
+
+
+def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
+    """What each agent, LLM and solver of an item spent, over all its runs. The task's own solution uses no model."""
+    spent: dict[str, Spent] = {}
+    for turn in (turn for part in parts for turn in part.turns):
+        each = spent.setdefault(turn.agent, Spent())
+        each.tokens += turn.tokens
+        each.cost_usd += turn.cost_usd
+        each.some_cost_unknown |= turn.some_cost_unknown
+    return {agent: each for agent, each in spent.items() if each != Spent()}
