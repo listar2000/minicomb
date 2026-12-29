@@ -130,8 +130,8 @@ def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
 
 
 def _pairs(key: str, value: Any) -> list[str]:
-    """A setting, or each one in a table, as `--set` takes them."""
-    if isinstance(value, Mapping) and value:
+    """A setting, or each one in a table, as `--set` takes them. It cannot name one with a dot in its own name."""
+    if isinstance(value, Mapping) and value and not any("." in name for name in value):
         return [pair for name, each in value.items() for pair in _pairs(f"{key}.{name}", each)]
     return [f"{key} = {as_json(value)}"]
 

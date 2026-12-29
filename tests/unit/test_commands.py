@@ -573,6 +573,10 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     assert main([*command, *again]) == 0
     assert capsys.readouterr().out == before
 
+    Path("minicomb.toml").write_text('[trials.options]\nports = { "10.0.0.1" = 80 }\n')
+    assert main(command) == 0
+    assert 'options.ports = {"10.0.0.1": 80}' in capsys.readouterr().out, "--set takes a dot for a table in a table"
+
 
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
     write("fits", "    pass\n")
