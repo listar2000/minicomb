@@ -94,14 +94,10 @@ async def test_the_first_run_in_the_readme_works(world, readme):
     assert (set(readme["settings"].agents), set(readme["settings"].llms)) == ({"writer"}, {"editor"})
 
 
-async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_until_some_solvers_fail(world, readme):
+async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_that_every_solver_passes(world, readme):
     def author(turn):
-        if len(world.turns("author")) == 1:
-            turn.write("idea.md", "Something easy.")
-            return
-        turn.write("idea.md", "A lost lease.")
         for name in ("task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh"):
-            turn.write(f"task/{name}", "" if name == "task.toml" else "Something.")
+            turn.write(name, "" if name == "task.toml" else "Something.")
 
     rewards = iter([1.0] * 5 + [0.0] * 3)  # Of the first four solvers, then of the next four.
 
@@ -112,15 +108,21 @@ async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_until_some_so
 
     world.agent("author", author)
     world.agent("solver")
-    world.agent("judge", lambda turn: {name: score(1, ("idea.md", "lease")) for name in ("true", "fair", "open")})
+    judged = iter([0, 1, 1])  # The first version gives the solution away.
+    quote = ("instruction.md", "Something")
+    world.agent(
+        "judge", lambda turn: {"open": score(next(judged), quote, why="It names the cause."), "fair": score(1, quote)}
+    )
     world.trials(trial)
 
     item = await world.run_one(readme["environment"], {"idea.md": "A lost lease."})
 
     assert (item.status, item.value) == ("done", {"pass_rate": 0.25}), item.reason
-    after = [turn.message for turn in world.turns("author")][1:]
-    assert "idea.md was changed" in after[0]
-    assert "4 of 4 solvers passed" in after[1] and "harder" in after[1]
+    first, repair, harder = (turn.message for turn in world.turns("author"))
+    assert "A lost lease." in first
+    assert "It names the cause." in repair
+    assert "All four solvers passed" in harder and "/reading/trials" in harder
+    assert "task/instruction.md" in item.files
 
 
 MINI = """#!/usr/bin/env python3
