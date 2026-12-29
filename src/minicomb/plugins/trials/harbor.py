@@ -228,11 +228,24 @@ def _read_trial(folder: Path, *, has_solver: bool) -> Trial:
     # Harbor does not notice every fault of the service: Claude Code tries a refused key again until its time is up.
     if any(part["exception_info"] and (part["agent_result"] or {}).get("n_output_tokens") == 0 for part in parts):
         return Trial(None, folder, f"the solver's model never answered: {error}", usage)
+    # And `pi` ends without an error when a model call fails for good. Only the solver's steps show it.
+    replies = [*folder.glob("agent/trajectory.json"), *folder.glob("steps/*/agent/trajectory.json")]
+    if any(_was_cut_off(trajectory) for trajectory in replies):
+        return Trial(None, folder, "the last call of the solver's model failed; its log in agent/ says why", usage)
     if len(rewards) > 1 and "reward" not in rewards:
         error = f"the tests wrote several rewards, and none is called `reward`: {', '.join(rewards)}"
         return Trial(None, folder, error, usage)
     reward = rewards["reward"] if "reward" in rewards else next(iter(rewards.values()))
     return Trial(float(reward), folder, usage=usage)
+
+
+def _was_cut_off(trajectory: Path) -> bool:
+    """Whether the last reply in the solver's steps, as Harbor writes them down, is an error."""
+    try:
+        *_, last = (step for step in json.loads(trajectory.read_text())["steps"] if step["source"] == "agent")
+    except (OSError, ValueError, KeyError):  # Harbor can do without this file. No reply at all is a ValueError too.
+        return False
+    return (last.get("extra") or {}).get("stop_reason") == "error"
 
 
 async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:

@@ -135,6 +135,27 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
         assert trial.error is None if reason is None else reason in trial.error
 
 
+@pytest.mark.parametrize("folder", ["agent", "steps/second/agent"])
+@pytest.mark.parametrize(
+    ("replies", "reward"),
+    [(["toolUse", "error"], None), (["error", "toolUse", "stop"], 0), ([], 0)],
+    ids=["cut off", "a call that worked when it was repeated", "no replies"],
+)
+async def test_a_trial_that_the_solvers_model_cut_off_has_no_reward(run, folder, replies, reward):
+    # What Harbor writes for `pi`, which exits with 0 after such a call.
+    steps = [{"source": "user", "message": "Go."}]
+    steps += [{"source": "agent", "extra": {"stop_reason": reason}} for reason in replies]
+    write = f"""
+for trial in folder.glob("task__*"):
+    agent = trial / {folder!r}
+    agent.mkdir(parents=True)
+    (agent / "trajectory.json").write_text(json.dumps({{"steps": {steps!r}}}))
+"""
+    for trial in await run(result({"reward": 0}) + write):
+        assert trial.reward == reward
+        assert reward == 0 or "the last call of the solver's model failed" in trial.error
+
+
 @pytest.mark.parametrize(
     "script",
     [
