@@ -121,14 +121,23 @@ def _xlsx(path: Path, document: Document) -> None:
     for name, same in zip(book.sheetnames, results.sheetnames, strict=True):  # LibreOffice shortens long names.
         sheet = book[name]
         hidden = "" if sheet.sheet_state == "visible" else " (hidden)"
-        document.start_part(f'Sheet "{name}"{hidden}')
+        locked = " (locked)" if hasattr(sheet, "_cells") and sheet.protection.sheet else ""
+        document.start_part(f'Sheet "{name}"{hidden}{locked}')
         if hasattr(sheet, "_cells"):  # A sheet that is only a chart has none.
             document.add_table(name, _rows(name, sheet._cells, results[same]._cells, document.errors))
-        document.lines += [f"[{type(each).__name__}]" for each in (*sheet._charts, *getattr(sheet, "_images", ()))]
+        document.lines += [_drawing(each) for each in (*sheet._charts, *getattr(sheet, "_images", ()))]
     with zipfile.ZipFile(path) as file:
         drawings = [file.read(name) for name in file.namelist() if name.startswith("xl/drawings/drawing")]
     if any(re.search(rb"<xdr:sp[ >]", drawing) for drawing in drawings):
         document.lines.append("[The workbook has text boxes or shapes, which are not shown.]")
+
+
+def _drawing(each: object) -> str:
+    """A picture, or a chart with the cells whose values it shows."""
+    series = [one for part in getattr(each, "_charts", ()) for one in part.series]
+    values = [getattr(one.val or one.yVal, "numRef", None) for one in series]
+    cells = ", ".join(value.f for value in values if value)
+    return f"[{type(each).__name__}{cells and f' of {cells}'}]"
 
 
 def _rows(name: str, cells: dict, results: dict, errors: list[str]) -> Iterable[dict[int, Cell]]:

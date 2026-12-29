@@ -1,6 +1,6 @@
 # Office work
 
-This pipeline takes a real document, such as an audit report, and an occupation. It makes a task in which a manager asks a colleague for a memo or a workbook that rests on the document, with the other files that the colleague needs, the right answer, and a weighted rubric.
+This pipeline takes a real document, such as an audit report, and an occupation. It makes a task in which a manager asks a colleague for a memo or a workbook that rests on the document, with the other files for it, the right answer, and a weighted rubric.
 
 In its first finished task, a manager at a bank asks how much of a $12 million loan the bank should keep. Two others offer to take a part, and the bank's own standard limits what it may hold.
 
@@ -8,7 +8,7 @@ In its first finished task, a manager at a bank asks how much of a $12 million l
 
 ![From a document to a Harbor task: judges sort out documents, the author writes the task, a judge, a filter and attackers send it back, and Harbor and a solver prove it](flow.svg)
 
-There are two attackers. One knows the rubric and tries to get the points without doing the work. The other does the work without the rubric, and lists what is unclear.
+One attacker knows the rubric and tries to get the points without the work. Another does the work without the rubric, and lists what is unclear.
 
 ## Roles and models
 
@@ -42,7 +42,7 @@ minicomb run pipeline.py:office_work items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`.
+A finished task is in `runs/first/results/<item>/task/`. `community-bank-peers` took 57 minutes and about $11.70.
 
 ## Source
 
@@ -51,6 +51,6 @@ Sections 4.1.6 and 4.1.10 of the [Beam report](https://arxiv.org/abs/2611.26358)
 ## Good to know
 
 - **A finished task needs a key for a model,** because the grader is one. It sees only the files that were handed in.
-- **It is the slowest and dearest example.** With these models, `community-bank-peers` took 57 minutes and about $11.70.
-- **We have only that one finished task,** and the solver passed all three tries. Older versions finished none, and [the notes](NOTES.md#what-our-runs-made) say why.
-- **The document becomes a part of the task,** so its licence has to allow that. The people and offices are invented.
+- **Work with a serious fault can get the reward.** An attacker who knew the rubric got all points for right figures, with a false statement beside them that the rubric does not ask about.
+- **We have only one finished task,** and the solver passed all three tries. [The notes](NOTES.md#what-our-runs-made) have more.
+- **The document becomes a part of the task,** so its licence has to allow that.

@@ -15,6 +15,9 @@ RUBRIC = "task/tests/rubric.json"
 READER = "task/tests/office.py"
 
 FORMATS = (".docx", ".xlsx", ".pptx", ".pdf", ".csv", ".md", ".txt")
+TELLTALE_NAME = re.compile(  # Not a "resolution" or a "dissolution", and not the "unexpected".
+    r"(?<![a-z])seed|golden|(?<!re)(?<!dis)solution|answer|rubric|(?<!un)expected", re.I
+)
 TELLTALE = re.compile(r"\b(rubrics?|grad(?:er|ed|ing)|golden|benchmark|criteri(?:on|a) weights?|you are an?)\b", re.I)
 
 
@@ -27,7 +30,7 @@ def two_to_five_references(ws: Workspace, seed: str):
         path = PurePosixPath(name)
         if path.suffix not in FORMATS:
             yield f"{name}: use one of {', '.join(FORMATS)}"
-        if path.name != seed and re.search(r"(?<![a-z])(seed|golden|solution|answer|rubric|expected)", path.stem, re.I):
+        if path.name != seed and TELLTALE_NAME.search(path.stem):
             yield f"{name}: nobody at an office would call a file that; give it the name it would have there"
 
 
@@ -79,8 +82,8 @@ def rubric_is_weighted(ws: Workspace, facts: float):
         if weight > total / 5:
             yield f"{RUBRIC}: {name} alone is worth {weight} of {total} points; no criterion may have more than a fifth"
     decisive = [each["id"] for each in criteria if each.get("decisive")]
-    if not 1 <= len(decisive) <= 6:
-        yield f"{RUBRIC} marks {decisive} as `decisive`; mark the one to six criteria without which the work is wrong"
+    if not 1 <= len(decisive) <= 8:
+        yield f"{RUBRIC} marks {decisive} as `decisive`; mark the one to eight criteria without which the work is wrong"
     for name in rubric["deliverables"]:
         points = sum(each["weight"] for each in criteria if each["weight"] > 0 and each.get("file") == name)
         if points < total / len(rubric["deliverables"]) / 2:

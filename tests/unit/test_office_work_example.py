@@ -209,6 +209,7 @@ async def test_a_document_has_to_be_there_and_to_fit(world, example):
         ({"task/environment/files/claims.csv": None}, "has 1 files"),
         ({"task/environment/files/claims.csv": "refund,2000.75,60\n"}, "already have total, north"),
         ({"task/environment/files/expected.csv": LEDGER}, "nobody at an office would call a file that"),
+        ({"task/environment/files/RefundSolution.csv": LEDGER}, "nobody at an office would call a file that"),
         (
             {
                 "task/instruction.md": REQUEST + "I fear a loss of $2,000.75.",
@@ -220,6 +221,10 @@ async def test_a_document_has_to_be_there_and_to_fit(world, example):
         ({"task/solution/deliverables/memo.md": "\n"}, "does not open"),
         ({"task/solution/deliverables/notes.md": MEMO}, "holds ['memo.md', 'notes.md']"),
         ({"task/tests/rubric.json": rubric(decisive=False)}, "marks [] as `decisive`"),
+        (
+            {"task/tests/rubric.json": rubric().replace('"weight": 1', '"weight": 1, "decisive": true')},
+            "mark the one to eight criteria",
+        ),
         ({"task/tests/rubric.json": rubric(file=None)}, "whose `file` is memo.md have 0 of 16 points"),
         (
             {"task/solution/deliverables/memo.md": MEMO + "word " * 40, "task/environment/files/a.md": "word " * 40},
@@ -409,6 +414,32 @@ def test_libreoffice_is_told_to_recalculate(grade, monkeypatch, tmp_path):
     settings = ElementTree.parse(Path(profile.partition("file://")[2], "user/registrymodifications.xcu"))
     [mode] = settings.iterfind(".//prop[@{http://openoffice.org/2001/registry}name='OOXMLRecalcMode']/value")
     assert mode.text == "0"  # Always. 1 is never, and 2 asks, which nobody can answer here.
+
+
+def test_a_chart_says_which_cells_it_shows_and_a_sheet_that_it_is_locked(grade, monkeypatch, tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from openpyxl.chart import BarChart, LineChart, Reference
+
+    monkeypatch.setattr(grade.office, "_convert", lambda path, kind, folder: path)
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Options"
+    for row in (["Option", "Headroom", "Income"], ["Keep", 10, 3], ["Sell", 20, 1]):
+        sheet.append(row)
+    bars, line = BarChart(), LineChart()
+    bars.add_data(Reference(sheet, min_col=2, min_row=2, max_row=3))
+    line.add_data(Reference(sheet, min_col=3, min_row=2, max_row=3))
+    bars += line
+    sheet.add_chart(bars, "E2")
+    sheet.protection.sheet = True
+    book.create_sheet("Notes").append(["Nothing is locked here."])
+    book.save(tmp_path / "options.xlsx")
+
+    lines = grade.office.read(tmp_path / "options.xlsx").lines
+
+    assert 'Sheet "Options" (locked)' in lines
+    assert 'Sheet "Notes"' in lines
+    assert "[BarChart of 'Options'!$B$2:$B$3, 'Options'!$C$2:$C$3]" in lines
 
 
 # CI has no LibreOffice, so run these by hand after a change to office.py.
