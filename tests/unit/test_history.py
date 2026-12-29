@@ -492,3 +492,23 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
         assert max(line.cell_len for line in page) <= width
         assert page[-1].plain == "  0:50   → bash: ls 49", "how long after its start"
         assert any(" 8 " in line.plain for line in page), "the attempt that runs"
+
+
+def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
+    events = events_of(RUN, *BEGUN, ("turn_started", {"agent": "writer"}))
+    item, parts = fold(events).items["a"], History("a", events).parts
+    assert "quiet for" not in "\n".join(plain(live_item_page(item, parts, 200, 80, 24)).splitlines())
+    assert "quiet for 16:35" in "\n".join(plain(live_item_page(item, parts, 1000, 80, 24)).splitlines())
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ('{"clear": {"why": "It names no habitat.", "points": 2}', "writing its answer"),
+        ('The Node version is too old.\nI will set "node": ">=22".', 'I will set "node": ">=22".'),
+    ],
+)
+def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, shown):
+    events = events_of(RUN, *BEGUN, ("turn_started", {"agent": "writer"}), ("text", {"text": text}))
+    page = live_item_page(fold(events).items["a"], History("a", events).parts, 0, 80, 24)
+    assert page[-1].plain.endswith(f"   {shown}")

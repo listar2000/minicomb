@@ -61,7 +61,7 @@ def check_run(
     it would."""
     folders, _ = _prepare(pipeline, items, settings, only)
     if out is None:
-        return Plan(list(folders), [])
+        return Plan(list(folders))
     record = RecordWriter(out, Secrets(()))
     record.check(pipeline.name)
     return _plan(record, folders, again, _items_that_called(redo, out))
@@ -73,7 +73,7 @@ def _plan(
     again: Collection[Literal["rejected", "failed"]],
     redone: Collection[str],
 ) -> Plan:
-    plan = Plan([], [])
+    plan = Plan()
     for id, folder in folders.items():
         item = record.item(id)
         status = item.status()

@@ -137,7 +137,7 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
     stopped = show()
     (heron,) = stopped["items"]
-    assert (stopped["status"], heron["status"]) == ("stopped", "waiting")
+    assert (stopped["status"], stopped["last_run"], heron["status"]) == ("stopped", None, "waiting")
     assert heron["at"] == {"step": "pipeline", "agent": "painter", "attempt": 1, "attempts": 1}
 
     await world.run(pipeline, {"heron": {}}, command=command)
@@ -151,6 +151,8 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     run, item = show(), show("heron")
     assert (run["status"], run["resume"]) == ("ended", None), "nothing is left"
     assert run["ended_at"] >= item["ended_at"] >= item["started_at"] >= run["started_at"]
+    assert run["seconds"] >= run["last_run"]["seconds"]
+    assert run["cost_usd"] > run["last_run"]["cost_usd"] > 0
     assert item["history"][0]["checks"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     assert [row["trials"] for row in item["history"]][-2:] == [None, {"passed": 2, "valid": 2, "trials": 2}]
