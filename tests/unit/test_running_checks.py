@@ -221,6 +221,13 @@ async def test_a_class_can_be_a_check_with_evidence_and_unreadable_files(world):
     assert item.files == {"logs/titled.log": "Looked."}
 
 
+def test_the_fields_of_a_result_keep_their_order():
+    """A check of someone's own may give them by position, so a new field goes last."""
+    result = CheckResult("titled", False, ("no title",), {"clear": 1}, {"clear": "It has none."}, "Look at june.md.")
+
+    assert (result.scores, result.reasons, result.note) == ({"clear": 1}, {"clear": "It has none."}, "Look at june.md.")
+
+
 async def test_an_async_check_may_be_wrapped_by_a_plain_function(tmp_path):
     async def short(ws):
         return "draft.md is too long"

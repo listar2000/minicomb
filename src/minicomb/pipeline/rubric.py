@@ -137,7 +137,7 @@ class Rubric:
         note = place + note if note else ""
         told = tuple(place + problem for problem in problems)
         out_of = self._points if scores else None
-        return CheckResult(self.name, False, told, scores, out_of, reasons, note)
+        return CheckResult(self.name, False, told, scores, reasons, note, out_of)
 
     def _problems(self, verdict: Mapping[str, Any], minimums: Mapping[str, int], given: Workspace) -> list[str]:
         """One for each criterion below full points. Those that the rubric fails for come first."""

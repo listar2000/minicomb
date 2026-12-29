@@ -30,13 +30,13 @@ class CheckResult:
     problems: tuple[str, ...] = ()
     scores: Mapping[str, int] | None = None
     """A rubric's points for each criterion."""
-    out_of: int | None = None
-    """The most points that one criterion can get."""
     reasons: Mapping[str, str] | None = None
     """Why its judge gave these points, for each criterion, also when the rubric passed."""
     note: str = ""
     """What an agent should know besides the problems. A loop puts it after them in its next message. A rubric that
     failed says how many points it gives and needs, and what is good already."""
+    out_of: int | None = None
+    """The most points that one criterion can get."""
 
 
 @runtime_checkable
