@@ -64,6 +64,8 @@ class Plan:
     """The IDs of those that it runs."""
     changed: list[str] = field(default_factory=list)
     """Those that ended before and stay as they are, although their folder has changed since then."""
+    replaced: list[str] = field(default_factory=list)
+    """Those of `items` that were done, so their results are gone until they are done again."""
 
 
 @dataclass(frozen=True)
@@ -292,7 +294,8 @@ class RunState:
                 self._last_run_usd, self._last_run_unknown = 0, False
                 self.pipeline = event.data["pipeline"]
                 self.only = tuple(event.data["only"])
-                self.plan = Plan(event.data["items"], event.data.get("changed", []))
+                replaced = [id for id in event.data["items"] if id in self.items and self.items[id].status == "done"]
+                self.plan = Plan(event.data["items"], event.data.get("changed", []), replaced)
                 self.started_at = event.at
                 self.ended_at = None
                 self._set_waiting([*self._running(), *event.data["items"]], self._last_at)

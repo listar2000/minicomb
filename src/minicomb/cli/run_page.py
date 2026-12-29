@@ -433,19 +433,25 @@ def to_follow(state: RunState, watch: str, now: float) -> Text:
 
 
 def goes_on(state: RunState) -> list[Text]:
-    """What a run that has just started does in a record that had one before: how many items it runs, and which stay as
-    they are."""
+    """What a run that has just started does in a record that had one before: how many items it runs, which lose
+    their results until they are done again, and which stay as they are."""
     count = len(state.plan.items)
     kept = [state.items[id].status for id in asked_for(state) if id not in state.plan.items]
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
     says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
     if counts:
         says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
-    if not (changed := state.plan.changed):
-        return [Text(says)]
-    names = ", ".join(map(clean, changed[:20])) + (f" and {len(changed) - 20} more" if changed[20:] else "")
-    which = f"The folder of {names} has" if len(changed) == 1 else f"The folders of {names} have"
-    return [Text(says), Text(f"{which} changed since then.")]
+    lines = [Text(says)]
+    if state.plan.replaced:
+        lines.append(Text(f"Done before, and without results until done again: {_some(state.plan.replaced)}."))
+    if changed := state.plan.changed:
+        which = "The folder of {} has" if len(changed) == 1 else "The folders of {} have"
+        lines.append(Text(f"{which.format(_some(changed))} changed since then."))
+    return lines
+
+
+def _some(ids: Sequence[str]) -> str:
+    return ", ".join(map(clean, ids[:20])) + (f" and {len(ids) - 20} more" if ids[20:] else "")
 
 
 def asked_for(state: RunState) -> Sequence[str]:

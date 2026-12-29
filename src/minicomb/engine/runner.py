@@ -105,7 +105,8 @@ async def run_pipeline(
 
     Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of an endpoint or
-    a variable in a `pass_env` is not set, or when `out` holds the record of another pipeline or belongs to a live run.
+    a variable in a `pass_env` is not set, when a built-in endpoint or a sandbox provider cannot be made, or when `out`
+    holds the record of another pipeline or belongs to a live run.
     On cancellation, stop every sandbox that a plug-in of minicomb made, tell the trial runner to stop, and end the
     record.
     """
@@ -230,19 +231,33 @@ def _prepare(
     folders = _item_folders(items)
     if unknown := [id for id in only if id not in folders]:
         where = items or "a run without ITEMS"
-        raise SettingsError(f'{where} has no item "{unknown[0]}"; {instead(unknown[0], folders)}')
+        several = {Path(part).name for part in unknown[0].split(",")} <= folders.keys()
+        meant = "repeat --only for each one" if several else instead(unknown[0], folders)
+        raise SettingsError(f'{where} has no item "{unknown[0]}"; {meant}')
     if settings.run.at_once < 1:
         raise SettingsError(f"at_once has to be at least 1, not {settings.run.at_once}")
-    try:
-        inspect.signature(pipeline).bind(None, **settings.pipeline)
-    except TypeError as error:
-        raise SettingsError(f"the settings' [pipeline] does not fit {pipeline.name}: {error}") from error
-    for endpoint in settings.endpoints.values():
-        key_of(endpoint)
+    _check_arguments(pipeline, settings.pipeline)
     plugins = Plugins(settings)
+    for name, endpoint in settings.endpoints.items():
+        key_of(endpoint)
+        if ":" not in endpoint.use:  # Someone's own plug-in may expect that the run has started.
+            plugins.get("endpoint", name)
     for name in settings.sandboxes:
         plugins.get("sandbox", name)
     return {id: folder for id, folder in folders.items() if not only or id in only}, plugins
+
+
+def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
+    signature = inspect.signature(pipeline)
+    others = [*signature.parameters.values()][1:]
+    if not any(other.kind is other.VAR_KEYWORD for other in others):
+        names = [other.name for other in others]
+        if unknown := [name for name in given if name not in names]:  # Python's error does not say what would work.
+            raise SettingsError(f'[pipeline]: {pipeline.name} takes no "{unknown[0]}"; {instead(unknown[0], names)}')
+    try:
+        signature.bind(None, **given)
+    except TypeError as error:
+        raise SettingsError(f"[pipeline] does not fit {pipeline.name}: {error}") from error
 
 
 def _item_folders(items: Path | None) -> dict[str, Path | None]:
@@ -255,7 +270,10 @@ def _item_folders(items: Path | None) -> dict[str, Path | None]:
         raise SettingsError(f"{items} is not a folder of items")
     folders = sorted(path for path in items.iterdir() if path.is_dir() and not path.name.startswith("."))
     if not folders:
-        raise SettingsError(f"{items} has no folders, and each item is one")
+        raise SettingsError(
+            f"{items} has no folders, and each item is one. If it is an item itself, give the folder around it, and "
+            f"--only {items.resolve().name}"
+        )
     # Absolute, because a step may change the current folder while other items run.
     return {folder.name: folder.absolute() for folder in folders}
 

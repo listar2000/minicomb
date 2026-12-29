@@ -55,6 +55,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/runner.py` | Runs a pipeline over items. |
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
 | `cli/commands.py` | The command line and its commands. |
+| `cli/doubts.py` | What is probably a mistake in a run that is about to start. |
 | `cli/output.py` | What the commands print. |
 | `cli/display.py` | Follows a run while it goes on, in a terminal and elsewhere. |
 | `cli/run_page.py` | Draws the run state. |

@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import threading
 import time
@@ -139,7 +140,7 @@ class Record:
 
 def open_record(path: Path) -> Record:
     """Raise `MinicombError` when `path` holds no record, naming those in it or beside it."""
-    if _is_record(path):
+    if is_record(path):
         return Record(path)
     if inside := _records_in(path):
         raise MinicombError(f"{path} is not a record itself; {instead('', inside)}")
@@ -148,7 +149,7 @@ def open_record(path: Path) -> Record:
     raise MinicombError(f"{path} holds no record{nearest(path, map(Path, beside)) or others}")
 
 
-def _is_record(path: Path) -> bool:
+def is_record(path: Path) -> bool:
     try:
         return (path / "run.json").is_file()
     except PermissionError:  # Before Python 3.14, as for a folder of someone else beside it.
@@ -156,7 +157,7 @@ def _is_record(path: Path) -> bool:
 
 
 def _records_in(folder: Path) -> list[str]:
-    return [str(path) for path in sorted(folder.iterdir()) if _is_record(path)] if folder.is_dir() else []
+    return [str(path) for path in sorted(folder.iterdir()) if is_record(path)] if folder.is_dir() else []
 
 
 @dataclass(frozen=True)
@@ -427,7 +428,11 @@ class RecordWriter:
         """Raise `SettingsError` if `open` would."""
         self._check_content(pipeline)
         if Record(self.path).live:
-            raise SettingsError(f"{self.path} is in use by another run")
+            raise self._in_use()
+
+    def _in_use(self) -> SettingsError:
+        watch = shlex.join(["minicomb", "watch", str(self.path)])
+        return SettingsError(f"{self.path} is in use by another run. To follow that one:\n\n  {watch}")
 
     def _check_content(self, pipeline: str) -> None:
         run = self.path / "run.json"
@@ -449,7 +454,7 @@ class RecordWriter:
             raise SettingsError(f"{self.path} cannot be written: {error.strerror}") from error
         # Reading `Record.live` takes the lock for a moment, so one refusal does not mean that a run has it.
         if not any(_lock(self._events, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3)):
-            raise SettingsError(f"{self.path} is in use by another run")
+            raise self._in_use()
         content = (self.path / "events.jsonl").read_bytes()
         self._events.truncate(content.rfind(b"\n") + 1)  # A crash may have cut the last line short.
         self.state = Record(self.path).state()

@@ -244,6 +244,8 @@ def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)]
         return tables[name]
     if DEFAULT in tables:
         return replace(tables[DEFAULT], name=name)
+    if name == DEFAULT:
+        raise SettingsError(f"the settings have no [{kind}.{DEFAULT}]")
     raise SettingsError(f"the settings have no [{kind}.{name}] and no [{kind}.{DEFAULT}]; add one of them")
 
 
