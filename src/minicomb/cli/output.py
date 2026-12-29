@@ -149,7 +149,7 @@ def _next(record: Record, phase: Phase, state: RunState, width: int) -> list[Tex
     if stopped := ids["rejected"] + ids["failed"]:
         rows.append((typed(f"minicomb show {here} {as_argument(stopped[0])}"), "what stopped it"))
     elif ids["done"]:
-        rows.append((typed(f"minicomb show {here} {as_argument(ids['done'][0])}"), "its steps and its files"))
+        rows.append((typed(f"minicomb show {here} {as_argument(ids['done'][0])}"), "its attempts and its files"))
     if phase != "live" and (ids["waiting"] or ids["failed"]):
         does = ["go on with what is left"] if ids["waiting"] else []
         does += ["try what failed again"] if ids["failed"] else []
@@ -205,7 +205,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     here = f"{path_here(record.path)} {as_argument(id)}"
     rows = [(typed(f"minicomb watch {here}"), "follow it")] if item.status == "running" else []
     if numbers := [part.number for part in parts if part.number]:
-        rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "see what the agent did"))
+        rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "what the agent did, and all that was found"))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
         options += [f"--only={id}"] if id.startswith("-") else ["--only", id]

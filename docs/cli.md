@@ -104,7 +104,7 @@ cost           watcher $0.11   writer $0.70   editor $0.074
 files          runs/june/items/otter/workspace/
 last attempt   runs/june/items/otter/calls/0003-writer.work/files/
 
-minicomb show runs/june otter 4                                                          see what the agent did
+minicomb show runs/june otter 4                                                          what the agent did, and all that was found
 minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter   try it again
 ```
 
