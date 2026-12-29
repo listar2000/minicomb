@@ -14,10 +14,11 @@ type EventKind = Literal[
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
-    "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that a rejection or an error ended
+    "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
+    "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM
-    "turn_ended",  # agent: str
+    "turn_ended",  # agent: str, outcome and error: see below
     "text",  # text: str
     "tool",  # text: str
     "checks_started",
@@ -31,6 +32,8 @@ type EventKind = Literal[
     "item_ended",  # status: Status, reason: str | None
     "run_ended",
 ]
+"""The outcome of a turn or a stopped call is "done", "rejected", "failed", or "stopped" when it was cancelled. The
+error says what was wrong, or is None."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,11 @@ class Event:
     """The names of the steps around it, outermost first, such as `field_guide/draft`. A second call of the same step
     within the same parent is `draft#2`."""
     data: Mapping[str, Any] = field(default_factory=dict)
+    call: str | None = None
+    """The loop, `verify` or `solve` of that step in which it happened, such as `writer.work` or `verify#2`. A judge's
+    turn belongs to the call whose checks asked it."""
+    turn: int | None = None
+    """Which turn or `solve` of the run it is about, because several can go on at once."""
 
 
 @dataclass(frozen=True)
@@ -161,6 +169,7 @@ class ItemState:
                 self._loops.pop(event.step, None)
                 self._checks[event.step] = True
             case "call_stopped":
+                self._turns.pop(event.step, None)
                 self._end_loop(event.step)
             case "checks_ended":
                 _set_last(self._problems, event.step, tuple(data["problems"]))

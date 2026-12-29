@@ -8,10 +8,11 @@ import json
 import shutil
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from itertools import count
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
@@ -53,9 +54,20 @@ class Run:
     """The workspaces that a call is changing now."""
     stopping: bool = False
     """Whether the items are being cancelled, so that none of them has ended."""
+    turns: Iterator[int] = field(default_factory=lambda: count(1))
+    """The numbers for `Event.turn`."""
 
-    def publish(self, kind: EventKind, item: str | None = None, step: str | None = None, **data: Any) -> None:
-        event = self.record.add(Event(kind, time.time(), item, step, data))
+    def publish(
+        self,
+        kind: EventKind,
+        item: str | None = None,
+        step: str | None = None,
+        *,
+        call: str | None = None,
+        turn: int | None = None,
+        **data: Any,
+    ) -> None:
+        event = self.record.add(Event(kind, time.time(), item, step, data, call, turn))
         if self.on_event:
             self.on_event(event)
 
@@ -64,6 +76,8 @@ class Run:
 class _Text:
     """What is being written in one turn. Two turns of a call can run at once, so each has its own."""
 
+    turn: int | None = None
+    """What `Event.turn` says, or None outside a turn."""
     waiting: str = ""
     """The end of it, which may be the start of a key."""
 
@@ -79,6 +93,8 @@ class Call:
     """Where it is in the item, such as `field_guide/draft#2/writer.work`."""
     step: str | None = None
     """The steps around it, and itself if it is one. `Event.step` says how they are written."""
+    outer: str | None = None
+    """What `Event.call` says: the call that its step made, which is this one or is around it."""
     around: Call | None = None
     is_step: bool = False
     saves_inner: bool = True
@@ -121,6 +137,7 @@ class Call:
             name,
             place=f"{self.place}/{numbered}" if self.place else numbered,
             step=self.step if not is_step else f"{self.step}/{numbered}" if self.step else numbered,
+            outer=None if is_step else self.outer or numbered,
             around=self,
             is_step=is_step,
             saves_inner=self.saves_inner and is_step,
@@ -185,12 +202,10 @@ class Call:
         except Reject as rejection:
             if self._is_whole() and can_be_raised_again(rejection):
                 attempts = 0 if rejection.workspace else None
-                await in_thread(
-                    self.save, "rejected", rejection.workspace or ws, rejection, attempts=attempts, until_again=True
-                )
+                await self.save("rejected", rejection.workspace or ws, rejection, attempts=attempts, until_again=True)
             raise
         if self._is_whole() and (how_long := reuse(value)) != "never":
-            await in_thread(self.save, "done", self.made or ws, value, until_again=how_long == "until_again")
+            await self.save("done", self.made or ws, value, until_again=how_long == "until_again")
         if self.made:
             await in_thread(ws.adopt, self.made)
         return value
@@ -214,7 +229,7 @@ class Call:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
         return bool(self.key) and not (self.is_step and self.has_calls)
 
-    def save(
+    async def save(
         self,
         outcome: Literal["done", "rejected", "cut off"],
         files: Workspace,
@@ -227,10 +242,17 @@ class Call:
         call = SavedCall(
             self.name, self.step or "", self.place, self.key, self._versions(self.uses), outcome, until_again, attempts
         )
-        chat = () if outcome == "cut off" else self.messages
-        if not self.cleans:
-            files = files.fork()
-        self.saved = self.item.save(call, files, result, chat, [*self.sessions.values()], replaces=self.saved)
+        before, chat = self.saved, () if outcome == "cut off" else self.messages
+
+        def save() -> None:
+            mine = files if self.cleans else files.fork()
+            self.saved = self.item.save(call, mine, result, chat, [*self.sessions.values()], replaces=before)
+
+        try:
+            await in_thread(save)
+        finally:
+            if self.saved and self.saved is not before:  # Also when this was cancelled meanwhile.
+                self.publish("call_saved", folder=self.saved.folder.name)
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -303,27 +325,27 @@ class Call:
         if kind == "text":
             ready, text.waiting = self.run.record.secrets.clean_start(text.waiting + data["text"])
             if ready:
-                self.publish("text", text=ready)
+                self.publish("text", turn=text.turn, text=ready)
             return
         if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
             self._write_rest(text)
-        if kind == "turn_started":
+        if kind in ("turn_started", "solve_started"):
+            text = self._new_text(next(self.run.turns))
+            _text.set(text)
+        self.publish(kind, turn=text.turn, **data)
+        if kind in ("turn_ended", "solve_ended"):
             _text.set(self._new_text())
-        self.publish(kind, **data)
 
-    def end_text(self) -> None:
-        self._write_rest(_text.get())
+    def publish(self, kind: EventKind, *, turn: int | None = None, **data: Any) -> None:
+        self.run.publish(kind, self.item.id, self.step, call=self.outer, turn=turn, **data)
 
-    def publish(self, kind: EventKind, **data: Any) -> None:
-        self.run.publish(kind, self.item.id, self.step, **data)
-
-    def _new_text(self) -> _Text:
-        self.texts.append(_Text())
+    def _new_text(self, turn: int | None = None) -> _Text:
+        self.texts.append(_Text(turn))
         return self.texts[-1]
 
     def _write_rest(self, text: _Text) -> None:
         if text.waiting:
-            self.publish("text", text=text.waiting)
+            self.publish("text", turn=text.turn, text=text.waiting)
             text.waiting = ""
 
 

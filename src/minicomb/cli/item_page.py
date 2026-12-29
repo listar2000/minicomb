@@ -53,8 +53,8 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
         rows = [rows[0], Text("  …", "dim"), *rows[2 - room :]]
     page += [*rows, Text()]
     if turns := [turn for part in parts for turn in part.turns if part.ended_at is None]:
-        title, *did = _turn(turns[-1], now, width)
-        page += [title, *did[-max(height - len(page) - 1, 1) :]]
+        page.append(_who(turns[-1], now, width)[0])
+        page += _did(turns[-1], width, last=max(height - len(page), 1))
     return page
 
 
@@ -138,7 +138,7 @@ def _found(part: Part) -> Text:
     if part.passed:
         said.append("passed")
     elif part.outcome and part.number:
-        said.append(part.outcome)
+        said.append(f"{part.outcome}: {part.error}".partition("\n")[0] if part.error else part.outcome)
     elif not said and part.turns and part.ended_at:
         said.append(_last_words(part.turns[-1]).partition("\n")[0])
     return Text(clean(", ".join(said)), "dim")
@@ -176,29 +176,45 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     if good := _good(part, width):
         page += [*good, Text()]
     if part.outcome:
-        page += [
-            Text(f"It was cut off, because the {'run' if part.outcome == 'stopped' else 'step'} {part.outcome}."),
-            Text(),
-        ]
+        how = {"rejected": "It was rejected", "failed": "It failed"}.get(part.outcome, "It was stopped")
+        page += [Text(line) for line in paragraphs(f"{how}: {part.error}" if part.error else f"{how}.", width)]
+        page.append(Text())
     return page
 
 
 def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
     """What an agent did. A judge ends with its verdict, which is JSON for minicomb. The page has all of it below."""
+    lines = _who(turn, now, width)
+    if turn.trials:
+        lines.append(Text(f"  {_trials(turn.trials)}"))
+    lines += _did(turn, width, is_verdict=is_verdict)
+    if turn.error:
+        lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(turn.error, width - 4)]
+    return lines
+
+
+def _who(turn: Turn, now: float, width: int) -> list[Text]:
     used = sum(kind == "tool" for kind, _ in turn.did)
     figures = [duration((turn.ended_at or now) - turn.started_at), cost(turn), f"{tokens(turn.tokens)} tokens"]
     figures += [many(used, "tool call")] if used else []
-    lines = flow([Text(clean(turn.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
-    if turn.trials:
-        lines.append(Text(f"  {_trials(turn.trials)}"))
-    for kind, text in turn.did:
+    return flow([Text(clean(turn.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
+
+
+def _did(turn: Turn, width: int, *, is_verdict: bool = False, last: int | None = None) -> list[Text]:
+    """What it wrote and used, or only the `last` lines of that, without a look at the others."""
+    lines: list[Text] = []
+    for kind, text in reversed(turn.did):
+        if last is not None and len(lines) >= last:
+            break
         if kind == "tool":
             lines.append(cut(Text(f"  → {clean(text)}", "dim"), width))
         elif kind == "retry":
             lines.append(Text(f"  ↻ {clean(text)}", "magenta"))
         elif not (is_verdict and text.strip().endswith("}")):
-            lines += [Text(f"  {line}") for line in paragraphs(text, width - 2)]
-    return lines
+            some = text if last is None else "\n".join(text.strip().splitlines()[-last:])
+            lines += [Text(f"  {line}") for line in reversed(paragraphs(some, width - 2))]
+    lines.reverse()
+    return lines if last is None else lines[-last:]
 
 
 def _result(result: Mapping[str, Any]) -> Text:
@@ -223,7 +239,7 @@ def _good(part: Part, width: int) -> list[Text]:
     for result in part.results:
         lacking = [short.criterion for problem in result["problems"] if (short := Shortfall.read(problem))]
         for criterion, points in (result["scores"] or {}).items():
-            if not any(name.endswith(criterion) for name in lacking):
+            if not any(name == criterion or name.endswith(f": {criterion}") for name in lacking):
                 lines += [Text()] if lines else []
                 lines.append(Text.assemble((clean(criterion), "bold green"), f"   {_points(points, result)}"))
                 reason = (result.get("reasons") or {}).get(criterion, "")

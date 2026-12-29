@@ -22,7 +22,7 @@ from minicomb.engine.call import Call, Reuse, Start, current_call
 from minicomb.engine.call import in_thread as in_thread
 from minicomb.engine.call import to_the_end as to_the_end
 from minicomb.engine.events import EventKind
-from minicomb.errors import MinicombError, TransientError, WorkspaceBusy
+from minicomb.errors import MinicombError, Reject, TransientError, WorkspaceBusy
 from minicomb.protocols import (
     Completion,
     CompletionRequest,
@@ -106,11 +106,13 @@ async def saved_call[T](
 
     Inside a check or another saved call, `body` runs and nothing is saved.
     """
+    call = current_call().open(name)
     try:
-        return await current_call().open(name).make(ws, arguments, body, reuse or (lambda _: "always"))
-    except BaseException:
+        return await call.make(ws, arguments, body, reuse or (lambda _: "always"))
+    except BaseException as error:
         if not is_in_check():
-            emit("call_stopped", name=name)
+            outcome, told = ended_by(error)
+            call.publish("call_stopped", name=name, outcome=outcome, error=told)
         raise
 
 
@@ -121,7 +123,7 @@ async def save_start(start: Start) -> None:
     """
     call = current_call()
     if call.key:
-        await in_thread(call.save, "cut off", start.files, attempts=start.attempts)
+        await call.save("cut off", start.files, attempts=start.attempts)
 
 
 @contextmanager
@@ -197,14 +199,17 @@ def emit(kind: EventKind, **data: Any) -> None:
     """Add an event of the current item and step. `EventKind` lists what `data` holds for each kind.
 
     Keys are replaced in all of it, even one that is split between two `text` events: the end of a text that could be
-    the start of a key waits for the next event that is not `usage`, or for `end_text`.
+    the start of a key waits for the next event that is not `usage`.
     """
     current_call().emit(kind, data)
 
 
-def end_text() -> None:
-    """Say that a turn's text is complete, so that its end does not wait for more."""
-    current_call().end_text()
+def ended_by(error: BaseException) -> tuple[str, str | None]:
+    """The outcome and the error for the event about what `error` ended."""
+    if isinstance(error, asyncio.CancelledError):
+        return "stopped", None
+    told = str(error) if isinstance(error, MinicombError) else f"{type(error).__name__}: {error}"
+    return "rejected" if isinstance(error, Reject) else "failed", told
 
 
 async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:

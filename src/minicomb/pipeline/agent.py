@@ -21,8 +21,9 @@ from minicomb.engine.context import (
     at_end,
     changing,
     emit,
-    end_text,
+    ended_by,
     in_thread,
+    is_in_check,
     keep_session,
     llm_settings,
     plugin,
@@ -193,7 +194,8 @@ class Agent:
                 report = await verify(files, checks) if start or check_first else None
                 while not (report and report.passed):
                     used += 1
-                    emit("attempt_started", attempt=used, attempts=last, agent=self.name)
+                    if not is_in_check():  # There, all of it is a part of the attempt that is checked.
+                        emit("attempt_started", attempt=used, attempts=last, agent=self.name)
                     reply = await agent.send(message, found=report)
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
@@ -287,7 +289,7 @@ class _OpenAgent:
                 failure, has_ended = error, True  # Copying was retried already.
             else:
                 try:
-                    return await self._turn(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, sandbox, mine)
+                    return await self._try(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, sandbox, mine, shown)
                 except TransientError as error:
                     failure = error
                 try:
@@ -307,7 +309,9 @@ class _OpenAgent:
             raise failure
 
         with changing(self._ws):
-            reply, left = await retrying(turn)
+            with _shown(self.name) as shown:
+                reply, left = await retrying(turn)
+                shown.unfinished = reply.unfinished
             self._is_new = False
             await _replace(self._ws, left)
         return reply
@@ -327,7 +331,9 @@ class _OpenAgent:
             parts.append(await _told(found, sandbox))
         return "\n\n".join(filter(None, parts))
 
-    async def _turn(self, message: str, sandbox: Sandbox, mine: AgentSettings) -> tuple[_Reply, Workspace]:
+    async def _try(
+        self, message: str, sandbox: Sandbox, mine: AgentSettings, shown: _Shown
+    ) -> tuple[_Reply, Workspace]:
         """The agent's reply, and the files as it leaves them."""
         if self._chat is None:
             harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
@@ -335,10 +341,9 @@ class _OpenAgent:
             self._chat = HarnessChat(harness, sandbox, mine, endpoint, key_name=key_name)
         limit = asyncio.timeout(mine.turn_timeout_s)
         try:
-            with _shown(self.name) as shown:
+            with shown.counting():
                 async with limit:
                     text = await self._chat.turn(message, on_event=shown.add)
-                shown.ended = True
             reply = _Reply(text)
         except TimeoutError:
             if not limit.expired():
@@ -376,18 +381,18 @@ class _OpenLLM:
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
         mine = llm_settings(self.name)
         messages = (*self._messages, Message("user", message))
-        with _shown(self.name) as shown:
+        with _shown(self.name) as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("endpoint", mine.endpoint).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
                 on_text=lambda text: shown.add(TurnEvent("text", text)),
             )
             shown.add(TurnEvent("usage", usage=ended.usage))
-            shown.ended = True
+            shown.unfinished = "The reply reached the output limit, so it was cut off." if ended.cut else ""
         exchange = _exchange(message, ended.text)
         remember(*exchange)
         self._messages += exchange
-        return _Reply(ended.text, "The reply reached the output limit, so it was cut off." if ended.cut else "")
+        return _Reply(ended.text, shown.unfinished)
 
     async def aclose(self) -> None:
         """Nothing is open."""
@@ -395,38 +400,51 @@ class _OpenLLM:
 
 @dataclass
 class _Shown:
-    """What the page of the run has been told about a turn."""
+    """What the record is told about a turn."""
 
     agent: str
-    began: bool = False
-    counted: bool = False
-    """Whether anything said what the turn spent."""
-    ended: bool = False
-    """Whether the turn ended with a reply."""
+    unfinished: str = ""
+    """What `_Reply.unfinished` says."""
+    _began: bool = False
+    _counted: bool = False
 
     def add(self, event: TurnEvent) -> None:
-        self.began = True
+        self._began = True
         if event.kind == "usage":
-            self.counted = True
+            self._counted = True
             emit("usage", agent=self.agent, **asdict(event.usage))
         elif event.kind in ("text", "tool"):
             emit(event.kind, text=event.text)
 
+    @contextmanager
+    def counting(self) -> Iterator[None]:
+        """Around one try of the turn. When it ends without saying what it spent, or breaks off after it began, it may
+        have spent more than it reported, so the run's cost must not look exact."""
+        self._began = self._counted = ended = False
+        try:
+            yield
+            ended = True
+        finally:
+            if not self._counted if ended else self._began:
+                emit("usage", agent=self.agent, **asdict(Usage()))
+
 
 @contextmanager
 def _shown(name: str) -> Iterator[_Shown]:
-    """Emit the events of one turn of an agent or an LLM: its start, what it writes and does, and what it spent. A turn
-    that is stopped before it showed anything gives no `usage`."""
+    """Emit the events of one turn of an agent or an LLM, with all its tries: its start, what it writes and does, what
+    it spent, and how it ended."""
     emit("turn_started", agent=name)
     shown = _Shown(name)
+    outcome, told = "done", None
     try:
         yield shown
+        if shown.unfinished:
+            outcome, told = "failed", shown.unfinished
+    except BaseException as error:
+        outcome, told = ended_by(error)
+        raise
     finally:
-        end_text()
-        if (shown.ended and not shown.counted) or (shown.began and not shown.ended):
-            # It may have spent more than it reported, so the run's cost must not look exact.
-            emit("usage", agent=name, **asdict(Usage()))
-        emit("turn_ended", agent=name)
+        emit("turn_ended", agent=name, outcome=outcome, error=told)
 
 
 @check

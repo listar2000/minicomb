@@ -32,6 +32,8 @@ class Turn(Spent):
     ended_at: float | None = None
     did: list[tuple[Literal["text", "tool", "retry"], str]] = field(default_factory=list)
     """What it wrote, the tools it used, and the errors that were retried."""
+    error: str | None = None
+    """Why it has no whole reply."""
     trials: Mapping[str, int] | None = None
     """How many trials it has and how many `ended`, or once all have, how many `passed` and how many are `valid`."""
 
@@ -48,6 +50,8 @@ class Part(Spent):
     step: str
     started_at: float
     ended_at: float | None = None
+    call: str | None = None
+    """What `Event.call` says."""
     agent: str = ""
     """The agent, LLM or solver at work, or nothing for checks alone."""
     attempt: int = 0
@@ -61,12 +65,20 @@ class Part(Spent):
     results: tuple[Mapping[str, Any], ...] = ()
     """What each check found, as `Report.as_json` gives it."""
     outcome: Literal["", "done", "rejected", "failed", "stopped"] = ""
-    """How its step ended, if that ended this part too. When the run was stopped, it is `stopped`."""
+    """What ended it, if it did not come to its own end. For a step that is a part, how the step ended."""
+    error: str | None = None
+    """What was raised, if `outcome` comes from that."""
+    saved: str = ""
+    """The folder in `calls/` where its call was saved last, if that is still there."""
 
     @property
     def is_turn(self) -> bool:
         """Whether it is a turn or a `solve`, outside a loop and outside checks."""
         return bool(self.agent) and not self.attempt
+
+
+type _Key = tuple[str, str | int | None]
+"""A step, and a call or a turn in it. The events of v0.1.0 say neither, so there each step does one thing at a time."""
 
 
 class History:
@@ -79,8 +91,12 @@ class History:
         self._ended = True
         self._steps: dict[str, float] = {}
         """When each step that runs now started, if nothing else happened in it yet."""
-        self._open: dict[str, Part] = {}
-        """The part of each step to which what happens now belongs."""
+        self._open: dict[_Key, Part] = {}
+        """The part to which what happens now in a call belongs, or in a turn outside any call."""
+        self._last: dict[_Key, Part] = {}
+        """The part that each call began last. It is saved after that has ended."""
+        self._turns: dict[_Key, Turn] = {}
+        """The turns that go on."""
         self._last_at = 0.0
         for event in events:
             self.apply(event)
@@ -101,6 +117,8 @@ class History:
 
     def _read(self, event: Event) -> None:
         step, data = event.step or "", event.data
+        here = step, event.call or event.turn
+        part, turn = self._open.get(here), self._turns.get((step, event.turn))
         match event.kind:
             case "item_started":
                 self._run += 1
@@ -115,72 +133,76 @@ class History:
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
             case "turn_started" | "solve_started":
-                part = self._open.get(step)
                 if not part or part.is_turn:
                     part = self._begin(event, data["agent"])
-                part.turns.append(Turn(data["agent"], event.at))
-            case "text" | "tool" | "retry_started":
-                if turn := self._turn(step):
-                    _add(turn, "retry" if event.kind == "retry_started" else event.kind, data)
-            case "trials_ended":
-                if (turn := self._turn(step)) and data["trials"]:
-                    turn.trials = data
+                self._turns[step, event.turn] = Turn(data["agent"], event.at)
+                part.turns.append(self._turns[step, event.turn])
+            case "text" | "tool" | "retry_started" if turn:
+                _add(turn, "retry" if event.kind == "retry_started" else event.kind, data)
+            case "trials_ended" if turn and data["trials"]:
+                turn.trials = data
             case "usage":
-                part = self._open.get(step)
-                for spent in (part, self._turn(step, data.get("agent"))):  # A record of v0.1.0 does not say whose.
-                    if spent:
-                        spent.add(data)
-            case "turn_ended" | "solve_ended":
-                if turn := self._turn(step, data["agent"]):
-                    turn.ended_at = event.at
-                    if event.kind == "solve_ended":
-                        turn.trials = {name: data[name] for name in ("passed", "valid", "trials")}
-                if (part := self._open.get(step)) and part.is_turn:
+                for spent in filter(None, (part, turn)):
+                    spent.add(data)
+            case "turn_ended" | "solve_ended" if turn:
+                del self._turns[step, event.turn]
+                turn.ended_at = event.at
+                if event.kind == "solve_ended":
+                    turn.trials = {name: data[name] for name in ("passed", "valid", "trials")}
+                else:
+                    turn.error = data["error"]
+                if part and part.is_turn:
                     _end(part, event.at)
-            case "checks_started":
-                part = self._open.get(step)
-                if not part or part.is_turn:
-                    self._begin(event)
-            case "checks_ended":
-                if part := self._open.pop(step, None):
-                    _end(part, event.at)
-                    part.passed, part.problems = data["passed"], tuple(data["problems"])
-                    part.results = tuple(data.get("results", ()))
+                    if event.kind == "turn_ended" and data["outcome"] != "done":
+                        part.outcome, part.error = data["outcome"], data["error"]
+            case "checks_started" if not part or part.is_turn:
+                self._begin(event)
+            case "checks_ended" if part:
+                del self._open[here]
+                self._turns.pop((step, None), None)  # In v0.1.0, no event said that a turn had ended.
+                _end(part, event.at)
+                part.passed, part.problems = data["passed"], tuple(data["problems"])
+                part.results = tuple(data.get("results", ()))
+            case "call_saved" if last := self._last.get(here):
+                last.saved = data["folder"]
+            case "call_stopped" if part:  # Otherwise its checks have ended, and they say why.
+                del self._open[here]
+                _end(part, part.ended_at or event.at)
+                part.outcome, part.error = data["outcome"], data["error"]
 
     def _stop(self, at: float) -> None:
         """The run ends. What an item did when it was cut off did not fail, although each step says so."""
         if self._ended:
             return
         for part in self._parts:
-            if part.run == self._run and (part.ended_at is None or part.outcome == "failed"):
+            if part.run == self._run and (part.ended_at is None or (part.outcome == "failed" and not part.error)):
                 _end(part, part.ended_at or at)
                 part.outcome = "stopped"
         self._steps.clear()
         self._open.clear()
+        self._last.clear()
+        self._turns.clear()
         self._ended = True
 
     def _begin(self, event: Event, agent: str = "", attempt: int = 0, attempts: int = 0) -> Part:
         step = event.step or ""
         self._steps.pop(step, None)
         number = 1 + sum(part.number > 0 for part in self._parts)
-        part = Part(number, self._run, step, event.at, agent=agent, attempt=attempt, attempts=attempts)
+        part = Part(number, self._run, step, event.at, call=event.call, agent=agent, attempt=attempt, attempts=attempts)
         self._parts.append(part)
-        self._open[step] = part
+        self._open[step, event.call or event.turn] = part
+        if event.call:
+            self._last[step, event.call] = part
         return part
 
     def _end_step(self, step: str, at: float, outcome: Any) -> None:
-        if (part := self._open.pop(step, None)) and part.ended_at is None:
-            _end(part, at)
-            part.outcome = outcome
+        for here in [here for here in self._open if here[0] == step]:
+            part = self._open.pop(here)
+            if part.ended_at is None:
+                _end(part, at)
+                part.outcome = outcome
         if (started_at := self._steps.pop(step, None)) is not None:
             self._parts.append(Part(0, self._run, step, started_at, at, outcome=outcome))
-
-    def _turn(self, step: str, agent: str | None = None) -> Turn | None:
-        """The last turn in the step that has not ended. Judges can have theirs at the same time, so `agent` says
-        whose."""
-        part = self._open.get(step)
-        running = [turn for turn in part.turns if turn.ended_at is None] if part else []
-        return next((turn for turn in reversed(running) if agent in (None, turn.agent)), None)
 
 
 def _end(part: Part, at: float) -> None:

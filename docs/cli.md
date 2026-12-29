@@ -110,6 +110,8 @@ minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only
 
 The table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number.
 
+A row that did not come to its own end says why, such as `failed: the service is down`.
+
 Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
 
 ## The page of an attempt
@@ -141,7 +143,7 @@ files      runs/june/items/otter/calls/0003-writer.work/files/
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
-`files` are those that the attempt left. The record keeps them only for the last attempt of a loop. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it.
+`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it.
 
 ## When the output is not a terminal
 

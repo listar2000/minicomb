@@ -82,7 +82,7 @@ def _draw(
         live.stop()
 
 
-_ENDS = ("checks_ended", "call_stopped", "step_ended")
+_ENDS = ("checks_ended", "call_saved", "call_stopped", "step_ended")
 """Events that get no line, because what comes next says where the item is."""
 
 

@@ -198,7 +198,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     if saved.results:
         facts.append(("results", _whole(f"{path_here(saved.results.path)}/")))
     facts.append(("files", _whole(f"{path_here(saved.workspace.path)}/")))
-    if item.status != "done" and (loops := record.loops(id)):
+    if item.status != "done" and (loops := [call for call in record.saved_calls(id) if call.attempts is not None]):
         facts.append(("last attempt", _whole(f"{path_here(loops[-1].files.path)}/")))
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
 
@@ -208,8 +208,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
         rows.append((typed(f"minicomb show {here} {numbers[-1]}"), "what the agent did, and all that was found"))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
-        options += [f"--only={id}"] if id.startswith("-") else ["--only", id]
-        rows.append((typed(_again(record, *options)), "try it again"))
+        rows.append((typed(_again(record, *options, *_only(id))), "try it again"))
     below += [Text(), *in_columns(*rows, width=width)] if rows else []
 
     page = item_page(item, parts, now, width)
@@ -228,18 +227,23 @@ def describe_part(record: Record, state: RunState, id: str, parts: Sequence[Part
         )
     width = width_here()
     facts = [(name, f"{path_here(path)}/") for name, path in folders_of(record, id, part, parts)]
-    below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
+    below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width) if facts else []
+    if part.attempt and part.call and part.ended_at and "files" not in dict(facts):  # v0.1.0 did not name the call.
+        below.append(Text("The record has no files of this attempt, only of the last one whose turn ended.", "dim"))
     return [Text(), *part_page(state.items[id], part, time.time(), width), *below]
 
 
 def folders_of(record: Record, id: str, part: Part, parts: Sequence[Part]) -> list[tuple[str, Path]]:
-    """Where the record keeps the files that an attempt left, and the sessions of its loop. Of the files, it keeps only
-    those of the last attempt."""
-    loops = [call for call in record.loops(id) if (call.step, call.name) == (part.step, f"{part.agent}.work")]
-    attempts = [other for other in parts if (other.step, other.agent) == (part.step, part.agent)]
-    is_last = len(loops) == 1 and part is attempts[-1]
-    folders = [("files", call.files.path) for call in loops if is_last]
-    folders += [("sessions", call.folder / "sessions") for call in loops]
+    """Where the record keeps the files that an attempt left, and the sessions of its loop. Each time a loop is saved,
+    that replaces what was saved before, so there are files only of the last attempt whose turn ended."""
+    if not part.attempt:
+        return []
+    calls = {call.folder.name: call for call in record.saved_calls(id)}
+    folders = []
+    if (own := calls.get(part.saved)) and (own.outcome == "done" or own.attempts is not None):
+        folders.append(("files", own.files.path))
+    loop = [other for other in parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)]
+    folders += [("sessions", calls[other.saved].folder / "sessions") for other in loop if other.saved in calls]
     return [(name, path) for name, path in folders if path.exists()]
 
 

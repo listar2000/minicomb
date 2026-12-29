@@ -1,24 +1,37 @@
 """The parts of an item's work, as its page and that of an attempt show them."""
 
+import asyncio
+import json
+import re
+from contextlib import suppress
 from typing import Any
 
 import pytest
 from rich.text import Text
 
-from minicomb import LLM, Agent, Rubric, check, step, verify
+from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, verify
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
 from minicomb.engine.events import Event, ItemState, fold
 from minicomb.engine.history import History, Part
 from minicomb.engine.record import open_record
+from minicomb.engine.shortfall import Shortfall
 from minicomb.harbor import solve
-from tests.support.world import score
+from tests.support.world import World, score
 
 
 @check
 def is_long(ws):
     if len(ws.read("page.md")) < 20:
         yield "page.md is too short"
+
+
+def parts_of(world: World) -> list[Part]:
+    return History("item", open_record(world.out).events()).parts
+
+
+def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
+    return [(turn.agent, turn.did) for turn in part.turns]
 
 
 def told(part: Part) -> tuple[Any, ...]:
@@ -93,6 +106,132 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     assert second.index("true   5 of 5 points") < second.index("Yes.")
 
 
+async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
+    @check
+    def is_there(ws):
+        if not ws.exists("page.md"):
+            yield "there is no page"
+
+    @step
+    async def pipeline(ws):
+        page = ws.fork()
+        page.write("page.md", "Rain.")
+        await asyncio.gather(verify(ws, [is_there]), verify(page, [is_there]))
+        await asyncio.gather(*(LLM("editor").ask(title) for title in ("Rain", "Wind", "Snow")))
+        await asyncio.gather(*(solve(fork, Agent("solver"), times=2) for fork in (ws.fork(), page)))
+
+    async def editor(request):
+        await asyncio.sleep(0.01 if "Rain" in str(request) else 0)
+        return next(title for title in ("Rain", "Wind", "Snow") if title in str(request)).upper()
+
+    world.llm("editor", editor)
+    world.agent("solver")
+    world.trials(lambda trial: trial.number % 2)
+    await world.run_one(pipeline)
+
+    parts = parts_of(world)
+    assert [part.passed for part in parts[:2]] == [False, True]
+    assert [did(part) for part in parts[2:5]] == [[("editor", [("text", said)])] for said in ("RAIN", "WIND", "SNOW")]
+    assert len({part.tokens for part in parts[2:5]}) == 1, "each has only its own"
+    assert [part.turns[0].trials for part in parts[5:]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
+    assert all(part.ended_at for part in parts)
+
+
+async def test_judges_that_work_at_once_keep_apart_also_two_of_one_name(world):
+    def rubric(criterion):
+        return Rubric(Agent("judge"), {criterion: f"It is {criterion}."})
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[(rubric("clear"), rubric("true"))])
+
+    async def judge(turn):
+        criterion = "clear" if "It is clear." in turn.message else "true"
+        await asyncio.sleep(0.01 if criterion == "clear" else 0)
+        return {criterion: score(1, ("page.md", "Rain"))}
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("judge", judge)
+    await world.run_one(pipeline)
+
+    (part,) = parts_of(world)
+    assert [agent for agent, _ in did(part)] == ["writer", "judge", "judge"]
+    said = ["".join(text for _, text in done) for _, done in did(part)[1:]]
+    assert [sorted(json.loads(text)) for text in said] == [["clear"], ["true"]]
+
+
+async def test_a_part_that_failed_says_so_and_why(world):
+    @check
+    def cannot(ws):
+        raise Reject("too shy")
+
+    @step
+    async def pipeline(ws):
+        for attempt in (
+            lambda: LLM("editor").ask("A title?"),
+            lambda: Agent("writer").work(ws, "Write page.md.", until=[is_long]),
+            lambda: verify(ws, [cannot]),
+            lambda: solve(ws, Agent("solver"), times=1),
+            lambda: Agent("writer").work(ws, "Write page.md.", until=[is_long]),
+        ):
+            with suppress(Exception):
+                await attempt()
+        await LLM("editor").ask("And now?")
+
+    def writer(turn):
+        if len(world.turns("writer")) == 1:
+            raise OSError("no such disk")
+        turn.write("page.md", "Rain falls from the clouds.")
+
+    world.limits = {"retries": 0}
+    world.llm("editor", [TransientError("the service is down"), "On rain"])
+    world.agent("writer", writer)
+    world.agent("solver")
+    world.trials(lambda trial: None)
+    item = await world.run_one(pipeline)
+    assert item.status == "done", item.reason
+
+    parts = parts_of(world)
+    assert [(part.outcome, part.passed) for part in parts] == [
+        ("failed", None),
+        ("failed", None),
+        ("rejected", None),
+        ("failed", None),
+        ("", True),
+        ("", None),
+    ]
+    page = plain(item_page(ItemState("item", "done"), parts, 0, 200)).splitlines()
+    assert page[3].startswith("! 1") and page[3].endswith("failed: the service is down")
+    assert page[4].startswith("! 2") and "no such disk" in page[4]
+    assert page[5].startswith("✗ 3") and page[5].endswith("rejected: too shy")
+    assert page[6].startswith("! 4") and "failed: only 0 of 1 trials" in page[6]
+    assert page[7].startswith("✓ 5")
+    assert "It was rejected: too shy" in plain(part_page(ItemState("item"), parts[2], 0, 100))
+
+
+async def test_a_turn_that_is_retried_stays_one_turn_and_tells_the_errors(world):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").chat(ws).say("Write page.md.")
+        await Agent("writer").work(ws, "Write page.md.")
+
+    def writer(turn):
+        if len(world.turns("writer")) in (1, 3):
+            raise TransientError("the line is busy")
+        return "Done."
+
+    world.agent("writer", writer)
+    await world.run_one(pipeline)
+
+    parts = parts_of(world)
+    assert [part.outcome for part in parts] == ["", ""]
+    for part in parts:
+        ((agent, (retry, *text)),) = did(part)
+        assert agent == "writer"
+        assert retry[0] == "retry" and retry[1].endswith("the line is busy")
+        assert text == [("text", "Done.")]
+
+
 async def test_what_a_check_verifies_itself_is_not_the_end_of_the_attempt(world):
     @check
     async def both(ws):
@@ -128,8 +267,78 @@ async def test_the_pages_say_where_the_files_are_that_the_checks_turned_down(wor
     assert f"last attempt   {folder}/\n" in show()
     assert f"{folder}/\n" in show("2")
     assert f"{folder}/\n" not in show("1"), "the record has only those of the last attempt"
+
     assert main(["show", str(world.out), "item", "3"]) == 2
     assert "item has no attempt 3; it has 1 to 2" in capsys.readouterr().err
+
+
+async def test_the_files_of_an_attempt_are_never_those_of_another(world, capsys):
+    @step
+    async def pipeline(ws):
+        await verify(ws, [is_long])
+        await Agent("writer").work(ws, "Write page.md.", until=[is_long])
+
+    def writer(turn):
+        if turn.number == 2:
+            raise OSError("no such disk")
+        turn.write("page.md", "Rain.")
+
+    world.agent("writer", writer)
+    await world.run_one(pipeline, {"page.md": ""})
+
+    def show(number: str) -> str:
+        assert main(["show", str(world.out), "item", number]) == 0
+        return capsys.readouterr().out
+
+    assert "page.md is too short" in show("1"), "a `verify` has a page too, but no files"
+    assert re.search("files .*writer.work/files/\n", show("2"))
+    assert "writer.work/files" not in show("3")
+    assert "It failed: OSError: no such disk" in show("3")
+
+
+async def test_the_page_says_that_the_files_of_an_earlier_attempt_are_gone(world, capsys):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    await world.run_one(pipeline)
+
+    said = "The record has no files of this attempt, only of the last one whose turn ended."
+    for number, is_gone in (("1", True), ("2", False)):
+        assert main(["show", str(world.out), "item", number]) == 0
+        assert (said in capsys.readouterr().out) == is_gone
+
+
+async def test_an_attempt_names_only_the_sessions_of_its_own_run(world, capsys):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    await world.run_one(pipeline, {"topic.md": "rain"})
+    await world.run_one(pipeline, {"topic.md": "fog"}, again=("rejected",))
+
+    folders = []
+    for number in ("1", "2", "3", "4"):
+        assert main(["show", str(world.out), "item", number]) == 0
+        folders.append(re.findall("sessions +(.*)\n", capsys.readouterr().out))
+    assert folders[0] == folders[1] != folders[2] == folders[3]
+    assert [len(each) for each in folders] == [1, 1, 1, 1]
+
+
+def test_a_good_criterion_is_shown_when_its_name_ends_like_that_of_a_bad_one():
+    problem = Shortfall("code_style", 2, 5, "Clean code.", "It is long.")
+    scores = {"code_style": 2, "style": 5}
+    result = {
+        "name": "rubric",
+        "passed": False,
+        "problems": [str(problem)],
+        "scores": scores,
+        "reasons": {"style": "Neat."},
+    }
+    part = Part(1, 1, "pipe", 0, 1, passed=False, problems=(str(problem),), results=(result,))
+    assert "style   5 of 5 points\n  Neat." in plain(part_page(ItemState("a"), part, 0, 100))
 
 
 def events_of(*happened: tuple[Any, ...]) -> list[Event]:
