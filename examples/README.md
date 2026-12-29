@@ -9,5 +9,7 @@ If you are new here, start with the cloud task ideas, because that pipeline has 
 | [Cloud task ideas](cloud-task-sourcing/README.md) | Ideas for tasks, from questions about how real systems fail. | Ours |
 | [Business SQL](business-sql/README.md) | Tasks in which one query to a messy database answers a manager's question. | NVIDIA, [data for Nemotron 3 Super](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super) |
 | [Filing research](filing-research/README.md) | Tasks in which a question leads through the reports of two listed companies. | Chroma, [Context-1](https://www.trychroma.com/research/context-1) |
+| [Business apps](business-apps/README.md) | A small working copy of a company's app, and up to ten tasks for somebody who operates it. | Snowflake and UNC-Chapel Hill, [Agent World Model](https://arxiv.org/abs/2602.10090) |
+| [Feature rebuilding](feature-rebuilding/README.md) | Tasks in which the solver builds a feature again that was taken out of an open-source project. | Xiaomi, [CodeMidas](https://arxiv.org/abs/2609.22068) |
 
 Each README follows [one template](TEMPLATE.md): what the pipeline makes, a picture of its flow, its roles and their models, what else you can change, how to run it, and the source. It also says how to make more inputs.
