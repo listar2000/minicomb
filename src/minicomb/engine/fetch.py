@@ -10,11 +10,12 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
+from minicomb.engine import item
 from minicomb.engine.copies import Copies
 from minicomb.engine.home import History
-from minicomb.engine.layers import Layers
 from minicomb.engine.plugins import spec_of
 from minicomb.engine.record import Record, Save
 from minicomb.engine.secrets import Secrets
@@ -87,12 +88,13 @@ async def _try(record: Record, id: str, save: Save | None, commit: CommitId, to:
     def lose(_: str) -> None:
         raise TransientError("the machine ended")
 
+    provider = load_plugin("sandbox", save.machine.use, save.machine.options) if save else None
+    make = item.history_for(provider) if provider else partial(History, Copies)
     # A provider that keeps the size and the image of what was saved does not look at these.
     spec = spec_of(SandboxSettings(cpus=1, memory_mb=1024, lifetime_s=LIFETIME_S))
-    history = History(
-        Layers if save else Copies,
+    history = make(
         folder=record.history(id),
-        provider=load_plugin("sandbox", save.machine.use, save.machine.options) if save else None,
+        provider=provider,
         spec=lambda _: spec,
         secrets=Secrets([]),
         repeat=_repeat,

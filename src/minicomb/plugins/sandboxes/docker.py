@@ -380,7 +380,7 @@ def _unpack(archive: IO[bytes], target: Path) -> None:
                 elif content := tar.extractfile(member):
                     with path.open("xb") as file:
                         shutil.copyfileobj(content, file)
-                    path.chmod(member.mode & 0o777)
+                    path.chmod(member.mode & 0o777 | 0o600)  # We must be able to read it.
                     # `make` compares times.
                     os.utime(path, (member.mtime, member.mtime))
                 # The rest are pipes and devices, which are not files to keep.

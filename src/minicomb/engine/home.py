@@ -11,8 +11,8 @@ import os
 import posixpath
 import shutil
 import stat
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -24,7 +24,7 @@ from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Tree
 from minicomb.engine.waiting import Repeat, in_thread, to_the_end
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns
 from minicomb.protocols import SandboxProvider, SandboxSpec
@@ -157,6 +157,16 @@ class Home:
         if tasks:
             await asyncio.wait(tasks, timeout=60)
         await in_thread(shutil.rmtree, self.brought.folder, ignore_errors=True)
+
+
+@contextmanager
+def aside() -> Iterator[Path]:
+    """An empty folder outside of the record, for files that may still have keys in them. It is deleted at the end."""
+    folder = new_folder()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 async def _ended(task: asyncio.Task[Any]) -> None:
@@ -313,6 +323,7 @@ class History:
         await self._home.close()
         if not self._home.reads_only:
             await in_thread(self._store.forget, saved)
+        self._store.close()
 
     @property
     def views(self) -> Views:
@@ -324,7 +335,11 @@ class History:
     async def _have(self, commits: Collection[CommitId]) -> list[bool]:
         there = await in_thread(self._whole, commits, ())
         if not all(there):  # Only now, because it may start a machine.
-            there = await in_thread(self._whole, commits, await self._views.holds())
+            try:
+                there = await in_thread(self._whole, commits, await self._views.holds())
+            except SaveGone:
+                if self._home.reads_only:
+                    raise
         return there
 
     def _whole(self, commits: Collection[CommitId], held: Collection[CommitId]) -> list[bool]:
@@ -356,40 +371,41 @@ class History:
             await self._views.bring(missing)
 
     def _begin(self, files: Path | None, id: CommitId, before: CommitId | None) -> CommitId:
+        new = self._take_in(files)
+        if before and self._store.tree(before) == new:
+            return before
+        self._store.make(id, None, new)
         with self._store.work() as work:
-            new = self._take_in(files, work / "new")
-            if before and self._store.tree(before) == new:
-                return before
-            self._store.make(id, None, new)
             (work / "first").write_text(id)
             (work / "first").replace(self._first)
         return id
 
-    def _take_in(self, source: Path | None, copy: Path) -> dict[str, File]:
-        """What is in a folder now, of which this makes a `copy`, because somebody may change it at any time."""
-        copy.mkdir()
-        if source:
-            copy_folder(source, copy)
-        return self._store.take_in(copy, self._home.secrets)
+    def _take_in(self, source: Path | None) -> dict[str, File]:
+        """What is in a folder now, or this file as `file`."""
+        with aside() as copy:  # Somebody may change it at any time.
+            if source and source.is_dir() and not source.is_symlink():
+                copy_folder(source, copy)
+            elif source:
+                shutil.copy2(source, copy / "file", follow_symlinks=False)
+            return self._store.take_in(copy, self._home.secrets)
 
     def _edit(self, before: Tree, change: Change) -> dict[str, File]:
         tree, clean = dict(before), self._home.secrets.clean
-        with self._store.work() as work:
-            match change:
-                case Write(name, content):
-                    (work / "file").write_bytes(content)
-                    trees.write(tree, clean(name), self._store.take_in(work, self._home.secrets)["file"])
-                case Copy(name, to, of):
-                    trees.put(tree, clean(to), trees.pick(self._store.tree(of) if of else tree, name))
-                case Bring(path, to) if path.is_dir() and not path.is_symlink():
-                    trees.put(tree, clean(to), self._take_in(path, work / "copy"))
-                case Bring(path, to):
-                    if not path.is_symlink() and not path.is_file():
-                        raise FileProblem(f"{path} is {'not a file or a folder' if path.exists() else 'missing'}")
-                    shutil.copy2(path, work / "file", follow_symlinks=False)
-                    trees.put(tree, clean(to), self._store.take_in(work, self._home.secrets)["file"])
-                case Remove(patterns):
-                    trees.remove(tree, patterns)
+        match change:
+            case Write(name, content):
+                with aside() as folder:
+                    (folder / "file").write_bytes(content)
+                    trees.write(tree, clean(name), self._store.take_in(folder, self._home.secrets)["file"])
+            case Copy(name, to, of):
+                trees.put(tree, clean(to), trees.pick(self._store.tree(of) if of else tree, name))
+            case Bring(path, to) if path.is_dir() and not path.is_symlink():
+                trees.put(tree, clean(to), self._take_in(path))
+            case Bring(path, to) if path.is_symlink() or path.is_file():
+                trees.put(tree, clean(to), self._take_in(path)["file"])
+            case Bring(path, _):
+                raise FileProblem(f"{path} is {'not a file or a folder' if path.exists() else 'missing'}")
+            case Remove(patterns):
+                trees.remove(tree, patterns)
         return tree
 
     def _land(
@@ -409,13 +425,9 @@ class History:
         if isinstance(files, Reading):
             return files
 
-        def make() -> None:
-            with self._store.work() as work:
-                self._store.make(id, None, self._take_in(files, work / "new"))
-
         id = await in_thread(_looks_of, files)
         if not (await self._have([id]))[0]:
-            await in_thread(make)
+            await in_thread(lambda: self._store.make(id, None, self._take_in(files)))
         return Reading(id)
 
 

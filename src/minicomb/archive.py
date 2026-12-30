@@ -40,8 +40,8 @@ def unpack(archive: BinaryIO, target: Path) -> None:
     An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and the links, which
     may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link.
 
-    The folders in it keep their modes, except that the owner can always read and change them. If not, only root could
-    copy or remove a workspace in which an agent made a folder read-only.
+    All in it keeps its mode, except that the owner can always read and change it. If not, only root could copy or
+    remove a workspace in which an agent took these rights away.
     """
     target.mkdir(parents=True, exist_ok=True)
     for path in target.iterdir():
@@ -69,7 +69,7 @@ def unpack(archive: BinaryIO, target: Path) -> None:
             elif content.isfile() and (opened := tar.extractfile(content)):
                 with path.open("xb") as file:
                     shutil.copyfileobj(opened, file)
-                path.chmod(member.mode & 0o777)
+                path.chmod(member.mode & 0o777 | 0o600)
                 os.utime(path, (member.mtime, member.mtime))
     for path, destination in links.items():
         path.symlink_to(destination)
