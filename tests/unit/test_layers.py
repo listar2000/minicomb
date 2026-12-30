@@ -158,6 +158,54 @@ async def test_an_upload_that_went_wrong_is_done_again_and_does_not_stay_on_the_
     assert not left.stdout
 
 
+async def test_what_stays_beside_a_commit_can_change_without_changing_a_commit(view, tmp_path):
+    """C1. The commit has a file `d` that the view does not see, so the `d/x` of the turn stays beside it (W4)."""
+    await view.history.change((await view.commit(new_id())).commit, [Write("d", b"1")], at := new_id())
+    other = await view.history.open(at, ViewSpec(sees=(), writes=("d/*", "z")))
+    await other.exec("mkdir d; echo 1 > d/x; cp d/x z")
+    await other.commit(new_id())
+    assert (await other.exec("echo 2 >> d/x; cat z")).stdout == "1\n"
+
+
+async def test_no_save_has_a_commit_without_the_one_before_it(view):
+    """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
+    history, at = view.history, (await view.commit(new_id())).commit
+    place = Path(history.views.machine.place)
+    with open(place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
+        helper.write("\nadd = MC.add\nMC.add = lambda *commit: (add(*commit), time.sleep(1))\n")
+    await history.change(at, [Write("a", b"1")], first := new_id())
+    await history.change(first, [Write("a", b"2")], second := new_id())
+    opening = asyncio.create_task(history.open(second, ViewSpec()))
+    while len([*(place / "commits").iterdir()]) == 1:
+        await asyncio.sleep(0.01)
+    safe = (await history.views.ask("name_safe"))["commits"]
+    await opening
+    assert first in safe or second not in safe
+
+
+async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, monkeypatch):
+    """F6. The connection breaks, and the machine goes on with what it was asked."""
+    history, sandbox = view.history, (await view.history.views.running()).sandbox
+    with open(sandbox.place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
+        helper.write("\nkeep = MC.keep\nMC.keep = lambda *file: (time.sleep(1), keep(*file))\n")
+    execute, first = sandbox.exec, []
+
+    async def breaking(command: str, *, stdin: str, **given: Any) -> object:
+        if '"do": "take"' in stdin and not first:
+            first.append(asyncio.create_task(execute(command, stdin=stdin, **given)))
+            await asyncio.sleep(0.5)
+            raise TransientError("the connection broke")
+        return await execute(command, stdin=stdin, **given)
+
+    monkeypatch.setattr(sandbox, "exec", breaking)
+    at, large = (await view.commit(new_id())).commit, [Write(name, name.encode() * (1 << 20)) for name in ("a", "b")]
+    await history.change(at, large, both := new_id())
+    try:
+        assert (await (await history.open(both, ViewSpec())).exec("ls")).stdout == "a\nb\n"
+    finally:
+        await first[0]
+
+
 async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
     """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
     await view.exec("echo 1 > a; echo 1 > b")
@@ -551,6 +599,10 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     again = await history.open(commits[4], ViewSpec())
     assert (await again.exec("cat b; tail -c 2 large")).stdout == "3\n33"
     await history.close()
+    history = start()  # The last save is still that of the machine with the old ones.
+    await history.open(commits[4], ViewSpec())
+    assert not history.views.machine.spec.saved
+    await history.close()
     assert not start.running
 
 
@@ -599,6 +651,24 @@ async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypa
     assert start.losses == ["'tuple' object has no attribute 'append'"]
     await history.close()
     await asyncio.wait({made})
+
+
+async def test_contents_stay_here_when_a_save_could_not_be_noted(tmp_path, monkeypatch):
+    """F7."""
+    start = Starts(tmp_path)
+    history = start()
+    first = await history.begin(None, new_id())
+    await history.change(first, [Write("a", b"1")], second := new_id())
+    view = await history.open(second, ViewSpec(writes=None))
+    await view.exec("touch b")
+    with monkeypatch.context() as patch:
+        patch.setattr(start, "saves", ())  # Nothing can be appended.
+        made = asyncio.create_task(view.commit(new_id()))
+        while not start.losses:
+            await asyncio.sleep(0.01)
+        await history.close()
+    await asyncio.wait({made})
+    assert await start().has([second]) == [True]
 
 
 async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
