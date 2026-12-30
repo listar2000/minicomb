@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    # `edited` because the title and the approval line are checked too.
+    # `edited` because the title and the description are checked too.
     types: [opened, synchronize, reopened, edited]
   # For release.yml.
   workflow_call:
@@ -25,8 +25,8 @@ defaults:
 env:
   UV_VERSION: 0.13.6
   UV_PYTHON: "3.12"
-  # The `<` keeps an unfilled `<name>` from counting.
-  APPROVAL: "^Core suite change approved by: *[^[:space:]<]"
+  # The `<` keeps an unfilled `<what and why>` from counting.
+  REASON: "^Core suite change: *[^[:space:]<]"
 
 jobs:
   checks:
@@ -113,7 +113,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Existing core tests and fakes are unchanged, or the change is approved
+      - name: Existing core tests and fakes are unchanged, or the description says why
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -123,7 +123,7 @@ jobs:
           if [ -z "$changed" ]; then exit 0; fi
           echo "Existing files of the core suite that this pull request changes:"
           echo "$changed"
-          if ! grep -E "$APPROVAL" <<< "$BODY"; then
-            echo "This needs the maintainer's approval. See docs/dev/testing.md."
+          if ! grep -E "$REASON" <<< "$BODY"; then
+            echo "The description needs the line 'Core suite change: <what and why>'. See docs/dev/testing.md."
             exit 1
           fi

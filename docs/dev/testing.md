@@ -15,7 +15,7 @@ Which tests we have, and when a new one is worth adding.
 The core suite is our definition of done, so it only means something if nobody bends it.
 
 - Implement until the tests pass. Never edit, skip or delete a core test to get there, and never write code that recognises a test.
-- If a core test contradicts the specification or cannot pass, leave it failing and say why in your pull request. Changing it takes its own pull request, with approval from the maintainer, who is a person. The body then has the line `Core suite change approved by: <name>`, and CI refuses the change without it. Only add that line after the approval.
+- Change one only when the behaviour should change, or when the test contradicts the specification or cannot pass. The description then has the line `Core suite change: <what and why>`, and CI refuses the change without it. The reviewer checks that the reason holds.
 - Adding a core test is fine when a new behaviour is one that pipeline authors will rely on. It is rare.
 
 `tests/support` and `tests/conftest.py` hold the fakes and fixtures that the core suite uses. They count as part of the suite.

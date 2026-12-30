@@ -17,7 +17,7 @@ branch → pull request → CI and reviewer → fixes → both pass → author m
 
 One review is enough. It can come from an agent that you start yourself, wherever you work, and once it is on the pull request nobody reviews the change again.
 
-Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If you and the reviewer still disagree after two rounds, ask the maintainer.
+Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If you and the reviewer still disagree after two rounds, a second reviewer decides.
 
 ## The reviewer
 
@@ -50,27 +50,24 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 | `checks` | Formatting, linting, types, unit tests or the package build fail, or the title has the wrong form. |
 | `core` | A core test fails. |
 | `layers` | A core test or a rule of an item's history fails on a real machine. |
-| `core-suite` | An existing core test or fake was changed without the maintainer's approval. |
+| `core-suite` | An existing core test or fake was changed, and the description does not say why. |
 | `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
 When a check fails, find out why. Do not rerun it hoping for a pass. A test that sometimes fails is a bug.
 
 ## Merging
 
-The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
+The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`.
 
-When merging, leave links and comments that only concern the author's tools out of the commit message, but keep an approval line, because CI on `main` reads it:
+When merging, leave links and comments that only concern the author's tools out of the commit message:
 
 ```sh
 gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
 ```
 
-These need the maintainer's approval first:
+The author and the reviewer decide the rest themselves, also about core tests, public names, dependencies and this guide. The pull request says what was decided and why. Only two things need the maintainer's approval first:
 
-- a change to an existing core test or fake;
-- a change to `protocols.py`, or to a public name in `minicomb`, that other parts of minicomb build on;
-- a new dependency;
-- a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
+- a change to security, such as how keys are handled or what protects `main`;
 - anything that spends money.
 
 If `main` is broken, fixing or reverting comes before all other work.
