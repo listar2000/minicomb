@@ -103,7 +103,7 @@ For anything else, use Python. A `for` around `verify` and `work` can judge, rev
 
 Calls can work on one workspace at the same time if each `writes` something else, as the two readers above do. All start from the same files, and none sees what another does meanwhile.
 
-Minicomb merges nothing. If two calls could write the same file, also as the evidence of their checks, the second raises `WorkspaceBusy` before it starts. So divide the work by files, and afterwards check what depends on several parts. For several tries at one file, use forks.
+Minicomb merges nothing. If two calls could write the same file, also as the evidence of their checks, the second raises `WorkspaceBusy` before it starts. So divide the work by files, and afterwards check what depends on several parts. For several tries at one file, use forks. If many agents work at once, they may need [a larger sandbox](settings.md).
 
 If each part takes several calls, make it a step, which sees nothing of the others until it ends. Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that reads more than it says raises an error.
 
