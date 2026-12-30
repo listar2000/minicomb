@@ -171,6 +171,13 @@ def test_a_class_that_cannot_be_a_service_is_refused_where_it_is_written():
 
     with pytest.raises(TypeError, match="say what the options"):
         new_class("Vague", (Service,), exec_body=lambda own: own.update(name="vague"))
+    with pytest.raises(TypeError, match="needs a name for the job"):
+
+        class Swallows(Service[dict]):
+            name = "swallows"
+
+            async def run(self, *args): ...
+
     with pytest.raises(TypeError, match="abstract"):
         new_class("Idle", (Service[dict],), exec_body=lambda own: own.update(name="idle"))()
     Render()
@@ -393,6 +400,12 @@ async def test_a_saved_check_depends_on_the_service_that_it_used(world):
     assert (item.value, ran) == (False, [100, 100, 200]), item.reason
 
 
+def test_the_source_of_a_service_has_what_it_inherits():
+    source = Forgets()._source
+    assert "Forgets" in source[0]
+    assert "MADE.append(part)" in source[1], "the `run` of `Parts`"
+
+
 @dataclass(frozen=True)
 class AllOptions:
     name: str
@@ -400,6 +413,7 @@ class AllOptions:
     pages: list[str] = field(default_factory=list)
     sizes: dict[str, float] | None = None
     when: date | None = None
+    widths: dict[int, str] = field(default_factory=dict)
 
 
 class All(Service[AllOptions]):
@@ -415,6 +429,7 @@ class All(Service[AllOptions]):
         ({"name": "a", "pages": [123]}, r"options.pages\[0\]: expected a string, not a whole number"),
         ({"name": "a", "sizes": {"d": "e"}}, "options.sizes.d: expected"),
         ({"name": "a", "when": "today"}, "options.when: minicomb cannot check this type"),
+        ({"name": "a", "widths": {"1": "b"}}, "options.widths: minicomb cannot check this type.* str for the keys"),
     ],
 )
 def test_the_options_are_checked_against_the_authors_own_class(options, wrong):

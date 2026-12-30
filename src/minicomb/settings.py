@@ -494,13 +494,14 @@ def _check_option(value: Any, kind: Any, where: str) -> None:
         _check_type(value, (list,), where)
         for n, each in enumerate(value):
             _check_option(each, inner[0] if inner else Any, f"{where}[{n}]")
-    elif of in (dict, Mapping):
+    elif of in (dict, Mapping) and inner[:1] in ((), (str,), (Any,)):
         _check_type(value, (dict,), where)
         for name, each in value.items():
             _check_option(each, inner[1] if inner else Any, f"{where}.{name}")
     else:
         raise SettingsError(
-            f"{where}: minicomb cannot check this type; use str, bool, int, float, list, dict or Any in the class"
+            f"{where}: minicomb cannot check this type; use str, bool, int, float, Any, list or dict in the class, "
+            "and str for the keys of a dict"
         )
 
 

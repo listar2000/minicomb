@@ -59,7 +59,7 @@ A saved call is reused if the files that it made are still there, and if everyth
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
-- the harness, model and options of each agent it uses, the model and options of each LLM, and the options and the class of each service.
+- the harness, model and options of each agent it uses, the model and options of each LLM, and the options of each service with the source of its class and of those that it inherits from.
 
 No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a service also depends on the `reply_timeout_s` of the agent that it runs. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 

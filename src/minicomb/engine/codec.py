@@ -188,6 +188,11 @@ def source_of(function: Callable[..., Any]) -> str:
     return _sources[id(code)][1]
 
 
+def sources_of(kind: type) -> list[str]:
+    """The source of a class and of those that it inherits from."""
+    return [source_of(kind), *(_source_or_name(base) for base in kind.__mro__[1:])]
+
+
 def _place_in_line(code: Any) -> str:
     """Which part of its lines a `lambda` is, because there can be several of them in one line."""
     if getattr(code, "co_name", "") != "<lambda>":
@@ -233,7 +238,7 @@ def _comes_back(kind: Any) -> bool:
 def _shape(kind: type) -> list[str] | None:
     """What must stay the same about a class for a saved object to fit it."""
     if _is_check(kind) and not _is_ours(kind):
-        return [source_of(kind), *(_source_or_name(base) for base in kind.__mro__[1:])]
+        return sources_of(kind)
     return sorted(field.name for field in fields(kind)) if is_dataclass(kind) else None
 
 

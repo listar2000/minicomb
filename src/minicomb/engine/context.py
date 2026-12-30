@@ -57,7 +57,7 @@ def agent_settings(name: str) -> AgentSettings:
 
 
 def uses_service(name: str) -> None:
-    """The current call and those around it then depend on its options and on the source of its class."""
+    """The current call and those around it then depend on its options and on the source of its classes."""
     current_call().uses.add(f"service.{name}")
 
 
