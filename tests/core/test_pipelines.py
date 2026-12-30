@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from minicomb import LLM, Agent, Reject, Rubric, check, open_sandbox, step, verify
 from minicomb.harbor import solve
-from tests.support.world import read_files, score
+from tests.support.world import on_fakes, read_files, score
 
 
 async def test_a_menu_is_improved_until_it_is_good_or_the_rounds_run_out(world):
@@ -184,6 +184,7 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
     assert all("fr: label.md has no title" in message for message in again)
 
 
+@on_fakes
 async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipeline(world):
     @check(writes=["logs/", "site/"])
     async def renders(ws):

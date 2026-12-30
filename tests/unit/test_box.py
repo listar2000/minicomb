@@ -5,6 +5,7 @@ import fcntl
 import os
 import subprocess
 import sys
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -44,6 +45,18 @@ async def cancel(sandbox: FakeSandbox) -> None:
         await asyncio.wait_for(sandbox.exec("sleep 60"), 0.1)
 
 
+async def cancel_at_once(sandbox: FakeSandbox) -> None:
+    """Cancel commands that asyncio is still starting, although they already run and have started another program."""
+    for steps in range(1, 5):
+        command = asyncio.create_task(sandbox.exec("sleep 60 & wait"))
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        time.sleep(0.05)
+        command.cancel()
+        await asyncio.wait([command], timeout=5)
+        assert command.cancelled(), "it waits for what the command has started"
+
+
 @pytest.mark.parametrize(
     "end",
     [
@@ -51,9 +64,10 @@ async def cancel(sandbox: FakeSandbox) -> None:
         FakeSandbox.stop,
         lambda sandbox: sandbox.exec("sleep 60", timeout_s=0.1),
         cancel,
+        cancel_at_once,
         lambda sandbox: sandbox.exec("kill -KILL -1"),
     ],
-    ids=["restart", "stop", "timeout", "cancel", "kill"],
+    ids=["restart", "stop", "timeout", "cancel", "cancel at once", "kill"],
 )
 async def test_the_end_of_a_sandbox_ends_all_that_it_left_behind_and_nothing_else(end, tmp_path, outside):
     sandboxes, locks = [], []
