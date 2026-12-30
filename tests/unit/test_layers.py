@@ -114,7 +114,7 @@ async def test_a_command_that_comes_after_its_reply_does_nothing(view):
     with pytest.raises(TransientError, match="its box has ended"):
         await machine.run("touch late\0", None, **late)
     at = (await view.commit(new_id())).commit
-    for do, given in ("commit", {"id": new_id(), "keys": []}), ("move", {"to": at}):
+    for do, given in ("commit", {"id": new_id(), "keys": [], "memo": None}), ("move", {"to": at, "memo": None}):
         with pytest.raises(MinicombError, match="its reply has ended"):
             await machine.ask(do, view=view.id, box=1, **given)
 
@@ -247,7 +247,7 @@ async def test_no_save_has_a_commit_without_the_one_before_it(view):
     opening = asyncio.create_task(history.open(second, ViewSpec()))
     while len([*(place / "commits").iterdir()]) == 1:
         await asyncio.sleep(0.01)
-    history.views._save_soon()
+    history.views.save_soon()
     await history.views._saving
     safe = json.loads((place / "safe.json").read_text())
     await opening

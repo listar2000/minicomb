@@ -25,7 +25,7 @@ from minicomb.engine.store import Store, copy_file
 from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
-from minicomb.patterns import Patterns
+from minicomb.patterns import Patterns, covers
 from minicomb.protocols import SandboxProvider, SandboxSpec
 from minicomb.waiting import Repeat, in_thread, to_the_end
 
@@ -312,8 +312,22 @@ class History:
         `end`, or would be where another one needs a folder."""
         return await self._home.do(in_thread(self._land, onto, base, end, id, only, folder))
 
+    async def shows_same(self, one: CommitId, other: CommitId, spec: ViewSpec) -> bool:
+        """Whether a view shows the same of two commits, except for what the checks wrote. That may differ each time
+        that they run, such as in how long they took."""
+
+        def is_same() -> bool:
+            shown = [
+                trees.shown_by(trees.inside(self._store.tree(at), spec.folder), spec.sees, spec.writes, spec.evidence)
+                for at in (one, other)
+            ]
+            written = [some for some in spec.evidence if some is not None]
+            return all(any(covers(some, name) for some in written) for name in trees.difference(*shown))
+
+        return await self._home.do(in_thread(is_same))
+
     async def open(self, at: CommitId, spec: ViewSpec) -> View:
-        """A new view of a commit."""
+        """A new view of a commit, or the one with the same name that came with a save."""
 
         async def open() -> View:
             tree = await in_thread(self._store.tree, at)

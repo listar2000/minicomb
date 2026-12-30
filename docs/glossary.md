@@ -46,7 +46,7 @@ All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message
 - A pipeline that wants to go on in one session opens it with `agent.session`.
 - When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
 - An agent remembers a [reply](#reply) that a failure broke off, as far as it got. The files that it left stay, and it gets the message again.
-- A [loop](#loop) that was cut off, for example by a crash or Ctrl-C, goes on with the files, but in a new session.
+- An agent whose session was cut off, for example by a crash or Ctrl-C, [goes on in it](record.md#sessions-that-go-on) if the last [save](#save) has it. Otherwise it goes on with the files, in a new session.
 
 The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.
 

@@ -149,8 +149,9 @@ class Layers:
         # The rest is for the helper, and for what the provider itself runs there.
         memory_mb = self._spec("default").memory_mb * 7 // 8
         asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
+        asked["name"] = spec.name
         needed = [at, *(commit for commit, _ in reading.values())]
-        await self.ask_about(needed, "open_view", view=view.id, spec=asked)
+        view.is_open(**await self.ask_about(needed, "open_view", view=view.id, spec=asked))
         return view
 
     async def close(self) -> Collection[CommitId]:
@@ -199,7 +200,7 @@ class Layers:
     def note(self, id: CommitId) -> None:
         """A reply has made a commit on the machine."""
         self._commits.add(id)
-        self._save_soon()
+        self.save_soon()
 
     def _unknown(self, commits: Collection[CommitId]) -> tuple[dict[CommitId, str], dict[str, File]]:
         """What the machine does not have of these commits and of those that they came from, and the files whose
@@ -249,7 +250,7 @@ class Layers:
         """Wait for the last save."""
         self._ending.set()
         if self._machine and not self._is_saved:
-            self._save_soon()
+            self.save_soon()
         if self._saving:
             await asyncio.wait({self._saving})
 
@@ -307,7 +308,7 @@ class Layers:
                 await self.home.repeat(machine.sandbox.stop)
                 self._on_machine(machine.sandbox.id, False)
 
-    def _save_soon(self) -> None:
+    def save_soon(self) -> None:
         """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
         self._is_saved = not self._provider.saves
         if not self._is_saved and not self._saving:
@@ -372,6 +373,11 @@ class _View:
         self._lock = asyncio.Lock()
         self._is_closed = False
 
+    def is_open(self, id: str, at: CommitId, over: int, memo: Any) -> None:
+        """Note what the machine says of the view, which may be one that came with a save."""
+        self.id, self.at, self.memo = id, at, memo
+        self._leave(over)
+
     async def exec(
         self,
         command: str,
@@ -415,34 +421,47 @@ class _View:
     def _leave(self, box: int) -> None:
         self._box = max(self._box, box + 1)
 
-    async def commit(self, id: CommitId) -> Committed:
-        return await self._home.do(to_the_end(self._commit(id)))
+    async def commit(self, id: CommitId, memo: Any = None) -> Committed:
+        return await self._home.do(to_the_end(self._commit(id, memo)))
 
-    async def _commit(self, id: CommitId) -> Committed:
+    async def _commit(self, id: CommitId, memo: Any) -> Committed:
         async with self._lock:
             box = self._box
             self._leave(box)
-            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=self._home.secrets.forms)
+            keys = self._home.secrets.forms
+            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=keys, memo=memo)
             done = Committed(**{name: _names(some) for name, some in said["done"].items()})
             if said["made"]:
                 await in_thread(self._home.store.add, id, said["made"])
                 self._layers.note(id)
+            elif memo is not None:  # The agent has said something, which only a save keeps.
+                self._layers.save_soon()
             return done
 
-    async def move(self, to: CommitId) -> None:
-        await self._home.do(to_the_end(self._move(to)))
+    async def move(self, to: CommitId, memo: Any = None) -> None:
+        await self._home.do(to_the_end(self._move(to, memo)))
 
-    async def _move(self, to: CommitId) -> None:
+    async def _move(self, to: CommitId, memo: Any) -> None:
         async with self._lock:
             trees.check_folder(await in_thread(self._home.store.tree, to), self._spec.folder)
             box = self._box
             self._leave(box)
-            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box)
+            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box, memo=memo)
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
             self._is_closed = True
             await self._home.do(self._layers.ask("close", view=self.id))
+            if self._spec.name:  # Otherwise the next machine would find it again.
+                self._layers.save_soon()
+
+    async def leave(self) -> None:
+        if not self._spec.name:
+            await self.close()
+        elif not self._is_closed and not self._home.is_over:
+            self._is_closed = True
+            await self._home.do(self._stop(self._box))
+            self._layers.save_soon()
 
 
 def _names(some: Any) -> Any:

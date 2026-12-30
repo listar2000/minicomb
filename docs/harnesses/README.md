@@ -55,6 +55,8 @@ Each session with an agent, and so each loop, has one view from its first reply 
 
 When a reply ends, minicomb ends every process that the agent left behind, so a server has to be started again in the next reply. Checks and commands never run in an agent's view, and find neither its keys nor what it installed.
 
+A save of the machine holds the view of each open session, so [an agent can go on](../record.md#sessions-that-go-on) after the machine is lost.
+
 ## The key
 
 The harness calls the model from the sandbox, so the agent could read the provider's key. Minicomb only keeps it out of the record. If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.

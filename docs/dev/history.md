@@ -91,13 +91,24 @@ When a reply ends, `View.commit` ends the box in which it ran (W10), and sorts w
 - **R4.** A loop keeps the commit of each of its replies. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
 - **R5.** `ws.run` is saved if it ended with exit code 0. Otherwise it runs again with its step, like the pipeline's own code. A step in which nothing but such commands ran is still saved as one call.
 
+## Sessions with agents
+
+The view of an agent has a name, and a memo: the replies of its session, each with its number, a hash of what it answers, the commits where it began and ended, and its text. Both are in the view, so a save has the files, the session and the replies of one moment. There is one way for all agents, and no code knows whether a loop, a step, a rubric or a check opened the session.
+
+- **V1.** The name is made from the nearest saved call around the session, the agent's harness, model, options and sandbox, the first message, and the files that the agent could see then. Equal ones in one call are numbered in the order in which they open, also when the earlier ones are over. It depends on neither the ID of the item nor its folder.
+- **V2.** A machine made from a save keeps the views that have a memo and whose commits the save has. A view that is opened with the name of one of them is that one.
+- **V3.** A reply from the memo counts if the same one begins again: with the same number, answering the same, and with the same files. What the checks wrote may differ. If it was finished, its change lands again. If not, its change so far is put on the files as they are now, with the new evidence, and the agent goes on. Any other reply begins with the files as they are now, in the same session, and everything in the memo from that number on is dropped.
+- **V4.** A loop goes on after its last reply in the record (R4). So it begins with the next number, also if the save has not seen that reply.
+- **V5.** A session that a stop or a passing error ends is left as it is, for a later start. After its end, a `Reject` or a lasting error, its view is closed, so nobody goes on in a session that will never work. Both ask for a save. So does each reply, also one that changed no file.
+- **V6.** `--redo` gives all sessions new names.
+
 ## When something breaks
 
 - **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that the machine had finished and this computer knew when it began, each with those that it came from, and no other.
 - **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, but not before nine times as long as the last save took, so that saves take at most a tenth of the time. After two minutes it starts in any case. There is one at a time. One that fails is told, and so is the last one of an item when it takes longer than two minutes. An older save is deleted only after the ID of the newer one is in the record, and so are contents on this computer that the newer one has.
-- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
+- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls and the open sessions (V2), as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing counts as the item's result.
-- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and replies to reuse, one after the other.
+- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and replies to reuse, one after the other. The replies that a session was found with count too.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.

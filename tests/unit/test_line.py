@@ -510,7 +510,7 @@ async def test_the_replies_of_an_agent(start, tmp_path):
     assert await files_of(ws) == {"d/a": "1", "d/b": "value", "d/secret": "2", "corpus/x": "3"}
 
     await ws.write("d/a", "new")
-    await view.update()
+    await view.begin(1, "")
     await view.exec("cat a c >> b")
     paused = await view.pause()
     assert await ws.read("d/b") == "value", "nothing lands yet"
@@ -521,9 +521,9 @@ async def test_the_replies_of_an_agent(start, tmp_path):
     assert await ws.read("d/b") == "valuenew5!"
     assert await ws.read("d/a") == "newer"
 
-    await view.update()
+    await view.begin(2, "")
     await view.exec("echo -n lost > b")
-    await view.update()  # Nobody ended that reply.
+    await view.begin(3, "")  # Nobody ended that reply.
     assert (await view.exec("cat a b c")).stdout == "newervaluenew5!5"
     assert not (await view.keep()).changed.count
     await view.close()

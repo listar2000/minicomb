@@ -70,8 +70,8 @@ When a call has finished, the record has its result. If the run stops, the same 
 | What was going on | When the run goes on |
 | --- | --- |
 | A `work`, `verify`, `solve` or [service](services.md) that had finished, or a `ws.run` that had succeeded | It is reused. |
-| A loop, after some attempts | It goes on with the files of the last one, in a new session. |
-| An agent in the middle of an attempt | That attempt is made again. |
+| A loop, after some attempts | It goes on with the files of the last one. |
+| An agent in the middle of a reply | With Modal and Sail, it [goes on in its session](record.md#sessions-that-go-on) as the last save has it. With Docker, a new session makes that reply again. |
 | A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. |
 | Your own code in a step | It runs again. |
 

@@ -7,6 +7,7 @@ any moment and made again: whatever others can see appears by one `rename`.
     /mc/commits/, /mc/data/, /mc/work/   a `Store`, with the commits that views have shown or made
     /mc/safe.json           the commits that were complete when the last save began
     /mc/views/<id>/         one view
+        view.json           what it shows, and what `layers.py` wants to find again with it
         workspace/up/       what its reply changed
         system/up/          what it changed outside of the workspace
     /mc/run/, /mc/uploads/  locks, and what this computer gets
@@ -121,13 +122,15 @@ class Problem(Exception):
 
 def prepare() -> dict[str, Any]:
     """Make the machine ready, before anything else is asked of it, and say which commits it has. If it was made from a
-    save, those are the ones that were complete when the save began."""
+    save, those are the ones that were complete when the save began. Of its views, those stay that have a `memo` and
+    need no other commit."""
     _check_tools()
     safe = _load(SAFE) or []
     used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
     known = {f"{COMMITS}/{id}.json" for id in safe}
-    # The others may not be whole.
-    for path in (VIEWS, RUN, WORK, UPLOADS, *({*_paths(DATA), *_paths(COMMITS)} - used - known)):
+    views = {path: view for path in _paths(VIEWS) if (view := _saved_view(path, safe))}
+    others = {*_paths(DATA), *_paths(COMMITS), *_paths(VIEWS)} - used - known - views.keys()
+    for path in (RUN, WORK, UPLOADS, *others):  # They may not be whole.
         _discard(path)
     for folder in (DATA, COMMITS, WORK, VIEWS, RUN, TRASH, SHOWN):
         os.makedirs(folder, exist_ok=True)
@@ -135,9 +138,26 @@ def prepare() -> dict[str, Any]:
     try:
         _prepare_networks()
         _try_box()
+        for path, view in views.items():  # Its networks, and the files under it, were not in the save.
+            name = os.path.basename(path)
+            _show_reading(name, view["reading"])
+            _new_network(name)
+            _store(f"{path}/view.json", {**view, "left": view["at"], "shows": None})
     except (OSError, RuntimeError) as error:
         raise Problem("machine", str(error)) from error
     return {"commits": safe}
+
+
+def _saved_view(path: str, safe: Collection[str]) -> dict[str, Any] | None:
+    """What a save says of a view that can stay."""
+    try:
+        view = _load(f"{path}/view.json")
+    except ValueError:  # Sail can save the end of a new file as zeros.
+        return None
+    if not view or view.get("memo") is None:
+        return None
+    needed = {view["at"], *(commit for commit, _ in view["reading"].values())}
+    return view if needed.issubset(safe) else None
 
 
 def _check_tools() -> None:
@@ -157,7 +177,7 @@ def _prepare_networks() -> None:
 def _try_box() -> None:
     """Start the box of an empty view and end it, so that a machine where that fails is refused at once."""
     view = uuid.uuid4().hex
-    shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}}
+    shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}, "name": None}
     _make_view(view, {**shown, "memory_mb": 64, "privileged": False})
     _start(view, 1)
     close(view)
@@ -228,38 +248,47 @@ def discard(folder: str) -> dict[str, Any]:
 
 
 def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
-    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, `privileged`, and
-    `reading`, which has a commit and a folder of it for each name."""
+    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, `privileged`,
+    `name`, and `reading`, which has a commit and a folder of it for each name. If one with this `name` came with the
+    save, that is the one, as it is there, and `id` says which."""
+    if spec["name"]:
+        named = (path for path in _paths(VIEWS) if (_load(f"{path}/view.json") or {}).get("name") == spec["name"])
+        view = os.path.basename(next(named, view))
     with _locked(view):
         if not os.path.exists(f"{VIEWS}/{view}"):
             _make_view(view, spec)
-    return {}
+        now = _load(f"{VIEWS}/{view}/view.json")
+    return {"id": view, "at": now["at"], "over": now["over"], "memo": now["memo"]}
 
 
 def _make_view(view: str, spec: Mapping[str, Any]) -> None:
-    new, shown = _new_folder(view), f"{SHOWN}/{view}"
-    shutil.rmtree(shown, ignore_errors=True)  # Of a try that was cut off.
+    new = _new_folder(view)
     for folder in ("workspace", "system", *map(str, range(len(spec["reading"])))):
         for part in ("up", "all"):
             os.makedirs(f"{new}/{folder}/{part}")
-    for number, (commit, folder) in enumerate(spec["reading"].values()):
-        _show(f"{shown}/{number}", {}, trees.inside(MC.tree(commit), folder))
+    _show_reading(view, spec["reading"])
     for hidden in filter(os.path.exists, HIDDEN):
         os.makedirs(os.path.dirname(f"{new}/system/up{hidden}"), exist_ok=True)
         os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{new}/docker")
     _new_network(view)
     ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
-    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0})
+    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0, "memo": None})
     os.rename(new, f"{VIEWS}/{view}")
 
 
-def move(view: str, to: str, box: int) -> dict[str, Any]:
+def _show_reading(view: str, reading: Mapping[str, tuple[str, str]]) -> None:
+    shutil.rmtree(f"{SHOWN}/{view}", ignore_errors=True)  # Of a try that was cut off.
+    for number, (commit, folder) in enumerate(reading.values()):
+        _show(f"{SHOWN}/{view}/{number}", {}, trees.inside(MC.tree(commit), folder))
+
+
+def move(view: str, to: str, box: int, memo: Any) -> dict[str, Any]:
     """Show another commit from the next command on."""
     with _locked(view):
         _end_reply(view, box)
         now = _load(f"{VIEWS}/{view}/view.json")
-        _store(f"{VIEWS}/{view}/view.json", _moved(now, to))
+        _store(f"{VIEWS}/{view}/view.json", {**_moved(now, to), "memo": memo})
     return {}
 
 
@@ -282,15 +311,17 @@ def close(view: str) -> dict[str, Any]:
     return {}
 
 
-def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
+def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any) -> dict[str, Any]:
     """End the reply, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
-    `Store.add` takes it, if something was kept."""
+    `Store.add` takes it, if something was kept. Without a `memo`, the one before stays."""
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
             _end_reply(view, box)
             now = _load(f"{VIEWS}/{view}/view.json")
             now = _sort(view, now, id, Secrets.of(keys))
+            if memo is not None:
+                now["memo"] = memo
             _store(f"{VIEWS}/{view}/view.json", now)  # Until here, a second try finds everything as it was.
             _leave_only(f"{VIEWS}/{view}/workspace/up", now["beside"])  # Else a save would have the rest too.
             _sweep()

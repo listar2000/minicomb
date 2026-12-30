@@ -222,6 +222,8 @@ A careful judge finds some small fault in almost everything, so with one point, 
 
 `agent.session(ws)` and `llm.session()` open a session that you drive with `await session.say(...)`. An agent's session takes `sees` and `writes` too, and the workspace has its files after each reply. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
 
+A step with a session in it runs again from the top when it was interrupted. With Modal and Sail, an agent then [goes on in its session](record.md#sessions-that-go-on), and does not repeat a reply that a save has, as long as your code sends the same messages. So don't put a time or a random number in them.
+
 ## Services
 
 A service does work outside the item's sandboxes, on a copy of one folder, such as `pictures = await render(ws.at("site"), width=800)`. Its result is saved like that of other calls. [Write a service](services.md) says how to make one.

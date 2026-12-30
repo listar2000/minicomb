@@ -24,7 +24,7 @@ from minicomb.errors import SaveGone
 from minicomb.protocols import ReplyEvent, SandboxSpec
 from tests.support import fakes
 
-SAVED = ("data", "commits", "safe.json")
+SAVED = ("data", "commits", "safe.json", "views")
 
 
 def is_ready() -> bool:

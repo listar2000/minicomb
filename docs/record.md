@@ -66,7 +66,9 @@ A saved call is reused if the files that it made are still there, and if everyth
 
 No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `reply_timeout_s` of its solver. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
-A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, a new session starts with them and has the attempts that were left.
+A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, the agent goes on and has the attempts that were left.
+
+With Modal and Sail, an agent whose session was open [goes on in it](#sessions-that-go-on). With Docker, a new session starts with the files.
 
 A service that was cut off starts anew, or [goes on with what it had written](services.md#when-it-is-interrupted) if it can.
 
@@ -82,6 +84,18 @@ If a machine is lost during the run, its item starts again from the last save at
 A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew, and `run` says before it starts how many these are.
 
 A run that is killed cannot stop its sandboxes. `show` lists them, and the next run with the same `--out` stops them. Without one, each ends by itself after its `lifetime_s`. It also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
+
+### Sessions that go on
+
+A save has more than the finished versions. It holds each open session with an agent as it was at that moment: what the agent remembers, the files it had half done, and what it had installed. When the item starts again, from the same record or after a lost machine, the pipeline's code runs again from the top. An agent finds its session if everything about it is as before: the call around it, the agent's harness, model and options, its first message, and the files that it saw then. This holds for every agent, whoever asked it: a loop, `agent.session`, a rubric or a check.
+
+In a session that was found, each message that is the same as before, on the same files, gets what the save has:
+
+- **A finished reply** is not asked for again. Its text and its files are taken from the save.
+- **A reply that was going on** continues with its half-done files. The agent hears that the machine was lost and that it should look at the files first.
+- **Nothing**, when the message or the files are others now. Then the agent answers in the same session, on the files that the workspace has. It may remember more than your pipeline does.
+
+What came after the save is lost, and an agent may do its last step twice. On Sail, the last lines that a program wrote before a save can be missing too. An agent starts a new session when its own is over, after `--redo`, when the settings in `[sandbox.default]` changed, and when the save is gone or its files can't be read. An LLM has no sandbox, so its questions are asked again.
 
 ### What it cannot see
 

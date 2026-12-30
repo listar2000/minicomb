@@ -203,14 +203,26 @@ def paid_pipeline_in(world):
         await publish(ws)
         return [said, judged.passed, trials.passes]
 
+    def due(reply):
+        """How many lines a file has after this reply. An agent looks at what an interrupted reply left, and does not
+        add it again."""
+        call = current_call()
+        while not call.key:
+            call = call.around
+        return 2 if "And again." in reply.message else len(call.replies) + 1
+
     async def writer(reply):
         await work()
         lines = reply.read("draft.md").split() if reply.exists("draft.md") else []
-        reply.write("draft.md", " ".join([*lines, f"{reply.read('bird.txt')}-{len(lines) + 1}"]) + "\n")
+        if len(lines) < due(reply):
+            lines.append(f"{reply.read('bird.txt')}-{len(lines) + 1}")
+            reply.write("draft.md", " ".join(lines) + "\n")
 
     async def doubter(reply):
         await work()
-        reply.write("doubts.md", "Is an owl a bird? " + (reply.read("doubts.md") if reply.exists("doubts.md") else ""))
+        told = reply.read("doubts.md") if reply.exists("doubts.md") else ""
+        if told.count("?") < due(reply):
+            reply.write("doubts.md", "Is an owl a bird? " + told)
         return reply.read("doubts.md")
 
     async def judge(request):

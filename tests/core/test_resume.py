@@ -363,8 +363,9 @@ async def test_a_loop_that_was_cut_off_goes_on_from_the_last_attempt_it_finished
         return (await Agent("writer").work(ws, "Write draft.md.", until=[three_lines], attempts=3)).attempts
 
     def writer(reply):
-        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{reply.session} ")
-        if reply.session == 2 and reply.number == 2:
+        count = len(world.replies("writer"))
+        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{count} ")
+        if count == 4:
             raise RuntimeError("the harness broke, which cuts the loop off a second time")
 
     world.agent("writer", writer)
@@ -373,10 +374,11 @@ async def test_a_loop_that_was_cut_off_goes_on_from_the_last_attempt_it_finished
     assert failed.status == "failed"
     item = await world.run_one(pipeline)
 
-    assert item.files == {"draft.md": "line-1 line-2 line-3 "}, item.reason
-    replies = [(reply.session, reply.number) for reply in world.replies("writer")]
-    assert replies == [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)]
-    for reply, found in ((world.replies("writer")[2], 1), (world.replies("writer")[4], 2)):
+    assert item.files == {"draft.md": "line-1 line-3 line-5 "}, item.reason
+    replies = world.replies("writer")
+    assert len(replies) == 5
+    assert replies[4].session > replies[3].session, "nobody goes on in a session that broke for good"
+    for reply, found in ((replies[2], 1), (replies[4], 2)):
         assert "Write draft.md." in reply.message
         assert f"draft.md has {found} lines and needs 3" in reply.message
     assert item.value == 3

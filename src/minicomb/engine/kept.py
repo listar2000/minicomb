@@ -117,6 +117,8 @@ class Kept:
     machines: dict[str, Machine] = field(default_factory=dict)
     """The sandboxes that nobody has stopped, as far as minicomb knows, by their ID."""
     save: Save | None = None
+    redone: int = 0
+    """How often a run made steps again that had ended. No agent goes on in a session from before that."""
 
     def apply(self, kind: str, step: str | None, data: Mapping[str, Any]) -> None:
         match kind:
@@ -138,6 +140,7 @@ class Kept:
     def restart(self, forgive: bool, redo: Collection[str]) -> None:
         left = {folder: call.after_restart(forgive, redo) for folder, call in self.calls.items()}
         self.calls = {folder: call for folder, call in left.items() if call}
+        self.redone += bool(redo)
 
     def not_saved(self) -> set[str]:
         """The names of the steps that it called and that have no saved call left."""

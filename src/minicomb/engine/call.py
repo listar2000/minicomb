@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import shutil
+import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
@@ -34,11 +35,11 @@ from minicomb.engine.line import (
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
-from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import Message
-from minicomb.settings import Settings
+from minicomb.settings import AgentSettings, Settings
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
@@ -82,6 +83,8 @@ class Life:
     """The one that the pipeline got."""
     left: Workspace | Version | None = None
     """Where the pipeline's own step works, or what it left. It has also what the step does not write."""
+    replies_found: int = 0
+    """How many replies the last save had that the record does not have as those of a loop."""
     lost: bool = False
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """Whether the machine is lost, and nothing goes on any more that can do without it."""
@@ -153,6 +156,8 @@ class Call:
     has_calls: bool = False
     """Whether it made a call that keeps it from being saved as one. A command does not."""
     ended: bool = False
+    may_go_on: bool = False
+    """Whether it ended because it was stopped, or by an error that may pass. Then its agents can go on later."""
     names: Counter[str] = field(default_factory=Counter)
     uses: set[str] = field(default_factory=set)
     """The settings tables it depends on, such as `agent.writer`."""
@@ -285,6 +290,17 @@ class Call:
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
         encoded = encode(given, lambda version: contents[id(version)])
         return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
+
+    def name_session(self, agent: AgentSettings, about: Any) -> str:
+        """A name for the view of an agent. When the item starts again, a session gets the same one if the same agent
+        begins in the same call with the same (`about`). Those that are alike in one call are numbered."""
+        call = self
+        while call.around and not call.key:  # In a check, it is the call that is checked.
+            call = call.around
+        of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.sandbox, agent.privileged]
+        alike = _hash([self.item.kept.redone, call.key, call.place, of_agent, about])
+        call.names[alike] += 1
+        return _hash([alike, call.names[alike]])[:32]
 
     def _load(self, saved: SavedCall) -> Any:
         """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in
@@ -448,6 +464,8 @@ class Call:
         except SystemExit as error:  # A command-line library may raise it, and it would end the whole run.
             errors.append(MinicombError(f"sys.exit({error.code!r}) was called").with_traceback(error.__traceback__))
         finally:
+            why = errors[0] if errors else sys.exception()
+            self.may_go_on = isinstance(why, asyncio.CancelledError | TransientError)
             try:
                 errors += await to_the_end(self._end())
             finally:
