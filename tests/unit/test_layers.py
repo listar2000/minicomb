@@ -17,12 +17,13 @@ import pytest_asyncio
 
 import minicomb
 from minicomb.engine import layers
-from minicomb.engine.history import ViewSpec, Write, new_id
+from minicomb.engine.history import ViewSpec, Write
 from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import name_of
+from minicomb.engine.trees import new_id
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine

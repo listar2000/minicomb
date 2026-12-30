@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from minicomb import patterns
-from minicomb.engine.history import Bring, Change, CommitId, Copy, Reading, Remove, ViewSpec, Write
+from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write
 from minicomb.engine.history import View as RealView
 from minicomb.engine.home import History
+from minicomb.engine.trees import CommitId
 from minicomb.errors import FileProblem
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Tree

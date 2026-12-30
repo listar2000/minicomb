@@ -18,7 +18,6 @@ from weakref import WeakKeyDictionary
 
 from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
-from minicomb.engine.history import CommitId, Committed
 from minicomb.engine.kept import SavedCall, Turn
 from minicomb.engine.line import (
     branch,
@@ -34,6 +33,7 @@ from minicomb.engine.line import (
 )
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, RecordWriter, Session
+from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns

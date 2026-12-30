@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from minicomb.engine.history import Bring, Change, CommitId, Copy, Reading, Remove, ViewSpec, Write, new_id
+from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write
+from minicomb.engine.trees import CommitId, new_id
 from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe

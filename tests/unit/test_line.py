@@ -9,7 +9,7 @@ import pytest
 
 from minicomb.engine import line
 from minicomb.engine.copies import Copies
-from minicomb.engine.history import Committed, new_id
+from minicomb.engine.trees import Committed, new_id
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
 from minicomb.workspace import kept_version

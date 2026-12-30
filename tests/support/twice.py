@@ -22,8 +22,9 @@ from typing import Protocol
 import pytest
 
 from minicomb.engine import history as real
-from minicomb.engine.history import CommitId, ViewSpec, new_id
+from minicomb.engine.history import ViewSpec
 from minicomb.engine.home import History
+from minicomb.engine.trees import CommitId, new_id
 from minicomb.errors import FileProblem, TransientError, WorkspaceBusy
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe, Tree

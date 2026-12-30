@@ -21,14 +21,14 @@ from minicomb.engine.codec import versions_in
 from minicomb.engine.context import on_made, repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
-from minicomb.engine.history import KEPT_S, File, new_id
+from minicomb.engine.history import KEPT_S
 from minicomb.engine.home import History
 from minicomb.engine.kept import Machine, worth
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
-from minicomb.engine.trees import committed, digest_of, file_at, kinds_of
+from minicomb.engine.trees import File, committed, digest_of, file_at, kinds_of, new_id
 from minicomb.errors import FileProblem, MinicombError, Reject
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
 from minicomb.patterns import Patterns

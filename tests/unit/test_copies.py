@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 
 from minicomb.engine.copies import Copies
-from minicomb.engine.history import ViewSpec, new_id
+from minicomb.engine.history import ViewSpec
 from minicomb.engine.home import History
 from minicomb.engine.secrets import Secrets
+from minicomb.engine.trees import new_id
 from minicomb.errors import SandboxEnded, TransientError
 from minicomb.protocols import ExecResult, SandboxSpec
 from tests.support.fakes import FakeSandbox
