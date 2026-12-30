@@ -69,6 +69,15 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
         raise SettingsError(f"agent.{agent.name}: {error}") from None
 
 
+def not_for_a_solver(agent: AgentSettings) -> str:
+    """What is wrong when the agent is a solver and has settings for its own sandbox, or an empty text."""
+    given = [name for name in ("env", "pass_env", "privileged") if getattr(agent, name)]
+    if not given:
+        return ""
+    keys = "; name the keys that Harbor needs in `pass_env` in [trials]" if "pass_env" in given else ""
+    return f"a solver cannot have `{'` or `'.join(given)}`, because Harbor makes its sandbox{keys}"
+
+
 def _check_provider(name: str, plugins: Plugins) -> None:
     """Raise `SettingsError` when a sandbox provider of someone's own lacks something that every one needs."""
     provider = plugins.get("sandbox", name)
@@ -114,8 +123,8 @@ def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
 
 
 def _why_no_solver(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> str:
-    if agent.env or agent.pass_env or agent.privileged:
-        return "it cannot have `env`, `pass_env` or `privileged`, because Harbor makes its sandbox"
+    if problem := not_for_a_solver(agent):
+        return problem
     if not _is_own(plugins.settings.trials.use):
         try:
             _ask(plugins.get("trials", ""), agent, provider)

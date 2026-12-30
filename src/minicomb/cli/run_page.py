@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import Any
 
-from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.text import Text
 
 from minicomb.cli.text import (
@@ -56,31 +55,16 @@ _STATUS = max(map(len, MARKS))
 ENDED: tuple[Status, ...] = ("done", "rejected", "failed")
 
 
-def render(state: RunState, *, now: float) -> RenderableType:
-    """The page of a run that goes on, for any console."""
-    return _Drawing(state, now)
-
-
-@dataclass(frozen=True)
-class _Drawing:
-    state: RunState
-    now: float
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        yield from live_page(self.state, self.now, options.max_width)
-
-
-def live_page(state: RunState, now: float, width: int, height: int | None = None) -> list[Text]:
-    """The page while the run goes on. With a `height`, items that are done have a row too while there is room for all,
-    and a running item gets as many lines as fit. If one for each is still too much, a line says how many are left
-    out."""
+def live_page(state: RunState, now: float, width: int, height: int) -> list[Text]:
+    """The page while the run goes on. Items that are done have a row too while there is room for all, and one that runs
+    gets as many lines as fit. If one for each is still too much, a line says how many are left out."""
     items = sorted(state.items.values(), key=lambda item: item.ended_at or 0)
     running = [item for item in state.items.values() if item.status == "running"]
     ended = _alike([item for item in items if item.status in ("rejected", "failed")])
-    done = [item for item in items if item.status == "done"] if height is not None else []
+    done = [item for item in items if item.status == "done"]
     below = totals(state, now, width)
 
-    if height is None or len(running) + len(ended) < height:
+    if len(running) + len(ended) < height:
         grids = [_grid([*running, *done], ended, now, width, running=lines) for lines in (3, 2)]
         for before in (done, []):
             for grid in grids:
@@ -88,10 +72,9 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
                 page += [[line for item in running for line in _running(grid, item, now)]]
                 page += [_spaced([_ended(grid, group, now) for group in ended])]
                 lines = _with_names(grid, page, below)
-                if height is None or len(lines) <= height:
+                if len(lines) <= height:
                     return lines
 
-    assert height is not None  # Without one, all of it fits.
     grid = _grid([*running, *done], ended, now, width, running=1)
     rows = 2 if grid.room < ROOM else 1
     room = height - len(below) - 3  # The names of the columns, and an empty line after each list.

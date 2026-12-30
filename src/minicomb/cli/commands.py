@@ -45,7 +45,7 @@ from minicomb.engine.parts import Parts
 from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, items_to_run, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
-from minicomb.errors import MinicombError, SettingsError
+from minicomb.errors import MinicombError, SettingsError, told_by
 from minicomb.settings import SOURCE, load_settings
 
 _RECORD = click.argument("record", type=Path)
@@ -81,7 +81,7 @@ def main(arguments: Sequence[str]) -> int:
         print_error(f"{error.format_message()}\n\n  {error.ctx.command_path if error.ctx else 'minicomb'} --help")
         return 2
     except MinicombError as error:
-        print_error(str(error))
+        print_error(told_by(error))
         return 2
     except BrokenPipeError:  # As of `| head`. Python would fail when it writes the rest at the end.
         nowhere = os.open(os.devnull, os.O_WRONLY)
@@ -89,7 +89,7 @@ def main(arguments: Sequence[str]) -> int:
             os.dup2(nowhere, stream.fileno())
         return 1
     except OSError as error:
-        print_error(f"{error.filename}: {error.strerror}" if error.filename else str(error))
+        print_error(f"{error.filename}: {error.strerror}" if error.filename else told_by(error))
         return 2
     except KeyboardInterrupt:
         return 1

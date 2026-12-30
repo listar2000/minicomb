@@ -6,6 +6,8 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Reject, TransientError, check, open_sandbox, step, verify
+from minicomb.engine.record import open_record
+from minicomb.engine.runner import run_pipeline
 from minicomb.settings import SandboxSettings
 from tests.support.fakes import FakeSandbox
 from tests.support.world import World, write_files
@@ -40,6 +42,26 @@ async def test_an_upload_and_a_download_are_retried_but_a_command_is_not(world, 
     assert item.status == "failed"
     assert "the command was lost" in item.reason
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
+
+
+async def test_a_sandbox_of_the_pipeline_is_in_the_record_while_it_runs(world):
+    """So that the next run stops it, if this one is killed."""
+
+    def running():
+        return open_record(world.out).state().machines.get("item", {})
+
+    @step
+    async def pipeline(ws):
+        async with open_sandbox("big") as sandbox:
+            return running().keys() == {sandbox.id} and running()[sandbox.id]._asdict()
+
+    use = "tests.support.fakes:FakeSandboxProvider"
+    big = SandboxSettings("big", use=use)
+    settings = replace(world.settings, sandboxes={**world.settings.sandboxes, "big": big})
+    state = await run_pipeline(pipeline, None, world.out, settings)
+
+    assert state.items["item"].ended["value"] == {"use": use, "options": {}}, state.items["item"].reason
+    assert running() == {}
 
 
 async def test_a_command_in_a_sandbox_of_the_pipeline_has_a_limit(world):
@@ -120,6 +142,7 @@ async def test_a_sandbox_is_stopped_even_when_cancelled_meanwhile(world, stops, 
     item = await world.run_one(pipeline)
 
     assert item.value == [True, 0], item.reason
+    assert open_record(world.out).state().machines == {}
 
 
 async def test_a_check_that_was_cancelled_does_not_run_again_when_its_sandbox_cannot_be_stopped(world, stops):

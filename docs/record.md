@@ -8,6 +8,7 @@ runs/june/
 ├── events.jsonl          every event, one on each line
 ├── results/<id>/         what the pipeline made, for each item that is done
 ├── harbor/               what Harbor wrote about each trial, if there were any
+├── logs/                 what the `logs` of each `solve` show, if there were any
 └── items/<id>/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
@@ -16,13 +17,14 @@ runs/june/
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-A later run reads only `events.jsonl`, `history/` and `harbor/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads the events.
+A later run reads only `events.jsonl`, `history/` and `logs/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads the events.
 
 - **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`outcome.json`** says whether an item is done. In its `value`, a dataclass that the pipeline returned is an object, and a version is the names of its files.
 - **`sessions/`** in the folder of a saved call has a file for each chat with an agent in it, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command and what it printed, in the harness's own form. It is saved after each turn, so it is there when an item fails later. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
-- **`harbor/`** is the only copy of what Harbor wrote, and [Harbor's web page](harbor.md#looking-into-trials) shows it. If you delete the folders of a `solve`, a resumed run makes it again. Those of a check are never read again.
+- **`harbor/`** has all that Harbor wrote, and [Harbor's web page](harbor.md#looking-into-trials) shows it. No later run reads it.
+- **`logs/`** has the folders of the trials of each `solve`. If you delete those of one, a resumed run makes that `solve` again.
 
 **Look for secrets before you pass a record on.** Minicomb writes no key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). A model may spell a key out with spaces, or a program may print a sign in front of each of its lines. So if an agent has a key from `pass_env`, treat all sessions as if they held it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no `pass_env` names. While Harbor runs, its folders [may hold a key](harbor.md#looking-into-trials).
 

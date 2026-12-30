@@ -15,6 +15,7 @@ import pytest
 from minicomb import Agent, step
 from minicomb.engine.plugins import setup_of
 from minicomb.engine.runner import run_pipeline
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
 from minicomb.pipeline.harness import HarnessChat, TimeIsUp
 from minicomb.plugins.endpoint import OpenAIEndpoint
@@ -67,7 +68,8 @@ class Scripted:
         options = THINKS_HARD.get(name, {})
         agent = AgentSettings("writer", harness=name, model=model, options=options)
         provider = ProviderSettings("scripted", use=use, url=URL)
-        self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, provider, OpenAIEndpoint(URL, KEY))
+        harness, endpoint = load_plugin("harness", name, {}), OpenAIEndpoint(URL, KEY)
+        self.chat = HarnessChat(harness, sandbox, agent, provider, endpoint, Secrets([KEY]))
 
     async def turn(self, message: str, *answers: Answer, limit_s: float = 120) -> str:
         await self.sandbox.exec("cat > /model/answers.json", stdin=json.dumps(answers))

@@ -10,6 +10,7 @@ from contextlib import suppress
 from typing import Any
 
 from minicomb.engine.line import OpenView
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, Sandbox, TurnEvent
 from minicomb.providers import ProviderSettings
@@ -43,12 +44,13 @@ class HarnessChat:
         agent: AgentSettings,
         provider: ProviderSettings,
         endpoint: Endpoint,
+        secrets: Secrets,
     ) -> None:
-        """`endpoint` is what was made from the `provider` of the agent."""
+        """`endpoint` is what was made from the `provider` of the agent, and `secrets` has all keys that it may know."""
         self._harness = harness
         self._view = view
         self._name = agent.harness
-        self._key = endpoint.key
+        self._secrets = secrets
         self._variables = {
             "MODEL": agent.model,
             "MODEL_PROVIDER": provider.service,
@@ -129,17 +131,15 @@ exit  # With that, a program that a signal ended has the exit code that bash giv
         return end
 
     def _reply(self, exit_code: int, stderr: str, end: TurnEvent | None) -> str:
+        # A text loses its keys before it is cut, because a part of a key is not recognised later.
         if end is None:
             kind = ProgramKilled if exit_code > 128 else MinicombError
-            raise kind(f"{self._name} broke off: exit code {exit_code}, {self._hide(stderr).strip()[-REASON_LENGTH:]}")
+            told = self._secrets.clean(stderr).strip()[-REASON_LENGTH:]
+            raise kind(f"{self._name} broke off: exit code {exit_code}, {told}")
         if end.kind == "failed":
             kind = TransientError if end.may_pass else MinicombError
-            raise kind(f"{self._name} failed: {self._hide(end.text)[:REASON_LENGTH]}")
+            raise kind(f"{self._name} failed: {self._secrets.clean(end.text)[:REASON_LENGTH]}")
         return end.text
-
-    def _hide(self, text: str) -> str:
-        # Before the text is cut, because a part of a key is not recognised later.
-        return text.replace(self._key, "[secret]") if self._key else text
 
 
 class _Output:
