@@ -6,7 +6,7 @@ import asyncio
 import importlib
 import inspect
 import sys
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -64,23 +64,25 @@ async def check_run(
         record = RecordWriter(out, Secrets(()))
         record.check(pipeline.name)
         plan = _plan(record, folders, again, _items_that_called(redo, out))
+        _check_saves(record, plan.items, settings)
     if plan.items:
         await check_settings(plugins)
     return plan
 
 
-def has_work(
+def items_to_run(
     items: Path | None,
     out: Path,
     *,
     only: Collection[str] = (),
     again: Collection[Literal["rejected", "failed"]] = ("failed",),
     redo: Collection[str] = (),
-) -> bool:
-    """Whether `run_pipeline` would run any item. It takes the same arguments."""
+) -> list[str]:
+    """The IDs of the items that `run_pipeline` would run. It takes the same arguments."""
     record = RecordWriter(out, Secrets(()))
     redone = _items_that_called(redo, out)
-    return any(_has_to_run(record.item(id), again, redone) for id in _item_folders(items) if not only or id in only)
+    chosen = [id for id in _item_folders(items) if not only or id in only]
+    return [id for id in chosen if _has_to_run(record.item(id), again, redone)]
 
 
 def _plan(
@@ -97,6 +99,17 @@ def _plan(
         elif folder and item.input() and item.input() != hash_of(folder):
             plan.changed.append(id)
     return plan
+
+
+def _check_saves(record: RecordWriter, items: Iterable[str], settings: Settings) -> None:
+    """Raise `SettingsError` when another sandbox provider has the files of an item that is about to run."""
+    use = settings.sandbox(DEFAULT).use
+    for id in items:
+        if (save := record.item(id).save) and save.machine.use != use:
+            raise SettingsError(
+                f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says `{use}` now; go on with "
+                f'`use = "{save.machine.use}"`, or choose another --out to start from nothing'
+            )
 
 
 def _has_to_run(item: ItemWriter, again: Collection[Literal["rejected", "failed"]], redone: Collection[str]) -> bool:
@@ -135,7 +148,8 @@ async def run_pipeline(
     redone = await in_thread(_items_that_called, redo, out)
     keys = [key_of(provider) for provider in settings.providers.values()]
     record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
-    if await in_thread(partial(has_work, items, out, only=only, again=again, redo=redo)):
+    if chosen := await in_thread(partial(items_to_run, items, out, only=only, again=again, redo=redo)):
+        _check_saves(RecordWriter(out, Secrets(())), chosen, settings)
         await check_settings(plugins)
     run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
