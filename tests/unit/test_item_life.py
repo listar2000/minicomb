@@ -10,6 +10,7 @@ import pytest
 from minicomb import Agent, step
 from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
+from minicomb.engine import item
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
@@ -151,6 +152,31 @@ async def test_an_item_is_done_when_its_files_are_here_whatever_becomes_of_its_l
     assert (item.status, item.files) == ("done", {"page.md": "Rain."})
     kinds = [event.kind for event in open_record(world.out).events()]
     assert "machine_saved" not in kinds and "machine_lost" not in kinds
+
+
+async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limit(world, monkeypatch):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    async def slow_the_second_time(turn):
+        if len(world.turns("writer")) == 2:
+            await asyncio.sleep(60)
+        writer(turn)
+
+    async def lose_and_fetch(*given):
+        world.lose_machines()
+        await fetch(*given)
+
+    fetch = item._fetch
+    monkeypatch.setattr(item, "_fetch", lose_and_fetch)
+    world.may_save.clear()
+    world.limits["item_timeout_s"] = 5
+    world.agent("writer", slow_the_second_time)
+    ended = await world.run_one(pipeline)
+
+    assert (ended.status, ended.reason) == ("failed", "it took longer than 5 s")
+    assert len(world.turns("writer")) == 2
 
 
 @pytest.mark.parametrize("pause_s", [0, 0.5], ids=["while its history closes", "later"])

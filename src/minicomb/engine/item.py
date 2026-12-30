@@ -110,8 +110,7 @@ class _Item:
         self._why_lost = ""
         limit_s = run.settings.run.item_timeout_s
         self._until = None if limit_s is None else asyncio.get_running_loop().time() + limit_s
-        """When its time is up, by the clock of the event loop. Once its pipeline has ended, it has as long as it
-        needs."""
+        """When its time is up, by the clock of the event loop."""
 
     async def run(self) -> None:
         while True:
@@ -138,12 +137,11 @@ class _Item:
         is_late = False
         try:
             try:
-                end = await self._carry(life, history, self._call_pipeline(life, history))
+                end = await self._carry(life, history, self._call_pipeline(life, history), self._until)
             except TimeoutError:
                 end = _End("failed", f"it took longer than {self._run.settings.run.item_timeout_s:g} s")
                 is_late = True
-            self._until = None
-            try:
+            try:  # Now it has as long as it needs, unless it has to start again.
                 end = await self._carry(life, history, self._bring_home(life, history, end))
             except _MachineLostError:
                 if not is_late:  # Otherwise it ends without its files.
@@ -185,8 +183,10 @@ class _Item:
             on_lost=lose,
         )
 
-    async def _carry[T](self, life: Life, history: History, work: Coroutine[Any, Any, T]) -> T:
-        """What `work` gives. It is cancelled, and this raises when it has ended, if the time is up, if the run stops,
+    async def _carry[T](
+        self, life: Life, history: History, work: Coroutine[Any, Any, T], until: float | None = None
+    ) -> T:
+        """What `work` gives. It is cancelled, and this raises when it has ended, if its time is up, if the run stops,
         or if the machine is lost. Then the history is closed at once, because some work goes on until that happens.
 
         If the run stops while `work` still cleans up, that is what counts, and nothing starts again."""
@@ -197,7 +197,7 @@ class _Item:
             try:
                 if losing.done():
                     await self._close(life, history)
-                async with asyncio.timeout_at(None if broke_off else self._until):
+                async with asyncio.timeout_at(None if broke_off else until):
                     both = {working} if losing.done() else {working, losing}
                     await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
             except (TimeoutError, asyncio.CancelledError) as error:
