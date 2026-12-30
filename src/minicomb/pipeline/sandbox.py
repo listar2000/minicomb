@@ -105,6 +105,7 @@ class _RetryingSandbox:
     """A sandbox whose uploads and downloads are retried."""
 
     def __init__(self, sandbox: Sandbox) -> None:
+        self.id = sandbox.id
         self._sandbox = sandbox
 
     async def exec(
@@ -126,6 +127,9 @@ class _RetryingSandbox:
 
     async def download(self, source: str, target: Path) -> None:
         await retrying(lambda: self._sandbox.download(source, target))
+
+    async def save(self, folder: str, keep_s: float) -> str:
+        return await self._sandbox.save(folder, keep_s)
 
     async def stop(self) -> None:
         await self._sandbox.stop()

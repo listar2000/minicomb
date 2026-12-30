@@ -7,6 +7,7 @@ import os
 import shutil
 import tomllib
 from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from importlib.metadata import distributions
@@ -27,7 +28,7 @@ from minicomb.engine.context import (
     saved_call,
 )
 from minicomb.engine.waiting import in_thread
-from minicomb.errors import MinicombError, SettingsError
+from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.folders import copy_folder, new_folder
 from minicomb.patterns import checked
 from minicomb.pipeline.agent import Agent
@@ -350,12 +351,13 @@ async def _printed(trial: Trial) -> str:
             if fault := part.get("exception_info"):
                 printed += f"\n\nIt ended early: {fault['exception_type']}: {_end(fault['exception_message'])}"
     for who, *names in (("solution", "agent/oracle.txt"), ("tests", "verifier/test-stdout.txt", "verifier/*.log")):
-        # If the task has steps, each has its own files. A link that leads out of the folder is not among them.
+        # If the task has steps, each has its own files.
         found = await files.files(*names, *(f"steps/*/{name}" for name in names))
         paths = sorted(found, key=lambda path: path.endswith(".log"))  # What was printed says the most.
         for path in paths[:_MOST_FILES]:
-            text = (await files.read_bytes(path)).decode(errors="replace")
-            printed += f"\n\nThe end of {path}, from the {who}:\n{_end(text)}"
+            with suppress(FileProblem):  # It may be a link that leads out of the folder.
+                text = (await files.read_bytes(path)).decode(errors="replace")
+                printed += f"\n\nThe end of {path}, from the {who}:\n{_end(text)}"
         if len(paths) > _MOST_FILES:
             printed += f"\n\n{len(paths) - _MOST_FILES} more files from the {who} are not shown."
     return printed

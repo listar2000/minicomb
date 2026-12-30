@@ -21,14 +21,15 @@ from tests.support.world import World
 
 async def judged(world: World, check: Check, files=None) -> CheckResult:
     """What a check finds in these files."""
+    results = []
 
     @step
     async def pipeline(ws):
-        return await check.judge(ws)
+        results.append(await check.judge(ws))
 
     item = await world.run_one(pipeline, files)
     assert item.status == "done", item.reason
-    return item.value
+    return results[0]
 
 
 async def test_an_error_in_one_check_of_a_group_stops_the_others(world):

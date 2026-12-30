@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
@@ -52,7 +52,7 @@ _BROKE_OFF = """\
 Your last turn broke off because a service failed, and you do not remember it. The files are as it left them, so look \
 at them first, and go on from there. It was the answer to this message:"""
 
-_PROBLEMS = "/problems"
+_PROBLEMS = f"{READING}/problems.md"
 """Where an agent finds the problems that are too long for a message."""
 
 _LONGEST_LIST = 20_000
@@ -517,8 +517,11 @@ def _named(names: Names, writes: Patterns) -> str:
         ways = ("/".join(parts[:depth]) for depth in range(1, len(parts)))
         return next((f"{way}/" for way in ways if not leads_to(writes, way)), name)
 
-    sizes = Counter(map(folder_of, names.first))
-    short = list(dict.fromkeys(folder if sizes[folder := folder_of(name)] > 1 else name for name in names.first))
+    groups = defaultdict[str, list[str]](list)
+    for name in names.first:
+        groups[folder_of(name)].append(name)
+    largest = sorted(groups.items(), key=lambda group: -len(group[1]))
+    short = [folder if len(files) > 1 else files[0] for folder, files in largest]
     if len(short) <= _MOST_NAMES and names.count <= len(names.first):
         return ", ".join(short)
     return f"{', '.join(short[:_MOST_NAMES])} and more, {names.count:,} files in all"
@@ -536,10 +539,10 @@ async def _told(found: Report, view: OpenView) -> str:
     told = "\n\n".join([f"The files have these problems:\n{_listed(found.problems)}", *notes])
     if len(told) > _LONGEST_LIST:
         text = told.encode(errors="replace").decode()  # A file's name can have bytes that are no text.
-        written = await view.exec(f"mkdir -p {_PROBLEMS} && cat > {_PROBLEMS}/problems.md", stdin=text)
+        written = await view.exec(f"mkdir -p {READING} && cat > {_PROBLEMS}", stdin=text)
         if written.exit_code:
             raise MinicombError(f"the problems could not be written into the sandbox: {written.stderr.strip()}")
-        told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}/problems.md."
+        told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}."
     return f"{told}\n\nGo on with the same files. When every problem is solved, stop."
 
 
