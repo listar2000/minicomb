@@ -1,9 +1,9 @@
 """Views that are all on one machine, of a provider that has `mounts`.
 
-A view shows a commit through OverlayFS, so it opens at once, however large the workspace is. `on_machine.py` does what
-has to be done there, one process for each question. The commits are on this computer too, so the machine gets one when
-a view needs it, and contents come here only when somebody reads them. What only the machine has would be lost with it,
-so its provider saves it in the background, and the next machine starts from the last save.
+A view shows a commit through OverlayFS, so no content is copied for it, however large the workspace is. `on_machine.py`
+does what has to be done there, one process for each question. The commits are on this computer too, so the machine gets
+one when a view needs it, and contents come here only when somebody reads them. What only the machine has would be lost
+with it, so its provider saves it in the background, and the next machine starts from the last save.
 """
 
 from __future__ import annotations

@@ -741,7 +741,7 @@ def main() -> None:
     line = b""
     while not line.endswith(b"\n"):
         line += os.read(0, 1) or sys.exit("no request came")
-    given = b""
+    given = bytearray()
     while len(given) < int(line):
         given += os.read(0, int(line) - len(given)) or sys.exit("a part of the request got lost")
     request = json.loads(given)

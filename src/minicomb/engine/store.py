@@ -3,7 +3,7 @@ one with what it needs. It is the same code, so it works with Python 3.9.
 
     commits/<id>.json    the parent of a commit, and the files in which it differs from it
     data/<name>          each content once, under a name that is made from its hash
-    work/                what is being made, already without keys
+    work/                what is being made, already without keys, except for the copies of files of a privileged view
 
 Nothing in the first two ever changes, and each appears there whole. A commit can be there without its contents.
 """
