@@ -168,7 +168,9 @@ class FakeMachine:
             self._on_saved(save, sorted(commits))
 
     def _write(self, save: str) -> None:
-        (self._saves / save).write_text(json.dumps(sorted(self._saved)))
+        new = self._saves / f".{save}"  # A process that dies while it writes leaves no half save, as with a provider.
+        new.write_text(json.dumps(sorted(self._saved)))
+        new.replace(self._saves / save)
 
     def _commits_in(self, save: str) -> set[CommitId]:
         file = self._saves / save
