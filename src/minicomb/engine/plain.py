@@ -44,6 +44,8 @@ class PlainCommits:
 
     def __init__(self, folder: Path, secrets: Secrets) -> None:
         folder.mkdir(parents=True, exist_ok=True)
+        for unfinished in folder.glob(".*"):  # A run was killed at its work.
+            shutil.rmtree(unfinished)
         self._folder = folder
         self._secrets = secrets
         self._numbers = count(1 + max(map(self._number, self._finished()), default=0))

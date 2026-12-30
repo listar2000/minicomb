@@ -8,6 +8,7 @@ import pytest
 
 from minicomb.engine.copies import Copies
 from minicomb.engine.history import ViewSpec, new_id
+from minicomb.engine.plain import PlainCommits
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import SandboxEnded, TransientError
 from minicomb.protocols import SandboxSpec
@@ -117,3 +118,10 @@ async def test_a_sandbox_that_ends_with_a_turn_is_lost(opened):
     await history.close()
     with pytest.raises(asyncio.CancelledError):
         await commit
+
+
+async def test_what_a_run_did_not_finish_is_removed_when_it_goes_on(tmp_path):
+    first = await PlainCommits(tmp_path / "record", Secrets([])).begin(None, new_id())
+    (tmp_path / "record/.unfinished/files").mkdir(parents=True)
+    commits = PlainCommits(tmp_path / "record", Secrets([]))
+    assert [path.name for path in (tmp_path / "record").iterdir()] == commits.commits() == [first]
