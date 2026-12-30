@@ -450,6 +450,16 @@ async def test_what_comes_from_this_computer(shared, tmp_path):
         await shared.history.begin(tmp_path / "named", new_id())
 
 
+async def test_a_file_that_is_there_is_never_written_to(shared, tmp_path):
+    """C1. On a Mac, `a` and `A` are one name, and the file that is there may be the content of a commit."""
+    at = await commit_of(shared, {"A": "2"}, tmp_path)
+    (there := tmp_path / "to" / "A").parent.mkdir()
+    there.write_text("1")
+    with pytest.raises(FileProblem, match="for the name of another file too"):
+        await shared.history.fetch(at, None, there.parent)
+    assert there.read_text() == "1"
+
+
 async def test_a_folder_of_this_computer_may_be_a_link_to_one(shared, tmp_path):
     """Such as an item in a folder with a choice of items, or the newest version of something to read."""
     lay_out(tree({"a": "1"}), tmp_path / "folder")
