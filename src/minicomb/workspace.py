@@ -369,6 +369,11 @@ class KeptFolder:
 
         return await asyncio.to_thread(copy)
 
+    def place(self, folder: str, name: str) -> Path:
+        """Where a file or folder is. A link at the end of the name is taken for what it is."""
+        way, last = posixpath.split(posixpath.normpath(name))
+        return find(self.path, folder, way or ".") / last if last not in (".", "..") else find(self.path, folder, name)
+
     def fork(self) -> Line:
         raise MinicombError(
             "this folder is no version of the workspace; copy what you need with `ws.copy(..., of=...)`"
