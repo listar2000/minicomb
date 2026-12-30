@@ -23,13 +23,14 @@ class Secrets:
         # such as a refused call that wanted to write a JSON file.
         for _ in range(2):
             forms |= {json.dumps(form, ensure_ascii=ascii)[1:-1] for form in forms for ascii in (True, False)}
-        # The longest first, in case one is the start of another.
-        self._keys = sorted(forms, key=len, reverse=True)
+        self.forms = sorted(forms, key=len, reverse=True)
+        """What has to be replaced: the keys, also as they look in JSON. The longest first, in case one is the start of
+        another."""
 
     def clean(self, value: Any) -> Any:
         """`value` with the keys in all its texts replaced. It is made of JSON values, tuples and mappings."""
         if isinstance(value, str):
-            for key in self._keys:
+            for key in self.forms:
                 value = value.replace(key, _SECRET)
             return value
         if isinstance(value, Mapping):
@@ -40,21 +41,21 @@ class Secrets:
 
     def clean_content(self, content: bytes) -> bytes:
         """The content of a file, with the keys in it replaced."""
-        for key in self._keys:
+        for key in self.forms:
             content = content.replace(key.encode(), _SECRET.encode())
         return content
 
     def clean_start(self, text: str) -> tuple[str, str]:
         """The part of `text` that can be written now, without keys, and the rest, which may be the start of a key."""
         text = self.clean(text)
-        starts = (key[:length] for key in self._keys for length in range(1, len(key)))
+        starts = (key[:length] for key in self.forms for length in range(1, len(key)))
         end = len(text) - max((len(start) for start in starts if text.endswith(start)), default=0)
         return text[:end], text[end:]
 
     def clean_files(self, folder: Path) -> None:
         """Replace the keys in the files below `folder`, in all names there, and in where links lead. No link is
         followed. Raise `OSError` after the rest is done when one of them may not be read or changed."""
-        if not self._keys:
+        if not self.forms:
             return
         refused: list[OSError] = []
         for top, folders, files in os.walk(folder, topdown=False, onerror=refused.append):
@@ -85,7 +86,7 @@ class Secrets:
 
     def _is_in(self, path: Path) -> bool:
         """Whether a file holds a key. It reads a part at a time, because a search stops all other threads."""
-        keys = [key.encode() for key in self._keys]
+        keys = [key.encode() for key in self.forms]
         overlap = max(map(len, keys)) - 1
         part = b""
         with path.open("rb") as file:
