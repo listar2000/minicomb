@@ -187,7 +187,8 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
             if event.kind == "machine_lost":
-                write(item, event.at, "its machine ended, so it starts again on another one")
+                why = cut(clean(event.data["error"]), ENDLESS).plain
+                write(item, event.at, f"it lost its machine, so it starts again on another one: {why}")
             if event.kind == "calls_gone":
                 gone = many(event.data["count"], "finished call")
                 write(item, event.at, f"makes {gone} again, which the last save of its machine does not have")

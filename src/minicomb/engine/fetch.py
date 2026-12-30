@@ -99,7 +99,7 @@ async def _try(save: Save, commit: CommitId, to: Path, left: set[str]) -> bool:
         on_machine=lambda id, runs: left.add(id) if runs else left.discard(id),
         on_start=lambda _: nullcontext(),
         on_saved=lambda *_: None,
-        on_lost=lambda: None,
+        on_lost=lambda _: None,
     )
     try:
         return await history.fetch_from_save(commit, to)
