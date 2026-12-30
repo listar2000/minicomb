@@ -2,11 +2,15 @@
 
 import asyncio
 import functools
+import subprocess
+import sys
 import threading
+import time
 
 import pytest
 
 from minicomb import (
+    Agent,
     Check,
     CheckResult,
     MinicombError,
@@ -312,6 +316,130 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.value == 100, item.reason
+
+
+async def test_a_file_with_not_a_number_is_not_json(world):
+    limits = {"type": "object", "properties": {"score": {"type": "number", "maximum": 5}}}
+
+    assert not (await judged(world, json_matches("score.json", limits), {"score.json": '{"score": NaN}'})).passed
+
+
+@pytest.mark.parametrize("look", [lambda ws: ws.at("drafts").files(), lambda ws: ws.files("drafts/*.md")])
+async def test_a_check_that_looks_into_a_folder_that_it_does_not_see_is_an_error(world, look):
+    @check(sees="page.md")
+    def no_drafts(ws):
+        for name in look(ws):
+            yield f"{name} is a draft"
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [no_drafts])
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade.", "drafts/one.md": "Herons."})
+
+    assert item.status == "failed" and "`sees`" in item.reason
+
+
+@check(sees="page.md")
+def fits_the_outline(ws):
+    ws.read("page.md")
+
+
+@pytest.mark.parametrize(
+    "look",
+    [
+        lambda ws: verify(ws, [fits_the_outline]),
+        lambda ws: Agent("editor").work(ws, "Compare them.", sees=["page.md", "outline.md"], writes=()),
+    ],
+    ids=["check", "agent"],
+)
+async def test_what_sees_more_than_the_check_around_it_is_an_error_and_not_a_problem(world, look):
+    @check(sees="outline.md")
+    async def good(ws):
+        await look(ws)
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [good])
+
+    world.agent("editor", [])
+    item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
+
+    assert item.status == "failed" and "`sees`" in item.reason
+
+
+async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
+    @check
+    def longer(ws, before=None):
+        if len(ws.read("page.md")) <= len(before.read("page.md")):
+            yield "page.md did not get longer"
+
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [longer.bind(before=ws.version)])).problems
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade."})
+
+    assert item.value == ["page.md did not get longer"], item.reason
+
+
+@pytest.mark.parametrize("nothing", ["", " \n"])
+async def test_a_check_that_answers_with_an_empty_text_is_an_error(world, nothing):
+    """No agent can solve a problem without words."""
+
+    @check
+    def short(ws):
+        return nothing
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [short])
+
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed" and "empty text" in item.reason
+
+
+async def test_a_check_may_ask_for_what_its_own_command_did_not_make(world):
+    """`app` was never in the workspace, so the check reads no more than it says that it sees."""
+
+    @check(sees="source.txt")
+    def builds(ws):
+        ws.run("grep -q app source.txt && cp source.txt app", writes="app")
+        if not ws.exists("app"):
+            yield "source.txt builds no app"
+
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [builds])).problems
+
+    item = await world.run_one(pipeline, {"source.txt": "nothing"})
+
+    assert item.value == ["source.txt builds no app"], item.reason
+
+
+def test_a_check_that_hangs_does_not_keep_the_command_from_ending(tmp_path):
+    (tmp_path / "items/heron").mkdir(parents=True)
+    (tmp_path / "minicomb.toml").write_text("[run]\nitem_timeout_s = 0.1\n")
+    (tmp_path / "pipeline.py").write_text("""\
+import time
+from minicomb import check, step, verify
+
+@check
+def hangs(ws):
+    time.sleep(15)
+
+@step
+async def pipeline(ws):
+    await verify(ws, [hangs])
+""")
+    entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
+    command = [*entry, "run", "pipeline.py:pipeline", "items", "--out", "out"]
+
+    before = time.monotonic()
+    ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+
+    assert "1 failed" in ran.stdout and time.monotonic() - before < 10, ran
 
 
 async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):

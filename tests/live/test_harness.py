@@ -24,7 +24,7 @@ from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, SandboxSettings, Settings, load_plugin
 from tests.live import scripted_model
 from tests.live.needs import BEDROCK, CLOUDS, SERVICES, Service, needs
-from tests.live.scripted_model import Answer, refuses, runs, says
+from tests.live.scripted_model import Answer, breaks_off, refuses, runs, says
 from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI job has, so that a hang is reported.
@@ -175,9 +175,10 @@ async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent
     assert not isinstance(error.value, TransientError)
 
 
-async def test_a_service_that_is_down_may_come_back(agent):
-    with pytest.raises(TransientError, match="503"):
-        await agent.turn("Hello.", *[refuses(503)] * 9)
+@pytest.mark.parametrize("answer", [refuses(503), breaks_off()], ids=["refuses", "breaks off"])
+async def test_a_service_that_is_down_may_come_back(agent, answer):
+    with pytest.raises(TransientError):
+        await agent.turn("Hello.", *[answer] * 9)
 
 
 @pytest.mark.timeout(600)
