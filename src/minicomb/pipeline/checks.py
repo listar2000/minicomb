@@ -16,9 +16,9 @@ from minicomb.engine.codec import source_of
 from minicomb.engine.context import emit, emit_commit, inside_check, is_in_check, retrying, saved_call
 from minicomb.engine.line import branch, land, missing
 from minicomb.engine.waiting import in_own_thread
-from minicomb.errors import FileProblem, Reject, WorkspaceBusy
+from minicomb.errors import FileProblem, MinicombError, Reject, WorkspaceBusy
 from minicomb.patterns import Patterns, below, checked, names_in
-from minicomb.workspace import Version, Workspace, all_awaited, waiting
+from minicomb.workspace import Version, Workspace, all_awaited, awaited, waiting
 
 
 @dataclass(frozen=True)
@@ -114,6 +114,8 @@ class Check:
     _source: str
     _arguments: Mapping[str, Any] = field(default_factory=dict)
     _folder: str = "."
+    _defaults: Mapping[str, Any] = field(default_factory=dict)
+    """Those of the function's arguments. The source may have only the name of a value that has changed."""
 
     @property
     def __wrapped__(self) -> Callable[..., Any]:
@@ -137,10 +139,16 @@ class Check:
                 else:
                     # A function that yields does its work while it is listed, so that is for the thread too. It adds to
                     # `problems` one by one, because those from before an error count.
-                    find = partial(self._function, waiting(mine), **self._arguments)
+                    beside = {
+                        name: waiting(value) if isinstance(value, Version) else value
+                        for name, value in self._arguments.items()
+                    }
+                    find = partial(self._function, waiting(mine), **beside)
                     await in_own_thread(lambda: problems.extend(_listed(find())))
         except* FileProblem as errors:  # Also those from a `TaskGroup` in the check.
             problems += _reasons(errors)
+        if not all(map(str.strip, problems)):
+            raise MinicombError(f"{self.name} gave an empty text as a problem; when it finds none, it returns None")
         prefix = "" if self._folder == "." else f"{self._folder}: "
         return CheckResult(self.name, not problems, tuple(prefix + problem for problem in problems))
 
@@ -189,6 +197,9 @@ def check(function=None, /, *, sees=None, writes=()):
     A `FileProblem` it raises is one more problem, and after a `TransientError` the whole check runs again. Any other
     error is the check's own fault, so the item fails instead of sending the error to the agent.
 
+    A problem names a file as the check does. So to check a subfolder, use `at` on the check and not on its workspace:
+    then each problem begins with the folder, and the agent looks in the right one.
+
     A check works on a private copy. `writes` are patterns for files that it leaves as evidence: those it changed, added
     or removed are changed in the workspace too, whether or not it passed, so the agent and later checks see them.
     `sees` are patterns for the only files that the copy has besides those. A saved loop or `verify` is reused when
@@ -202,11 +213,14 @@ def check(function=None, /, *, sees=None, writes=()):
                 f"a check has to be a function made with `def` or `async def`, and {function} is not. To set some of "
                 "its arguments, use `bind` on the check."
             )
-        return Check(name, checked(sees), checked(writes), function, source_of(function))
+        arguments = inspect.signature(function).parameters.items()
+        defaults = {name: each.default for name, each in arguments if each.default is not each.empty}
+        return Check(name, checked(sees), checked(writes), function, source_of(function), _defaults=defaults)
 
     return make(function) if function else make
 
 
+@awaited
 async def verify(ws: Workspace, checks: Checks) -> Report:
     """Run checks once, outside a loop, and report. It raises nothing for a problem; see `Report.require`.
 
@@ -225,8 +239,12 @@ async def verify(ws: Workspace, checks: Checks) -> Report:
 
 
 def require_checks(checks: Checks) -> None:
-    """Raise `TypeError` for anything that is not a check, such as a function whose author forgot `@check`."""
+    """Raise `TypeError` for anything that is not a list of checks, such as one with a function that lacks `@check`."""
+    if isinstance(checks, Checker):
+        raise TypeError(f"checks have to be in a list, so write `[{checks.name}]`")
     for checker in _each(checks):
+        if isinstance(checker, list):
+            raise TypeError("checks that run at the same time have to be in a tuple, and not in a list")
         if not isinstance(checker, Checker):
             name = getattr(checker, "__name__", repr(checker))
             raise TypeError(f"{name} is not a check. A function needs `@check` above it.")

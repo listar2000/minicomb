@@ -14,7 +14,7 @@ from minicomb.engine.history import File
 from minicomb.engine.line import entries
 from minicomb.engine.plugins import spec_of
 from minicomb.engine.waiting import in_thread, to_the_end
-from minicomb.errors import FileProblem, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 from minicomb.workspace import Version, Workspace, kept_version
@@ -63,7 +63,9 @@ async def open_sandbox(
 
 
 def version_of(files: Workspace | Version | Path) -> Version:
-    """The files as they are now, wherever they are."""
+    """The files as they are now, wherever they are. Raise `MinicombError` for a path that is no folder."""
+    if isinstance(files, Path) and not files.is_dir():
+        raise MinicombError(f"{files} is not a folder on this computer")
     if isinstance(files, Workspace):
         return files.version
     return kept_version(files) if isinstance(files, Path) else files

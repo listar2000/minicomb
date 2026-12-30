@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 import xml.etree.ElementTree as ET
 from asyncio import gather
 from pathlib import Path
@@ -20,7 +21,8 @@ CONTROLS = {"empty": "exit 0", "empty-error": "exit 1", "delegate": 'exec /refer
 async def qualified(ws: Workspace) -> list[str]:
     hashes = await ws.hashes("seed.json", "task/", "reference/")
     revision = hashlib.sha256(json.dumps(hashes).encode()).hexdigest()
-    variants = [await variant(ws, case) for case in (REFERENCE, *CONTROLS)]
+    task = await ws.fetch("task/") / "task"
+    variants = [variant(task, case) for case in (REFERENCE, *CONTROLS)]
     # A trial without a reward fails the item, and only a control gets one more chance first: a real program that gives a
     # result only at the second try may work only sometimes.
     tried = await gather(
@@ -44,17 +46,17 @@ async def qualified(ws: Workspace) -> list[str]:
     return problems
 
 
-async def variant(ws: Workspace, case: str) -> Workspace:
-    """The task with this program as its solution."""
-    task = ws.at("task").fork()
-    await task.write("task.toml", as_root(await task.read("task.toml")))
+def variant(task: Path, case: str) -> Path:
+    """A copy of the task beside it, with this program as its solution."""
+    folder = shutil.copytree(task, task.with_name(case), symlinks=True)
+    config, script = folder / "task.toml", folder / "tests/test.sh"
+    config.write_text(as_root(config.read_text()))
     if case in CONTROLS:
-        await task.remove("solution/")
-        await task.write("solution/solve.sh", control_solution(CONTROLS[case]))
-        await task.copy(RUNTIME / "task/fail_fast.py", "tests/control-fail-fast.py")
-        script = await task.read("tests/test.sh")
-        await task.write("tests/test.sh", script.replace("/tests/verify.py", "/tests/control-fail-fast.py"))
-    return task
+        shutil.rmtree(folder / "solution/reference")
+        (folder / "solution/solve.sh").write_text(control_solution(CONTROLS[case]))
+        shutil.copy(RUNTIME / "task/fail_fast.py", folder / "tests/control-fail-fast.py")
+        script.write_text(script.read_text().replace("/tests/verify.py", "/tests/control-fail-fast.py"))
+    return folder
 
 
 def control_solution(program: str) -> str:
