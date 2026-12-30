@@ -83,7 +83,7 @@ class Scripted:
 
 @pytest.fixture
 async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIterator[Scripted]:
-    setup = setup_of(load_plugin("harness", name, {}))
+    setup = setup_of([load_plugin("harness", name, {})])
     sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, network=False, lifetime_s=600))
     try:
         (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())

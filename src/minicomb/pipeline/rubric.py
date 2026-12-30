@@ -113,8 +113,8 @@ class Rubric:
 
     async def judge(self, ws: Workspace) -> CheckResult:
         """Minicomb passes a workspace that holds only what this `sees`, so the judge can find nothing else."""
+        given = ws.at(self._folder)
         try:
-            given = ws.at(self._folder)
             missing = await self._missing(given)
         except FileProblem as problem:
             missing = [problem.reason]

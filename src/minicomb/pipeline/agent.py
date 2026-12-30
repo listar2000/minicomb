@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Any, Self
 
@@ -339,7 +340,8 @@ class _OpenAgent:
             self._ws,
             sees=self._sees,
             writes=self._writes,
-            evidence=self._evidence,
+            # As one list, a `!` of one check can hide what another leaves, but nothing shows that should not.
+            evidence=None if None in self._evidence else tuple(chain(*filter(None, self._evidence))),
             sandbox=mine.sandbox,
             reading=self._reading,
             env=variables_for(mine),

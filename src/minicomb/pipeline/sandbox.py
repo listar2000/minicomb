@@ -9,9 +9,10 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from minicomb.engine.context import plugin, retrying, settings, spec_of
+from minicomb.engine.context import plugin, retrying, settings
 from minicomb.engine.history import File
 from minicomb.engine.line import entries
+from minicomb.engine.plugins import spec_of
 from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.patterns import checked
