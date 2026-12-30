@@ -42,6 +42,13 @@ def many(count: int, thing: str) -> str:
     return f"{count} {thing}{'' if count == 1 else 's'}"
 
 
+def listed(names: Mapping[str, Any], most: int = 5) -> str:
+    """The names of files in an event `committed`, or the first of them and how many more there are."""
+    first = names["first"][:most]
+    more = names["count"] - len(first)
+    return ", ".join(map(clean, first)) + (f" and {more} more" if more else "")
+
+
 def duration(seconds: float) -> str:
     minutes, seconds = divmod(max(int(seconds), 0), 60)
     hours, minutes = divmod(minutes, 60)

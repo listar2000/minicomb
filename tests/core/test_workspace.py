@@ -250,8 +250,8 @@ async def copy_the_links(ws, name):
 
 
 async def list_files(ws, name):
-    assert "folder/secret.txt" not in await ws.files(name)
-    assert not (name.startswith("folder/") and await ws.exists(name))
+    assert not [found for found in await ws.files(name) if found.startswith("folder/")]
+    assert not await ws.exists("folder/secret.txt")
 
 
 async def use_at(ws, name):

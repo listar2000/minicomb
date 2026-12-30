@@ -37,6 +37,10 @@ class Refused(Exception):
     """The operation must raise `FileProblem`."""
 
 
+class Endless(Refused):
+    """A link leads to itself."""
+
+
 class Busy(Exception):
     """The operation must raise `WorkspaceBusy`."""
 
@@ -238,6 +242,8 @@ def fetch(tree: Tree, patterns: Patterns, folder: str = ".") -> Tree:
 def leads_out(tree: Tree, name: str) -> bool:
     try:
         real_name(tree, name)
+    except Endless:
+        return False
     except Refused:
         return True
     return False
@@ -258,7 +264,9 @@ def real_name(tree: Tree, name: str, follow_last: bool = True) -> str:
             found = tree.get("/".join([*done, part]))
             if isinstance(found, Link) and (waiting or follow_last):
                 followed += 1
-                if found.to.startswith("/") or followed > 40:
+                if followed > 40:
+                    raise Endless
+                if found.to.startswith("/"):
                     raise Refused
                 waiting += found.to.split("/")[::-1]
             else:

@@ -36,7 +36,7 @@ options = { size = "large" }
 - **A sandbox that has ended.** Every method but `stop` then raises `TransientError`. A platform may report this as an ordinary exit code, such as 137, so look.
 - **Copying.** Remove files that the source lacks, and keep modes and links. An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. If you copy with tar files, `pack` and `unpack` in [`archive.py`](../../src/minicomb/archive.py) do all this on your side.
 - **Running `spec.setup` once.** It is a script that prepares the image. Keep its result for the next sandbox with the same image and script, because hundreds may start at once.
-- **A closed network with one open host.** An agent has to reach its model, so `spec.reachable` names a host that stays open when `spec.network` is off. Raise `SettingsError` if your platform cannot do that.
+- **A closed network with a few open hosts.** Agents have to reach their models, so `spec.reachable` names the hosts that stay open when `spec.network` is off. Raise `SettingsError` if your platform cannot do that.
 - **Leaving nothing behind.** The platform has to end a sandbox after `spec.lifetime_s`, even if minicomb has died.
 
 ## Test it
