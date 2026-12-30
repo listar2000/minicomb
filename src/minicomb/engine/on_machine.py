@@ -24,8 +24,8 @@ it. Nothing here looks for processes.
 from __future__ import annotations
 
 import base64
-import bisect
 import contextlib
+import errno
 import fcntl
 import functools
 import hashlib
@@ -33,6 +33,7 @@ import heapq
 import itertools
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -80,6 +81,17 @@ ALL_RIGHTS = (
 """In a view that is `privileged`, as with that of Docker."""
 MASKED = ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"]
 READ_ONLY = ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]
+REFUSED = {
+    "defaultAction": "SCMP_ACT_ALLOW",
+    "architectures": [f"SCMP_ARCH_{name}" for name in ("X86_64", "X86", "X32", "AARCH64", "ARM")],
+    "syscalls": [
+        {"names": ["keyctl", "add_key", "request_key", "syslog"], "action": "SCMP_ACT_ERRNO"},
+        {"names": ["socket"], "action": "SCMP_ACT_ERRNO", "args": [{"index": 0, "value": 40, "op": "SCMP_CMP_EQ"}]},
+        # In a program of 32 bits, the rule above would refuse every socket. What Linux logs, it does.
+        {"names": ["socketcall"], "action": "SCMP_ACT_LOG"},
+    ],
+}
+"""What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK` (40), the ports of the machine."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
@@ -138,9 +150,8 @@ def _prepare_networks() -> None:
     with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
         setting.write("1")
     _run(["iptables", "-w", "-P", "FORWARD", "ACCEPT"])  # Docker sets it to DROP, if it has started here before.
-    ours = "10.77.0.0/16"
-    _rule("nat", "POSTROUTING", "-s", ours, "!", "-d", ours, "-j", "MASQUERADE")
-    _rule("filter", "FORWARD", "-s", ours, "-d", ours, "-j", "DROP")
+    _rule("nat", "POSTROUTING", "-s", "10.77.0.0/16", "!", "-o", "mc+", "-j", "MASQUERADE")
+    _rule("filter", "FORWARD", "-i", "mc+", "-o", "mc+", "-j", "DROP")
 
 
 def _try_box() -> None:
@@ -160,11 +171,12 @@ def _rule(table: str, chain: str, *rule: str) -> None:
 
 def name_safe() -> dict[str, Any]:
     """Call this before each save. What it returns is what a machine made from the save will have."""
-    with _locked("commits"):  # So none is without its parent.
-        commits = _ids(COMMITS)
-    _run(["sync", "--file-system", TOP])
-    _store(SAFE, commits)
-    _run(["sync", SAFE, TOP])
+    with _locked("safe"):  # Whoever asks again waits, so that the last list is the longest.
+        with _locked("commits"):  # So none is without its parent.
+            commits = _ids(COMMITS)
+        _run(["sync", "--file-system", TOP])
+        _store(SAFE, commits)
+        _run(["sync", SAFE, TOP])
     return {"commits": commits}
 
 
@@ -212,7 +224,8 @@ def make(
             _build(stage, commit["parent"], commit["changed"], sources)
             _put_in_place(stage, commit["id"])
     if first:
-        _store(FIRST, first)
+        with _locked("first"):
+            _store(FIRST, first)
     for folder in folders:
         _discard(folder)
     _sweep()
@@ -343,11 +356,11 @@ def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
 
 def _make_view(view: str, spec: Mapping[str, Any]) -> None:
     stage = _new_folder(view)
-    for folder in ("workspace", "system", *(f"reading/{name}" for name in spec["reading"])):
+    for folder in ("workspace", "system", *map(str, range(len(spec["reading"])))):
         for part in ("up", "all"):
             os.makedirs(f"{stage}/{folder}/{part}")
-    for name, (commit, folder) in spec["reading"].items():
-        _fill(f"{stage}/reading/{name}/files", _files_in(commit, folder), {})
+    for number, (commit, folder) in enumerate(spec["reading"].values()):
+        _fill(f"{stage}/{number}/files", _files_in(commit, folder), {})
     for hidden in filter(os.path.exists, HIDDEN):
         os.makedirs(os.path.dirname(f"{stage}/system/up{hidden}"), exist_ok=True)
         os.mknod(f"{stage}/system/up{hidden}", stat.S_IFCHR, 0)
@@ -366,7 +379,7 @@ def _files_in(commit: str | None, folder: str) -> dict[str, str]:
 def move(view: str, to: str, box: int) -> dict[str, Any]:
     """Show another commit from the next command on."""
     with _locked(view):
-        _end(view, box)
+        _end_turn(view, box)
         _finish_commit(view)
         now = _load(f"{VIEWS}/{view}/view.json")
         _check_folder(to, now["folder"])
@@ -390,7 +403,7 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
-            _end(view, box)
+            _end_turn(view, box)
             _finish_commit(view)
             now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
@@ -473,25 +486,19 @@ def _changes(folder: str, shown: Collection[str]) -> tuple[dict[str, os.stat_res
     and which files it removed of those that were `shown`."""
     files: dict[str, os.stat_result] = {}
     others: list[str] = []
-    covering: list[str] = []
+    covering = set[str]()
     for name, entry in _walk(folder) if os.path.isdir(folder) else ():
         status = entry.stat(follow_symlinks=False)
         if stat.S_ISDIR(status.st_mode):
             if name in shown or _is_opaque(entry.path):
-                covering.append(name)
+                covering.add(name)
             continue
-        covering.append(name)
+        covering.add(name)
         if stat.S_ISREG(status.st_mode) or stat.S_ISLNK(status.st_mode):
             files[name] = status
         elif not (stat.S_ISCHR(status.st_mode) and status.st_rdev == 0):
             others.append(name)
-    names, gone = sorted(shown), set[str]()
-    for name in covering:
-        if name in shown:
-            gone.add(name)
-        start = bisect.bisect_left(names, f"{name}/")
-        gone.update(itertools.takewhile(lambda below, top=f"{name}/": below.startswith(top), names[start:]))
-    return files, others, [name for name in gone if name not in files]
+    return files, others, [name for name in shown if name not in files and _is_in_the_way(name, covering, covering)]
 
 
 def _is_changed(path: str, status: os.stat_result, before: Entry) -> bool:
@@ -640,6 +647,13 @@ def _end(view: str, box: int) -> None:
         _store(f"{VIEWS}/{view}/view.json", {**now, "over": box})
 
 
+def _end_turn(view: str, box: int) -> None:
+    """As `_end`, but not for a question that was asked again and comes after a later turn."""
+    _end(view, box)
+    if box < _load(f"{VIEWS}/{view}/view.json")["over"]:
+        raise Problem("over", "its turn has ended")
+
+
 def _is_running(view: str) -> bool:
     said = subprocess.run([*CRUN, "state", view], capture_output=True, check=False)
     return not said.returncode and json.loads(said.stdout)["status"] == "running"
@@ -653,13 +667,13 @@ def _start(view: str, box: int) -> None:
     if not now["is_laid_out"]:
         _lay_out(f"{path}/workspace", now)
     _store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True})
-    shown = ["workspace", *(f"reading/{name}" for name in now["reading"])]
+    shown = {"/workspace": "workspace", **{f"/reading/{name}": str(n) for n, name in enumerate(now["reading"])}}
     commands = [
         _overlay(f"{path}/system", "/"),
-        *(_overlay(f"{path}/{name}", f"{path}/{name}/files") for name in shown),
+        *(_overlay(f"{path}/{folder}", f"{path}/{folder}/files") for folder in shown.values()),
     ]
     commands += [[*CRUN, "run", "--detach", f"--bundle={path}", view]]
-    folders = {f"/{name}": f"{path}/{name}/all" for name in shown}
+    folders = {place: f"{path}/{folder}/all" for place, folder in shown.items()}
     if now["privileged"]:
         folders["/var/lib/docker"] = f"{path}/docker"  # Docker's own layers cannot be on top of an overlay.
         for name in "docker", "docker.pid":  # With what is left there, Docker thinks that it still runs.
@@ -701,13 +715,13 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
         ("/proc", "proc", quiet),
         ("/dev", "tmpfs", ["nosuid", "mode=755"]),
         ("/dev/pts", "devpts", ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"]),
-        ("/dev/shm", "tmpfs", ["nosuid", "nodev", "mode=1777"]),
+        ("/dev/shm", "tmpfs", ["nosuid", "nodev", "mode=1777", f"size={now['memory_mb'] // 2}m"]),
         ("/sys", "sysfs", of_system),
         ("/sys/fs/cgroup", "cgroup", of_system),
     ]
-    # It waits for whatever loses its parent, and Linux lets nothing in the box kill it.
+    # It waits for whatever loses its parent. Linux lets nothing in the box kill it, but its child.
     first = {
-        **_process(["bash", "-c", "sleep infinity & wait"], "/", {"PATH": os.environ["PATH"]}, False),
+        **_process(["bash", "-c", "while :; do sleep infinity & wait; done"], "/", {"PATH": os.environ["PATH"]}, False),
         "oomScoreAdj": -999,
     }
     return {
@@ -730,6 +744,7 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
                 "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": is_free, "access": "rwm"}],
             },
+            "seccomp": None if is_free else REFUSED,
             "maskedPaths": [] if is_free else MASKED,
             "readonlyPaths": [] if is_free else READ_ONLY,
         },
@@ -763,7 +778,7 @@ def _make_room(folder: str, shown: Collection[str], folders: Collection[str]) ->
     if os.path.isdir(folder):
         for name, entry in _walk(folder, folders):
             if name in shown and entry.is_dir(follow_symlinks=False):
-                shutil.rmtree(entry.path)
+                _discard(entry.path)
             elif name in shown or (name in folders and not entry.is_dir(follow_symlinks=False)):
                 os.unlink(entry.path)
 
@@ -836,7 +851,8 @@ def _walk(folder: str, only: Collection[str] | None = None) -> Iterator[tuple[st
             name = top + entry.name
             is_folder = entry.is_dir(follow_symlinks=False)
             yield name, entry
-            if is_folder and (only is None or name in only) and os.path.isdir(entry.path):
+            # Linux opens nothing by a name of more than 4,096 bytes, and some places are longer than this one.
+            if is_folder and (only is None or name in only) and len(os.fsencode(entry.path)) < 3800:
                 waiting.append(f"{name}/")
 
 
@@ -905,6 +921,15 @@ def _locked(name: str) -> Iterator[None]:
         yield
 
 
+def _about_disk() -> str:
+    """Why nothing more fits, for a person, with the largest file or folder that an agent made."""
+    du = subprocess.run(["du", "-xka0", "--max-depth=5", TOP], capture_output=True, check=False)
+    made = re.findall(rb"(\d+)\t[^\0]*/(?:own|up)/([^/\0]+)\0", du.stdout)
+    size, name = max(((int(size), os.fsdecode(name)) for size, name in made), default=(0, ""))
+    total = shutil.disk_usage(TOP).total
+    return f"its disk of {total / 1e9:.1f} GB is full, and {name!r} has {size * 1024 / 1e9:.1f} GB of that"
+
+
 def _load(path: str) -> Any:
     try:
         with open(path, "rb") as file:
@@ -963,5 +988,7 @@ def main() -> None:
     except Problem as problem:
         answer = {"problem": problem.kind, "text": str(problem)}
     except Exception:
-        answer = {"problem": "bug", "text": traceback.format_exc()}
+        text = traceback.format_exc()
+        is_full = os.strerror(errno.ENOSPC) in text
+        answer = {"problem": "full", "text": _about_disk()} if is_full else {"problem": "bug", "text": text}
     print(json.dumps(answer))

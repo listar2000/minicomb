@@ -59,7 +59,7 @@ class Machines:
             on_machine=on_machine,
             on_start=nullcontext,
             on_saved=lambda save, commits, seconds: self._saves.update({record: (save, tuple(commits))}),
-            on_lost=lambda: None,
+            on_lost=lambda _: None,
         )
         self._records[history], self._running[history] = record, running
         return history

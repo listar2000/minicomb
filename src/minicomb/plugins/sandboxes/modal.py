@@ -379,8 +379,10 @@ class ModalSandbox:
         try:
             with _modal_errors():
                 yield
-        except modal.exception.Error:
+        except modal.exception.Error as error:
             await self._check_running()
+            if isinstance(error, ConflictError):  # It is shutting down, and its status does not say so yet.
+                raise SandboxEnded(f"Modal: {error}") from error
             raise
 
     async def _check_running(self) -> None:

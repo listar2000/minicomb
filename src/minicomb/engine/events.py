@@ -14,7 +14,7 @@ type EventKind = Literal[
     "machine_starting",  # save: str | None, the one that it starts from; without `mounts`, each turn has a machine
     "machine_started",  # error: str | None, why it did not start; it comes once after each `machine_starting`
     "machine_saved",  # save: str, seconds: float, how long it took; what the machine had to do then may have waited
-    "machine_lost",  # the item's machine ended, so nothing new starts, and then the item starts again
+    "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
     "calls_gone",  # count: int, of the finished calls and turns that the last save did not have, so they are made again
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
