@@ -67,17 +67,17 @@ async def test_an_agent_that_cannot_work_with_its_other_settings_is_refused(text
     [
         (
             FAR + WRITER + 'harness = "cluade-code"',
-            r'"cluade-code": no such plug-in.* For a solver: Harbor has no .* did you mean "claude-code"',
+            r'Harbor has no .* did you mean "claude-code".* if it is no solver: .*"cluade-code": no such plug-in',
         ),
         (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
         (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
         (
             FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }',
-            "For a solver: a solver cannot have `env`, because",
+            "agent.writer: a solver cannot have `env`, because",
         ),
         (
             FAR + WRITER + 'harness = "codex"\nprivileged = true\n[sandbox.default]\nuse = "sail"',
-            "For a solver: a solver cannot have `privileged`, because",
+            "agent.writer: a solver cannot have `privileged`, because",
         ),
         ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],

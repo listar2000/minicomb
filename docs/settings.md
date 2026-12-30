@@ -92,9 +92,9 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 
 - **A table by itself:** a key that minicomb does not know, a wrong type, a number that cannot work, such as `at_once = 0`, or both `image` and `build`.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company.
-- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it may have another image, size or network. A table that only `open_sandbox` names may differ in everything.
+- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it may have another image, size or network, but Docker has to answer and to have as many CPUs. A table that only `open_sandbox` names may differ in everything.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. If the service's list leaves a doubt, minicomb asks the model for a word.
-- **Harbor:** `[trials]` has an option that Harbor does not know, or the extra `harbor` is missing.
+- **Harbor:** `[trials]` has an option that Harbor does not know, the extra `harbor` is missing, or an agent that only Harbor has needs Docker Compose and it does not work.
 
 What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-items---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
 

@@ -12,11 +12,13 @@ import math
 import os
 import re
 import signal
+import subprocess
 import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from functools import cached_property
 from pathlib import Path
 from typing import IO
 from uuid import uuid4
@@ -31,6 +33,9 @@ LIMIT_S = 120
 
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
+
+ANSWER_S = 30
+"""How long Docker may take to answer before a run starts, when nothing else would end the wait."""
 
 LOG_END = 4000
 """How many characters of a build log to show."""
@@ -64,8 +69,16 @@ PASSING = (
 )
 """What Docker says, in lowercase, when the same call may work later or in a new sandbox."""
 
+NO_DOCKER = "there is no `docker` command; install Docker, or set `use` to another sandbox provider"
+
 STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
+
+NOT_FOUND = re.compile(r'(exit|non-zero) code: 127\b|exec: "/bin/sh"')
+"""What Docker's two builders say when the image lacks a program, such as bash, or cannot run it. That stays so."""
+
+FAILED = re.compile(r"^#(\d+) ERROR: ", re.MULTILINE)
+"""How BuildKit says in its log which step failed."""
 
 # The first process of a container. When it ends, so does everything else, and Docker removes the container. That needs
 # no minicomb. It ignores SIGTERM, so an agent that runs `pkill sleep` keeps its sandbox. $0 is when it ends, in seconds
@@ -110,14 +123,29 @@ class DockerProvider:
     saves = False
 
     def check(self, spec: SandboxSpec) -> None:
-        if spec.reachable and not spec.network:
-            raise SettingsError(
-                f"docker cannot open a closed network for {', '.join(spec.reachable)} alone; set `network = true`, or "
-                "use another sandbox provider, such as `modal`"
-            )
+        _check_network(spec)
+        cpus, problem = self._answer
+        if problem:
+            raise SettingsError(problem)
+        if spec.cpus > cpus:
+            raise SettingsError(f"docker has {cpus} CPUs, and `cpus` asks for {spec.cpus:g}")
+
+    @cached_property
+    def _answer(self) -> tuple[int, str]:
+        """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
+        for this, and later Docker may just be restarting."""
+        command = ["docker", "info", "--format", "{{.NCPU}}"]
+        try:
+            asked = subprocess.run(command, capture_output=True, text=True, timeout=ANSWER_S)
+        except FileNotFoundError:
+            return 0, NO_DOCKER
+        except subprocess.TimeoutExpired:
+            return 0, f"docker does not answer within {ANSWER_S} seconds"
+        cpus = int(asked.stdout.strip() or 0)  # Docker 26 says 0 when nothing answers it.
+        return cpus, "" if cpus else f"docker: {asked.stderr.strip()}"
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
-        self.check(spec)
+        _check_network(spec)
         name = f"minicomb-{uuid4().hex}"
         image = name if spec.build else spec.image
         if not image:
@@ -282,6 +310,14 @@ def _variables(env: Mapping[str, str]) -> dict[str, str]:
     return {f"{VARIABLE}{name}": value for name, value in env.items()}
 
 
+def _check_network(spec: SandboxSpec) -> None:
+    if spec.reachable and not spec.network:
+        raise SettingsError(
+            f"docker cannot open a closed network for {', '.join(spec.reachable)} alone; set `network = true`, or "
+            "use another sandbox provider, such as `modal`"
+        )
+
+
 def _check_absolute(folder: str) -> None:
     if not folder.startswith("/"):
         raise ValueError(f'the path of a folder in a sandbox has to be absolute, and "{folder}" is not')
@@ -325,7 +361,8 @@ async def _set_up(image: str, script: str, name: str, *, limit_s: float) -> None
         )
         built = await _docker("build", "--tag", name, folder, limit_s=limit_s)
     if built.exit_code:
-        raise TransientError(f"the setup of the sandbox failed:\n{_end_of_log(built)}")
+        kind = MinicombError if NOT_FOUND.search(_said(built)) else TransientError
+        raise kind(f"the setup of the sandbox failed:\n{_end_of_log(built)}")
 
 
 def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
@@ -360,9 +397,7 @@ async def _docker(
             start_new_session=True,
         )
     except FileNotFoundError:
-        raise SettingsError(
-            "there is no `docker` command; install Docker, or set `use` to another sandbox provider"
-        ) from None
+        raise SettingsError(NO_DOCKER) from None
     try:
         async with asyncio.timeout(limit_s):
             _, output, errors = await asyncio.gather(
@@ -410,7 +445,11 @@ async def _checked(*arguments: str, limit_s: float = LIMIT_S) -> None:
 
 
 def _end_of_log(built: ExecResult) -> str:
+    """What the step that failed printed, and Docker's reason. A terminal has room only for the beginning, so what the
+    log has before that may not be there."""
     log = _said(built)
+    if failed := FAILED.search(log):
+        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|ERROR: ))(.*)$", log, re.MULTILINE))
     return log if len(log) <= LOG_END else "...\n" + log[-LOG_END:].partition("\n")[2]
 
 

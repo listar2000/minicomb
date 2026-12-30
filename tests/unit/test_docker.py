@@ -26,6 +26,16 @@ def docker(tmp_path, monkeypatch):
     return answer
 
 
+def test_docker_has_to_answer_before_a_run_and_may_restart_later(docker, tmp_path):
+    docker(f"[[ ! -e '{tmp_path}/off' ]] && echo 4")
+    provider, spec = DockerProvider(), SandboxSpec(image="nest")
+    provider.check(spec)
+    (tmp_path / "off").touch()
+    provider.check(spec)
+    with pytest.raises(SettingsError):
+        DockerProvider().check(spec)
+
+
 FETCHING = "failed to resolve source metadata for docker.io/library/finch:1: "
 
 

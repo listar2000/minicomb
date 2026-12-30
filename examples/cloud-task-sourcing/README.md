@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 - **Inputs.** An input is one `seed.json` with a question and links to start from, and one is here. Copy `seeds/leader-lease/` under another name and change it. A good question asks how something fails, and has at least one link where that is discussed.
 - **The emulator.** [`emulator.json`](emulator.json) lists what works in Floci 2.2.0. Change it for a newer version, or for another emulator.
 - **The judge's bar.** The criteria and the points are in [`pipeline.py`](pipeline.py).
-- **Where it runs.** On Modal by default. With `--set sandbox.default.use=docker`, it runs on your machine.
+- **Where it runs.** On Modal by default. With `--set sandbox.default.use=docker`, it runs on your machine and needs no Modal account.
 
 ## Run it
 

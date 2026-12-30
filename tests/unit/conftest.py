@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -14,6 +15,17 @@ from types import ModuleType
 import pytest
 
 EXAMPLES = Path(__file__).parents[2] / "examples"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def docker_that_answers(tmp_path_factory) -> Iterator[None]:
+    """A run asks Docker for its number of CPUs before it starts, and no unit test should need Docker for that."""
+    command = tmp_path_factory.mktemp("bin") / "docker"
+    command.write_text("#!/bin/sh\necho 64\n")
+    command.chmod(0o755)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", str(command.parent), prepend=os.pathsep)
+        yield
 
 
 @pytest.fixture

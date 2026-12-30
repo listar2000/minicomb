@@ -6,7 +6,7 @@ Minicomb gives Harbor a task and a solver, and gets back rewards and the files t
 
 ## Your first task
 
-This runs [the first pipeline in the README](../README.md#what-a-pipeline-looks-like) on your machine, with Docker. If you have not used minicomb before, do the [first run](../README.md#a-first-run) first. Then install minicomb again with the extra `harbor`: write `minicomb[harbor]` in the install command.
+This runs [the first pipeline in the README](../README.md#what-a-pipeline-looks-like) on your machine, with Docker. If you have not used minicomb before, do the [first run](../README.md#a-first-run) first. Then install minicomb again with the extra `harbor`: write `minicomb[harbor]` in the install command. Harbor also needs Docker Compose. On Linux, that can be a package of its own: `docker-compose-v2` of Ubuntu, or `docker-compose` of Debian 13.
 
 Save the pipeline as `tasks.py` in an empty folder, and beside it these settings as `minicomb.toml`:
 
@@ -28,7 +28,7 @@ minicomb run tasks.py:environment items/ --out runs/first
 minicomb show runs/first invoices
 ```
 
-The finished task is in `runs/first/results/invoices/task/`.
+The finished task is in `runs/first/results/invoices/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, add `--again rejected` to the `run` command to try once more.
 
 To run many at once, let the agents and the trials work at Modal instead. Add this:
 
@@ -55,7 +55,7 @@ The check `valid` wants these five files, no link that leads out of the task, an
 
 `[trials.options]` is Harbor's own [job configuration](https://docs.harborframework.com/jobs/configs), and minicomb passes it on as it is. Only the tasks, the agents, the number of trials and the folder for the results are not yours to set, because `solve` decides them. A key that Harbor does not know is an error. Write paths in full, because Harbor does not run in the folder of your settings.
 
-`environment.type` says where the trials run, and `[sandbox]` does not count for them. Without it, that is `docker` on your machine. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
+`environment.type` says where the trials run, and `[sandbox]` does not count for them. Without it, that is `docker` on your machine, with [Docker Compose](#your-first-task). It has room for about 30 trials at once, because each has a network of its own. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
 
 `retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service, and after any error that Harbor does not know. When no retry is left, the trial has no reward, and its `error` names the fault. If an error that Harbor does not know is the solver's own, `override_error_policy = { NameOfTheError = { should_retry = false } }` keeps the reward. A refusal or a full context counts as the solver's own failure.
 
