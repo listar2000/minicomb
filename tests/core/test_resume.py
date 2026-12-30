@@ -10,6 +10,8 @@ import sys
 from asyncio import gather
 from dataclasses import dataclass
 
+import pytest
+
 from minicomb import LLM, Agent, Reject, Version, check, step, verify
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
@@ -411,6 +413,32 @@ async def test_redo_starts_the_items_that_called_the_step_again_even_when_done(w
     assert world.state.items["facts"].started_at == started, "it never called the step"
 
 
+@pytest.mark.parametrize("asked", [{"redo": ["write"]}, {"again": ["rejected"]}])
+async def test_what_was_asked_for_again_is_not_forgotten_when_that_run_breaks_off(world, asked):
+    @check
+    def finished(ws):
+        yield "draft.md has no end"
+
+    @step
+    async def write(ws):
+        await Agent("writer").work(ws, "Write a story in draft.md.", until=[finished], attempts=1)
+
+    @step
+    async def pipeline(ws):
+        await write(ws)
+
+    def writer(turn):
+        if turn.chat == 2:
+            raise RuntimeError("the harness broke")
+        turn.write("draft.md", "A start")
+
+    world.agent("writer", writer)
+    ends = [(await world.run_one(pipeline, **options)).status for options in ({}, asked, {})]
+
+    assert ends == ["rejected", "failed", "rejected"]
+    assert len(world.turns("writer")) == 3
+
+
 async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
     ready = False
     ran = []
@@ -467,6 +495,7 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
     @step
     async def measure(ws, writer, rule, sizes):
         await writer.chat(ws).say("Write measured.md.")
+        await ws.run("true")
         fork = ws.fork()
         await fork.write("draft.md", "Draft.")
         return "cm", [Draft(size, fork.version) for size in sizes]

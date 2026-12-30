@@ -14,20 +14,21 @@ NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "requir
 async def test_an_agent_and_the_pipeline_see_each_others_edits_between_turns(world):
     @step
     async def pipeline(ws):
-        async with Agent("helper").chat(ws) as chat:
-            replies = [await chat.say("Start notes.md."), await ws.read("notes.md")]
+        await ws.write("notes.md", "0, ")
+        # `summary.md` need not be there after a reply.
+        async with Agent("helper").chat(ws, writes=["notes.md", "summary.md"]) as chat:
+            replies = [await chat.say("Go on with notes.md."), await ws.read("notes.md")]
             await ws.write("notes.md", "1, ")
             return [*replies, await chat.say("Go on."), await ws.read("notes.md")]
 
     def helper(turn):
-        before = turn.read("notes.md") if turn.exists("notes.md") else ""
-        turn.write("notes.md", f"{before}{turn.number}")
-        return f"Reply to {turn.message}"
+        turn.write("notes.md", f"{turn.read('notes.md')}{turn.number}")
+        return f"Reply to {turn.message.splitlines()[0]}"
 
     world.agent("helper", helper)
     item = await world.run_one(pipeline)
 
-    assert item.value == ["Reply to Start notes.md.", "1", "Reply to Go on.", "1, 2"], item.reason
+    assert item.value == ["Reply to Go on with notes.md.", "0, 1", "Reply to Go on.", "1, 2"], item.reason
     assert item.files == {"notes.md": "1, 2"}
     assert [turn.chat for turn in world.turns("helper")] == [1, 1]
 

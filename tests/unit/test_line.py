@@ -10,7 +10,7 @@ import pytest
 
 from minicomb.engine import line
 from minicomb.engine.copies import Copies
-from minicomb.engine.trees import Committed, new_id
+from minicomb.engine.trees import new_id
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
 from minicomb.workspace import kept_version
@@ -327,25 +327,19 @@ async def test_a_folder_of_the_record_can_be_copied_and_not_changed(start, tmp_p
 
 
 async def test_calls_that_are_reused_together_start_from_the_same_files(start):
-    """Reusing a call may take no time at all. If the next one then started from what it landed, it would have another
-    key, and its agent would work again."""
+    """C7. Reusing a call takes hardly any time, but no landing may be over before the other tasks have begun. Otherwise
+    the next call would start from what it landed and have another key, and its agent would work again."""
     ws = await start({"a": "1"})
-    ended = []
+    ended, seen = [], []
     for name in "bcd":
         mine = await line.branch(ws)
         await mine.write(name, name)
         ended.append(line.commits(mine))
-    history = ws.line.item.history.history
-    land, seen = history.land, []
-
-    async def land_at_once(onto, base, end, id, **limits):
-        return Committed(end) if onto == base else await land(onto, base, end, id, **limits)
 
     async def call(base, end):
-        seen.append(await line.digest(await line.branch(ws)))
+        seen.append(line.commits(await line.branch(ws)))
         await line.land_commits(ws, base, end)
 
-    history.land = land_at_once
     await asyncio.gather(*(call(*commits) for commits in ended))
     assert len(seen) == 3 and len(set(seen)) == 1
     assert await ws.files() == ["a", "b", "c", "d"]
