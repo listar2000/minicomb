@@ -9,14 +9,13 @@ import os
 import pytest
 import pytest_asyncio
 
+from minicomb.engine import layers
 from minicomb.protocols import SandboxSpec
 from minicomb.settings import load_plugin
 from tests.live.needs import CLOUDS, needs
 from tests.support.history_rules import *  # noqa: F403
 from tests.support.makers import Machines
 from tests.support.random_history import work_at_random
-
-layers = pytest.importorskip("minicomb.engine.layers")
 
 SEED = int(os.environ.get("MINICOMB_SEED", 1))
 SECONDS = float(os.environ.get("MINICOMB_SECONDS", 120))
