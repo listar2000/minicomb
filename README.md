@@ -20,7 +20,8 @@ author, judge, solver = Agent("author"), Agent("judge"), Agent("solver")
 
 WRITE = """
 Write a Harbor task for the idea below, and make up the program and the data that it needs.
-Put task.toml at the top of your folder. Leave the task's network on.
+Your working folder is the task: task.toml goes straight into it, not into a folder of its own.
+Leave the task's network on.
 """
 HARDEN = "All four solvers passed. See how, and add a fair difficulty that they would miss."
 
