@@ -50,6 +50,7 @@ def project(tmp_path, monkeypatch) -> None:
             "only with Claude models",
         ),
         (FAR + WRITER + "env = { A = 'b' }\n" + CLOSED, "docker cannot open a closed network for models.example"),
+        (FAR + WRITER + "privileged = true", "agent.writer: `privileged` works only .* and not with `docker`"),
         (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",
@@ -70,7 +71,7 @@ async def test_an_agent_that_cannot_work_with_its_other_settings_is_refused(text
         ),
         (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
         (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
-        (FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }', "For a solver: it cannot have `env` or `pass_env`"),
+        (FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }', "it cannot have `env`, `pass_env` or `privileged`"),
         ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],
 )

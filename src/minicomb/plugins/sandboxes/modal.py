@@ -137,8 +137,7 @@ class ModalProvider:
 
     async def stop(self, id: str) -> None:
         with _modal_errors(), suppress(modal.exception.NotFoundError):
-            sandbox = await modal.Sandbox.from_id.aio(id)
-            await sandbox.terminate.aio()
+            await modal.Sandbox.from_id(id).terminate.aio()
 
     async def forget(self, saved: str) -> None:
         with _modal_errors(), suppress(modal.exception.NotFoundError):
