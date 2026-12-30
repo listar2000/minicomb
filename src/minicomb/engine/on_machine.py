@@ -36,10 +36,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import uuid
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -245,7 +246,7 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
         os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{new}/docker")
     _new_network(view)
-    _store(f"{new}/view.json", {**spec, "is_laid_out": False, "shows": None, "over": 0, "answers": {}})
+    _store(f"{new}/view.json", {**spec, "is_laid_out": False, "shows": None, "over": 0, "answers": {}, "left": None})
     os.rename(new, f"{VIEWS}/{view}")
 
 
@@ -305,7 +306,8 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> 
         MC.make(id, now["at"], trees.under(now["folder"], changed))
     kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
     done = asdict(trees.committed(id if changed else now["at"], kinds))
-    _store(f"{VIEWS}/{view}/decision.json", {"id": id, "done": done, "beside": [*turn.left_out]})
+    rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back]}
+    _store(f"{VIEWS}/{view}/decision.json", {"id": id, "done": done, **rest})
 
 
 def _finish_commit(view: str) -> None:
@@ -318,7 +320,8 @@ def _finish_commit(view: str) -> None:
     now = _load(f"{path}/view.json")
     if id not in now["answers"]:  # Else it was killed after that, and what is there now is of a later turn.
         _leave_only(f"{path}/workspace/up", decision["beside"])
-        now = {**now, "at": done["commit"], "is_laid_out": False, "answers": {id: done}}
+        left = {"left": done["commit"], "put_back": decision["put_back"]}
+        now = {**now, **left, "at": done["commit"], "is_laid_out": False, "answers": {id: done}}
         _store(f"{path}/view.json", now)
     os.unlink(f"{path}/decision.json")
     _sweep()
@@ -538,7 +541,10 @@ def _process(command: Sequence[str], cwd: str, env: Mapping[str, str], privilege
 def _lay_out(view: str, now: Mapping[str, Any]) -> None:
     """Let a view show its commit in its workspace. What earlier turns left beside the commit gives way."""
     path, folder = f"{VIEWS}/{view}", f"{SHOWN}/{view}/workspace"
-    old, new = (_shown(trees.inside(MC.tree(at), now["folder"]), now) for at in (now["shows"], now["at"]))
+    old, new, left = (_shown(trees.inside(MC.tree(now[at]), now["folder"]), now) for at in ("shows", "at", "left"))
+    if now["left"]:  # What the last turn did not leave so is new to this view, and a build in it has to notice that.
+        others = {*trees.difference(left, new), *now["put_back"]} & new.keys()
+        new |= {name: replace(new[name], time=time.time_ns()) for name in others}
     _make_room(f"{path}/workspace/up", new, trees.folders_of(new))
     _store(f"{path}/view.json", {**now, "shows": None})  # Until this has come to its end.
     if not now["shows"]:

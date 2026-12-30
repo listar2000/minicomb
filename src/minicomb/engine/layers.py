@@ -158,8 +158,9 @@ class Layers:
                 settling.cancel()
                 lost.cancel()
         self.home.closed.set()
-        if self._saving:
-            self._saving.cancel()
+        if saving := self._saving:
+            saving.cancel()
+            await asyncio.wait({saving}, timeout=STOP_LIMIT_S)
         if self._machine:
             limit_s = LOST_LIMIT_S if self.home.lost.is_set() else STOP_LIMIT_S
             await to_the_end(self._stop(self._machine, limit_s))
@@ -181,7 +182,9 @@ class Layers:
                 new, contents = {}, {}
         read = self.home.store.place
         blobs = await in_thread(lambda: [base64.b64encode(read(hash).read_bytes()).decode() for hash in contents])
-        said = await self.ask(do, **arguments, new={"commits": new, "blobs": blobs, "uploaded": None})
+        if new:
+            arguments["new"] = {"commits": new, "blobs": blobs, "uploaded": None}
+        said = await self.ask(do, **arguments)
         self._commits |= new.keys()
         return said
 
@@ -255,7 +258,7 @@ class Layers:
         spec, noted = self._spec("default"), self.home.store.folder / "settings"
         settings = await in_thread(_settings_of, spec)
         if self._saved:
-            with suppress(SaveGone):
+            try:
                 machine, safe = await self._new_machine(spec, self._saved)
                 if self.home.reads_only or noted.read_text() == settings:
                     self._commits, self._safe = {*safe}, safe
@@ -266,6 +269,9 @@ class Layers:
                         await self._bring(machine, missing, self.home.store)
                 finally:
                     await to_the_end(self._stop(machine))
+            except SaveGone:
+                if self.home.reads_only:
+                    raise
             self._saved = None
         machine, _ = await self._new_machine(spec, None)
         await in_thread(noted.write_text, settings)

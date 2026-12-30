@@ -328,6 +328,19 @@ except RuntimeError:
     assert (await view.exec("echo lives")).stdout == "lives\n"
 
 
+async def test_a_folder_that_an_earlier_turn_left_moves_file_by_file(view):
+    """OverlayFS could note that it was renamed, but nobody here would read that. So it refuses, and `mv` copies."""
+    await view.exec("mkdir d; echo 1 > d/a; echo 1 > d/b")
+    before = (await view.commit(new_id())).commit
+    renamed = await view.exec("""python3 -c "import os; os.rename('d', 'e')" """)
+    assert "cross-device" in renamed.stderr
+    assert not (await view.exec("mv d e && echo 2 > e/a")).exit_code
+    end = await view.commit(new_id())
+    assert [end.added.first, end.deleted.first] == [("e/a", "e/b"), ("d/a", "d/b")]
+    for at, seen in (before, "d/a:1\nd/b:1\n"), (end.commit, "e/a:2\ne/b:1\n"):
+        assert (await (await view.history.open(at, ViewSpec())).exec("grep -r . | sort")).stdout == seen
+
+
 async def test_what_is_too_deep_for_a_commit_is_not_lost_in_silence(view):
     """W1. Whether the commit has the file or `left_out` names it is left open."""
     deep = "import os\nfor _ in range(50): os.mkdir('d' * 100); os.chdir('d' * 100)\nopen('deep', 'w').close()"
@@ -429,7 +442,7 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
         return time.monotonic()
 
     async def all_is_saved() -> None:
-        while view.history._saving:
+        while view.history.views._saving:
             await asyncio.sleep(0.01)
 
     await all_is_saved()
@@ -582,10 +595,41 @@ async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypa
     start = Starts(tmp_path)
     monkeypatch.setattr(start, "saves", ())  # Nothing can be appended.
     history = start()
-    await history.open(await history.begin(None, new_id()), ViewSpec())
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("touch a")
+    made = asyncio.create_task(view.commit(new_id()))
     while not start.losses:
         await asyncio.sleep(0.01)
     assert start.losses == ["'tuple' object has no attribute 'append'"]
+    await history.close()
+    await asyncio.wait({made})
+
+
+async def test_what_was_made_here_during_a_save_stays_here(tmp_path, monkeypatch):
+    """F7. The machine had it before the save ended, but not when it began."""
+    start = Starts(tmp_path)
+    history = start()
+    first = await history.begin(None, new_id())
+    view = await history.open(first, ViewSpec(writes=None))
+    save, is_saving, may_end = this_machine.OneFolder.save, asyncio.Event(), asyncio.Event()
+
+    async def slow(*given: Any) -> str:
+        saved = await save(*given)
+        is_saving.set()
+        await may_end.wait()
+        return saved
+
+    monkeypatch.setattr(this_machine.OneFolder, "save", slow)
+    await view.exec("echo 1 > a")
+    turn = (await view.commit(new_id())).commit
+    await is_saving.wait()
+    await history.change(first, [Write("b", b"2")], here := new_id())
+    await history.open(here, ViewSpec())
+    may_end.set()
+    await history.close()
+    history = start()
+    assert await history.has([turn, here]) == [True, True]
+    assert await history.read(here, "b") == b"2"
     await history.close()
 
 
