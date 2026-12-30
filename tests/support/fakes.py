@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import suppress
@@ -222,7 +223,8 @@ class FakeSandbox:
     async def stop(self) -> None:
         self.stopped = True
         self._end_all()
-        shutil.rmtree(self._root, ignore_errors=True)
+        # Python before 3.13 cannot remove folders that are a thousand deep.
+        subprocess.run(["rm", "-rf", self._root], check=False)
 
     def lose(self) -> None:
         """End it without a warning, as a platform may."""
