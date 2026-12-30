@@ -37,7 +37,7 @@ class Secrets:
             return value
         if isinstance(value, Mapping):
             return {self.clean(name): self.clean(each) for name, each in value.items()}
-        if isinstance(value, list | tuple):
+        if isinstance(value, (list, tuple)):
             return [self.clean(each) for each in value]
         return value
 
