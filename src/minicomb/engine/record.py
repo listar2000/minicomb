@@ -185,7 +185,7 @@ def is_record(path: Path) -> bool:
 
 def _read_run(record: Path) -> dict[str, Any]:
     """What `run.json` says. Raise `SettingsError` if the record has another format than this version writes."""
-    run = json.loads((record / "run.json").read_bytes())
+    run = _read_json(record / "run.json")
     # The first two versions wrote neither of the two, and v0.1.0 no command.
     run = ({"format": 1, "version": "0.1.1"} if "command" in run else {"format": 0, "version": "0.1.0"}) | run
     if run["format"] != FORMAT:
@@ -211,6 +211,8 @@ class Turn(NamedTuple):
     commit: CommitId
     attempts: int
     """The attempts used by then."""
+    text: str
+    """The last message of its agent."""
 
 
 @dataclass(frozen=True)
@@ -239,6 +241,8 @@ class SavedCall:
     """The commits that `result` names."""
     turns: Sequence[Turn] = ()
     """Those of a loop, so that it can go on after one of them."""
+    steps: Sequence[str] = ()
+    """The names of the steps that ran in it, such as in a check, and that have no saved call of their own."""
     problems: Sequence[str] = ()
     rejection: str | None = None
     """The class of the `Reject`. `result` then holds its attributes."""
@@ -276,7 +280,7 @@ class SavedCall:
     def as_record(self) -> CallRecord:
         assert self.outcome != "cut off"
         chat = self.folder / "chat.json"
-        messages = json.loads(chat.read_bytes()) if chat.exists() else []
+        messages = _read_json(chat) if chat.exists() else []
         return CallRecord(
             self.name,
             self.step,
@@ -344,7 +348,7 @@ class ItemWriter:
         its rejections, but a loop that was rejected can go on."""
         for call in self._calls():
             forgiven = forgive and call.until_again
-            if not steps_in(call.step).isdisjoint(redo) or (forgiven and not call.turns):
+            if not {*steps_in(call.step), *call.steps}.isdisjoint(redo) or (forgiven and not call.turns):
                 _delete(call.folder)
             elif forgiven:
                 call = call.cut_off([turn._replace(attempts=0) for turn in call.turns])
@@ -607,14 +611,14 @@ def _is_unused(folder: Path) -> bool:
 
 def _outcome(folder: Path) -> dict[str, Any] | None:
     path = folder / "outcome.json"
-    return json.loads(path.read_bytes()) if path.exists() else None
+    return _read_json(path) if path.exists() else None
 
 
 def _kept(folder: Path) -> _Kept:
     path = folder / _MACHINE
     if not path.exists():
         return _Kept()
-    told = json.loads(path.read_bytes())
+    told = _read_json(path)
     machines, save = {id: Machine(**machine) for id, machine in told["machines"].items()}, told["save"]
     return _Kept(machines, save and Save(save["id"], Machine(**save["machine"]), save["until"]))
 
@@ -624,7 +628,7 @@ def _saved_calls(folder: Path) -> list[SavedCall]:
     calls = []
     for path in sorted((path for path in folder.glob(f"{CALLS}/*") if not path.name.startswith(".")), key=_number):
         with suppress(FileNotFoundError):  # A run may replace a call while someone reads the record.
-            told = json.loads((path / _CALL).read_bytes())
+            told = _read_json(path / _CALL)
             turns = [Turn(*turn) for turn in told.pop("turns")]
             calls.append(SavedCall(**told, turns=turns, folder=path))
     replaced = {call.replaces for call in calls}
@@ -651,6 +655,13 @@ def _as_json(call: SavedCall) -> dict[str, Any]:
 def _to_bytes(value: Any) -> bytes:
     # A file name that is not UTF-8 has characters that cannot be encoded. As JSON escapes, they survive.
     return json.dumps(value, ensure_ascii=False).encode(errors="backslashreplace")
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_bytes())
+    except ValueError as error:  # A run that is killed leaves no such file.
+        raise MinicombError(f"{path} is damaged ({error}); if the record was copied, copy it again") from error
 
 
 def _write_json(path: Path, value: Any) -> None:

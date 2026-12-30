@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import base64
 import bisect
-import collections
 import contextlib
 import fcntl
 import functools
@@ -65,6 +64,11 @@ SECRET = b"[secret]"
 OPAQUE = "trusted.overlay.opaque"
 """On a folder in a layer, it hides what older layers have in this folder."""
 
+HIDDEN = (TOP, "/run/netns", "/run/mount", "/state/exec")
+"""What a view does not see of the machine: other views and commits, and, where Sail keeps it, what each command has
+said. Nothing else on the machine changes after `prepare`. It must not, because the views stand on it, and OverlayFS
+wants what is under it to stay as it is."""
+
 RIGHTS = (
     "CHOWN DAC_OVERRIDE FSETID FOWNER SETGID SETUID SETPCAP "
     "NET_BIND_SERVICE NET_RAW SYS_CHROOT KILL AUDIT_WRITE SETFCAP"
@@ -74,6 +78,9 @@ must not see."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
+MOST_PROCESSES = 16_384
+"""How many processes and threads a view may have, so that others can still start some. It is half of what Linux allows
+a whole machine by default, and far more than any honest build has."""
 
 Entry = list[Any]
 """A file or link: the SHA-256 of its content, its size, whether it can be executed, and for a link, where it leads."""
@@ -105,11 +112,11 @@ def prepare(settings: str) -> dict[str, Any]:
     _sweep()
     if not os.path.exists(SETTINGS):
         _store(SETTINGS, settings)
-    with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
-        setting.write("1")
-    ours = "10.77.0.0/16"
-    _rule("nat", "POSTROUTING", "-s", ours, "!", "-d", ours, "-j", "MASQUERADE")
-    _rule("filter", "FORWARD", "-s", ours, "-d", ours, "-j", "DROP")
+    try:
+        _prepare_networks()
+        _try_box()
+    except (OSError, RuntimeError) as error:
+        raise Problem("machine", str(error)) from error
     return {"commits": sorted(safe), "first": _load(FIRST), "settings": _load(SETTINGS)}
 
 
@@ -117,9 +124,22 @@ def _check_tools() -> None:
     missing = [tool for tool in ("bash", "ip", "iptables", "mount", "unshare", CRUN[0]) if not shutil.which(tool)]
     if missing:
         raise Problem("image", f"has no {' and no '.join(map(os.path.basename, missing))}")
-    with open("/proc/filesystems") as known:
-        if "\toverlay\n" not in known.read():
-            raise Problem("machine", "has no OverlayFS")
+
+
+def _prepare_networks() -> None:
+    with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
+        setting.write("1")
+    ours = "10.77.0.0/16"
+    _rule("nat", "POSTROUTING", "-s", ours, "!", "-d", ours, "-j", "MASQUERADE")
+    _rule("filter", "FORWARD", "-s", ours, "-d", ours, "-j", "DROP")
+
+
+def _try_box() -> None:
+    """Start the box of an empty view and end it, so that a machine where that fails is refused at once."""
+    view = uuid.uuid4().hex
+    _make_view(view, {"folder": ".", "reading": {}, "memory_mb": 64, "layers": [_new_folder("no-files")]})
+    _start(view, 1)
+    close(view)
 
 
 def _rule(table: str, chain: str, *rule: str) -> None:
@@ -354,17 +374,21 @@ def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
         if not os.path.exists(f"{VIEWS}/{view}"):
             for commit, folder in ((spec["at"], spec["folder"]), *spec["reading"].values()):
                 _check_folder(commit, folder)
-            stage = _new_folder(view)
-            for folder in ("workspace", "system", *(f"reading/{name}" for name in spec["reading"])):
-                for part in ("up", "all", "shown"):
-                    os.makedirs(f"{stage}/{folder}/{part}")
-            hidden = f"{stage}/system/up{TOP}"  # So a view does not see where the views are.
-            os.makedirs(os.path.dirname(hidden), exist_ok=True)
-            os.mknod(hidden, stat.S_IFCHR, 0)
-            now = {**spec, "layers": None, "network": _new_network(), "over": 0, "answers": {}}
-            _store(f"{stage}/view.json", now)
-            os.rename(stage, f"{VIEWS}/{view}")
+            _make_view(view, {**spec, "layers": None})
     return {}
+
+
+def _make_view(view: str, spec: Mapping[str, Any]) -> None:
+    stage = _new_folder(view)
+    for folder in ("workspace", "system", *(f"reading/{name}" for name in spec["reading"])):
+        for part in ("up", "all", "shown"):
+            os.makedirs(f"{stage}/{folder}/{part}")
+    for hidden in filter(os.path.exists, HIDDEN):
+        os.makedirs(os.path.dirname(f"{stage}/system/up{hidden}"), exist_ok=True)
+        os.mknod(f"{stage}/system/up{hidden}", stat.S_IFCHR, 0)
+    _new_network(view)
+    _store(f"{stage}/view.json", {**spec, "over": 0, "answers": {}})
+    os.rename(stage, f"{VIEWS}/{view}")
 
 
 def move(view: str, to: str, box: int) -> dict[str, Any]:
@@ -383,8 +407,7 @@ def close(view: str) -> dict[str, Any]:
         now = _load(f"{VIEWS}/{view}/view.json")
         if now:
             _run([*CRUN, "delete", "--force", view])
-            subprocess.run(["ip", "link", "del", now["network"]], capture_output=True, check=False)
-            subprocess.run(["ip", "netns", "del", now["network"]], capture_output=True, check=False)
+            _end_network(view)
             _discard(f"{VIEWS}/{view}")
             _sweep()
     return {}
@@ -544,15 +567,15 @@ def _replace(source: str, to: str, key: bytes) -> None:
 
 
 def _own(sources: Mapping[str, str], changed: Index, copies: str) -> dict[str, str]:
-    """The same `sources`, fit to be files of a commit. A file that also has a name which does not go into the commit is
-    copied, because whoever changes it under that name would change the commit."""
+    """The same `sources`, fit to be files of a commit. A file with more than one name is copied, because whoever
+    changes it under one name would change it under the others."""
     own = dict(sources)
-    names = [name for name in sources if (entry := changed[name]) and entry[3] is None]
-    known = collections.Counter(os.lstat(sources[name]).st_ino for name in names)
-    for number, name in enumerate(names):
-        source, status = sources[name], os.lstat(sources[name])
+    for number, (name, source) in enumerate(sources.items()):
+        entry, status = changed[name], os.lstat(source)
+        if not entry or entry[3] is not None:
+            continue
         mode = 0o755 if status.st_mode & 0o100 else 0o644
-        if known[status.st_ino] < status.st_nlink:
+        if status.st_nlink > 1:
             own[name] = f"{copies}/own-{number}"
             _copy(source, own[name], mode)
         else:
@@ -709,12 +732,13 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
         "linux": {
             "namespaces": [
                 *({"type": kind} for kind in ("pid", "ipc", "uts", "mount", "cgroup")),
-                {"type": "network", "path": f"/run/netns/{now['network']}"},
+                {"type": "network", "path": f"/run/netns/{view}"},
             ],
             "cgroupsPath": f"/mc/{view}",
             # When the programs of a view want more, Linux kills the largest of them, and nothing else.
             "resources": {
                 "memory": {"limit": now["memory_mb"] << 20},
+                "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": False, "access": "rwm"}],
             },
             "maskedPaths": ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"],
@@ -773,35 +797,36 @@ def _paths(layers: Iterable[str]) -> list[str]:
     return [f"{COMMITS}/{layer}" for layer in layers]
 
 
-def _new_network() -> str:
+def _new_network(view: str) -> None:
     """A network of its own for a view, with ports of its own and a way out through the machine's."""
-    number = 1
-    while not _is_new_network(f"mc{number}"):
-        number += 1
-    name = f"mc{number}"
+    _end_network(view)  # Of an `open_view` that was broken off.
+    _run(["ip", "netns", "add", view])
+    number = next(number for number in itertools.count(1) if _is_new_link(f"mc{number}", view))
     outer, inner = (f"10.77.{number // 64}.{number % 64 * 4 + end}" for end in (1, 2))
     commands = f"""\
-        link add {name} type veth peer name eth0 netns {name}
-        addr add {outer}/30 dev {name}
-        link set {name} up"""
-    subprocess.run(["ip", "-batch", "-"], input=commands, capture_output=True, text=True, check=True)
-    commands = f"""\
-        addr add {inner}/30 dev eth0
-        link set lo up
-        link set eth0 up
-        route add default via {outer}"""
-    subprocess.run(["ip", "-n", name, "-batch", "-"], input=commands, capture_output=True, text=True, check=True)
-    return name
+ip -batch - <<< 'addr add {outer}/30 dev mc{number}
+    link set mc{number} up'
+ip -n {view} -batch - <<< 'addr add {inner}/30 dev eth0
+    link set lo up
+    link set eth0 up
+    route add default via {outer}'"""
+    _run(["bash", "-ec", commands])
 
 
-def _is_new_network(name: str) -> bool:
-    """Make a network, unless there is one of this name."""
-    if os.path.exists(f"/run/netns/{name}"):
+def _is_new_link(name: str, view: str) -> bool:
+    """Make the link from the machine to the network of a view, unless there is one of this name."""
+    if os.path.exists(f"/sys/class/net/{name}"):
         return False
-    made = subprocess.run(["ip", "netns", "add", name], capture_output=True, text=True, check=False)
+    link = ["ip", "link", "add", name, "type", "veth", "peer", "name", "eth0", "netns", view]
+    made = subprocess.run(link, capture_output=True, text=True, check=False)
     if made.returncode and "exists" not in made.stderr:
         raise RuntimeError(f"no network for a view: {made.stderr}")
     return not made.returncode
+
+
+def _end_network(view: str) -> None:
+    """End the network of a view, if there is one. With it goes its link to the machine's."""
+    subprocess.run(["ip", "netns", "del", view], capture_output=True, check=False)
 
 
 # Small things

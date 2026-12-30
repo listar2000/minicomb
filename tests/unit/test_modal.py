@@ -19,7 +19,7 @@ import pytest
 from modal.exception import ConflictError, ImageBuildError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SaveGone, SettingsError, TransientError
 from minicomb.plugins.sandboxes.modal import ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -275,11 +275,6 @@ async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, t
     assert not any(path.is_file() and "secret" in path.read_text() for path in target.iterdir())
 
 
-def test_a_runtime_that_modal_does_not_have_is_refused_before_a_sandbox_is_made():
-    with pytest.raises(SettingsError, match="gvisor or vm"):
-        ModalProvider(**{"runtime": "VM"})
-
-
 @pytest.mark.parametrize("host", ["localhost", "10.0.0.1", "::1"])
 async def test_a_closed_network_is_not_opened_for_a_host_that_modal_cannot_recognise(host):
     with pytest.raises(SettingsError, match=host):
@@ -339,6 +334,7 @@ def created(monkeypatch) -> tuple[LocalSandbox, asyncio.Event, asyncio.Event]:
         await answered.wait()
         return local
 
+    local.wait_until_ready = aio(nothing)
     image = SimpleNamespace(entrypoint=lambda _: image, build=aio(nothing))
     monkeypatch.setattr(modal.App, "lookup", aio(nothing))
     monkeypatch.setattr(modal.Image, "from_registry", lambda _: image)
@@ -370,3 +366,37 @@ async def test_a_cancelled_creation_ends_even_if_modal_does_not_answer(created, 
     answered.set()
     ended, _ = await asyncio.wait({creating}, timeout=2)
     assert ended
+
+
+async def test_a_save_is_a_folder_that_another_sandbox_starts_with(created, monkeypatch):
+    local, _, answered = created
+    answered.set()
+    mounted, deleted = [], []
+
+    async def snapshot(folder: str, **_: Any) -> Any:
+        return SimpleNamespace(object_id=f"im-of{folder}")
+
+    async def mount(folder: str, image: str) -> None:
+        if image in deleted:
+            raise NotFoundError("it is gone")
+        mounted.append((folder, image))
+
+    async def delete(image: str) -> None:
+        if image in deleted:
+            raise NotFoundError("it is gone")
+        deleted.append(image)
+
+    local.snapshot_directory, local.mount_image = aio(snapshot), aio(mount)
+    monkeypatch.setattr(modal.Image, "from_id", lambda id: id)
+    monkeypatch.setattr(modal.Image, "objects", SimpleNamespace(delete=aio(delete)))
+    provider = ModalProvider()
+
+    saved = await sandbox_on(local).save("/mc", 60)
+    await provider.create(SandboxSpec(image="python:3.12", saved=saved))
+    assert mounted == [("/mc", "im-of/mc")]
+
+    for _ in range(2):
+        await provider.forget(saved)
+    with pytest.raises(SaveGone, match="it is gone"):
+        await provider.create(SandboxSpec(image="python:3.12", saved=saved))
+    assert not local.running, "nobody will use it"

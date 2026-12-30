@@ -9,16 +9,19 @@ runs/june/
 ├── results/<id>/         what the pipeline made, for each item that is done
 ├── harbor/               what Harbor wrote about each trial, if there were any
 └── items/<id>/
-    ├── workspace/        its files after the last step that finished
     ├── outcome.json      status, reason, problems, value, and a hash of its input
-    └── calls/            saved calls: their files, problems, chat and sessions
+    ├── workspace/        for a rejected or failed item, the files that its pipeline had
+    ├── last-attempt/     for a rejected item, the files that were turned down
+    ├── calls/            saved calls: their problems, chat and sessions
+    ├── history/          the item's files at each point, as far as they are on this computer
+    └── machine.json      its sandboxes that run, and its last save
 ```
 
-What you can use from outside is `results/<id>/`, `items/<id>/workspace/`, `items/<id>/outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads all of it.
+What you can use from outside is `results/<id>/`, `items/<id>/workspace/`, `items/<id>/last-attempt/`, `items/<id>/outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads all of it.
 
-`results/<id>/` holds the files that match the `makes` of the pipeline's own step, or all of them if it has none. It is a copy, so `results/` is all you need to pass on. A link to a file arrives as that file. A link to a folder, or out of the workspace, is left out. Only an item that is done has a folder there. (If the run crashes in the moment when an item ends, the folder may come without the `done`, until the item runs again.)
+`results/<id>/` holds the files that match the `writes` of the pipeline's own step, or all of them if it has none. It is a copy, so `results/` is all you need to pass on. A link stays a link if it leads to something that is there too. One to another file of the step arrives as that file, and any other is left out. Only an item that is done has a folder there. (If the run crashes in the moment when an item ends, the folder may come without the `done`, until the item runs again.)
 
-`workspace/` follows every step on the item's own files, inner ones too, but not steps on forks. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
+While an item runs, its files are in its sandboxes and in `history/`, whose form is private. They come here when it ends: those of a rejected or failed item to `workspace/`, as the pipeline's own step had them, without what was only in a fork or in a step that did not finish. `last-attempt/` has what the loop or step that ended a rejected item had made. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
 If the [harness](harnesses/README.md) keeps sessions, the folder of a saved call also has `sessions/`, with a file for each chat with an agent in that call, also a judge's. There you see how the agent worked: what the model thought, each command and what it printed. Each line is one entry, in the harness's own form. A long chat can take a megabyte. A session is saved after each turn of a loop, so you also find it when an item fails later. Look in the folder then, because `open_record` leaves out a loop that was cut off. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
 
@@ -30,13 +33,15 @@ No key that `key_env` or `pass_env` names in the settings is written to the reco
 
 Running a command again with the same `--out` resumes the run. Items that are done or rejected keep their status. The others start again and reuse their saved calls.
 
-These calls are saved when they finish: `agent.work`, `verify`, `solve`, and any step that calls none of these and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved.
+These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.run` that ended with exit code 0, and any step that calls none of the first three and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved.
 
 A saved call is reused when everything it depends on is the same:
 
-- the files it was given, and its arguments;
+- the files that it can see, which `sees` can narrow, and its arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
+
+And the files that it made have to be there still: see [below](#where-the-files-are).
 
 So if you change a late step, a rerun keeps the earlier calls and continues from there. No other setting counts, so you can raise `turn_timeout_s`, or use the same model from another provider, or another sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
@@ -48,11 +53,27 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 `--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done.
 
-Five limits follow:
+### Where the files are
+
+This depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`.
+
+- **At Docker and Modal,** they are in `history/` on this computer, and stay there with the record.
+- **At Sail,** an item has one machine, and its files are there. After each turn and each step, Sail saves the machine in the background, and keeps the newest save for 30 days, also when the item has ended. A run that goes on starts from it.
+
+If a machine is lost during the run, its item starts again from the last save at once, and reuses the calls whose files that save has. Its page says how often this happened. It fails when three starts, one after the other, found nothing more to reuse than the one before.
+
+After 30 days, the save is gone. The item can still run again, but it makes and pays for all its calls anew, and `run` says before it starts how many these are. The results and the chats stay.
+
+A run that goes on needs the same `use` in `[sandbox.default]`, because another provider does not have the files. The other settings there may change.
+
+A run that is killed cannot stop its sandboxes. `machine.json` names them, `show` lists them, and the next run with the same `--out` stops them. If there is none, each ends by itself after its `lifetime_s`.
+
+### What it cannot see
 
 - An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own. That includes a timestamp, because files that differ each time make every later call differ too.
 - Minicomb cannot see a change in a helper function that a step or check calls. Use `--redo STEP`.
 - Minicomb cannot see a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.
+- A `Path` that you pass to a step counts by its name, and not by what is in the file. Copy the file into the workspace, or pass its text.
 - Minicomb reads the source of a step or check when Python defines it. If it is defined inside a function, that happens during the run, so do not edit the file until the run has ended.
 - A value from the record is a copy. An object that was in it twice is there as two.
 

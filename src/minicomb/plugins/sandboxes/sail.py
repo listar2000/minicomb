@@ -344,7 +344,8 @@ def _sail_errors() -> Iterator[None]:
         said = f"Sail: {str(error) or type(error).__name__}"
         if isinstance(error, PermissionDeniedError):
             raise SettingsError(f"{said}. The key comes from SAIL_API_KEY.") from error
-        if isinstance(error, SailboxTerminatedError | SailboxHostLostError):
+        # For a sandbox that is only just being stopped, there is no error of its own.
+        if isinstance(error, SailboxTerminatedError | SailboxHostLostError) or "cannot be resumed" in said:
             raise SandboxEnded(said) from error
         # 429 also means that the account has as many sandboxes as it may have, and that passes as others stop.
         if (
