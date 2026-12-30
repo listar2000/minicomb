@@ -82,6 +82,7 @@ def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> bool:
     except SettingsError as error:
         if problem := _why_no_solver(agent, provider, plugins):
             raise SettingsError(str(error) if is_known else f"{error}. For a solver: {problem}") from None
+        return False
     return is_known and getattr(plugins.get("harness", agent.harness), "asks_like_an_llm", False)
 
 

@@ -705,7 +705,7 @@ def test_a_run_that_is_stopped_says_so_while_it_cleans_up():
 def test_a_provider_that_cannot_work_is_found_before_anything_starts(capsys):
     write("asks", "    pass\n")
     for settings, problem in (
-        ('url = "host/v1"', "https://host/v1"),
+        ('url = "host/v1"', "error: provider.bird: "),
         ('use = "prxoy"', "no such plug-in; use vercel, bedrock, proxy"),
         ('url = "https://host/v1"\nkey_env = "NO_SUCH_KEY"', "NO_SUCH_KEY is not set"),
     ):

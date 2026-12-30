@@ -83,7 +83,9 @@ class HarborRunner:
         """Harbor itself checks the options of its agents."""
         if solver.harness not in (names := AgentFactory.registered_names()):
             raise SettingsError(f'Harbor has no agent "{solver.harness}"; {instead(solver.harness, names)}')
-        config = AgentConfig(**_agent(solver, provider, "KEY", limited=True))
+        # A plug-in of someone's own may give the address only later. Harbor takes none for a wrong one.
+        reached = provider if provider.url else replace(provider, url="https://not.known.yet")
+        config = AgentConfig(**_agent(solver, reached, "KEY", limited=True))
         try:
             AgentFactory.run_preflight(config, skip_credential_checks=True)
             runs_here = not issubclass(AgentFactory.get_agent_class_from_config(config), BaseInstalledAgent)

@@ -7,6 +7,7 @@ import pytest
 
 from minicomb import Agent, SettingsError, step
 from minicomb.engine.runner import check_run
+from minicomb.providers import ProviderSettings
 from minicomb.settings import load_settings
 
 HERE = '[provider.proxy]\nurl = "http://127.0.0.1:9/v1"\n'
@@ -81,6 +82,24 @@ async def test_a_solver_may_have_a_sandbox_that_it_does_not_use(service):
     pytest.importorskip("harbor")
     solver = '[agent.solver]\nharness = "terminus-2"\nmodel = "proxy:small"\nsandbox = "big"\n'
     await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.big]\nmemory_mb = 8192')
+
+
+async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_gives_it():
+    own = '[provider.proxy]\nuse = "tests.support.fakes:FakeEndpoint"\n'
+    await check(f'{own}url = "http://localhost:9/v1"\n{WRITER}')
+    pytest.importorskip("harbor")
+    for harness in "terminus-2", "codex":
+        await check(f'{own}{WRITER}harness = "{harness}"')
+
+
+async def test_a_solver_is_not_checked_as_if_it_were_an_agent_with_the_same_harness(service, monkeypatch):
+    """Harbor's `pi` can use other APIs than minicomb's."""
+    pytest.importorskip("harbor")
+    monkeypatch.setattr(ProviderSettings, "is_here", False)  # Both work in a sandbox, which must seem to reach it.
+    text = f'[provider.proxy]\nurl = "{service}"\n{WRITER}'
+    with pytest.raises(SettingsError, match='it has no model "some/model"'):
+        await check(text)
+    await check(text + 'options = { model_api = "anthropic-messages" }')
 
 
 async def test_a_model_is_not_refused_when_the_harness_may_ask_for_it_in_another_way(service):

@@ -86,7 +86,7 @@ What is closer to the run counts more. Minicomb looks in this order and takes th
 
 ## What is checked before a run starts
 
-Settings that cannot work are refused before anything starts, by `run` and by `run --dry`, with an error that says what to change. When all items of a record are done, only the tables are checked, so you can look at it while a provider is down.
+Settings that cannot work are refused before anything starts, by `run` and by `run --dry`, with an error that says what to change. When no item is left to run, only the tables are checked, so you can look at it while a provider is down.
 
 - **A table by itself:** an unknown key, a wrong type, a missing key of a provider.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company. The programs themselves would ignore such an option.
