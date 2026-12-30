@@ -31,14 +31,14 @@ def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now:
         "seconds": round(state.seconds(now), 1),
         **_spent(state.spent),
         "without_price": state.without_price,
-        "provider_down": state.provider_down,
+        "no_more": state.no_more,
         "models": state.models,
         "last_run": None if last is None else {"seconds": round(last[0], 1), **_spent(last[1])},
         "changed": state.plan.changed,
         "counts": {status: state.count(status) for status in MARKS},
         "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
         "resume": to_resume(record, state) if left and record.command else None,
-        "sandboxes_left": [] if phase == "live" else _left_behind(record),
+        "sandboxes_left": [] if phase == "live" else _left_behind(state),
         "items": [item_data(record, item, now) for item in state.items.values()],
     }
 
@@ -53,7 +53,7 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
         "problems": [_problem(problem) for problem in item.problems],
         "checks": [_check(result) for result in item.checks],
         "attempts_used": item.attempts_used,
-        "returned": record.value(item.id),
+        "returned": item.ended.get("value"),
         "started_at": _iso(item.started_at),
         "ended_at": _iso(item.ended_at),
         "seconds": round(item.seconds(now), 1),
@@ -171,10 +171,9 @@ def _stage(stage: Stage, now: float) -> dict[str, Any]:
     }
 
 
-def _left_behind(record: Record) -> list[dict[str, Any]]:
+def _left_behind(state: RunState) -> list[dict[str, Any]]:
     """The sandboxes that nobody has stopped."""
-    machines = record.machines()
-    return [{"item": id, "id": each, "use": m.use} for id, some in machines.items() for each, m in some.items()]
+    return [{"item": id, "id": each, "use": m.use} for id, some in state.machines.items() for each, m in some.items()]
 
 
 def _path(path: Path | None) -> str | None:

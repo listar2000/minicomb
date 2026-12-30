@@ -58,11 +58,11 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
 
 def test_why_no_more_items_start_takes_little_room_and_is_whole_afterwards():
     state = run_of(running("heron"), ItemState("otter", "failed", reason="No."), ItemState("newt"))
-    state.provider_down = {"provider": "proxy", "model": "heron-2", "error": "HTTP 429: " + "It is used up. " * 90}
+    state.no_more = "HTTP 429: " + "It is used up. " * 90
 
     lines = plain(live_page(state, 9, 80, 24))
 
-    assert lines[-3].startswith("No more items start, because proxy gives no answers from heron-2: HTTP 429: It")
+    assert lines[-3].startswith("No more items start, because several in a row failed like this: HTTP")
     assert lines[-1].endswith("…")
     assert len(lines) <= 24
 

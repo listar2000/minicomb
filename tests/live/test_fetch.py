@@ -87,7 +87,7 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
 
 def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> None:
     record = open_record(Path("june"))
-    assert record.machines() == {}, "all sandboxes are stopped"
+    assert record.state().machines == {}, "all sandboxes are stopped"
     for id, last in (("heron", "Rain.\nThe end.\n"), ("owl", "Rain.\nSnow.\n")):
         main(["show", "june", id])
         page = capsys.readouterr().out
@@ -111,12 +111,12 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         capsys.readouterr()
         with capsys.disabled():
             print(page)
-    assert open_record(Path("june")).machines() == {}, "what `fetch` starts is not in the record, and it stops it"
+    assert open_record(Path("june")).state().machines == {}, "what `fetch` starts is not in the record, and it stops it"
 
 
 async def leave_nothing(provider: SandboxProvider) -> None:
     record = open_record(Path("june"))
-    for machines in record.machines().values():
+    for machines in record.state().machines.values():
         for id in machines:
             await provider.stop(id)
     for id in ("heron", "owl"):

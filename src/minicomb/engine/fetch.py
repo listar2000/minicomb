@@ -10,14 +10,14 @@ import asyncio
 import shutil
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
 from pathlib import Path
 
 from minicomb.engine import plain
 from minicomb.engine.history import CommitId
+from minicomb.engine.kept import Save
 from minicomb.engine.layers import Layers
 from minicomb.engine.plugins import spec_of
-from minicomb.engine.record import Record, Save
+from minicomb.engine.record import Record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import MinicombError, SaveGone, SettingsError, TransientError, instead
@@ -97,7 +97,6 @@ async def _try(save: Save, commit: CommitId, to: Path, left: set[str]) -> bool:
         repeat=_repeat,
         saved=save.id,
         on_machine=lambda id, runs: left.add(id) if runs else left.discard(id),
-        on_start=lambda _: nullcontext(),
         on_saved=lambda *_: None,
         on_lost=lambda: None,
     )

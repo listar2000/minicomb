@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -56,7 +55,6 @@ class Machines:
             repeat=repeat,
             saved=self._saves[record][0] if record in self._saves else None,
             on_machine=on_machine,
-            on_start=nullcontext,
             on_saved=lambda save, commits, seconds: self._saves.update({record: (save, tuple(commits))}),
             on_lost=lambda: None,
         )

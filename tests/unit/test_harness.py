@@ -71,7 +71,7 @@ async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it
     settings = replace(world.settings, providers={**world.settings.providers, "aws": aws})
     await run_pipeline(pipeline, None, world.out, settings)
 
-    assert open_record(world.out).item("item").value == ["bedrock, eu-west-1, north", ", , ", "[]"]
+    assert open_record(world.out).item("item").ended["value"] == ["bedrock, eu-west-1, north", ", , ", "[]"]
 
 
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
@@ -152,8 +152,7 @@ async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stop
     world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=2)
     await world.run_one(pipeline)
 
-    [call] = open_record(world.out).item("item").calls
-    [session] = call.sessions
+    [session] = world.out.glob("items/item/calls/*/sessions/*")
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
     assert notes == ["start", "break", *noted, "end"]
 

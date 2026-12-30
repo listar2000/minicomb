@@ -17,8 +17,6 @@ from typing import Any
 
 from minicomb.engine.context import (
     agent_settings,
-    answered,
-    at_work,
     emit,
     emit_usage,
     kept_folder,
@@ -94,15 +92,14 @@ async def solve(
     async def body(*_: object) -> tuple[Sequence[Trial], Version]:
         folder = await exact_copy(files, *(["!solution/"] if solver else []))
         outlives_machine()
-        with at_work(agent_settings(solver.name) if solver else None):
-            trials = await _run_trials(folder, solver, name, times, replacements)
-            if _valid(trials) < times and not allow_fewer:
-                errors = dict.fromkeys(_error(trial) for trial in trials if not trial.valid)
-                who = f"agent.{solver.name}" if solver else "the task's own solution"
-                raise MinicombError(
-                    f"only {_valid(trials)} of {len(trials)} trials of {who} got a reward, and {times} have to. "
-                    f"The others: {'; '.join(errors)}"
-                )
+        trials = await _run_trials(folder, solver, name, times, replacements)
+        if _valid(trials) < times and not allow_fewer:
+            errors = dict.fromkeys(_error(trial) for trial in trials if not trial.valid)
+            who = f"agent.{solver.name}" if solver else "the task's own solution"
+            raise MinicombError(
+                f"only {_valid(trials)} of {len(trials)} trials of {who} got a reward, and {times} have to. "
+                f"The others: {'; '.join(errors)}"
+            )
         return trials, await _keep_logs(trials, name)
 
     arguments = {
@@ -155,8 +152,6 @@ async def _run_trials(
                 else:
                     ran = await runner.run(copy, settings, endpoint, times=count, out=out)
             spent = [trial.usage or Usage() for trial in ran]
-            if settings and any(trial.valid for trial in ran):  # Without answers there is no reward.
-                answered(settings)
             return ran
         finally:
             if followed:

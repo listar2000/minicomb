@@ -332,7 +332,7 @@ def _run(options: argparse.Namespace) -> int:
             doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
-            start = {"pipeline": pipeline.name, "only": options.only, "items": plan.items, "changed": plan.changed}
+            start = {"pipeline": pipeline.name, "items": plan.items, "changed": plan.changed, **chosen}
             state = fold([*events, Event("run_started", time.time(), data=start)])
             print_all(Text(), *describe_resumed(Record(out), state, command))
         if doubtful or plan.items:

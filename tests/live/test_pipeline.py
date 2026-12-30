@@ -59,10 +59,9 @@ model = "{service.provider.name}:{service.model}"
 
     assert main(command) == 0, capsys.readouterr().out
     record = open_record(Path("june"))
-    item = record.item("bonn")
-    assert "river" in item.workspace.read("plan.md").lower()
-    assert item.value["attempts"] >= 2
+    assert "river" in Path("june/results/bonn/plan.md").read_text().lower()
     spent = record.state()
+    assert spent.items["bonn"].ended["value"]["attempts"] >= 2
     assert spent.tokens > 0
     assert spent.cost_usd > 0, "Pi knows the prices"
     assert spent.some_cost_unknown != service.says_cost, "the editor is no agent, so only the service can tell"

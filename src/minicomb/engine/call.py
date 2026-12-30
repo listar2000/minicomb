@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from itertools import count
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
@@ -19,6 +19,7 @@ from weakref import WeakKeyDictionary
 from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
 from minicomb.engine.history import CommitId, Committed
+from minicomb.engine.kept import SavedCall, Turn
 from minicomb.engine.line import (
     branch,
     check_own,
@@ -32,7 +33,7 @@ from minicomb.engine.line import (
     version_at,
 )
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, Session, Turn
+from minicomb.engine.record import ItemWriter, RecordWriter, Session
 from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.folders import new_folder, scratch
@@ -56,8 +57,6 @@ class Run:
     on_event: Callable[[Event], None] | None
     turns: Iterator[int] = field(default_factory=lambda: count(1))
     """The numbers for `Event.turn`."""
-    answered: dict[tuple[str, str], float] = field(default_factory=dict)
-    """When each provider and model last answered, as far as minicomb can tell, by `time.monotonic`."""
 
     def publish(
         self,
@@ -272,8 +271,8 @@ class Call:
         if self._is_whole() and (how_long := reuse(value)) != "never":
             self._check_given(before)
             changed = await commits(mine) if mine else None
-            await self._save("done", value, changed=changed, until_again=how_long == "until_again")
-            value = self._as_saved(value)
+            if await self._save("done", value, changed=changed, until_again=how_long == "until_again"):
+                value = self._as_saved(value)
         if mine:
             self.emit_commit(await land(mine, ws, only=only))
         return value
@@ -303,10 +302,8 @@ class Call:
     def _as_saved(self, value: Any) -> Any:
         """A value or a `Reject` as a later run gets it, which is without keys, so that both do the same with it."""
         assert self.saved
-        result = self.run.record.secrets.clean(self.saved.result)
-        if result != self.saved.result:
-            with suppress(LookupError):  # Then no later run reuses it.
-                return self._load(replace(self.saved, result=result))
+        with suppress(LookupError):  # Then no later run reuses it.
+            return self._load(self.saved)
         return value
 
     def _given_now(self) -> dict[str, str]:
@@ -357,10 +354,11 @@ class Call:
     async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
         """Save it, and return what a later run gets."""
         try:
-            await self._save("rejected", rejection, changed=left, until_again=True)
+            if await self._save("rejected", rejection, changed=left, until_again=True):
+                return self._as_saved(rejection)
         except TypeError:  # A class of the pipeline's own can hold something that minicomb cannot save.
-            return rejection
-        return self._as_saved(rejection)
+            pass
+        return rejection
 
     async def _save(
         self,
@@ -369,8 +367,9 @@ class Call:
         *,
         changed: tuple[CommitId, CommitId] | None = None,
         until_again: bool = False,
-    ) -> None:
-        """Save this call as it is now, in place of what the record had of it."""
+    ) -> bool:
+        """Save this call as it is now, in place of what the record had of it. Return whether a key was taken out of the
+        result."""
         await self.life.goes_on(self)
         told: dict[int, dict[str, str]] = {}
         for version in versions_in(vars(result) if isinstance(result, Reject) else result):
@@ -382,7 +381,9 @@ class Call:
         else:
             encoded = encode(result, lambda version: told[id(version)])
         base, end = changed if changed and changed[0] != changed[1] else (None, None)
+        folder = self.saved.folder if self.saved else self.item.new_call(self.name)
         call = SavedCall(
+            folder,
             self.name,
             self.step or "",
             self.place,
@@ -399,16 +400,12 @@ class Call:
             rejection,
             encoded,
         )
-        before, chat = self.saved, () if outcome == "cut off" else self.messages
-
-        def save() -> None:
-            self.saved = self.item.save_call(call, chat, [*self.sessions.values()], replaces=before)
-
-        try:
-            await in_thread(save)
-        finally:
-            if self.saved and self.saved is not before:  # Also when this was cancelled meanwhile.
-                self.publish("call_saved", folder=self.saved.folder.name)
+        # The event first, because it is what a later run needs, and the chats are for people.
+        self.publish("call_saved", **{name: value for name, value in vars(call).items() if name != "step"})
+        self.saved = self.item.kept.calls[folder]
+        chat = () if outcome == "cut off" else self.messages
+        await in_thread(self.item.write_chats, folder, chat, [*self.sessions.values()])
+        return self.saved.result != encoded
 
     async def _place_of(self, version: Version) -> dict[str, str]:
         """How the record names a version."""

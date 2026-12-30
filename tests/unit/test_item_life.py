@@ -13,6 +13,7 @@ from minicomb.engine.runner import check_run
 from minicomb.errors import SettingsError, TransientError
 from tests.support import fakes
 from tests.support.machine import history_for
+from tests.support.world import add_event
 
 
 @pytest.fixture
@@ -36,10 +37,8 @@ def writer(turn):
 
 
 def change_save(world, **change):
-    path = world.out / "items/item/machine.json"
-    told = json.loads(path.read_text())
-    told["save"] |= change
-    path.write_text(json.dumps(told))
+    save = open_record(world.out).save("item")
+    add_event(world.out, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change})
 
 
 async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world, monkeypatch):
@@ -49,7 +48,7 @@ async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs
     monkeypatch.setattr(fakes.FakeSandboxProvider, "saves", True)
     assert doubts_about_saves(world.settings, world.out, ["item"]) == []
 
-    change_save(world, id="gone", until=time.time() - 1)
+    change_save(world, save="gone", until=time.time() - 1)
     [doubt] = doubts_about_saves(world.settings, world.out, ["item"])
     assert "kept the files of item for 30 days" in doubt and "4 finished calls and turns" in doubt
 
@@ -68,7 +67,7 @@ async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs
 async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silently(world):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    change_save(world, machine={"use": "elsewhere", "options": {}})
+    change_save(world, use="elsewhere")
 
     with pytest.raises(SettingsError, match=r'elsewhere has the files of item.*go on with `use = "elsewhere"`'):
         await world.run_one(two_pages)
@@ -78,11 +77,9 @@ async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silentl
 async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_cannot_stop(world, monkeypatch, capsys):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    path = world.out / "items/item/machine.json"
-    told = json.loads(path.read_text())
     use = "tests.support.fakes:FakeSandboxProvider"
-    told["machines"] = {name: {"use": use, "options": {}} for name in ("left", "stuck")}
-    path.write_text(json.dumps(told))
+    for name in ("left", "stuck"):
+        add_event(world.out, "machine_runs", id=name, use=use, options={})
     stopped = []
 
     async def stop(self, id):
@@ -95,35 +92,11 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
 
     assert item.status == "done", item.reason
     assert stopped == ["left"]
-    assert open_record(world.out).machines().keys() == {"item"}
+    assert open_record(world.out).state().machines.keys() == {"item"}
     assert main(["show", str(world.out), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["sandboxes_left"] == [{"item": "item", "id": "stuck", "use": use}]
     assert main(["show", str(world.out)]) == 0
     assert "may still run: stuck" in " ".join(capsys.readouterr().out.split())
-
-
-async def test_the_events_say_when_a_machine_starts_and_when_it_is_saved(world):
-    world.agent("writer", writer)
-    world.sandbox_errors.append(TransientError("no machine is free"))
-    await world.run_one(two_pages)
-
-    told = [event for event in open_record(world.out).events() if event.kind.startswith("machine_")]
-    starts = [(event.kind, event.data) for event in told if event.kind != "machine_saved"]
-    assert starts == [("machine_starting", {"save": None}), ("machine_started", {"error": None})] * 2
-    assert {"save", "seconds"} == {key for event in told if event.kind == "machine_saved" for key in event.data}
-    state = open_record(world.out).state().items["item"]
-    assert (state.starting, state.from_save) == (0, False)
-
-
-async def test_the_events_say_why_a_machine_did_not_start(world):
-    world.agent("writer", writer)
-    world.limits["retries"] = 0
-    world.sandbox_errors.append(TransientError("no machine is free"))
-    item = await world.run_one(two_pages)
-
-    assert item.status == "failed"
-    [error] = [event.data["error"] for event in open_record(world.out).events() if event.kind == "machine_started"]
-    assert "no machine is free" in error
 
 
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):

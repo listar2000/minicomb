@@ -60,6 +60,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/parts.py` | What an item did, one part after the other, from its events. |
 | `engine/stages.py` | The stages of a pipeline, and how the items move through them, from what they did. |
 | `engine/record.py` | Writes and reads the record. |
+| `engine/kept.py` | What a later run needs of an item, from its events: its saved calls, its sandboxes and its last save. |
 | `engine/fetch.py` | Brings the files of a version into a folder, from the record or from a save. |
 | `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
@@ -71,7 +72,6 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
 | `engine/step.py` | What a step is: its arguments, what it may write, and what it gives back. |
 | `engine/runner.py` | Runs a pipeline over items. |
-| `engine/starts.py` | Whether more items may start, or a provider answers nobody any more. |
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
 | `cli/commands.py` | The command line and its commands. |
 | `cli/doubts.py` | What is probably a mistake in a run that is about to start. |

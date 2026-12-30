@@ -12,18 +12,17 @@ runs/june/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
     ├── last-attempt/     for a rejected item, the files that were turned down
-    ├── calls/            saved calls: their problems, chat and sessions
-    ├── history/          the item's files at each point, as far as they are on this computer
-    └── machine.json      its sandboxes that run, and its last save
+    ├── calls/            the chat and the sessions of each saved call that had some
+    └── history/          the item's files at each point, as far as they are on this computer
 ```
 
-What you can use from outside is `results/<id>/`, `items/<id>/workspace/`, `items/<id>/last-attempt/`, `items/<id>/outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads all of it.
+A later run reads only `events.jsonl`, `history/` and `harbor/`. The rest is for people. What you can use from outside is `results/<id>/`, `items/<id>/workspace/`, `items/<id>/last-attempt/`, `items/<id>/outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads all of it.
 
 `results/<id>/` holds the files that match the `writes` of the pipeline's own step, or all of them if it has none. It is a copy, so `results/` is all you need to pass on. A link stays a link if it leads to something that is there too. One to another file of the step arrives as that file, and any other is left out. Only an item that is done has a folder there. (If the run crashes in the moment when an item ends, the folder may come without the `done`, until the item runs again.)
 
 While an item runs, its files are in its sandboxes and in `history/`, whose form is private. [Fetch](#getting-the-files-of-a-version) them from there. Some come here when it ends: those of a rejected or failed item to `workspace/`, as the pipeline's own step had them, without what was only in a fork or in a step that did not finish. `last-attempt/` has what the loop or step that ended a rejected item had made. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
-If the [harness](harnesses/README.md) keeps sessions, the folder of a saved call also has `sessions/`, with a file for each chat with an agent in that call, also a judge's. There you see how the agent worked: what the model thought, each command and what it printed. Each line is one entry, in the harness's own form. A long chat can take a megabyte. A session is saved after each turn of a loop, so you also find it when an item fails later. Look in the folder then, because `open_record` leaves out a loop that was cut off. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
+If the [harness](harnesses/README.md) keeps sessions, the folder of a saved call also has `sessions/`, with a file for each chat with an agent in that call, also a judge's. There you see how the agent worked: what the model thought, each command and what it printed. Each line is one entry, in the harness's own form. A long chat can take a megabyte. A session is saved after each turn of a loop, so you also find it when an item fails later. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
 
 Harbor writes in `harbor/` while it works, and [its web page](harbor.md#looking-into-trials) shows what is there. It is the only copy: a saved `solve` has the rewards and points to the folders of its trials. If you delete them, a resumed run makes that `solve` again. Those of the trials that a check ran are never read again.
 
@@ -91,7 +90,7 @@ After 30 days, the save is gone. The item can still run again, but it makes and 
 
 A run that goes on needs the same `use` in `[sandbox.default]`, because another provider does not have the files. The other settings there may change.
 
-A run that is killed cannot stop its sandboxes. `machine.json` names them, `show` lists them, and the next run with the same `--out` stops them. If there is none, each ends by itself after its `lifetime_s`.
+A run that is killed cannot stop its sandboxes. `show` lists them, and the next run with the same `--out` stops them. If there is none, each ends by itself after its `lifetime_s`.
 
 ### What it cannot see
 
