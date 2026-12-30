@@ -51,7 +51,7 @@ class Maker(Protocol):
         """The output of a command that runs where the views of this history run, but in none of them."""
         ...
 
-    async def make(self, record: Path) -> History:
+    async def make(self, record: Path, on_lost: Callable[[str], None] = ...) -> History:
         """The history of the item with this folder. If the folder had one already, it goes on."""
         ...
 

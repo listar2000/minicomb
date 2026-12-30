@@ -39,7 +39,7 @@ class Machines:
         """The IDs of its sandboxes that are not stopped yet."""
         self._saves: dict[Path, tuple[str, Sequence[CommitId]]] = {}
 
-    async def make(self, record: Path) -> History:
+    async def make(self, record: Path, on_lost: Callable[[str], None] = lambda why: None) -> History:
         record.mkdir(parents=True, exist_ok=True)
         running: list[str] = []
 
@@ -59,7 +59,7 @@ class Machines:
             on_machine=on_machine,
             on_start=nullcontext,
             on_saved=lambda save, commits, seconds: self._saves.update({record: (save, tuple(commits))}),
-            on_lost=lambda _: None,
+            on_lost=on_lost,
         )
         self._records[history], self._running[history] = record, running
         return history

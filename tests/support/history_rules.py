@@ -586,6 +586,27 @@ async def test_of_a_mode_only_whether_it_is_executable_is_kept(shared, tmp_path)
     assert "".join(f"{stat.S_IMODE(path.stat().st_mode):o} {path.name}\n" for path in sorted(to.iterdir())) == modes
 
 
+BUILD = "if [ a -nt out ]; then cat a > out; fi; cat out"
+"""What `make` does: it compares times."""
+
+
+@pytest.mark.parametrize("by", ["a turn", "a change"])
+async def test_a_build_notices_that_an_older_content_is_back(shared, tmp_path, by):
+    """W6, also where equal contents are kept only once."""
+    view = await shared.open(await commit_of(shared, {"a": "0"}, tmp_path / "given"), writes=None)
+    for content in "12":
+        assert (await view.do(f"echo -n {content} > a; {BUILD}")).stdout == content
+        await view.end_turn()
+    if by == "a turn":
+        await view.do("echo -n 1 > a")
+        await view.end_turn()
+    else:
+        await view.move(await shared.change(view.commit, Write("a", b"1")))
+    for each in (view, await shared.open(view.commit, writes=None)):
+        assert (await each.do(BUILD)).stdout == "1"
+        await each.close()
+
+
 @pytest.mark.parametrize("way", WAYS)
 async def test_what_a_turn_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path, way):
     """C1 and S4, however commits and views share what is the same in them."""
@@ -840,7 +861,8 @@ async def _a_round(item: Item, view: View, number: int) -> None:
 
 async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     """F1, F4 and F7."""
-    item = Item(await maker.make(tmp_path / "record"))
+    lost = asyncio.Event()
+    item = Item(await maker.make(tmp_path / "record", on_lost=lambda why: lost.set()))
     first = await item.begin(tree({"a": "1"}))
     made_here = await item.change(first, Write("b", b"2"))
     view = await item.open(made_here, writes=None)
@@ -851,13 +873,12 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     await asyncio.sleep(0.2)
     saved = await maker.lose(item.history)
     waiting += [asyncio.create_task(view.view.commit(new_id()))]
-    if maker.crash:  # Without anything on a machine, a history reads here.
-        waiting += [asyncio.create_task(item.history.read(view.commit, "a"))]
-    done, _ = await asyncio.wait(waiting, timeout=3)
+    await asyncio.wait_for(lost.wait(), 60)
+    waiting += [asyncio.create_task(item.history.read(view.commit, "a"))]
+    done, _ = await asyncio.wait(waiting, timeout=1)
     assert not done, f"F4: a call on a lost machine gave an answer: {done}"
-    await asyncio.wait_for(item.history.close(), 10)
-    for task in waiting:
-        task.cancel()
+    waiting[0].cancel()  # The others are carried to their end, so they hear only of the closing.
+    await asyncio.wait_for(item.history.close(), 30)
     ended = await asyncio.wait_for(asyncio.gather(*waiting, return_exceptions=True), 10)
     assert all(isinstance(each, asyncio.CancelledError) for each in ended), ended
 
