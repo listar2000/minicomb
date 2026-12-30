@@ -97,6 +97,14 @@ jobs:
   # On a machine with root, an item's history uses mounts, namespaces and iptables. The other jobs do not reach that. The
   # machine of a job is thrown away, so the tests may do this to it. Without root or crun they fail, and are not skipped.
   layers:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each takes about as long as the others, and none takes five minutes.
+        tests:
+          - tests/core tests/unit/test_interruptions.py -k layers
+          - tests/unit/test_layers.py -k test_what
+          - tests/unit/test_layers.py -k "not test_what"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -112,10 +120,10 @@ jobs:
         run: |
           .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
           /usr/local/lib/minicomb/crun --version
-      - name: The core suite, the rules, and random work
-        run: |
-          sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -k layers \
-            tests/core tests/unit/test_layers.py tests/unit/test_interruptions.py
+      - name: Let the sandboxes reach the network
+        # Docker runs on this machine too, and has it forward nothing but its own.
+        run: sudo iptables -P FORWARD ACCEPT
+      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest ${{ matrix.tests }}
 
   core-suite:
     if: github.event_name == 'pull_request'

@@ -26,7 +26,7 @@ Each core test with a `world` runs once for each way to keep an item's history: 
 sudo MINICOMB_THROWAWAY=1 .venv/bin/python -m pytest -k layers tests/core tests/unit/test_layers.py tests/unit/test_interruptions.py
 ```
 
-The CI job `layers` does the same. A test that needs what only the fake sandbox has, and is not about the history, says so with `@on_fakes`.
+If Docker runs there, let the machine forward for others too, with `sudo iptables -P FORWARD ACCEPT`. The CI job `layers` does the same. A test that needs what only the fake sandbox has, and is not about the history, says so with `@on_fakes`.
 
 ## Live tests
 
