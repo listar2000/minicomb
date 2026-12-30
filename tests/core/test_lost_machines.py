@@ -5,10 +5,9 @@ The item starts again by itself and reuses its finished calls, as when a run is 
 
 import asyncio
 
-import pytest
-
 from minicomb import Agent, check, step
 from minicomb.harbor import solve
+from tests.support.world import only_layers
 
 
 async def test_a_lost_machine_costs_no_call_that_had_finished(world):
@@ -67,7 +66,7 @@ async def test_a_loop_that_loses_its_machine_goes_on_from_the_last_turn_it_finis
     assert "draft.md has 1 lines and needs 3" in turns[2].message
 
 
-@pytest.mark.parametrize("world", ["machine"], indirect=True)
+@only_layers
 async def test_a_call_that_no_save_holds_is_made_again(world):
     @step
     async def pipeline(ws):

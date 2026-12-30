@@ -15,11 +15,10 @@ from minicomb.engine.fetch import fetch
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import Record, open_record
 from minicomb.errors import SaveGone
-from tests.support import fakes, this_machine
-from tests.support.machine import history_for
+from tests.support import this_machine
 from tests.support.world import add_event, read_files
 
-USE = "tests.support.fakes:FakeSandboxProvider"
+USE = "tests.support.this_machine:WorldMachines"
 TOMORROW = time.time() + 86_400
 DAY = time.strftime("%Y-%m-%d", time.localtime(TOMORROW))
 
@@ -32,10 +31,11 @@ async def one_page(ws):
 @pytest.fixture
 def record(world, monkeypatch, tmp_path) -> Record:
     """Of a run whose item has its files at the provider only."""
-    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    if not this_machine.is_ready():
+        pytest.skip("needs a machine that may be lost")
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.chdir(tmp_path)
-    world.history = "machine"
+    world.history = "layers"
     world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
     asyncio.run(world.run_one(one_page))
     shutil.rmtree(world.out / "items/item/history")
@@ -113,7 +113,7 @@ def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
         started.append(Slow(f"sandbox-{len(started)}"))
         return started[-1]
 
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "create", create)
+    monkeypatch.setattr(this_machine.WorldMachines, "create", create)
     version = record.versions("item")[-1].id[:7]
     assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 1
     assert [sandbox.stops for sandbox in started] == [1]
@@ -156,13 +156,6 @@ async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(w
             world.lose_machines()
         turn.write("page.md", "Rain.")
 
-    save = this_machine.OneFolder.save
-
-    async def save_later(self, *given):
-        await world.may_save.wait()
-        return await save(self, *given)
-
-    monkeypatch.setattr(this_machine.OneFolder, "save", save_later)
     world.history = "layers"
     world.may_save.clear()
     world.agent("scout", lambda turn: turn.write("facts.md", f"Facts {len(world.turns('scout'))}."))

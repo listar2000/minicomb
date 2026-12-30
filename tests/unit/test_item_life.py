@@ -12,15 +12,16 @@ from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import SettingsError, TransientError
 from tests.support import fakes
-from tests.support.machine import history_for
-from tests.support.world import add_event
+from tests.support.this_machine import ThisMachine, WorldMachines
+from tests.support.world import add_event, only_layers
+
+pytestmark = only_layers
 
 
 @pytest.fixture
-def world(world, monkeypatch):
+def world(world, request):
     """A world in which each item keeps its files on a machine."""
-    world.history = "machine"
-    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    world.history = request.param
     return world
 
 
@@ -41,22 +42,15 @@ def change_save(world, **change):
     add_event(world.out, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change})
 
 
-async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world, monkeypatch):
+async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "mounts", True)
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "saves", True)
     assert doubts_about_saves(world.settings, world.out, ["item"]) == []
 
     change_save(world, save="gone", until=time.time() - 1)
     [doubt] = doubts_about_saves(world.settings, world.out, ["item"])
     assert "kept the files of item for 30 days" in doubt and "4 finished calls and turns" in doubt
 
-    monkeypatch.undo()
-    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
-    monkeypatch.setenv("MINICOMB_TEST_KEY", "sk-fake-0123456789abcdef")
-    for path in (world.folder / "saves").iterdir():
-        path.write_text("[]")
     item = await world.run_one(two_pages)
     assert item.status == "done", item.reason
     assert len(world.turns("writer")) == 4
@@ -77,7 +71,7 @@ async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silentl
 async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_cannot_stop(world, monkeypatch, capsys):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    use = "tests.support.fakes:FakeSandboxProvider"
+    use = "tests.support.this_machine:WorldMachines"
     for name in ("left", "stuck"):
         add_event(world.out, "machine_runs", id=name, use=use, options={})
     stopped = []
@@ -87,7 +81,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
             raise TransientError("the service does not answer")
         stopped.append(id)
 
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "stop", stop)
+    monkeypatch.setattr(WorldMachines, "stop", stop)
     item = await world.run_one(two_pages)
 
     assert item.status == "done", item.reason
@@ -100,8 +94,8 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
 
 
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):
-    monkeypatch.delattr(fakes.FakeSandboxProvider, "forget")
-    with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/sandboxes/custom\.md"):
+    monkeypatch.delattr(ThisMachine, "forget")
+    with pytest.raises(SettingsError, match=r"WorldMachines has no `forget`; docs/sandboxes/custom\.md"):
         await check_run(two_pages, None, world.settings)
 
 
