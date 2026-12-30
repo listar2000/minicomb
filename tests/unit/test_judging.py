@@ -252,3 +252,15 @@ async def test_a_changed_rubric_is_judged_again_and_the_same_one_is_not(world):
         asked.append(len(world.requests("judge")))
 
     assert asked == [1, 1, 2, 3, 4, 5, 6]
+
+
+async def test_a_quote_from_a_path_out_of_what_the_judge_sees_goes_back(world):
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [Rubric(LLM("judge"), {"clear": "It is clear."}, sees="notes/")])).passed
+
+    right, wrong = (score(1, (file, "Herons wade.")) for file in ("notes/birds.md", "notes/../key.md"))
+    world.llm("judge", [{"clear": wrong}, {"clear": right}])
+    item = await world.run_one(pipeline, {"notes/birds.md": "Herons wade.", "key.md": "Herons wade."})
+
+    assert item.value is True, item.reason

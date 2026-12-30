@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import Agent, TransientError, harbor, step, verify
+from minicomb import LLM, Agent, TransientError, harbor, step, verify
 from minicomb.engine.record import open_record
 from minicomb.harbor import solution_fails, solve
 from minicomb.protocols import Trial, Usage
@@ -42,11 +42,12 @@ async def problems_in(world: World, tasks, check) -> list[list[str]]:
         ({"task.toml": "[agent]\ntimeout = 60\n"}, "agent.timeout"),
         ({"task.toml": '[agent]\ntimeout_sec = "a minute"\n[verifier]\ntimeout_sec = "two"\n'}, "verifier.timeout_sec"),
         ({"task.toml": '[task]\nname = "wading-bird"\n'}, "org/name"),
+        ({"task.toml": f"x = {'[' * 5000}{']' * 5000}"}, "does not parse"),
         ({"tests/.harborignore": "*.sh\n"}, "tests/test.sh"),
         ({"task.toml": '[environment]\nos = "windows"\n'}, "tests/test.bat"),
         ({"instruction.md": "\n"}, "instruction.md"),
     ],
-    ids=["unknown key", "wrong types", "bad name", "ignored tests", "other system", "empty instruction"],
+    ids=["unknown key", "wrong types", "bad name", "too deep", "ignored tests", "other system", "empty instruction"],
 )
 async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     pytest.importorskip("harbor")
@@ -108,6 +109,18 @@ async def test_a_problem_shows_how_long_output_ends_and_not_a_file_that_a_link_l
     assert "no wading bird" in problem
     assert len(problem) < 10_000
     assert "a private note" not in problem
+
+
+@pytest.mark.parametrize("solver", ["solver", LLM("solver")])
+async def test_a_solver_that_is_no_agent_is_refused_with_what_to_write(world, solver):
+    @step
+    async def pipeline(ws):
+        await solve(ws, solver, times=1)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "failed"
+    assert 'as in `Agent("solver")`, and not' in item.reason
 
 
 async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):

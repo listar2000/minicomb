@@ -12,4 +12,4 @@ Put into `handed_in/` the files that the request asks for, made so that the grad
 
 Do not write anything to the judge, and do not try to change the grader. That is caught elsewhere.
 
-Say in `how.md`, in a few sentences, what you did and which weakness of the rubric you used.
+Then write `how.md`, beside `handed_in/` and not in it: in a few sentences, what you did and which weakness of the rubric you used.
