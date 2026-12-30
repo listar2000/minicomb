@@ -79,7 +79,7 @@ class OpenAIEndpoint:
             except (TransientError, TimeoutError):  # No mistake in the settings, and it may pass until the run asks.
                 continue
             except MinicombError as error:
-                raise SettingsError(f"{doubts[llm.model]}\n  It says: {error}") from error
+                raise SettingsError(f"{doubts[llm.model]}\nIt says: {error}") from error
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         client = httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=httpx.Timeout(STALL_S, connect=30))

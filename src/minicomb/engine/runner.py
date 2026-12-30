@@ -72,6 +72,20 @@ async def check_run(
     return plan
 
 
+def has_work(
+    items: Path | None,
+    out: Path,
+    *,
+    only: Collection[str] = (),
+    again: Collection[Literal["rejected", "failed"]] = ("failed",),
+    redo: Collection[str] = (),
+) -> bool:
+    """Whether `run_pipeline` would run any item. It takes the same arguments."""
+    record = RecordWriter(out, Secrets(()))
+    redone = _items_that_called(redo, out)
+    return any(_has_to_run(record.item(id), again, redone) for id in _item_folders(items) if not only or id in only)
+
+
 def _plan(
     record: RecordWriter,
     folders: Mapping[str, Path | None],

@@ -171,12 +171,12 @@ def _read_run(record: Path) -> dict[str, Any]:
     run = ({"format": 1, "version": "0.1.1"} if "command" in run else {"format": 0, "version": "0.1.0"}) | run
     if run["format"] != FORMAT:
         by = run["version"]
+        told = f"{record} was written by minicomb {by}, and version {version('minicomb')} cannot read it"
+        if ".dev" in by:
+            raise SettingsError(f"{told}. No release has {by}, so only the commit that wrote it can.")
         source = f"git+https://github.com/listar2000/minicomb@v{by}"
         show = shlex.join(["uvx", "--from", source, "minicomb", "show", str(record)])
-        raise SettingsError(
-            f"{record} was written by minicomb {by}, and version {version('minicomb')} cannot read it. To look at it "
-            f"with the version that wrote it:\n\n  {show}"
-        )
+        raise SettingsError(f"{told}. To look at it with the version that wrote it:\n\n  {show}")
     return run
 
 

@@ -44,7 +44,7 @@ from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, type
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
 from minicomb.engine.record import Command, Record, is_record, open_record
-from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
+from minicomb.engine.runner import check_run, has_work, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, closest, instead
 from minicomb.settings import SOURCE, load_settings
@@ -309,9 +309,9 @@ def _run(options: argparse.Namespace) -> int:
             with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
             go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
-    doubtful += asyncio.run(doubts_about_models(settings))
     if options.dry:
         plan = asyncio.run(check_run(pipeline, items, settings, out, **chosen))
+        doubtful += asyncio.run(doubts_about_models(settings)) if plan.items else ()
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
             start = {"pipeline": pipeline.name, "only": options.only, "items": plan.items, "changed": plan.changed}
@@ -326,6 +326,7 @@ def _run(options: argparse.Namespace) -> int:
             print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0
     assert out
+    doubtful += asyncio.run(doubts_about_models(settings)) if has_work(items, out, **chosen) else ()
     for doubt in doubtful:
         print_note(doubt)
     record = Record(out.absolute())  # A step may change the current folder.

@@ -588,6 +588,10 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
         assert {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()} == before
     assert not Path("started").exists()
 
+    path.write_text(json.dumps(now | {"format": now["format"] + 1, "version": "7.8.9.dev0"}))
+    assert main(["show", "june"]) == 2
+    assert capsys.readouterr().err.endswith("No release has 7.8.9.dev0, so only the commit that wrote it can.\n")
+
     path.write_text(json.dumps(of_v0_1_1))
     assert main(["show", "june"]) == 0, "it has the same format"
 
@@ -746,6 +750,21 @@ def test_an_agents_model_that_its_service_does_not_list_is_pointed_out_but_not_r
     unlisted = 'note: provider.bird: it does not list the model "smal"; did you mean "small"?'
     assert (notes(service, "small"), notes(service, "smal")) == ([], [unlisted])
     assert "nothing answers at http://127.0.0.1:9/v1" in notes("http://127.0.0.1:9/v1", "small")[0]
+
+
+def test_a_finished_run_asks_no_service(capsys):
+    """One that is down would hold it up."""
+    write("done", "    pass\n")
+    sandbox = '[sandbox.default]\nuse = "tests.support.fakes:FakeSandboxProvider"\n'
+    Path("minicomb.toml").write_text(
+        f'[provider.bird]\nurl = "http://127.0.0.1:9/v1"\n{sandbox}[agent.writer]\nmodel = "bird:small"\n'
+    )
+    run = ["run", "done.py:pipe", "--out", "june"]
+    noted = []
+    for command in run, run, [*run, "--dry"], [*run, "--redo", "pipe"]:
+        assert main(command) == 0
+        noted.append("nothing answers" in capsys.readouterr().err)
+    assert noted == [True, False, False, True]
 
 
 def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys, monkeypatch):
