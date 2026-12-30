@@ -56,8 +56,8 @@ item is copied every round, and so is everything in it.
 Three checks run on your bytes in order, each blocking the next; you see their feedback and fix it.
 
 1. **harbor_format**: `task/` parses and builds as a Harbor task.
-2. **hygiene**, deterministic: `task.toml` has `[task] name`, `[metadata] task_type =
-   "issue_fixing"`, `[agent] timeout_sec` equal to the solver budget in `brief.md`, and a task-level
+2. **hygiene**, deterministic: `task.toml` has `schema_version = "1.4"`, `[task] name`, `[metadata]
+   task_type = "issue_fixing"`, `[agent] timeout_sec` equal to the solver budget in `brief.md`, and a task-level
    `artifacts` export that includes `/app`; `tests/test.sh` names the reward file and carries no
    `-x`, `--exitfirst` or `--maxfail`; no `__pycache__` or `*.pyc` under `task/`;
    `environment/Dockerfile` references neither `solution` nor `tests` nor `notes`; the venue's fixed
