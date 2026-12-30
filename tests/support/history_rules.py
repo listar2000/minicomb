@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import stat
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -565,6 +566,26 @@ WAYS = {
 }
 
 
+async def test_of_a_mode_only_whether_it_is_executable_is_kept(shared, tmp_path):
+    """W6, for files from this computer and for those that a turn left."""
+    lay_out(tree({"a": "1", "b": RUN, "c": "2"}), tmp_path / "given")
+    (tmp_path / "given" / "a").chmod(0o600)
+    (tmp_path / "given" / "b").chmod(0o711)
+    at = await shared.change(next(iter(shared.trees)), Bring(tmp_path / "given", "."))
+    view = await shared.open(at, writes=("d", "e"))
+    await view.do("echo 1 > d; chmod 604 d; echo 1 > e; chmod 4750 e; chmod 666 c")
+    end = await view.end_turn()
+    modes = "644 a\n755 b\n644 c\n644 d\n755 e\n"
+    later = await shared.open(end)
+    assert (await later.do("stat -c '%a %n' *")).stdout == modes
+    await view.close()
+    await later.close()
+    to = tmp_path / "to"
+    to.mkdir()
+    await shared.history.fetch(end, None, to)
+    assert "".join(f"{stat.S_IMODE(path.stat().st_mode):o} {path.name}\n" for path in sorted(to.iterdir())) == modes
+
+
 @pytest.mark.parametrize("way", WAYS)
 async def test_what_a_turn_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path, way):
     """C1 and S4, however commits and views share what is the same in them."""
@@ -819,8 +840,6 @@ async def _a_round(item: Item, view: View, number: int) -> None:
 
 async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     """F1, F4 and F7."""
-    if maker.lose is None:
-        pytest.skip("this history has no machine that can be lost")
     item = Item(await maker.make(tmp_path / "record"))
     first = await item.begin(tree({"a": "1"}))
     made_here = await item.change(first, Write("b", b"2"))
@@ -831,7 +850,9 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     waiting = [asyncio.create_task(view.view.exec("sleep 60"))]
     await asyncio.sleep(0.2)
     saved = await maker.lose(item.history)
-    waiting += [asyncio.create_task(each) for each in (item.history.read(view.commit, "a"), view.view.commit(new_id()))]
+    waiting += [asyncio.create_task(view.view.commit(new_id()))]
+    if maker.crash:  # Without anything on a machine, a history reads here.
+        waiting += [asyncio.create_task(item.history.read(view.commit, "a"))]
     done, _ = await asyncio.wait(waiting, timeout=3)
     assert not done, f"F4: a call on a lost machine gave an answer: {done}"
     await asyncio.wait_for(item.history.close(), 10)
@@ -856,8 +877,6 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
 
 async def test_a_machine_that_is_lost_at_once_takes_nothing_with_it(maker, tmp_path):
     """F7: no save has them yet."""
-    if maker.lose is None:
-        pytest.skip("this history has no machine that can be lost")
     item = Item(await maker.make(tmp_path / "record"))
     made = [await item.begin(tree(D))]
     made += [await item.change(made[0], Write("c", b"3")), await item.change(made[0], Remove(("d/a",)))]

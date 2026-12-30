@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from functools import partial
+from itertools import chain
 from pathlib import Path
 
 from minicomb.engine.history import CommitId, History
@@ -17,7 +18,7 @@ from tests.support.twice import KEY, repeat
 class Machines:
     """A `Maker` for an implementation whose views are in sandboxes of `provider`.
 
-    With `crash`, a command that kills its helper there, it can also break the machine.
+    `crash` is a command that kills what works for the history there, if anything does.
     """
 
     def __init__(
@@ -33,20 +34,20 @@ class Machines:
         self.own_system = own_system
         self.keeps = not crash or provider.saves
         self.crash = self._crash if crash else None
-        self.lose = self._lose if crash else None
-        self.running: list[str] = []
-        """The machines that are not stopped yet, by their ID."""
         self._records: dict[History, Path] = {}
+        self._running: dict[History, list[str]] = {}
+        """The IDs of its sandboxes that are not stopped yet."""
         self._saves: dict[Path, tuple[str, Sequence[CommitId]]] = {}
 
     async def make(self, record: Path) -> History:
         record.mkdir(parents=True, exist_ok=True)
+        running: list[str] = []
 
         def on_machine(id: str, runs: bool) -> None:
             if runs:
-                self.running.append(id)
-            elif id in self.running:
-                self.running.remove(id)
+                running.append(id)
+            elif id in running:
+                running.remove(id)
 
         history = self._kind(
             folder=record,
@@ -60,8 +61,13 @@ class Machines:
             on_saved=lambda save, commits, seconds: self._saves.update({record: (save, tuple(commits))}),
             on_lost=lambda: None,
         )
-        self._records[history] = record
+        self._records[history], self._running[history] = record, running
         return history
+
+    async def lose(self, history: History) -> Sequence[CommitId]:
+        for id in list(self._running[history]):
+            await self._provider.stop(id)
+        return self._saves.get(self._records[history], ("", ()))[1]
 
     async def outside(self, history: History, command: str) -> str:
         if self.crash:
@@ -77,7 +83,7 @@ class Machines:
     async def stop_all(self) -> None:
         """Stop every machine and delete every save. Whoever makes one of these calls it at the end."""
         async with asyncio.TaskGroup() as group:
-            for id in list(self.running):
+            for id in chain(*self._running.values()):
                 group.create_task(repeat(partial(self._provider.stop, id)))
             for save, _ in self._saves.values():
                 group.create_task(repeat(partial(self._provider.forget, save)))
@@ -85,8 +91,3 @@ class Machines:
     async def _crash(self, history: History) -> None:
         if history.machine:
             await history.machine.exec(self._kill)
-
-    async def _lose(self, history: History) -> Sequence[CommitId]:
-        if history.machine:  # One that is still starting is closed instead.
-            await self._provider.stop(history.machine.id)
-        return self._saves.get(self._records[history], ("", ()))[1]
