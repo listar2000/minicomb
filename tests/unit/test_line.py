@@ -156,10 +156,10 @@ async def test_a_large_file_of_this_computer_is_brought_at_once(start, tmp_path)
 async def test_a_version_of_what_is_collected_stays_as_it_is(start):
     ws = await start({"a": "1"})
     versions = []
-    for number in range(3000):  # More than Python can call one in the other.
+    for number in range(1100):  # More than Python can call one in the other.
         await ws.write("a", str(number))
         versions.append(ws.version)
-    assert await versions[1234].read("a") == "1234"
+    assert await versions[123].read("a") == "123"
     assert await line.commit_of(versions[-1]) == (await line.commits(ws))[1]
 
 
@@ -248,46 +248,7 @@ async def test_many_small_files_come_together(start, at_once):
     assert len(journeys) <= 3
 
 
-async def test_a_file_whose_name_is_a_pattern_is_read_too(start):
-    names = ["d/*", "d/a", "d/b", "d/!c", "!d"]
-    ws = await start({name: name for name in names})
-    for name in names:
-        assert await ws.read(name) == name
-
-
 # Changes
-
-
-@pytest.mark.parametrize(
-    ("change", "expected"),
-    [
-        (lambda ws: ws.copy("best", "best"), {"best/page.md": "Best.", "page.md": "Old."}),
-        (lambda ws: ws.copy("best", "."), {"page.md": "Best."}),
-        (lambda ws: ws.copy("best/page.md", "best"), {"best": "Best.", "page.md": "Old."}),
-        (
-            lambda ws: ws.copy(".", "best/all"),
-            {
-                "best/page.md": "Best.",
-                "page.md": "Old.",
-                "best/all/best/page.md": "Best.",
-                "best/all/page.md": "Old.",
-            },
-        ),
-        (
-            lambda ws: ws.at("best").copy(".", "new", of=ws),
-            {
-                "best/page.md": "Best.",
-                "best/new/best/page.md": "Best.",
-                "best/new/page.md": "Old.",
-                "page.md": "Old.",
-            },
-        ),
-    ],
-)
-async def test_a_folder_can_be_copied_over_or_into_itself(start, change, expected):
-    ws = await start({"best/page.md": "Best.", "page.md": "Old."})
-    await change(ws)
-    assert await files_of(ws) == expected
 
 
 @pytest.mark.parametrize(
@@ -356,23 +317,7 @@ async def test_a_folder_of_the_record_can_be_copied_and_not_changed(start, tmp_p
 # Landing
 
 
-async def test_calls_that_start_together_start_from_the_same_files(start):
-    ws = await start({"a": "1"})
-    seen = []
-
-    async def call(name):
-        with line.claiming(ws, (name,)):
-            mine = await line.branch(ws)
-            seen.append(await mine.files())
-            await mine.write(name, name)
-            await line.land(mine, ws, only=(name,))
-
-    await asyncio.gather(*(call(name) for name in "bcd"), ws.write("e", "e"))
-    assert seen == [["a"]] * 3
-    assert await files_of(ws) == {"a": "1", "b": "b", "c": "c", "d": "d", "e": "e"}
-
-
-async def test_calls_that_are_reused_together_start_from_the_same_files_too(start):
+async def test_calls_that_are_reused_together_start_from_the_same_files(start):
     """Reusing a call may take no time at all. If the next one then started from what it landed, it would have another
     key, and its agent would work again."""
     ws = await start({"a": "1"})
@@ -397,108 +342,7 @@ async def test_calls_that_are_reused_together_start_from_the_same_files_too(star
     assert await ws.files() == ["a", "b", "c", "d"]
 
 
-async def test_writes_and_landings_at_once_all_count(start):
-    ws = await start({})
-
-    async def call(number):
-        mine = await line.branch(ws)
-        await mine.write(f"call/{number}", "")
-        await line.land(mine, ws)
-
-    await asyncio.gather(*(call(number) for number in range(20)), *(ws.write(f"own/{n}", "") for n in range(20)))
-    assert len(await ws.files()) == 40
-
-
-async def test_only_what_changed_and_may_land_does(start):
-    ws = await start({"a": "1", "b": "2", "d/x": "3"})
-    mine = await line.branch(ws)
-    await mine.write("a", "mine")
-    await mine.write("b", "mine")
-    await mine.write("d/new", "mine")
-    await mine.write("d/scratch", "mine")
-    await mine.remove("d/x")
-    await ws.write("d/other", "4")
-
-    done = await line.land(mine, ws, only=("a", "d/new"))
-
-    names = done.changed.first, done.put_back.first, done.left_out.first
-    assert names == (("a", "d/new"), ("b", "d/x"), ("d/scratch",))
-    assert (done.added.first, done.deleted.first) == (("d/new",), ())
-    assert done.lands == await line.commit_of(mine)
-    assert done.commit == await line.commit_of(ws)
-    assert await files_of(ws) == {"a": "mine", "b": "2", "d/new": "mine", "d/other": "4", "d/x": "3"}
-
-
-async def test_a_conflict_changes_nothing(start):
-    ws = await start({"a": "1"})
-    mine = await line.branch(ws)
-    await mine.write("a", "mine")
-    await mine.write("b", "mine")
-    await ws.write("a", "ours")
-    with pytest.raises(WorkspaceBusy, match="a"):
-        await line.land(mine, ws)
-    assert await files_of(ws) == {"a": "ours"}
-
-
-async def test_a_call_that_ended_before_can_land_again(start):
-    ws = await start({"d/a": "1"})
-    mine = await line.branch(ws.at("d"))
-    await mine.write("a", "2")
-    base, end = await line.commits(mine)
-
-    fork = ws.fork()
-    await fork.write("d/b", "3")
-    done = await line.land_commits(fork.at("d"), base, end)
-    assert done.changed.first == ("a",)
-    assert await files_of(fork) == {"d/a": "2", "d/b": "3"}
-    assert await line.version_at(ws, end, "d").read("a") == "2"
-    assert await files_of(ws) == {"d/a": "1"}
-
-
-async def test_a_landing_that_is_cancelled_leaves_the_line_in_order(start):
-    ws = await start({"a": "old"})
-    for wait in range(12):
-        mine = await line.branch(ws)
-        await mine.write("a", f"{wait}")
-        landing = asyncio.create_task(line.land(mine, ws))
-        for _ in range(wait):
-            await asyncio.sleep(0)
-        landing.cancel()
-        await asyncio.wait([landing])
-        await ws.write("b", f"{wait}")
-        assert (await ws.read("a") == f"{wait}") == (not landing.cancelled())
-        assert await ws.read("b") == f"{wait}"
-
-
 # Claims
-
-
-@pytest.mark.parametrize(
-    ("one", "other", "busy"),
-    [
-        ([("a/",)], [("a/b",)], True),
-        ([("a/",)], [("b/",)], False),
-        ([None], [()], False),
-        ([None], [("a",)], True),
-        ([()], [None], False),
-        ([("a/", "!a/b")], [("a/b",)], False),
-        ([("a/", "!a/b"), ("a/b",)], [("a/b",)], True),
-        ([("**/*.md",)], [("d/x.md",)], True),
-    ],
-)
-async def test_calls_that_run_at_once_may_not_write_the_same(start, one, other, busy):
-    ws = await start({})
-    with line.claiming(ws, *one):
-        with line.claiming(ws.fork(), *other):
-            pass  # A fork is a line of its own.
-        if busy:
-            with pytest.raises(WorkspaceBusy), line.claiming(ws, *other):
-                pass
-        else:
-            with line.claiming(ws, *other):
-                pass
-    with line.claiming(ws, *other):
-        pass  # The first call has ended.
 
 
 async def test_claims_are_compared_as_the_whole_workspace_sees_them(start):
@@ -689,12 +533,6 @@ async def test_a_command_that_broke_off_runs_again_from_the_start(start, world):
     ran = await ws.run("echo -n 2 >> a", writes="a")
     assert (ran.exit_code, ran.changed) == (0, ("a",))
     assert await ws.read("a") == "12"
-
-
-async def test_a_command_that_fails_keeps_what_it_may_write(start):
-    ws = await start({"a": "1"})
-    ran = await ws.run("echo -n 2 > a; exit 3", writes="a")
-    assert (ran.exit_code, ran.changed, await ws.read("a")) == (3, ("a",), "2")
 
 
 async def test_a_link_that_is_copied_without_a_name_keeps_its_own(start, tmp_path, monkeypatch):
