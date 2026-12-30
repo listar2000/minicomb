@@ -28,7 +28,9 @@ class File:
     """One file or link of a commit."""
 
     name: str
+    """As `os.fsdecode` gives it, like every name that goes in or out here."""
     size: int
+    """In bytes. For a link, how long the path is that it leads to."""
     hash: str
     """The SHA-256 of its content, or for a link, of where it leads."""
     executable: bool = False
@@ -105,8 +107,9 @@ class ViewSpec:
     """What a view shows, and what is kept of it."""
 
     sees: Patterns = None
-    """All that it shows. The caller has added what the view may write, and the evidence."""
     writes: Patterns = ()
+    evidence: Patterns = ()
+    """What the checks of the loop may write. The view shows it too, and may not write it."""
     folder: str = "."
     """Which folder of the commit is `/workspace`. The patterns are relative to it."""
     sandbox: str = "default"
@@ -136,7 +139,7 @@ class View(Protocol):
         """End the turn, and make the commit `id` of what is kept of it. The view goes on from that commit."""
         ...
 
-    async def move(self, to: CommitId, sees: Patterns) -> None:
+    async def move(self, to: CommitId) -> None:
         """Show another commit from now on, before the next turn. What the view has beside it stays."""
         ...
 
@@ -148,8 +151,13 @@ class View(Protocol):
 class History(Protocol):
     """The history of one item.
 
-    A name that leads out of the folder, directly or through a link, raises `FileProblem`. Whatever breaks off on the
-    way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the turn may be sent again.
+    A name that leads out of the folder, directly or through a link, raises `FileProblem`, and so does one with a file
+    where a folder has to be. An absolute link always leads out. Links on the way are followed. At the end of a name,
+    `read` and `Write` follow one too, and `Copy`, `Bring` and `Remove` take the link itself.
+
+    Whatever breaks off on the way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the
+    turn may be sent again. On a machine that is lost, every call waits until its task is cancelled, except `close`,
+    which returns at once.
     """
 
     async def begin(self, files: Path | None, id: CommitId) -> CommitId:
@@ -200,7 +208,7 @@ class History(Protocol):
 
         If `onto` is `base` and all of it lands, the commit is `end` itself, and if nothing lands, it is `onto`. Raise
         `WorkspaceBusy`, naming the files, when one that has to land is different in `onto` than in both `base` and
-        `end`."""
+        `end`, or would be where another one needs a folder."""
         ...
 
     async def open(self, at: CommitId, spec: ViewSpec) -> View:
