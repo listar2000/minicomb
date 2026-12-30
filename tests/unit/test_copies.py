@@ -8,7 +8,7 @@ import pytest
 
 from minicomb.engine.copies import Copies
 from minicomb.engine.history import ViewSpec, new_id
-from minicomb.engine.plain import PlainCommits
+from minicomb.engine.home import History
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import SandboxEnded, TransientError
 from minicomb.protocols import ExecResult, SandboxSpec
@@ -68,7 +68,8 @@ async def opened(tmp_path):
     """A history, a view of its empty first commit, the sandbox of that view, and whether that was lost."""
     lost = asyncio.Event()
     provider = Provider(tmp_path / "sandbox")
-    history = Copies(
+    history = History(
+        Copies,
         folder=tmp_path / "record",
         provider=provider,
         spec=lambda name: SandboxSpec(),
@@ -77,7 +78,7 @@ async def opened(tmp_path):
         saved=None,
         on_machine=lambda id, runs: None,
         on_start=nullcontext,
-        on_saved=lambda save, commits, seconds: None,
+        on_saved=lambda save, seconds: None,
         on_lost=lambda _: lost.set(),
     )
     view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
@@ -145,11 +146,3 @@ async def test_a_sandbox_that_ends_with_a_turn_is_lost(opened):
     await history.close()
     with pytest.raises(asyncio.CancelledError):
         await commit
-
-
-async def test_what_a_run_did_not_finish_is_removed_when_it_goes_on(tmp_path):
-    first = await PlainCommits(tmp_path / "record", Secrets([])).begin(None, new_id())
-    unfinished = tmp_path / "record/.unfinished"
-    (unfinished / "files").mkdir(parents=True)
-    assert PlainCommits(tmp_path / "record", Secrets([])).commits() == [first]
-    assert not unfinished.exists()

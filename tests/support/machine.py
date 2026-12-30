@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from minicomb.engine import copies
-from minicomb.engine.history import Change, CommitId, Committed, Copy, File, Reading, View, ViewSpec, new_id
+from minicomb.engine.history import Change, CommitId, Committed, File, Reading, View, ViewSpec, new_id
+from minicomb.engine.home import History
+from minicomb.engine.trees import Tree
 from minicomb.patterns import Patterns
 from minicomb.protocols import ExecResult, SandboxProvider
 from tests.support import fakes
@@ -37,11 +39,11 @@ class FakeMachine:
         *,
         folder: Path,
         saved: str | None,
-        on_saved: Callable[[str, Sequence[CommitId], float], None],
+        on_saved: Callable[[str, float], None],
         on_lost: Callable[[str], None],
         **others: Any,
     ) -> None:
-        self._copies = copies.Copies(folder=folder, saved=None, on_saved=_ignore, on_lost=self.lose, **others)
+        self._copies = History(copies.Copies, folder=folder, saved=None, on_saved=_ignore, on_lost=self.lose, **others)
         self._on_saved = on_saved
         self._on_lost = on_lost
         self._world = fakes.current
@@ -91,10 +93,19 @@ class FakeMachine:
         self.need(at)
         await self.on_machine(self._copies.fetch(at, patterns, to, folder))
 
-    async def change(self, at: CommitId, changes: Sequence[Change], id: CommitId) -> None:
-        self.need(at, *(change.of for change in changes if isinstance(change, Copy) and change.of))
-        await self.on_machine(self._copies.change(at, changes, id))
-        self._add(id)
+    async def tree(self, at: CommitId) -> Tree:
+        self.need(at)
+        return await self.on_machine(self._copies.tree(at))
+
+    async def content(self, tree: Tree, file: File) -> bytes:
+        return await self.on_machine(self._copies.content(tree, file))
+
+    async def edit(self, tree: Tree, change: Change) -> dict[str, File]:
+        return await self.on_machine(self._copies.edit(tree, change))
+
+    def make(self, at: CommitId, tree: Tree, id: CommitId) -> Committed:
+        self.need(at)
+        return self.add_made(self._copies.make(at, tree, id))
 
     async def land(
         self,
@@ -165,7 +176,7 @@ class FakeMachine:
             self._saved = commits
             save = new_id()
             self._write(save)
-            self._on_saved(save, sorted(commits), 0.0)
+            self._on_saved(save, 0.0)
 
     def _write(self, save: str) -> None:
         new = self._saves / f".{save}"  # A process that dies while it writes leaves no half save, as with a provider.
@@ -208,5 +219,5 @@ class _FakeView:
         await self._view.close()
 
 
-def _ignore(save: str, commits: Sequence[CommitId], seconds: float) -> None:
+def _ignore(save: str, seconds: float) -> None:
     """`Copies` keeps everything on this computer, so its saves say nothing about the machine."""

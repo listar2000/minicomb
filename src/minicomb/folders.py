@@ -56,7 +56,10 @@ def content_of(path: Path) -> Content:
         return Content(len(told), hashlib.sha256(told).hexdigest(), link=target)
     with path.open("rb") as file:
         about = os.fstat(file.fileno())
-        return Content(about.st_size, hashlib.file_digest(file, "sha256").hexdigest(), bool(about.st_mode & 0o100))
+        hash = hashlib.sha256()
+        while piece := file.read(1 << 20):  # Python 3.9 has no `file_digest`.
+            hash.update(piece)
+        return Content(about.st_size, hash.hexdigest(), bool(about.st_mode & 0o100))
 
 
 def files_and_links(folder: Path) -> list[str]:

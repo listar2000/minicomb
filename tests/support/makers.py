@@ -8,7 +8,8 @@ from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
-from minicomb.engine.history import CommitId, History
+from minicomb.engine.history import CommitId
+from minicomb.engine.home import History
 from minicomb.engine.secrets import Secrets
 from minicomb.protocols import SandboxProvider, SandboxSpec
 from tests.support.twice import KEY, repeat
@@ -22,7 +23,7 @@ class Machines:
 
     def __init__(
         self,
-        kind: Callable[..., History],
+        kind: Callable[..., object],
         provider: SandboxProvider,
         spec: SandboxSpec,
         *,
@@ -48,7 +49,8 @@ class Machines:
             elif id in self.running:
                 self.running.remove(id)
 
-        history = self._kind(
+        history = History(
+            self._kind,
             folder=record,
             provider=self._provider,
             spec=lambda name: self._spec,
@@ -57,7 +59,7 @@ class Machines:
             saved=self._saves[record][0] if record in self._saves else None,
             on_machine=on_machine,
             on_start=nullcontext,
-            on_saved=lambda save, commits, seconds: self._saves.update({record: (save, tuple(commits))}),
+            on_saved=lambda save, seconds: self._saves.update({record: (save, ())}),
             on_lost=lambda _: None,
         )
         self._records[history] = record
@@ -65,7 +67,7 @@ class Machines:
 
     async def outside(self, history: History, command: str) -> str:
         if self.crash:
-            return (await history.machine.exec(command)).stdout
+            return (await history.views.machine.exec(command)).stdout
         process = await asyncio.create_subprocess_shell(command, stdout=asyncio.subprocess.PIPE)
         try:
             return (await process.communicate())[0].decode()
@@ -83,10 +85,10 @@ class Machines:
                 group.create_task(repeat(partial(self._provider.forget, save)))
 
     async def _crash(self, history: History) -> None:
-        if history.machine:
-            await history.machine.exec(self._kill)
+        if history.views.machine:
+            await history.views.machine.exec(self._kill)
 
     async def _lose(self, history: History) -> Sequence[CommitId]:
-        if history.machine:  # One that is still starting is closed instead.
-            await self._provider.stop(history.machine.id)
+        if history.views.machine:  # One that is still starting is closed instead.
+            await self._provider.stop(history.views.machine.id)
         return self._saves.get(self._records[history], ("", ()))[1]

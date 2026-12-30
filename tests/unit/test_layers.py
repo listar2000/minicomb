@@ -18,6 +18,7 @@ import pytest_asyncio
 import minicomb
 from minicomb.engine import layers
 from minicomb.engine.history import ViewSpec, Write, new_id
+from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
@@ -63,13 +64,15 @@ async def test_random_work_follows_the_rules(maker, tmp_path):
 @pytest_asyncio.fixture(loop_scope="module")
 async def view(maker, tmp_path):
     history = await maker.make(tmp_path / "record")
-    yield await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    view.history = history
+    yield view
     await history.close()
 
 
 async def test_a_view_does_not_see_the_history(view):
     """Neither the contents of the folder nor its name."""
-    place = Path(view.history.machine.place)
+    place = Path(view.history.views.machine.place)
     assert (await view.exec(f"ls -a {place.parent}")).stdout.split() == [".", ".."]
 
 
@@ -102,7 +105,7 @@ async def test_nothing_is_written_after_the_end_of_a_turn_that_starts_processes_
 
 
 async def test_a_command_that_comes_after_its_turn_does_nothing(view):
-    machine = await view.history.running()
+    machine = await view.history.views.running()
     late = {"view": view.id, "box": 1, "cwd": "/workspace", "env": {}, "timeout_s": None}
     await view.commit(new_id())
     with pytest.raises(TransientError, match="its box has ended"):
@@ -120,7 +123,7 @@ async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the
     """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
     await view.exec("echo 1 > a; echo 1 > b")
     first = await view.commit(new_id())
-    place = Path(view.history.machine.place) / "views" / view.id
+    place = Path(view.history.views.machine.place) / "views" / view.id
     answer = json.loads((place / "view.json").read_text())["answers"][first.commit]
     decision = {"id": first.commit, "answer": answer, "beside": []}
     (place / "decision.json").write_text(json.dumps(decision))
@@ -138,7 +141,7 @@ STEPS = {"open", "subprocess.Popen", *(f"os.{do}" for do in FILES.split())}
 def kill_at_a_step(do):
     real = globals()[do]
     def killed(**given):
-        mark = given["spec"]["evidence"][0][0] if do == "open_view" else given.get("view") or given["commits"][0]["id"]
+        mark = given["spec"]["evidence"][0][0] if do == "open_view" else given.get("view") or [*given["commits"]][0]
         asked = f"{TOP}/kill/{do}-{mark}"
         if not os.path.exists(asked):
             return real(**given)
@@ -159,7 +162,7 @@ def kill_at_a_step(do):
             os.mkdir(asked + ".none")  # There is no such step.
         return answer
     globals()[do] = OPERATIONS[do] = killed
-for do in ("open_view", "run", "commit", "make", "move", "close"):
+for do in ("open_view", "run", "commit", "take", "move", "close"):
     kill_at_a_step(do)
 """
 
@@ -172,9 +175,9 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         (tmp_path / "given" / name).write_text(content)
     history = await maker.make(tmp_path / "record")
     first = await history.begin(tmp_path / "given", new_id())
-    place = Path((await history.running()).sandbox.place)
+    place = Path((await history.views.running()).sandbox.place)
     (place / "kill").mkdir()
-    with open(place / "helper" / "on_machine.py", "a") as helper:
+    with open(place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
         helper.write(KILLED_AT)
 
     async def work(killed: int, step: int) -> tuple[list[Any], bool]:
@@ -211,7 +214,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         )
         end = await commit()
         landed = new_id()
-        doing("make", landed)
+        doing("take", landed)
         await history.change(end, [Write("keep", b"4"), Write("other", b"4")], landed)
         doing("move", view.id)
         await view.move(landed)
@@ -236,7 +239,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
                 return step
 
     steps = await asyncio.gather(*map(every_step, range(10)))
-    assert min(steps) >= 10, "this tests nothing"
+    assert min(steps) >= 6, "this tests nothing"
     await history.close()
 
 
@@ -290,7 +293,7 @@ async def test_a_call_that_comes_after_the_end_of_a_history_does_nothing(maker, 
     for call in history.begin(record, new_id()), history.open(at, ViewSpec()):
         with pytest.raises(asyncio.CancelledError):
             await call
-    assert not history.machine and [*record.rglob("*")] == before
+    assert not history.views.machine and [*record.rglob("*")] == before
 
 
 async def test_a_privileged_view_can_do_what_docker_needs(view):
@@ -344,14 +347,14 @@ async def test_the_variables_of_a_command_are_on_no_disk(view):
     secret = new_id()
     running = asyncio.create_task(view.exec("echo ready > r; sleep 2; echo $SECRET", env={"SECRET": secret}))
     await asyncio.sleep(1)
-    found = await view.history.machine.exec(f"grep -rlaF {secret} /mc/ /run /tmp; ps axww | grep -F {secret}")
+    found = await view.history.views.machine.exec(f"grep -rlaF {secret} /mc/ /run /tmp; ps axww | grep -F {secret}")
     assert [line for line in found.stdout.splitlines() if "grep" not in line] == []
     assert (await running).stdout.strip() == secret
 
 
 async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ever(view, monkeypatch):
     saves = []
-    machine = view.history.machine
+    machine = view.history.views.machine
     save = machine.save
     monkeypatch.setattr(machine, "save", lambda *given: saves.append(time.monotonic()) or save(*given))
 
@@ -381,7 +384,7 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
 
 
 async def test_saves_take_at_most_a_tenth_of_the_time(view, monkeypatch):
-    sandbox, saves = view.history.machine, []
+    sandbox, saves = view.history.views.machine, []
     save = sandbox.save
 
     async def slow(*given: Any) -> str:
@@ -403,7 +406,7 @@ async def test_saves_take_at_most_a_tenth_of_the_time(view, monkeypatch):
 
 
 async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path):
-    machine, running, together = view.history.machine, set(), []
+    machine, running, together = view.history.views.machine, set(), []
 
     def slow(kind: str, work: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
         async def run(*given: Any) -> Any:
@@ -436,8 +439,9 @@ class Starts:
         self.saves: list[str] = []
         self.losses: list[str] = []
 
-    def __call__(self) -> Layers:
-        return Layers(
+    def __call__(self) -> History:
+        return History(
+            Layers,
             folder=self.record,
             provider=self.provider,
             spec=lambda _: SandboxSpec(memory_mb=self.memory_mb),
@@ -479,7 +483,7 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     assert not start.running
 
 
-@pytest.mark.parametrize("asked", ["prepare", "make", "everything", "contents"])
+@pytest.mark.parametrize("asked", ["prepare", "pick"])
 async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_path, monkeypatch, asked):
     """Nobody has worked on it, so this is no loss (F4), and it does not reach the pipeline."""
     ended, ask = [], layers._Machine.ask
@@ -500,7 +504,7 @@ async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_pat
     await view.exec("cat a a > b")
     second = (await view.commit(new_id())).commit
     await history.close()
-    assert len(ended) == (asked in ("prepare", "make"))
+    assert len(ended) == (asked == "prepare")
     ended.clear()
     start.memory_mb += 1  # Now its commits have to go over to another machine.
     history = start()

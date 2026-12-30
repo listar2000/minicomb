@@ -7,21 +7,20 @@ this. Nothing is written to the record, because a run may be using it.
 from __future__ import annotations
 
 import asyncio
-import shutil
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from pathlib import Path
 
-from minicomb.engine import plain
-from minicomb.engine.history import CommitId
+from minicomb.engine.copies import Copies
+from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.plugins import spec_of
 from minicomb.engine.record import Record, Save
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.waiting import in_thread, to_the_end
+from minicomb.engine.trees import CommitId
+from minicomb.engine.waiting import to_the_end
 from minicomb.errors import MinicombError, SaveGone, SettingsError, TransientError, instead
-from minicomb.folders import new_folder
 from minicomb.settings import SandboxSettings, load_plugin
 
 LIFETIME_S = 3600
@@ -38,10 +37,8 @@ async def fetch(record: Record, id: str, version: str, to: Path) -> list[str]:
     commit = _find(record, id, version)
     if to.exists() and not (to.is_dir() and next(to.iterdir(), None) is None):
         raise SettingsError(f"{to} is not an empty folder; name another one")
-    kept, left = record.history(id) / commit, set[str]()
-    if kept.is_dir():
-        await in_thread(plain.fetch, kept, None, to)
-    else:
+    left = set[str]()
+    if not await _try(record, id, None, commit, to, left):
         await _fetch_from_save(record, id, commit, to, left)
     to.mkdir(parents=True, exist_ok=True)  # A version may have no files.
     return sorted(left)
@@ -61,7 +58,7 @@ async def _fetch_from_save(record: Record, id: str, commit: CommitId, to: Path, 
     short, save = commit[:7], record.save(id)
     while save and time.time() < save.until:
         try:
-            if await _try(save, commit, to, left):
+            if await _try(record, id, save, commit, to, left):
                 return
         except SaveGone:
             before, save = save, record.save(id)
@@ -83,29 +80,36 @@ async def _fetch_from_save(record: Record, id: str, commit: CommitId, to: Path, 
     raise MinicombError(f"the files of version {short} were lost with the machine of {id}, before its first save")
 
 
-async def _try(save: Save, commit: CommitId, to: Path, left: set[str]) -> bool:
-    """Whether the save has the commit. If so, its files are in `to`. A sandbox is in `left` while it runs."""
-    provider = load_plugin("sandbox", save.machine.use, save.machine.options)
+async def _try(record: Record, id: str, save: Save | None, commit: CommitId, to: Path, left: set[str]) -> bool:
+    """Whether the record and the save have the commit. If so, its files are in `to`. A sandbox is in `left` while it
+    runs."""
+
+    def lose(_: str) -> None:
+        raise TransientError("the machine ended")
+
     # A provider that keeps the size and the image of what was saved does not look at these.
     spec = spec_of(SandboxSettings(cpus=1, memory_mb=1024, lifetime_s=LIFETIME_S))
-    folder = new_folder()
-    history = Layers(
-        folder=folder,
-        provider=provider,
+    history = History(
+        Layers if save else Copies,
+        folder=record.history(id),
+        provider=load_plugin("sandbox", save.machine.use, save.machine.options) if save else None,
         spec=lambda _: spec,
         secrets=Secrets([]),
         repeat=_repeat,
-        saved=save.id,
+        saved=save.id if save else None,
         on_machine=lambda id, runs: left.add(id) if runs else left.discard(id),
         on_start=lambda _: nullcontext(),
         on_saved=lambda *_: None,
-        on_lost=lambda _: None,
+        on_lost=lose,
+        reads_only=True,
     )
     try:
-        return await history.fetch_from_save(commit, to)
+        if not (await history.has([commit]))[0]:
+            return False
+        await history.fetch(commit, None, to)
+        return True
     finally:
         await to_the_end(history.close())
-        await in_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
 async def _repeat[T](operation: Callable[[], Awaitable[T]]) -> T:

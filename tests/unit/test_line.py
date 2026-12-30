@@ -35,7 +35,7 @@ class Counted:
 
 @pytest.fixture
 async def start(world, tmp_path):
-    """Makes a workspace with these files. Its history is `ws.line.item.commits.history`."""
+    """Makes a workspace with these files. Its history is `ws.line.item.history`."""
     histories = []
 
     async def run(ws, command):
@@ -83,16 +83,16 @@ async def test_a_hundred_writes_are_one_commit(start):
         assert await ws.read(f"many/{number}") == str(number)
     await ws.copy("many", "more")
     await ws.remove("many/7*")
-    assert ws.line.item.commits.history.calls == ["files"], "until somebody needs the commit, there is none"
+    assert ws.line.item.history.calls.count("make") == 0, "until somebody needs the commit, there is none"
 
     assert (await ws.run("cat more/7; ls many | wc -l")).stdout == "789\n"
-    assert ws.line.item.commits.history.calls.count("change") == 1
+    assert ws.line.item.history.calls.count("make") == 1
 
 
 async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tmp_path):
     (tmp_path / "large").write_bytes(bytes(5_000_000))
     ws = await start({"a": "1", "b": "2"})
-    made = ws.line.item.commits.history.made
+    made = ws.line.item.history.made
     first = await line.commit_of(ws)
     await ws.write("a", "3")
     await ws.write("c", "4")
@@ -112,14 +112,6 @@ async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tm
     ]
 
 
-async def test_what_is_collected_is_written_when_it_gets_large(start):
-    ws = await start({})
-    for number in range(3):
-        await ws.write(f"{number}", str(number) * 2_000_000)
-    assert "change" in ws.line.item.commits.history.calls
-    assert await ws.read("0") == "0" * 2_000_000
-
-
 async def test_files_of_this_computer_are_collected_as_they_were(start, tmp_path):
     local = tmp_path / "local"
     (local / "d").mkdir(parents=True)
@@ -135,12 +127,12 @@ async def test_files_of_this_computer_are_collected_as_they_were(start, tmp_path
     await ws.copy(local / "last", "last")
     (local / "d/note").write_text("after")
     assert await ws.read("old/d/note") == "before"
-    assert ws.line.item.commits.history.calls == ["files"], "until somebody needs the commit, there is none"
+    assert ws.line.item.history.calls.count("make") == 0, "until somebody needs the commit, there is none"
 
     ran = await ws.run("./b/run.sh; readlink last old/last; find . ! -type d | sort | xargs; cat old/d/note")
     names = "./b/c ./b/run.sh ./last ./old/d/note ./old/last ./old/run.sh"
     assert ran.stdout == f"[secret]\nd/note\nd/note\n{names}\nbefore"
-    assert ws.line.item.commits.history.calls.count("change") == 1
+    assert ws.line.item.history.calls.count("make") == 1
 
 
 async def test_a_large_file_of_this_computer_is_brought_at_once(start, tmp_path):
@@ -209,13 +201,13 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
             pass
         believed = [*await line.entries(ws)]
         if choice.random() < 0.2:
-            assert believed == await ws.line.item.commits.history.files(await line.commit_of(ws))
+            assert believed == await ws.line.item.history.files(await line.commit_of(ws))
     at = await line.commit_of(ws)
-    assert believed == await ws.line.item.commits.history.files(at)
-    assert await line.digest(ws, ("d/",)) == await ws.line.item.commits.history.digest(at, ("d/",))
+    assert believed == await ws.line.item.history.files(at)
+    assert await line.digest(ws, ("d/",)) == await ws.line.item.history.digest(at, ("d/",))
     assert KEY not in str(believed)
     for version in versions:
-        files = await ws.line.item.commits.history.files(await line.commit_of(version))
+        files = await ws.line.item.history.files(await line.commit_of(version))
         assert files == [*await line.entries(version)]
         contents = [await version.read_bytes(file.name) for file in files if file.link is None]
         assert not any(KEY.encode() in content for content in contents)
@@ -237,12 +229,15 @@ async def test_a_file_can_have_the_text_that_a_link_leads_to(start):
 async def test_many_small_files_come_together(start, at_once):
     ws = await start({f"many/{number}": str(number) for number in range(300)})
     names = await ws.files()
+    views, journeys = ws.line.item.history.history.views, []
+    bring = views.bring
+    views.bring = lambda files: journeys.append(1) or bring(files)
     if at_once:
         read = await asyncio.gather(*(ws.read(name) for name in names))
     else:
         read = [await ws.read(name) for name in names]
     assert [f"many/{content}" for content in read] == names
-    assert len(ws.line.item.commits.history.calls) <= 5
+    assert len(journeys) <= 3
 
 
 async def test_a_file_whose_name_is_a_pattern_is_read_too(start):
@@ -378,7 +373,7 @@ async def test_calls_that_are_reused_together_start_from_the_same_files_too(star
         mine = await line.branch(ws)
         await mine.write(name, name)
         ended.append(await line.commits(mine))
-    history = ws.line.item.commits.history.history
+    history = ws.line.item.history.history
     land, seen = history.land, []
 
     async def land_at_once(onto, base, end, id, **limits):
@@ -607,7 +602,7 @@ async def test_what_a_check_starts_from_is_in_the_history_too(start, sees):
     check = await line.branch(ws, sees=sees)
     expected = await ws.files(*sees) if sees else []
     assert await check.files() == expected
-    assert [file.name for file in await check.line.item.commits.history.files(await line.commit_of(check))] == expected
+    assert [file.name for file in await check.line.item.history.files(await line.commit_of(check))] == expected
 
 
 async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp_path):

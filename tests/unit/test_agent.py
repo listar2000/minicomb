@@ -8,7 +8,7 @@ from contextlib import suppress
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, TransientError, check, step, verify
-from minicomb.engine.copies import Copies
+from minicomb.engine.home import History
 from minicomb.engine.record import open_record
 from minicomb.engine.waiting import to_the_end
 from minicomb.protocols import TurnEvent, Usage
@@ -54,7 +54,7 @@ async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_go
 @pytest.mark.parametrize("cancelled", ["say", "close"])
 async def test_the_workspace_does_not_change_any_more_when_a_chat_was_cancelled(world, monkeypatch, cancelled):
     changing = asyncio.Event()
-    land = Copies.land
+    land = History.land
 
     async def land_slowly(*arguments, **named):
         changing.set()
@@ -63,7 +63,7 @@ async def test_the_workspace_does_not_change_any_more_when_a_chat_was_cancelled(
 
     @step
     async def pipeline(ws):
-        monkeypatch.setattr(Copies, "land", land_slowly)
+        monkeypatch.setattr(History, "land", land_slowly)
         chat = Agent("writer").chat(ws)
         saying = asyncio.create_task(chat.say("Write page.md."))
         await changing.wait()

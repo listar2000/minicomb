@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +66,20 @@ class Secrets:
                     refused.append(error)
         if refused:
             raise refused[0]
+
+    def clean_copy(self, path: Path, to: Path) -> bool:
+        """If the file at `path` holds a key, write what it is without it to the new file `to`, and return True."""
+        if not self.forms or not self._is_in(path):
+            return False
+        to.write_bytes(self.clean_content(path.read_bytes()))
+        return True
+
+    @classmethod
+    def of(cls, forms: Sequence[str]) -> Secrets:
+        """For the machine of an item, which is told the `forms` of others."""
+        secrets = cls([])
+        secrets.forms = [*forms]
+        return secrets
 
     def _clean_path(self, path: Path) -> None:
         if path.is_symlink():

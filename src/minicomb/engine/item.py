@@ -9,9 +9,10 @@ import shutil
 import sysconfig
 import time
 import traceback
-from collections.abc import Callable, Coroutine, Iterator, Sequence
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,8 @@ from minicomb.engine.codec import versions_in
 from minicomb.engine.context import on_made, repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
-from minicomb.engine.history import KEPT_S, CommitId, File, History, new_id
+from minicomb.engine.history import KEPT_S, File, new_id
+from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, Machine, Save, readable
@@ -41,7 +43,7 @@ _PATIENCE = 3
 
 def history_for(provider: SandboxProvider) -> Callable[..., History]:
     """The kind of history for items whose sandboxes come from `provider`."""
-    return Layers if provider.mounts else Copies
+    return partial(History, Layers if provider.mounts else Copies)
 
 
 def hash_of(folder: Path) -> str:
@@ -168,7 +170,7 @@ class _Item:
             finally:
                 self._run.publish("machine_started", item.id, error=told)
 
-        def note_save(save: str, _: Sequence[CommitId], seconds: float) -> None:
+        def note_save(save: str, seconds: float) -> None:
             item.note_save(Save(save, machine, time.time() + KEPT_S))
             self._run.publish("machine_saved", item.id, save=save, seconds=seconds)
 

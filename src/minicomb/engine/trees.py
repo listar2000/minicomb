@@ -1,6 +1,7 @@
 """The files of a commit as plain values: where a name leads, and what comes of a change or a landing.
 
 Both kinds of history use it, so they cannot disagree about a name, a link or a conflict. Nothing here touches a file.
+It also runs on the machine that holds the views, so it works with Python 3.9.
 """
 
 from __future__ import annotations
@@ -10,14 +11,69 @@ import heapq
 import os
 import posixpath
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
+from uuid import uuid4
 
-from minicomb.engine.history import CommitId, Committed, File, Names
 from minicomb.errors import FileProblem, WorkspaceBusy
 from minicomb.patterns import Patterns, covers
 
-type Tree = Mapping[str, File]
+CommitId = str
+
+
+def new_id() -> CommitId:
+    """An ID for a commit. Whoever wants the commit chooses it, so that asking twice makes it once."""
+    return uuid4().hex
+
+
+@dataclass(frozen=True)
+class File:
+    """One file or link of a commit."""
+
+    name: str
+    """As `os.fsdecode` gives it, like every name that goes in or out here."""
+    size: int
+    """In bytes. For a link, how long the path is that it leads to."""
+    hash: str
+    """The SHA-256 of its content, or for a link, of where it leads."""
+    executable: bool = False
+    link: str | None = None
+    """Where it leads, if it is a link."""
+    time: int = field(default=0, compare=False)
+    """When its content was last written, in nanoseconds, as programs like `make` look at it. Two files with the same
+    content are equal, whatever their times are."""
+
+
+@dataclass(frozen=True)
+class Names:
+    """Names of files, of which there may be very many."""
+
+    count: int = 0
+    first: tuple[str, ...] = ()
+    """At most 100 of them, sorted. A name that is no text has `�` in place of what cannot be shown."""
+
+
+@dataclass(frozen=True)
+class Committed:
+    """What became of one turn, or of a line that landed."""
+
+    commit: CommitId
+    """The one from before, if nothing changed that is kept."""
+    changed: Names = Names()
+    added: Names = Names()
+    """Those of `changed` that the turn or the line did not find when it began."""
+    deleted: Names = Names()
+    """Those of `changed` that it left no more."""
+    put_back: Names = Names()
+    left_out: Names = Names()
+    parent: CommitId | None = None
+    """The commit that `commit` follows, or None for the first one."""
+    lands: CommitId | None = None
+    """The end of the line that landed, if what it landed on had moved on, so that `commit` has both. `line` fills in
+    these two, and a history leaves them out."""
+
+
+Tree = Mapping[str, File]
 """The files and links of a commit by name. There are no folders in it, because nothing may depend on an empty one."""
 
 _MOST_LINKS = 40
@@ -53,6 +109,12 @@ def inside(tree: Tree, folder: str) -> dict[str, File]:
     }
 
 
+def under(folder: str, files: Mapping[str, File | None]) -> dict[str, File | None]:
+    """The same files as seen from outside of `folder`."""
+    top = "" if folder == "." else f"{folder}/"
+    return {top + name: file and _named(top + name, file) for name, file in files.items()}
+
+
 def covered(tree: Tree, patterns: Patterns) -> list[File]:
     """What the patterns cover, sorted by name."""
     return [tree[name] for name in sorted(tree) if covers(patterns, name)]
@@ -72,7 +134,60 @@ def names_of(names: Collection[str]) -> Names:
     return Names(len(names), tuple(os.fsencode(name).decode(errors="replace") for name in first))
 
 
-def kinds_of(changed: set[str], before: Tree, after: Tree) -> dict[str, set[str]]:
+def difference(before: Tree, after: Tree) -> dict[str, File | None]:
+    """The files that differ, as they are in `after`. None means that the file is gone."""
+    gone = dict.fromkeys(before.keys() - after.keys())
+    changed = {name: file for name, file in after.items() if (was := before.get(name)) is not file and was != file}
+    return changed | gone
+
+
+def shown_by(files: Tree, sees: Patterns, writes: Patterns, evidence: Iterable[Patterns]) -> dict[str, File]:
+    """What a view shows of these files (S1, S3)."""
+    lists = [None if some is None else tuple(some) for some in (sees, writes, *evidence)]
+    if None in lists:
+        return dict(files)
+    return {name: file for name, file in files.items() if any(covers(some, name) for some in lists)}
+
+
+@dataclass(frozen=True)
+class Turn:
+    """What becomes of a turn."""
+
+    files: Tree
+    """What the commit has now."""
+    beside: Tree
+    """What stays in the view, but is in no commit (W3)."""
+    put_back: Collection[str]
+    left_out: Collection[str]
+
+
+def sort_turn(before: Tree, shown: Tree, writes: Patterns, left: Tree, no_files: Collection[str]) -> Turn:
+    """Sort what a turn `left`, W1 to W5. It began with `before`, of which it saw `shown`. `no_files` names pipes and
+    the like."""
+    kept = {name: file for name, file in before.items() if not covers(writes, name)}
+    folders = folders_of(kept)
+    new, beside = dict[str, File](), dict[str, File]()
+    for name, file in left.items():
+        has_room = name not in folders and not any(way in kept for way in around(name))
+        if covers(writes, name) and has_room:
+            new[name] = file
+        elif name not in shown:
+            beside[name] = file
+    put_back = {name for name in shown.keys() & kept.keys() if left.get(name) != kept[name]}
+    return Turn(kept | new, beside, put_back, beside.keys() | (set(no_files) - put_back))
+
+
+def beside_of(shown: Collection[str], beside: Tree) -> dict[str, File]:
+    """What can stay beside what a view shows now (W8)."""
+    folders = folders_of(shown)
+    return {
+        name: file
+        for name, file in beside.items()
+        if name not in shown and name not in folders and not any(way in shown for way in around(name))
+    }
+
+
+def kinds_of(changed: set[str], before: Tree, after: Tree) -> dict[str, Collection[str]]:
     """The files that `changed`, by the names that `Committed` has for them."""
     return {"changed": changed, "added": changed - before.keys(), "deleted": changed - after.keys()}
 
@@ -139,12 +254,19 @@ def pick(tree: Tree, name: str) -> File | dict[str, File]:
     return found
 
 
-def write(tree: dict[str, File], name: str, content: File) -> None:
+def check_folder(tree: Tree, folder: str) -> None:
+    """Raise when `folder` is a file or a link by now, or is in one."""
+    if any(place in tree for place in (*around(folder), folder)):
+        raise FileProblem(f"{folder} is not a folder")
+
+
+def write(tree: dict[str, File], name: str, content: File) -> File:
     """Write this content to `name`. A file that was executable stays so."""
     real = real_name(tree, name)
     _check_free(tree, real, name)
     was = tree.get(real)
     tree[real] = replace(content, name=real, executable=was is not None and was.executable)
+    return tree[real]
 
 
 def put(tree: dict[str, File], name: str, source: File | Tree) -> None:
