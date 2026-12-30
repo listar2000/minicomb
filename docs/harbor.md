@@ -4,28 +4,44 @@ The trial runner `harbor` runs and grades Harbor tasks with [Harbor](https://www
 
 Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support.
 
-```toml
-[sandbox.default]
-use = "modal"
+## Your first task
 
+This runs [the first pipeline in the README](../README.md#what-a-pipeline-looks-like) on your machine, with Docker. If you have not used minicomb before, do the [first run](../README.md#a-first-run) first. Then install minicomb again with the extra `harbor`: write `minicomb[harbor]` in the install command.
+
+Save the pipeline as `tasks.py` in an empty folder, and beside it these settings as `minicomb.toml`:
+
+```toml
 [agent.default]
 model = "vercel:your/model"
 
 [agent.solver]
 harness = "terminus-2"
 model = "vercel:your/model"
+```
 
-[trials]
-use = "harbor"
+The author and the judge use `[agent.default]`. An item is a folder with an `idea.md`:
+
+```sh
+mkdir -p items/invoices
+echo "An invoice program whose totals are a few cents off." > items/invoices/idea.md
+minicomb run tasks.py:environment items/ --out runs/first
+minicomb show runs/first invoices
+```
+
+The finished task is in `runs/first/results/invoices/task/`.
+
+To run many at once, let the agents and the trials work at Modal instead. Add this:
+
+```toml
+[sandbox.default]
+use = "modal"
 
 [trials.options]
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
-These are all the settings that [the first example in the README](../README.md#what-a-pipeline-looks-like) needs. Its author and judge use `[agent.default]`.
-
-It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). That includes what Modal needs. For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder, or name its two variables in [`pass_env`](#keys). [Other services](#keys) need a key.
+The extra `harbor` includes what Modal needs. Also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder, or name its two variables in [`pass_env`](#keys). [Other services](#keys) need a key.
 
 ## A task and its trials
 

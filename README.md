@@ -168,7 +168,7 @@ minicomb show runs/june lisbon
 
 If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. When you add more folders and run again, minicomb does only what is new.
 
-To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to install, and shows all the settings.
+To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
 
 ## Documentation
 
