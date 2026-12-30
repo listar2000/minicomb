@@ -48,6 +48,10 @@ from minicomb.workspace import Files, KeptFolder, Ran, Version, Workspace
 _MOST_COLLECTED = 4_000_000
 """How many bytes a line collects before it makes a commit of them."""
 
+_QUICK = 1_000_000
+"""How much of a text is encoded in one go, and how many bytes are cleaned and hashed outside of a thread. More would
+hold up everything else."""
+
 
 @dataclass(frozen=True)
 class Command:
@@ -192,24 +196,30 @@ class _Line(_Files):
             self.check_open()
             yield
 
-    async def write(self, folder: str, name: str, content: bytes) -> None:
-        content = self.item.secrets.clean_content(content)
-        file = File("", len(content), hashlib.sha256(content).hexdigest())
+    async def write(self, folder: str, name: str, content: str | bytes) -> None:
+        def clean() -> tuple[bytes, File]:
+            encoded = _encoded(name, content) if isinstance(content, str) else content
+            cleaned = self.item.secrets.clean_content(encoded)
+            return cleaned, File("", len(cleaned), hashlib.sha256(cleaned).hexdigest())
+
+        cleaned, file = clean() if len(content) < _QUICK else await in_thread(clean)
 
         def change(tree: dict[str, File]) -> Change:
             _check_folder(tree, folder)
             real = trees.real_name(tree, self.item.secrets.clean(name), folder=folder)
             trees.write(tree, real, file)
-            return Write(real, content)
+            return Write(real, cleaned)
 
-        await self._change(change, size=len(content))
-        self.item.commits.keep(file.hash, content)
+        await self._change(change, size=len(cleaned))
+        self.item.commits.keep(file.hash, cleaned)
 
     async def copy(self, folder: str, source: str, to: str, *, of: Files, of_folder: str) -> None:
         if isinstance(of, KeptFolder):
             await self.bring(folder, of.place(of_folder, source), to)
             return
         assert isinstance(of, _Files)
+        if of.item is not self.item:
+            raise MinicombError(_OF_ANOTHER)
         given = None if of is self else of.now()
         theirs = await self.item.commits.tree(given) if given else None
 
@@ -474,9 +484,21 @@ async def open_view(
     line = _line(ws)
     at = line.now()
     line.check_asked(await line.item.commits.tree(at), ws.folder, sees)
-    beside = {name: await _reading(files) for name, files in (reading or {}).items()}
+    beside = {name: await _reading(files, ws) for name, files in (reading or {}).items()}
     spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
     return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))
+
+
+def check_own(files: Workspace | Version, ws: Workspace) -> None:
+    """Raise `MinicombError` when files are not of the item that `ws` belongs to."""
+    if _files(files).item is not _line(ws).item:
+        raise MinicombError(_OF_ANOTHER)
+
+
+_OF_ANOTHER = (
+    "a workspace or version of another item was given, and an item can use only its own; give the files as a `Path` on "
+    "this computer instead"
+)
 
 
 class OpenView:
@@ -534,12 +556,13 @@ class OpenView:
         await self._view.close()
 
 
-async def _reading(files: Path | Version | Workspace) -> Path | Reading:
+async def _reading(files: Path | Version | Workspace, ws: Workspace) -> Path | Reading:
     if isinstance(files, Path):
         return files
     source = _source(files)
     if isinstance(source, KeptFolder):
         return source.path / files.folder
+    check_own(files, ws)
     return Reading(await commit_of(files), files.folder)
 
 
@@ -562,6 +585,14 @@ def _line(ws: Workspace) -> _Line:
 
 
 # Names
+
+
+def _encoded(name: str, text: str) -> bytes:
+    try:
+        return b"".join(text[at : at + _QUICK].encode() for at in range(0, len(text), _QUICK))
+    except UnicodeEncodeError as error:  # Models write half an emoji in JSON.
+        half = error.object[error.start]
+        raise FileProblem(f"{name} cannot be written, because {half!r} in its text is no whole character") from None
 
 
 def _place(tree: Tree, folder: str, name: str, *, follow_last: bool = False) -> str:
