@@ -58,6 +58,8 @@ jobs:
       # The extras let ty see the types of the packages that built-in plug-ins import.
       - run: uv sync --locked --all-extras
       - run: uv run pre-commit run --all-files --show-diff-on-failure
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Unit tests
         run: |
           mkdir -p tests/unit
@@ -81,6 +83,8 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --locked
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Progress
         env:
           # The text of a pull request becomes the message of its commit on main, with the approval line in it.
