@@ -171,7 +171,8 @@ honest   2 of 5 points, and it needs 4
 
 cost           watcher $0.11   writer $0.70   editor $0.074
 files          runs/june/items/otter/workspace/
-last attempt   runs/june/items/otter/calls/0003-writer.work/files/
+last attempt   runs/june/items/otter/last-attempt/
+calls          runs/june/items/otter/calls/
 
 See all that happened in row 4:
   minicomb show runs/june otter 4
@@ -183,7 +184,7 @@ The table has a row for each attempt of a loop, over all runs of the record, wit
 
 A row that did not come to its own end says why, such as `failed: the service is down`. Checks run in their order until one fails, so a row may also name those that did not run.
 
-Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
+Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [`writes`](pipelines.md#what-a-call-sees-and-writes), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down. `calls` has what the agents were told and what they did. If a step changed files that its `writes` does not cover, `put back` names them.
 
 ## The page of an attempt
 
@@ -196,6 +197,7 @@ writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
   0:04   → read: photos/3.jpg
   1:12   → edit: page.md
   3:41   I took out the claim about the winter, and I say now where each photo was taken.
+  changed: page.md
 
 editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
 
@@ -212,12 +214,11 @@ clear   4 of 5 points
   Short sentences, and each new word is explained.
 
 started    2026-12-22 10:05:49
-files      runs/june/items/otter/calls/0003-writer.work/files/
 messages   runs/june/items/otter/calls/0003-writer.work/chat.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
-`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
+Below what an agent did are the files that its turn changed, and those that were put back or not kept because its `writes` does not cover them. The files themselves are only on the page of the item, for the last attempt. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
 
 ## As JSON
 
