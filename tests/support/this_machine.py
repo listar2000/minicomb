@@ -216,6 +216,13 @@ class WorldMachines(ThisMachine):
             raise self._world.sandbox_errors.pop(0)
         sandbox = await super().create(spec)
         self._world.sandboxes.append(sandbox)
+        save = sandbox.save
+
+        async def save_when_allowed(folder: str, keep_s: float) -> str:
+            await self._world.may_save.wait()
+            return await save(folder, keep_s)
+
+        sandbox.save = save_when_allowed
         return sandbox
 
 

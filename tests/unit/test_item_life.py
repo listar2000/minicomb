@@ -12,14 +12,16 @@ from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import SettingsError, TransientError
 from tests.support import fakes
-from tests.support.machine import history_for
+from tests.support.this_machine import ThisMachine, WorldMachines
+from tests.support.world import only_layers
+
+pytestmark = only_layers
 
 
 @pytest.fixture
-def world(world, monkeypatch):
+def world(world, request):
     """A world in which each item keeps its files on a machine."""
-    world.history = "machine"
-    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    world.history = request.param
     return world
 
 
@@ -42,22 +44,15 @@ def change_save(world, **change):
     path.write_text(json.dumps(told))
 
 
-async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world, monkeypatch):
+async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "mounts", True)
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "saves", True)
     assert doubts_about_saves(world.settings, world.out, ["item"]) == []
 
     change_save(world, id="gone", until=time.time() - 1)
     [doubt] = doubts_about_saves(world.settings, world.out, ["item"])
     assert "kept the files of item for 30 days" in doubt and "4 finished calls and turns" in doubt
 
-    monkeypatch.undo()
-    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
-    monkeypatch.setenv("MINICOMB_TEST_KEY", "sk-fake-0123456789abcdef")
-    for path in (world.folder / "saves").iterdir():
-        path.write_text("[]")
     item = await world.run_one(two_pages)
     assert item.status == "done", item.reason
     assert len(world.turns("writer")) == 4
@@ -80,7 +75,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
     await world.run_one(two_pages)
     path = world.out / "items/item/machine.json"
     told = json.loads(path.read_text())
-    use = "tests.support.fakes:FakeSandboxProvider"
+    use = "tests.support.this_machine:WorldMachines"
     told["machines"] = {name: {"use": use, "options": {}} for name in ("left", "stuck")}
     path.write_text(json.dumps(told))
     stopped = []
@@ -90,7 +85,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
             raise TransientError("the service does not answer")
         stopped.append(id)
 
-    monkeypatch.setattr(fakes.FakeSandboxProvider, "stop", stop)
+    monkeypatch.setattr(WorldMachines, "stop", stop)
     item = await world.run_one(two_pages)
 
     assert item.status == "done", item.reason
@@ -109,7 +104,8 @@ async def test_the_events_say_when_a_machine_starts_and_when_it_is_saved(world):
 
     told = [event for event in open_record(world.out).events() if event.kind.startswith("machine_")]
     starts = [(event.kind, event.data) for event in told if event.kind != "machine_saved"]
-    assert starts == [("machine_starting", {"save": None}), ("machine_started", {"error": None})] * 2
+    begins, fails = ("machine_starting", {"save": None}), ("machine_started", {"error": "no machine is free"})
+    assert starts[:4] == [begins, fails, begins, ("machine_started", {"error": None})]
     assert {"save", "seconds"} == {key for event in told if event.kind == "machine_saved" for key in event.data}
     state = open_record(world.out).state().items["item"]
     assert (state.starting, state.from_save) == (0, False)
@@ -127,8 +123,8 @@ async def test_the_events_say_why_a_machine_did_not_start(world):
 
 
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):
-    monkeypatch.delattr(fakes.FakeSandboxProvider, "forget")
-    with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/sandboxes/custom\.md"):
+    monkeypatch.delattr(ThisMachine, "forget")
+    with pytest.raises(SettingsError, match=r"WorldMachines has no `forget`; docs/sandboxes/custom\.md"):
         await check_run(two_pages, None, world.settings)
 
 

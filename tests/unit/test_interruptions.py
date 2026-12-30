@@ -21,8 +21,7 @@ from minicomb.engine.context import save_turn, saved_call
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.harbor import solve
-from tests.support import fakes, this_machine
-from tests.support.machine import history_for
+from tests.support import this_machine
 from tests.support.world import KEY, World, score, write_files
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
@@ -286,18 +285,9 @@ def check_work(world):
 
 
 @pytest.mark.timeout(3600)
-@pytest.mark.parametrize("history", ["copies", "machine", *(["layers"] if this_machine.is_ready() else [])])
-def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history, monkeypatch):
+@pytest.mark.parametrize("history", ["copies", *(["layers"] if this_machine.is_ready() else [])])
+def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history):
     """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""
-    if history == "machine":
-        monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
-    save = this_machine.OneFolder.save
-
-    async def save_later(self, *given):
-        await fakes.current.may_save.wait()
-        return await save(self, *given)
-
-    monkeypatch.setattr(this_machine.OneFolder, "save", save_later)
     seed = int(os.environ.get("MINICOMB_SEED", 1))
     breaks = int(os.environ.get("MINICOMB_BREAKS", 4 if history == "layers" else 12))  # Real machines take longer.
     choose = random.Random(seed)

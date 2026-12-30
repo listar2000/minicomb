@@ -58,10 +58,6 @@ from pathlib import Path
 from {__name__} import research_then_write, scout
 from tests.support.world import World
 
-if sys.argv[2] == "machine":
-    import minicomb.engine.item
-    from tests.support.machine import history_for
-    minicomb.engine.item.history_for = history_for
 world = World(Path(sys.argv[1]))
 world.history = sys.argv[2]
 world.agent("scout", scout)
