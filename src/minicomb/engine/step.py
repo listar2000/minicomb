@@ -54,7 +54,7 @@ class Step:
         arguments = {"source": self._source, "writes": self.writes, "arguments": given}
 
         async def work(mine: Workspace, _: object) -> Any:
-            with call.arguments_unchanged(given), all_awaited():
+            with all_awaited():
                 value = await self._function(mine, *args, **kwargs)
             await call.end_inner()  # From here on, nothing may write there.
             if absent := await missing(mine, self.writes, onto=ws):
@@ -63,6 +63,7 @@ class Step:
             return value
 
         call = current_call().open(self.name, is_step=True)
+        call.given = given
         call.publish("step_started")
         outcome = "failed"
         try:
