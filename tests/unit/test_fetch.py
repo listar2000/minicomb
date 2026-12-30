@@ -26,7 +26,9 @@ DAY = time.strftime("%Y-%m-%d", time.localtime(TOMORROW))
 
 @step
 async def one_page(ws):
+    await ws.write("draft.md", "Rain?")
     await Agent("writer").work(ws, "Write page.md.")
+    await ws.remove("draft.md")
 
 
 @pytest.fixture
@@ -80,6 +82,8 @@ async def test_a_version_that_nobody_has_any_more_is_told_with_the_reason(record
 async def test_a_save_that_a_run_replaces_at_that_moment_is_not_the_last_word(record, monkeypatch, tmp_path):
     old = folder_of_save(record)
     old.rename(old.with_name("newer"))
+    of_the_run = record.history("item") / "work/unfinished"
+    of_the_run.mkdir()
     holds = Layers.holds
 
     async def replaced(self):
@@ -92,6 +96,7 @@ async def test_a_save_that_a_run_replaces_at_that_moment_is_not_the_last_word(re
     monkeypatch.setattr(Layers, "holds", replaced)
     await fetch(record, "item", record.versions("item")[-1].id, tmp_path / "files")
     assert read_files(tmp_path / "files") == {"page.md": "Rain."}
+    assert of_the_run.exists()
 
 
 class Slow:
