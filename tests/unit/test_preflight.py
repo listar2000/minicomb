@@ -98,7 +98,8 @@ async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_g
 async def test_a_solver_may_reach_this_machine_where_harbor_shares_its_network():
     pytest.importorskip("harbor")
     solver = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
-    await check(solver + 'type = "singularity"')
+    for free in 'type = "singularity"', 'extra_docker_compose = ["net.yaml"]', 'import_path = "my_package:Place"':
+        await check(solver + free)
     with pytest.raises(SettingsError, match="is not this machine"):
         await check(solver + 'type = "modal"')
 
