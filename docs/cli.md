@@ -96,7 +96,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 - **A running item** says who works on it, in which step and in which attempt. `draft#2` is the second call of the step `draft`. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried. If it says that a sandbox starts, that can take a minute the first time, because the image is built.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
-- **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.
+- **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one.
 
 When there are too many items for the screen, each gets fewer lines, and those that are [quiet](glossary.md#quiet) or being retried come first. A line says how many are not shown.
 
@@ -197,7 +197,7 @@ The table has a row for each attempt of a loop, over all runs of the record, wit
 
 A row that did not come to its own end says why, such as `failed: the service is down`, and one whose checks stopped at the first problem names those that did not run.
 
-The second table has a line for each [version](glossary.md#version) of the item's files, with who or what made it, and what it added (`+`), changed (`~`) and deleted (`-`). `its own code` is that of the step. When calls work side by side, a line such as `painter lands` says when the files of one came on top of what others had finished before, and a column `follows` names the version from which a line starts, if that is not the one above it.
+The second table has a line for each [version](glossary.md#version) of the item's files, with who or what made it, and what it added (`+`), changed (`~`) and deleted (`-`). `its own code` is that of the step, and `the result` is what its `writes` kept. A line such as `painter lands` says when the files of a call came on top of what others beside it had finished before. Below `started again`, it is also what an earlier run had saved. A column `follows` names the version from which a line starts, if that is not the one above it.
 
 Below that is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, and the page of the attempt has all of it. Then come the [folders](record.md) of the item. For one that is done, they are `results`, beside what the pipeline `returned`. If a step changed files that its `writes` does not cover, `put back` names them.
 

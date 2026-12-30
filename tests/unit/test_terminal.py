@@ -414,8 +414,8 @@ def test_a_cost_that_is_not_exact_is_told_in_words():
         state.without_price = without_price
         return " ".join(plain(final_page(state, {"a": None}, 0, 100))[-3:])
 
-    assert "$0.50+" in (page := last_lines([], some_cost_unknown=True))
-    assert "a part of the cost was not reported" in page
+    assert "$0.50+" in (page := last_lines([], some_cost_unknown=True, machines_lost=1))
+    assert "1 machine lost   a part of the cost was not reported" in page
     page = last_lines(["some/bird"], some_cost_unknown=True, some_cost_estimated=True)
     assert "≈$0.50+" in page and "≈ by public prices" in page and "no public price for some/bird" in page
 

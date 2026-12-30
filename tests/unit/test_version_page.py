@@ -1,7 +1,9 @@
 """The table of an item's versions."""
 
 import dataclasses
+import re
 from collections.abc import Collection
+from typing import Any
 
 from minicomb.cli.version_page import files_in_short, version_lines
 from minicomb.engine.events import Event
@@ -34,19 +36,31 @@ def test_it_shows_only_the_columns_that_say_something_and_ids_that_can_be_told_a
     )
 
 
-def test_it_says_which_loop_of_an_agent_made_a_version():
-    first, turn, lands = (digit * 32 for digit in "123")
-    loop = {"attempt": 1, "attempts": 3, "agent": "writer"}
+def test_it_says_what_made_a_version_and_where_the_item_started_again():
+    first, *ids = (digit * 32 for digit in "123456")
+    of_loop = {"call": "writer.work#2"}
+    began = Event("attempt_started", 1, "a", "pipe", {"attempt": 1, "attempts": 3, "agent": "writer"}, **of_loop)
+
+    def made(id: str, lands: str | None = None, **by: Any) -> Event:
+        return Event("committed", 1, "a", "pipe", commit(id, first, changed=["b.md"]) | {"lands": lands}, **by)
+
     events = [
         Event("item_started", 0, "a"),
         Event("committed", 0, "a", data=commit(first, None, changed=[])),
-        Event("attempt_started", 1, "a", "pipe", loop, call="writer.work#2"),
-        Event("turn_started", 1, "a", "pipe", {"agent": "writer", "model": ""}, call="writer.work#2", turn=1),
-        Event("committed", 2, "a", "pipe", commit(turn, first, changed=["b.md"]), call="writer.work#2", turn=1),
-        Event("committed", 3, "a", "pipe", commit(lands, turn, changed=["b.md"]) | {"lands": turn}, call="verify#3"),
+        began,
+        Event("turn_started", 1, "a", "pipe", {"agent": "writer", "model": ""}, **of_loop, turn=1),
+        made(ids[0], **of_loop, turn=1),
+        made(ids[1], ids[0], call="verify#3"),
+        made(ids[2], ids[1]),
+        Event("item_started", 2, "a"),
+        Event("checks_started", 2, "a", "pipe", **of_loop),
+        Event("checks_ended", 2, "a", "pipe", {"passed": True, "problems": [], "results": []}, **of_loop),
+        made(ids[3], **of_loop),
+        made(ids[4], call="run#2"),
     ]
-    lines = [line.plain for line in version_lines(Parts("a", events).versions, 100)[2:]]
-    assert ["writer#2 1/3" in lines[0], "verify#3 lands" in lines[1]] == [True, True], lines
+    rows = [re.split(" {2,}", line.plain.strip()) for line in version_lines(Parts("a", events).versions, 100)[2:]]
+    told = ["writer#2 1/3", "verify#3 lands", "the result", "started again", "writer#2 lands", "a command"]
+    assert [row[-2:][0] for row in rows] == told
 
 
 def test_of_very_many_files_it_names_the_first_and_counts_the_others():

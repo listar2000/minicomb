@@ -165,7 +165,8 @@ def _found(part: Part) -> Text:
     elif part.outcome and part.number:
         said.append(f"{part.outcome}: {part.error}".partition("\n")[0] if part.error else part.outcome)
     elif not said and part.turns and part.ended_at:
-        said.append(_last_words(part.turns[-1]).partition("\n")[0])
+        words = _last_words(part.turns[-1])
+        said.append(" ".join(words.split()) if is_json(words) else words.partition("\n")[0])
     return Text(clean(", ".join(said)), "dim")
 
 

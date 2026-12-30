@@ -99,8 +99,8 @@ class ItemVersion:
     run: int
     """As in `Part`."""
     by: Literal["input", "turn", "command", "check", "code", "landing"]
-    """What made it: the item's own folder, a turn of an agent, a command, a check, the step's own code, or a call that
-    landed beside what others had done meanwhile."""
+    """What made it: the item's own folder, a turn of an agent, a command, a check, the step's own code, or a landing.
+    That is what a call brought beside what others had done meanwhile, or from an earlier run, or what a step wrote."""
     step: str
     call: str | None
     """What `Event.call` says."""
@@ -111,7 +111,7 @@ class ItemVersion:
     parent: str | None
     """The version that this one follows, or None for the first one."""
     lands: str | None
-    """For a landing, the last version of what landed."""
+    """For a landing, the last version of what landed, if that is another one."""
     files: Mapping[str, Mapping[str, Any]]
     """What the event says of the files `changed`, `added` and `deleted`: how many there are, and the first names."""
 
@@ -269,12 +269,12 @@ class Parts:
             by = "turn"
         elif checking:
             by = "check"
-        elif data["lands"]:
-            by, part = "landing", self._last.get((step, event.call)) if event.call else None
         elif not event.step:
             by = "input"
-        elif re.fullmatch(r"run(#\d+)?", event.call or ""):
+        elif not data["lands"] and re.fullmatch(r"run(#\d+)?", event.call or ""):
             by = "command"
+        elif data["lands"] or event.call:  # A loop that goes on with its checks brings what an earlier run made.
+            by, part = "landing", self._last.get((step, event.call)) if event.call else None
         agent = turn.agent if turn else part.agent if part and by == "landing" else ""
         files = {kind: data[kind] for kind in ("changed", "added", "deleted")}
         self._versions[data["commit"]] = ItemVersion(

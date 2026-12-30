@@ -73,7 +73,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     verdicts = [{"clear": score(n, quote, why=f"Fog {n}."), "true": score(5, quote, why="Yes.")} for n in (2, 4)]
     world.agent("writer", writer)
     world.llm("judge", verdicts)
-    world.llm("editor", ["On rain"])
+    world.llm("editor", ['{\n  "title": "On rain"\n}'])
     world.agent("solver")
     world.trials(lambda trial: trial.number - 1)
     await world.run_one(pipeline)
@@ -99,6 +99,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     assert page[2].split() == ["step", "agent", "attempt", "time", "cost"]
     assert page[4].endswith("   page.md is too short; rubric not run")
     assert page[5].endswith("1 problem: clear 2/5")
+    assert page[7].endswith('{ "title": "On rain" }')
     assert page[8].split() == ["✓", "5", "pipeline", "checks", "0:00", "passed"]
     assert page[9].endswith("1 of 2 trials passed")
 

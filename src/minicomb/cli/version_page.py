@@ -33,22 +33,25 @@ def version_lines(versions: Sequence[ItemVersion], width: int) -> list[Text]:
     if not versions:
         return []
     short = short_ids(versions)
-    before = [None, *(version.id for version in versions)]
     names = ["  version", "follows", "step", "made by", "files"]
     rows = [
         [
             Text(f"  {short[version.id]}", "bold"),
-            Text("" if version.parent == last else short.get(version.parent or "", ""), "dim"),
+            Text("" if version.parent == (last and last.id) else short.get(version.parent or "", ""), "dim"),
             Text(clean(inner_step(version.step))),
             _made_by(version),
             files_in_short(version.files),
         ]
-        for last, version in zip(before, versions, strict=False)
+        for last, version in zip([None, *versions], versions, strict=False)
     ]
     used = [n for n in range(len(names)) if n in (0, 3, 4) or any(row[n] for row in rows)]
     if len({row[2].plain for row in rows[1:]}) == 1 and 2 in used:
         used.remove(2)
-    return in_columns([Text(names[n], "dim") for n in used], *([row[n] for n in used] for row in rows), width=width)
+    table: list[Sequence[Text] | Text] = [[row[n] for n in used] for row in rows]
+    for n in range(len(versions) - 1, 0, -1):
+        if versions[n].run != versions[n - 1].run:
+            table.insert(n, Text("  started again", "dim"))
+    return in_columns([Text(names[n], "dim") for n in used], *table, width=width)
 
 
 def _made_by(version: ItemVersion) -> Text:
@@ -59,8 +62,10 @@ def _made_by(version: ItemVersion) -> Text:
                 return Text(f"{who(version.agent, version.call)} {part.attempt}/{part.attempts}")
             return Text(clean(version.agent))
         case "landing":
-            name = version.agent or (version.call or "").partition("#")[0].removesuffix(".work")
-            return Text(f"{who(name, version.call)} lands".strip())
+            if not version.call:
+                return Text("the result", "dim")
+            name = version.agent or version.call.partition("#")[0].removesuffix(".work")
+            return Text(f"{who(name, version.call)} lands")
         case "input":
             return Text("the input", "dim")
         case "command":
