@@ -192,6 +192,20 @@ async def test_a_build_notices_a_file_that_the_turn_changed_and_changed_back(vie
     assert not (await view.exec("[ a -nt /tmp/built ]")).exit_code
 
 
+async def test_a_build_still_notices_a_new_content_after_a_move_to_a_commit_that_has_it_too(view):
+    """W8. The second of these commits has its own time for `a`, which is before the build."""
+    history, first, ends = view.history, new_id(), [new_id(), new_id()]
+    await history.change(await history.begin(None, new_id()), [Write("a", b"1")], first)
+    for end in ends:
+        await history.change(first, [Write("a", b"2")], end)
+    other = await history.open(first, ViewSpec())
+    await other.exec("cp a built")
+    for end in ends:
+        await other.commit(new_id())
+        await other.move(end)
+    assert not (await other.exec("[ a -nt built ]")).exit_code
+
+
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit

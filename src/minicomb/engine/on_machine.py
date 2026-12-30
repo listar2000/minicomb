@@ -555,7 +555,8 @@ def _lay_out(view: str) -> None:
         return
     old, new, left = (_shown(trees.inside(MC.tree(now[at]), now["folder"]), now) for at in ("shows", "at", "left"))
     if now["left"]:  # A build in the view has to notice each content that the last turn did not leave so.
-        same = {name for name in new.keys() & left.keys() if left[name].hash == new[name].hash}
+        as_left = {name: (file.hash, file.time) for name, file in left.items()}
+        same = {name for name, file in new.items() if as_left.get(name) == (file.hash, file.time)}
         others = new.keys() - same | new.keys() & {*now["put_back"]}
         new |= {name: replace(new[name], time=time.time_ns()) for name in others}
     _make_room(f"{path}/workspace/up", new, trees.folders_of(new))
