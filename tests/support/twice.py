@@ -43,14 +43,15 @@ class Maker(Protocol):
     """Kill what works for this history outside this process, in the middle of what it does. It has to go on by
     itself. None if there is nothing."""
 
-    lose: Callable[[History], Awaitable[Sequence[CommitId]]] | None
-    """End its machine without a warning, and give the commits that the last save holds. None if it has no machine."""
+    async def lose(self, history: History) -> Sequence[CommitId]:
+        """End its machines without a warning, and give the commits that its last save holds."""
+        ...
 
     async def outside(self, history: History, command: str) -> str:
         """The output of a command that runs where the views of this history run, but in none of them."""
         ...
 
-    async def make(self, record: Path) -> History:
+    async def make(self, record: Path, on_lost: Callable[[str], None] = ...) -> History:
         """The history of the item with this folder. If the folder had one already, it goes on."""
         ...
 

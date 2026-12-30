@@ -511,11 +511,13 @@ async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypa
     start = Starts(tmp_path)
     monkeypatch.setattr(start, "saves", ())  # Nothing can be appended.
     history = start()
-    await history.open(await history.begin(None, new_id()), ViewSpec())
+    first = await history.begin(None, new_id())
+    opening = asyncio.ensure_future(history.open(first, ViewSpec()))  # It does not return if the loss comes first.
     while not start.losses:
         await asyncio.sleep(0.01)
     assert start.losses == ["'tuple' object has no attribute 'append'"]
     await history.close()
+    await asyncio.wait([opening])
 
 
 async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
