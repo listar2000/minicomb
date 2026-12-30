@@ -176,9 +176,9 @@ class _Line(_Files):
 
     def now(self) -> CommitId:
         if self._open:
-            (before, after, told), self._open = self._open, None
+            before, after, told = self._open
             made = self.item.history.make(self.at, before, after, new_id())
-            self.at = made.commit
+            self.at, self._open = made.commit, None
             told(made)
         return self.at
 
