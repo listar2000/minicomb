@@ -72,7 +72,7 @@ async def test_an_agent_that_is_privileged_can_use_docker(cloud, tmp_path):
         result = await view.exec("docker compose up --build --exit-code-from client; docker compose up --detach")
         assert "robin" in result.stdout, result.stdout + result.stderr
         await view.commit(new_id())
-        left = (await history.machine.exec("ps -e -o args")).stdout
+        left = (await history.views.machine.exec("ps -e -o args")).stdout
         assert "http.server" not in left and "dockerd" not in left, "a container outlived the turn"
         await start_docker(view.exec)
         assert (await view.exec("docker run --rm workspace-server cat /built")).stdout == "built\n"
