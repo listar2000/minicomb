@@ -199,6 +199,52 @@ async def test_a_call_does_not_depend_on_files_that_it_says_it_does_not_see(worl
     assert await turns_with(topic="Snow") == (2, 3)
 
 
+async def test_checks_run_again_only_when_a_file_that_they_see_has_changed(world):
+    now, ran = {}, []
+
+    @check(sees="page.md")
+    def finished(ws):
+        ran.append(ws.read("page.md"))
+
+    @step
+    async def pipeline(ws):
+        await ws.write("log.md", now["log"])
+        await ws.write("page.md", now["page"])
+        await verify(ws, [finished])
+        raise ValueError("a bug that nobody repairs, so the item runs every time")
+
+    async def runs_with(**change):
+        now.update(change)
+        await world.run_one(pipeline)
+        return len(ran)
+
+    assert await runs_with(log="One.", page="Rain") == 1
+    assert await runs_with(log="Two.") == 1
+    assert await runs_with(page="Snow") == 2
+
+
+async def test_a_command_is_run_again_only_when_something_it_depends_on_changes(world):
+    now, printed = {"command": "echo", "size": "1", "page": "Rain", "log": "One."}, []
+
+    @step
+    async def pipeline(ws):
+        await ws.write("log.md", now["log"])
+        await ws.write("page.md", now["page"])
+        differ = f"{now['command']} $RANDOM$RANDOM$RANDOM"
+        printed.append((await ws.run(differ, sees="page.md", env={"SIZE": now["size"]})).stdout)
+        raise ValueError("a bug that nobody repairs, so the item runs every time")
+
+    async def is_run_with(**change):
+        now.update(change)
+        await world.run_one(pipeline)
+        return printed[-1] not in printed[:-1]
+
+    assert await is_run_with()
+    assert not await is_run_with(log="Two.")
+    for change in ({"page": "Snow"}, {"size": "2"}, {"command": "echo -n"}):
+        assert await is_run_with(**change), change
+
+
 async def test_a_command_that_succeeded_is_not_run_again(world):
     bug = Bug()
     built, tested = [], []

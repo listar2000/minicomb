@@ -96,8 +96,7 @@ class PlainCommits:
         return self._folder / id / "files"
 
     def tree(self, id: CommitId) -> dict[str, File]:
-        about = (self._folder / id / "about.json").read_text()
-        return {file[0]: File(*file) for file in json.loads(about.partition("\n")[2])}
+        return _tree(self._folder / id)
 
     def source(self, id: CommitId) -> Source:
         return self.path(id), self.tree(id)
@@ -176,9 +175,7 @@ class PlainCommits:
         return id
 
     def _fetch(self, at: CommitId, patterns: Patterns, to: Path, folder: str) -> None:
-        for file in trees.fetched(self.tree(at), patterns, folder):
-            (to / file.name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.path(at) / folder / file.name, to / file.name, follow_symlinks=False)
+        fetch(self._folder / at, patterns, to, folder)
 
     def _change(self, at: CommitId, changes: Sequence[Change], id: CommitId) -> None:
         tree = self.tree(at)
@@ -228,13 +225,25 @@ class PlainCommits:
     ) -> Committed:
         outer, inner = self.source(onto), self.source(end)
         landing = trees.land(outer[1], self.tree(base), inner[1], only, folder)
-        names = [trees.names_of(some) for some in (landing.changed, landing.put_back, landing.left_out)]
-        if not landing.changed:
-            return Committed(onto, *names)
+        if not landing.kinds["changed"]:
+            return trees.committed(onto, landing.kinds)
         if onto == base and landing.tree == inner[1]:
-            return Committed(end, *names)
+            return trees.committed(end, landing.kinds)
         self.make(id, landing.tree, [outer, inner])
-        return Committed(id, *names)
+        return trees.committed(id, landing.kinds)
+
+
+def fetch(commit: Path, patterns: Patterns, to: Path, folder: str = ".") -> None:
+    """What `History.fetch` says, for a commit that lies in the folder `commit`. It changes nothing there, so it may
+    also read what a run is using."""
+    for file in trees.fetched(_tree(commit), patterns, folder):
+        (to / file.name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(commit / "files" / folder / file.name, to / file.name, follow_symlinks=False)
+
+
+def _tree(commit: Path) -> dict[str, File]:
+    about = (commit / "about.json").read_text()
+    return {file[0]: File(*file) for file in json.loads(about.partition("\n")[2])}
 
 
 def lay_out(tree: Tree, sources: Sequence[Source], target: Path) -> None:

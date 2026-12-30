@@ -20,11 +20,13 @@ from tests.support.twice import KEY
 
 
 class Counted:
-    """A history that notes the name of each method that is called."""
+    """A history that notes the name of each method that is called, and what is said of its commits."""
 
     def __init__(self, history):
         self.history = history
         self.calls = []
+        self.made = []
+        """What was said of each commit of the pipeline's own code."""
 
     def __getattr__(self, name):
         self.calls.append(name)
@@ -56,7 +58,9 @@ async def start(world, tmp_path):
             else:
                 path.write_text(content)
         first = await history.begin(tmp_path / f"files-{len(histories)}" if files else None, new_id())
-        ws = line.main_workspace(history, first, secrets=Secrets([KEY]), repeat=repeat, run=run)
+        ws = line.main_workspace(
+            history, first, secrets=Secrets([KEY]), repeat=repeat, run=run, on_made=lambda: history.made.append
+        )
         history.calls.clear()
         return ws
 
@@ -83,6 +87,29 @@ async def test_a_hundred_writes_are_one_commit(start):
 
     assert (await ws.run("cat more/7; ls many | wc -l")).stdout == "789\n"
     assert ws.line.item.commits.history.calls.count("change") == 1
+
+
+async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tmp_path):
+    (tmp_path / "large").write_bytes(bytes(5_000_000))
+    ws = await start({"a": "1", "b": "2"})
+    made = ws.line.item.commits.history.made
+    first = await line.commit_of(ws)
+    await ws.write("a", "3")
+    await ws.write("c", "4")
+    await ws.write("d", "5")
+    await ws.remove(["b", "d"])
+    assert made == [], "until somebody needs the commit, there is none"
+
+    second = await line.commit_of(ws)
+    await ws.copy(tmp_path / "large")
+    third = await line.commit_of(ws)
+    await line.commit_of(ws)
+
+    told = [(one.parent, one.commit, one.changed.first, one.added.first, one.deleted.first) for one in made]
+    assert told == [
+        (first, second, ("a", "b", "c"), ("c",), ("b",)),
+        (second, third, ("large",), ("large",), ()),
+    ]
 
 
 async def test_what_is_collected_is_written_when_it_gets_large(start):
@@ -393,6 +420,8 @@ async def test_only_what_changed_and_may_land_does(start):
 
     names = done.changed.first, done.put_back.first, done.left_out.first
     assert names == (("a", "d/new"), ("b", "d/x"), ("d/scratch",))
+    assert (done.added.first, done.deleted.first) == (("d/new",), ())
+    assert done.lands == await line.commit_of(mine)
     assert done.commit == await line.commit_of(ws)
     assert await files_of(ws) == {"a": "mine", "b": "2", "d/new": "mine", "d/other": "4", "d/x": "3"}
 
