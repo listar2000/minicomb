@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 import functools
 import json
+import os
 import posixpath
 import shutil
 import sys
@@ -203,12 +204,12 @@ class Workspace:
     @awaited
     async def write(self, name: str, content: str | bytes) -> None:
         """Write a file, making its folders."""
-        await self.line.write(self.folder, name, content.encode() if isinstance(content, str) else content)
+        await self.line.write(self.folder, name, _encoded(name, content) if isinstance(content, str) else content)
 
     @awaited
     async def write_json(self, name: str, value: Any) -> None:
         content = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
-        await self.line.write(self.folder, name, content.encode())
+        await self.line.write(self.folder, name, _encoded(name, content))
 
     @awaited
     async def files(self, *patterns: str) -> list[str]:
@@ -236,7 +237,7 @@ class Workspace:
         if isinstance(source, Path):
             if of is not None:
                 raise TypeError("a Path is on this computer and not in a version, so leave out one of the two")
-            await self.line.bring(self.folder, source, source.resolve().name if to is None else to)
+            await self.line.bring(self.folder, source, os.path.basename(os.path.abspath(source)) if to is None else to)
             return
         if to is None and of is None:
             raise TypeError(f"say where to copy {source} to, or which version it is to come from")
@@ -435,6 +436,14 @@ def _plain(argument: Any) -> Any:
 
 def _several(patterns: Sequence[str]) -> Patterns:
     return checked(patterns) if patterns else None
+
+
+def _encoded(name: str, text: str) -> bytes:
+    try:
+        return text.encode()
+    except UnicodeEncodeError as error:  # Models write half an emoji in JSON.
+        half = text[error.start]
+        raise FileProblem(f"{name} cannot be written, because {half!r} in its text is no whole character") from None
 
 
 def _place(folder: str, name: str) -> str:
