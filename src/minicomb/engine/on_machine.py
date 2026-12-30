@@ -511,9 +511,10 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
                 {"type": "network", "path": f"/run/netns/{view}"},
             ],
             "cgroupsPath": f"/mc/{view}",
-            # When the programs of a view want more, Linux kills the largest of them, and nothing else.
+            # When the programs of a view want more, Linux kills the largest of them, and nothing else. `swap` includes
+            # the memory, so a view gets none, also on a machine that has some.
             "resources": {
-                "memory": {"limit": now["memory_mb"] << 20},
+                "memory": {"limit": now["memory_mb"] << 20, "swap": now["memory_mb"] << 20},
                 "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": is_free, "access": "rwm"}],
             },
