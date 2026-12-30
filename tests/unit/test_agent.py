@@ -5,9 +5,9 @@ import re
 from contextlib import suppress
 
 import pytest
-from minicomb.engine.copies import Copies
 
 from minicomb import LLM, Agent, MinicombError, TransientError, check, step, verify
+from minicomb.engine.copies import Copies
 from minicomb.engine.record import open_record
 from minicomb.protocols import TurnEvent, Usage
 from tests.support.fakes import FakeHarness, FakeSandboxProvider
