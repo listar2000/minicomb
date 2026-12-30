@@ -941,7 +941,8 @@ async def test_work_leaves_nothing_behind_that_a_view_sees(maker, shared, tmp_pa
     await (await shared.open(at)).close()  # The machine is ready now.
     since = (await maker.outside(shared.history, "sleep 1; date +%s")).strip()
     ours = " -o ".join(f"-path '{place}'" for place in ("/workspace/*", "/proc", "/sys", "/dev", "/tmp/pytest-of-*"))
-    look = f"find / -xdev \\( {ours} \\) -prune -o -newerct @{since} -print | sort"
+    # Other tests on the same machine come and go in the folders that it has for that.
+    look = f"find / -xdev \\( {ours} \\) -prune -o -newerct @{since} -print | grep -vxE '/|/run|/tmp' | sort"
 
     async def seen() -> list[str]:
         view = await shared.open(at)
