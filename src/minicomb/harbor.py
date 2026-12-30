@@ -35,7 +35,7 @@ from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.checks import Check, check
 from minicomb.pipeline.sandbox import exact_copy, version_of
 from minicomb.protocols import Trial, Usage
-from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
+from minicomb.workspace import KeptFolder, Version, Workspace, awaited, kept_version
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,7 @@ class Trials:
         return self.passes / self.valid
 
 
+@awaited
 async def solve(
     task: Workspace | Version | Path,
     solver: Agent | None,
@@ -235,7 +236,7 @@ async def valid(ws: Workspace) -> AsyncIterator[str]:
         return
     try:
         config = tomllib.loads(await ws.read("task.toml"))
-    except tomllib.TOMLDecodeError as error:
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
         yield f"task.toml does not parse: {error}"
         return
     # An import could find a folder of tasks named `harbor` instead of the package.

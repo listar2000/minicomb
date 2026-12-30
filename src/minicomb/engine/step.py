@@ -12,7 +12,7 @@ from minicomb.engine.codec import source_of
 from minicomb.engine.line import missing
 from minicomb.errors import FileProblem, Reject
 from minicomb.patterns import Patterns, checked
-from minicomb.workspace import Workspace, all_awaited
+from minicomb.workspace import Workspace, all_awaited, awaited
 
 type StepFunction = Callable[..., Awaitable[Any]]
 
@@ -43,6 +43,7 @@ class Step:
         self._function = function
         self._source = source_of(function)
 
+    @awaited
     async def __call__(self, ws: Workspace, *args: Any, **kwargs: Any) -> Any:
         """Run the step and return what the function returns.
 

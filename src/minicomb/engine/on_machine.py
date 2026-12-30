@@ -605,7 +605,7 @@ def _leave_only(folder: str, names: Sequence[str]) -> None:
 
 
 def _shown(files: Tree, spec: Mapping[str, Any]) -> set[str]:
-    lists = {_patterns(spec[kind]) for kind in ("sees", "writes", "evidence")}
+    lists = {_patterns(some) for some in (spec["sees"], spec["writes"], *spec["evidence"])}
     if None in lists:
         return set(files)
     return {name for name in files if any(covers(patterns, name) for patterns in lists)}
