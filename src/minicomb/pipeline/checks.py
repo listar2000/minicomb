@@ -160,9 +160,19 @@ class Check:
         return replace(self, sees=sees, writes=writes, _folder=str(outer / self._folder))
 
     def bind(self, **arguments: Any) -> Check:
-        """The same check with some of the function's keyword arguments set. Raise `TypeError` for an unknown one."""
+        """The same check with some of the function's keyword arguments set. Raise `TypeError` for an unknown one.
+
+        Short texts and numbers among them are in its name, as in `tests_pass(parser)`."""
         inspect.signature(self._function).bind_partial(None, **arguments)
-        return replace(self, _arguments={**self._arguments, **arguments})
+        arguments = {**self._arguments, **arguments}
+        told = [str(value) for value in arguments.values() if isinstance(value, str | int)]
+        short = ", ".join(value for value in told if len(value) <= _LONGEST_NAMED and value.isprintable())
+        name = self.name.partition("(")[0]
+        return replace(self, name=f"{name}({short})" if short else name, _arguments=arguments)
+
+
+_LONGEST_NAMED = 40
+"""How many characters an argument may have that the name of a check shows."""
 
 
 def _is_async(function: Callable[..., Any]) -> bool:
@@ -325,7 +335,7 @@ def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
     """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. Of a long value, the
     problem has the start and the length."""
     validator_for(schema).check_schema(dict(schema))
-    return replace(_json_matches.bind(name=name, schema=schema), name="json_matches", sees=checked(name))
+    return replace(_json_matches.bind(name=name, schema=schema), name=f"json_matches({name})", sees=checked(name))
 
 
 @check

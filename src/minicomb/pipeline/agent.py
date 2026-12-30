@@ -334,7 +334,8 @@ class _OpenAgent:
                 broken.append(await view.pause())
                 raise
 
-        with claiming(self._ws, self._writes), _shown(mine) as shown:
+        said = "" if self._is_new or found else message
+        with claiming(self._ws, self._writes), _shown(mine, said) as shown:
             view = await self._show(mine)
             reply = await retrying(turn)
             shown.unfinished = reply.unfinished
@@ -415,7 +416,7 @@ class _OpenLLM:
         mine = llm_settings(self.name)
         message = _text(message)
         messages = (*self._messages, Message("user", message))
-        with _shown(mine) as shown, shown.counting():
+        with _shown(mine, message if self._messages else "") as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
@@ -464,10 +465,10 @@ class _Shown:
 
 
 @contextmanager
-def _shown(of: AgentSettings | LLMSettings) -> Iterator[_Shown]:
+def _shown(of: AgentSettings | LLMSettings, message: str) -> Iterator[_Shown]:
     """Emit the events of one turn of an agent or an LLM, with all its tries: its start, what it writes and does, what
-    it spent, and how it ended."""
-    emit("turn_started", agent=of.name, model=of.model)
+    it spent, and how it ended. `message` is what a chat is told after its first reply."""
+    emit("turn_started", agent=of.name, model=of.model, message=message)
     shown = _Shown(of)
     outcome, told = "done", None
     try:

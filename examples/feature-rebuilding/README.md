@@ -45,7 +45,7 @@ A finished task is in `runs/first/results/<item>/task/`. With the default models
 
 ## Good to know
 
-- **It keeps few tasks.** In our last two runs, it made four and kept none, because the judge found a fault in each. [The notes](NOTES.md#what-our-runs-made) have the details.
+- **It keeps few tasks.** In our last three runs, it made five and kept one, because the judge found a fault in each of the others. [The notes](NOTES.md#what-our-runs-made) have the details.
 - **Read the failures before you use a task.** Two that an earlier version kept were hard only because the description left a point open.
 - **The tests run where the solver worked,** so a solver that cheats could disturb them. Nothing checks for that.
 - **A finished task contains the project's code,** so the project's licence holds for it.

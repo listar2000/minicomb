@@ -55,7 +55,7 @@ await ws.copy(folder / "chart.svg", "images/chart.svg")
 ## What a call sees and writes
 
 - **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, so an agent with `sees` needs `writes` too.
-- **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. The agent hears of both with its next message, and you need no check for it.
+- **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. The agent hears of both with its next message, and you need no check for it. What commands leave in a folder counts too, so for one with Python code, write `writes=["app/", "!**/__pycache__/"]`.
 
 Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does.
 
@@ -124,7 +124,7 @@ await gather(translate(ws, "German"), translate(ws, "French"))
 
 Two calls of one step write the same files, so they need a fork each too, or a subfolder each, as in `build(ws.at("apps/1"))`.
 
-Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. With `sees`, a check that asks for another file that is there raises an error.
+When a run goes on, calls that started at the same time are [reused](record.md#resuming) one by one. One that starts later, while others still work, may find other files of theirs the next time, and then it is made again. A fork prevents that, and so does saying what the call and its checks see, as in `@check(sees="answers/")`. With `sees`, a check that asks for another file that is there raises an error.
 
 ## Versions and forks
 
@@ -137,22 +137,27 @@ if (await solve(ws.at("task"), solver, times=4)).passes == 0:
     await ws.copy("task", of=before)
 ```
 
-`ws.fork()` is a workspace of its own that starts with the same files. Nothing in it reaches `ws` unless you copy it:
+`ws.fork()` is a workspace of its own that starts with the same files. Nothing in it reaches `ws` unless you copy it. So rivals can try the same task, and the best result wins:
 
 ```python
-forks = [ws.fork() for _ in range(3)]
-await gather(*(draft(fork) for fork in forks))
-best = await choose(ws, [fork.version for fork in forks])
-await ws.copy("draft.md", of=forks[best])
+async def rival(fork, way):
+    with suppress(Reject):  # Then its fork stays as it was.
+        await coder.work(fork, f"Make app/ faster. Change only {way}.", writes="app/", until=[same_output])
+
+
+forks = [ws.fork(), ws.fork()]
+await gather(rival(forks[0], "how it reads"), rival(forks[1], "how it counts"))
+seconds = [await measure(fork) for fork in forks]  # One after the other, so that neither slows the other down.
+await ws.copy("app", of=forks[seconds.index(min(seconds))])
 ```
 
-A version has `fork()` too, for example to go on from `rejection.version`. Steps take and return versions, and not workspaces, as `choose` does here.
+A version has `fork()` too, for example to go on from `rejection.version`. Steps take and return versions, and not workspaces, so give a step `fork.version`.
 
 ## Checks
 
 A check yields one sentence for each problem. Write it for the agent that has to fix it: name the file, and say what was found and what is needed. Yielding nothing means the files pass. With `def`, a check needs no `await`, and may compute for a long time. No type fits its `ws`, so give it none. With `async def`, you await each call as in a step.
 
-A check can have more arguments, and `has_images.bind(minimum=3)` sets one. `valid.at("task")` gives a check a subfolder and puts `task: ` before its problems. `json_matches("outline.json", schema)` checks a JSON Schema. A check can run others with `verify`.
+A check can have more arguments, and `has_images.bind(minimum=3)` sets one. The pages call it `has_images(3)`. `valid.at("task")` gives a check a subfolder and puts `task: ` before its problems. `json_matches("outline.json", schema)` checks a JSON Schema. A check can run others with `verify`.
 
 A check works on a copy of its own, so it can build and change things without harm. What its `writes` covers is kept, whether it passes or not. That is its evidence: the agent and the next entries of the list find it in the workspace. A long log belongs there:
 
@@ -164,6 +169,8 @@ def builds(ws):
     if ran.exit_code:
         yield "make failed in site/; read logs/make.log"
 ```
+
+Checks in one tuple may have the same `writes`, if each writes other files.
 
 An error in a check means that the check is broken, so the item fails, and the agent hears nothing. `Reject` rejects the item at once.
 

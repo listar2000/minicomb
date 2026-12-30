@@ -30,7 +30,8 @@ type EventKind = Literal[
     # own code. When a line lands, it may be a commit that an earlier event has named.
     "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
-    "turn_started",  # agent: str, the agent or LLM, model: str
+    "turn_started",  # agent: str, the agent or LLM, model: str, and message: str, what a chat was told after its first
+    # reply, such as why a judge has to answer again. It is empty in a loop, where that is what its checks found.
     "turn_ended",  # agent: str, outcome and error: see below
     "text",  # text: str
     "tool",  # text: str
@@ -174,7 +175,7 @@ class ItemState(Spent):
     earlier_s: float = 0
     """How long it ran in the earlier runs of the record."""
     machines_lost: int = 0
-    """How often it started again in this run, because its machine had ended."""
+    """How often it started again because its machine had ended, over all runs."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     agent: str = ""
@@ -407,6 +408,7 @@ class RunState:
                 earlier_s=old.seconds(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
+                machines_lost=old.machines_lost,
                 kept=old.kept,
             )
             self.items[id].add(old)

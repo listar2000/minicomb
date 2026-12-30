@@ -46,7 +46,7 @@ Terminal-Gym, section 4.1.3 of [the report on MiniMax-M2](https://arxiv.org/abs/
 
 ## Good to know
 
-- **It keeps few tasks, but they can be hard.** With Claude Opus 5.6 as the author, one of four questions became a task, and the solver passed 1 of 4 tries. With the default models, `month-old-mail` was rejected for an unfair test. [The notes](NOTES.md#what-our-runs-made) have more.
+- **It keeps few tasks, but they can be hard.** With Claude Opus 5.6 as the author, one of four questions became a task, and the solver passed 1 of 4 tries. With the default models, `month-old-mail` was rejected once for an unfair test. The second time it became a task, and the solver passed 3 of 4 tries. [The notes](NOTES.md#what-our-runs-made) have more.
 - **Few questions fit.** Many need a network, an account or a second machine, which a container does not have.
 - **Do not collect posts from the site itself.** Its rules forbid that. [The notes](NOTES.md#where-the-threads-come-from) say which public dump we use.
 - **A finished task is under [CC BY-SA](items/LICENSE.md),** like the posts, and has to name their authors. Its `SOURCE.md` does.

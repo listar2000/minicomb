@@ -233,6 +233,7 @@ async def collect(ws, hop: int, ticker: str) -> tuple[list[str], list[str]]:
 
     Return what in these others contradicts the bridge, and what contradicts the clues.
     """
+    await ws.remove(f"hop-{hop}/also.json")  # What the verifier said in the round before, about the old clues.
     facts = await evidence(ws, hop)
     also = await gather(*(collect_one(ws, hop, ticker, fact) for fact in facts))
     await ws.write_json(f"hop-{hop}/also.json", also)
