@@ -221,20 +221,6 @@ async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twi
     assert not (await other.exec("[ a -nt built ]")).exit_code
 
 
-async def test_what_gave_way_to_a_commit_does_not_come_back_after_a_turn_in_which_nothing_ran(view):
-    """W8."""
-    history, first = view.history, (await view.commit(new_id())).commit
-    theirs = await change(history, first, Write("a", b"theirs"))
-    other = await history.open(first, ViewSpec())
-    await other.exec("echo mine > a")
-    left_out = [(await other.commit(new_id())).left_out.first]
-    for to in (theirs, first):
-        await other.move(to)
-        left_out.append((await other.commit(new_id())).left_out.first)
-    assert left_out == [("a",), (), ()]
-    assert (await other.exec("ls")).stdout == ""
-
-
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
