@@ -21,13 +21,38 @@ What you can use from outside is `results/<id>/`, `items/<id>/workspace/`, `item
 
 `results/<id>/` holds the files that match the `writes` of the pipeline's own step, or all of them if it has none. It is a copy, so `results/` is all you need to pass on. A link stays a link if it leads to something that is there too. One to another file of the step arrives as that file, and any other is left out. Only an item that is done has a folder there. (If the run crashes in the moment when an item ends, the folder may come without the `done`, until the item runs again.)
 
-While an item runs, its files are in its sandboxes and in `history/`, whose form is private. They come here when it ends: those of a rejected or failed item to `workspace/`, as the pipeline's own step had them, without what was only in a fork or in a step that did not finish. `last-attempt/` has what the loop or step that ended a rejected item had made. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
+While an item runs, its files are in its sandboxes and in `history/`, whose form is private. [Fetch](#getting-the-files-of-a-version) them from there. Some come here when it ends: those of a rejected or failed item to `workspace/`, as the pipeline's own step had them, without what was only in a fork or in a step that did not finish. `last-attempt/` has what the loop or step that ended a rejected item had made. In `outcome.json`, a dataclass that the pipeline returned is an object, and a workspace is the names of its files.
 
 If the [harness](harnesses/README.md) keeps sessions, the folder of a saved call also has `sessions/`, with a file for each chat with an agent in that call, also a judge's. There you see how the agent worked: what the model thought, each command and what it printed. Each line is one entry, in the harness's own form. A long chat can take a megabyte. A session is saved after each turn of a loop, so you also find it when an item fails later. Look in the folder then, because `open_record` leaves out a loop that was cut off. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
 
 Harbor writes in `harbor/` while it works, and [its web page](harbor.md#looking-into-trials) shows what is there. It is the only copy: a saved `solve` has the rewards and points to the folders of its trials. If you delete them, a resumed run makes that `solve` again. Those of the trials that a check ran are never read again.
 
 No key that `key_env` or `pass_env` names in the settings is written to the record, except in a form that minicomb [does not find](settings.md#keys-for-an-agent), such as a part of it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no `pass_env` names, so keep them out of files and messages, and out of a sandbox's image. A session has everything that a command printed, so look for such secrets before you pass a record on. While Harbor runs, its folders [may hold a key](harbor.md#looking-into-trials). If any agent has a key from `pass_env`, treat all sessions as if they held that key. A model that thinks about a key may spell it out with spaces, and a program may print a key of several lines with a number or a sign in front of each, as in a diff, and minicomb finds neither.
+
+## Getting the files of a version
+
+Whenever a turn, a command, a step or your own code changed files, that is a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them all, with what made each and what it changed. That includes the attempts that a check turned down. [`minicomb fetch`](cli.md#minicomb-fetch-record-item-version---to-folder) puts the files of any of them into a folder:
+
+```sh
+minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
+```
+
+In Python, `versions` has the list, and `fetch` does the same:
+
+```python
+from pathlib import Path
+
+from minicomb.engine.fetch import fetch
+from minicomb.engine.record import open_record
+
+record = open_record(Path("runs/june"))
+for version in record.versions("otter"):
+    print(version.id, version.by, version.agent, version.files.changed.first)
+
+await fetch(record, "otter", "b6d0852", Path("otter-b6d0852"))
+```
+
+[Where the files are](#where-the-files-are) decides what this takes: nothing, or a sandbox for a few seconds, and for how long it works.
 
 ## Resuming
 

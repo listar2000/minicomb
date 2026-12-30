@@ -7,7 +7,7 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.text import clean, in_columns, inner_step, listed, many
+from minicomb.cli.text import ENDLESS, clean, cut, in_columns, inner_step, listed, many
 from minicomb.engine.parts import ItemVersion
 
 _SHORT = 7
@@ -19,6 +19,12 @@ def short_ids(versions: Sequence[ItemVersion]) -> dict[str, str]:
     ids = {version.id for version in versions}
     size = next(size for size in range(_SHORT, 33) if len({id[:size] for id in ids}) == len(ids))
     return {id: id[:size] for id in ids}
+
+
+def version_line(version: ItemVersion) -> str:
+    """One that was just made."""
+    line = Text("   ").join([Text(version.id[:_SHORT]), _made_by(version), files_in_short(version.files)])
+    return cut(line, ENDLESS).plain
 
 
 def version_lines(versions: Sequence[ItemVersion], width: int) -> list[Text]:
