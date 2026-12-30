@@ -101,7 +101,7 @@ def tree(files: Mapping[str, str | File | Link]) -> Tree:
 
 
 def cleaned(files: Tree) -> Tree:
-    """What gets into a commit of what somebody made: no key and no pipe."""
+    """What gets into a commit of what somebody made: no key, no name with one, and no pipe."""
     return model.without(KEY.encode(), {name: what for name, what in files.items() if not isinstance(what, Pipe)})
 
 
@@ -212,7 +212,10 @@ class Item:
                     files = model.replace(files, to, look_at(source))
                 case real.Remove(patterns):
                     files = model.remove(files, patterns)
-        return cleaned(files)
+            if any(KEY in name for name in files):
+                raise model.Refused
+            files = cleaned(files)
+        return files
 
 
 @dataclass
@@ -269,12 +272,9 @@ class View:
     def _leave_open(self, found: Tree) -> None:
         """The rules do not say whether the next turn finds a pipe, or a key in a file that is in no commit."""
         for name, what in list(self.model.beside.items()):
-            ((without_key, cleaned_what),) = model.without(KEY.encode(), {name: what}).items()
-            here = name if name in found else without_key
-            if here in found and found[here] in (what, cleaned_what):
-                del self.model.beside[name]
-                self.model.beside[here] = found[here]
-            elif name not in found and (isinstance(what, Pipe) or (name != without_key and without_key in found)):
+            if name in found and found[name] == model.without(KEY.encode(), {"": what})[""]:
+                self.model.beside[name] = found[name]
+            elif name not in found and isinstance(what, Pipe):
                 del self.model.beside[name]
 
     async def end_turn(self) -> CommitId:
@@ -291,10 +291,8 @@ class View:
         showed, tidy = self.model.shown(), cleaned(left)
         expected = self.model.end_turn(left)
         del self.item.trees[id], self.item.uncertain[id]
-        # The rules do not say whether a file changed that is the same again once its key is replaced, or what is said
-        # of two files that then have one name.
+        # The rules do not say whether a file changed that is the same again once its key is replaced.
         open = {shown_name(name) for name, what in tidy.items() if showed.get(name) == what != left.get(name)}
-        open |= {shown_name(name) for name in left if KEY in name and shown_name(name) in {*left, *showed}}
         compare_all_names(told, expected, open)
         assert told.commit == (id if expected.changed else before)
         self.item.trees[told.commit] = expected.commit

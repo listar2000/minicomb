@@ -33,7 +33,6 @@ from minicomb.engine.history import (
     new_id,
 )
 from minicomb.engine.home import History
-from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
 from minicomb.errors import FileProblem, MinicombError, WorkspaceBusy
 from minicomb.folders import content_of, files_and_links, new_folder
@@ -67,7 +66,6 @@ class _Item:
     """What all lines of an item share."""
 
     history: History
-    secrets: Secrets
     repeat: Repeat
     run: Run
     on_made: Callable[[], OnMade]
@@ -209,7 +207,7 @@ class _Line(_Files):
     async def write(self, folder: str, name: str, content: str | bytes) -> None:
         def change(tree: Tree) -> Change:
             trees.check_folder(tree, folder)
-            real = trees.real_name(tree, self.item.secrets.clean(name), folder=folder)
+            real = trees.real_name(tree, name, folder=folder)
             return Write(real, _encoded(name, content) if isinstance(content, str) else content)
 
         await self._change(change)
@@ -228,7 +226,7 @@ class _Line(_Files):
             all = tree if theirs is None else theirs
             of.check_asked(all, of_folder, (posixpath.normpath(source),))
             what = _place(all, of_folder, source)
-            target = _place(tree, folder, self.item.secrets.clean(to))
+            target = _place(tree, folder, to)
             _check_whole(folder, target, isinstance(trees.pick(all, what), File))
             return Copy(what, target, given)
 
@@ -236,7 +234,7 @@ class _Line(_Files):
 
     async def bring(self, folder: str, source: Path, to: str) -> None:
         def change(tree: Tree) -> Change:
-            target = _place(tree, folder, self.item.secrets.clean(to))
+            target = _place(tree, folder, to)
             _check_whole(folder, target, not source.is_dir())
             return Bring(source, target)
 
@@ -304,12 +302,12 @@ class _Line(_Files):
 
 
 def main_workspace(
-    history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run, on_made: Callable[[], OnMade]
+    history: History, at: CommitId, *, repeat: Repeat, run: Run, on_made: Callable[[], OnMade]
 ) -> Workspace:
     """The workspace of an item, which starts from the commit `at`. `run` does what its `run` is asked, and that of
     every workspace that comes from it, by calling `run_command` on a branch. `on_made` is called when the pipeline's
     own code begins to change files, and what it returns gets the commit of these changes."""
-    return Workspace(_Line(_Item(history, secrets, repeat, run, on_made), at))
+    return Workspace(_Line(_Item(history, repeat, run, on_made), at))
 
 
 @contextmanager

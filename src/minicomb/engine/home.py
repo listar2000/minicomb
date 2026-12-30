@@ -22,7 +22,7 @@ from minicomb.engine import trees
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, Views, ViewSpec, Write
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store
-from minicomb.engine.trees import CommitId, Committed, File, Tree
+from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns
@@ -212,6 +212,7 @@ class History:
         self._home = Home(folder, secrets, repeat, on_lost, reads_only)
         self._store = self._home.store
         self._first = folder / "first"
+        self._run = new_id()
         self._bringing = asyncio.Lock()
         self._views = kind(self._home, **others)
 
@@ -401,25 +402,33 @@ class History:
                 copy_folder(source, copy)
             elif source:
                 shutil.copy2(source, copy / "file", follow_symlinks=False)
-            return self._store.take_in(copy, self._home.secrets)
+            files = self._store.take_in(copy, self._home.secrets)
+        self._check(files)
+        return files
+
+    def _check(self, names: Iterable[str]) -> None:
+        """Raise `FileProblem` when no commit may have such a name (W9)."""
+        for name in filter(self._home.secrets.are_in_name, names):
+            raise FileProblem(f"{self._home.secrets.clean(name)} cannot be kept, because its name holds a key")
 
     def _edit(self, before: Tree, change: Change) -> dict[str, File]:
-        tree, clean = dict(before), self._home.secrets.clean
+        tree = dict(before)
         match change:
             case Write(name, content):
                 with aside() as folder:
                     (folder / "file").write_bytes(content)
-                    trees.write(tree, clean(name), self._store.take_in(folder, self._home.secrets)["file"])
+                    trees.write(tree, name, self._store.take_in(folder, self._home.secrets)["file"])
             case Copy(name, to, of):
-                trees.put(tree, clean(to), trees.pick(self._store.tree(of) if of else tree, name))
+                trees.put(tree, to, trees.pick(self._store.tree(of) if of else tree, name))
             case Bring(path, to) if path.is_dir() and not path.is_symlink():
-                trees.put(tree, clean(to), self._take_in(path))
+                trees.put(tree, to, self._take_in(path))
             case Bring(path, to) if path.is_symlink() or path.is_file():
-                trees.put(tree, clean(to), self._take_in(path)["file"])
+                trees.put(tree, to, self._take_in(path)["file"])
             case Bring(path, _):
                 raise FileProblem(f"{path} is {'not a file or a folder' if path.exists() else 'missing'}")
             case Remove(patterns):
                 trees.remove(tree, patterns)
+        self._check(tree.keys() - before.keys())
         return tree
 
     def _land(
@@ -439,15 +448,16 @@ class History:
         if isinstance(files, Reading):
             return files
 
-        id = await in_thread(_looks_of, files)
+        id = await in_thread(_looks_of, files, self._run)
         if not (await self._have([id]))[0]:
             await in_thread(lambda: self._store.make(id, None, self._take_in(files)))
         return Reading(id)
 
 
-def _looks_of(folder: Path) -> str:
-    """Changes when somebody changes a file of the folder, without reading them all."""
-    looks = [str(folder)]
+def _looks_of(folder: Path, run: str) -> str:
+    """Changes when somebody changes a file of the folder, without reading them all. It is another one in each `run`,
+    which may have other keys."""
+    looks = [run, str(folder)]
     for name in files_and_links(folder):
         status = (folder / name).lstat()
         looks.append(f"{name}\0{status.st_mode} {status.st_ino} {status.st_size} {status.st_ctime_ns}")

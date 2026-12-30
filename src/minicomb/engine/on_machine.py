@@ -292,23 +292,23 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
 def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> None:
     """Sort what the turn left, and write down what becomes of it. Until that is written, nothing is changed that a
     second try would not find as it was."""
-    up, writes = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"])
+    up, writes, secrets = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"]), Secrets.of(keys)
     before = trees.inside(MC.tree(now["at"]), now["folder"])
     shown = _shown(before, now)
     made, others, gone = _changes(up, shown)
     # What stays beside the commit may change again, and a kept content must not.
-    fitting = trees.sort_turn(before, shown, writes, {name: File(name, 0, "") for name in made}, ()).files
+    fitting = trees.sort_turn(before, shown, writes, {name: File(name, 0, "") for name in made}, (), secrets).files
     kept = {name for name in made if name in fitting and covers(writes, name)}
     left = {name: file for name, file in shown.items() if name not in gone}
     for name in made - kept:  # Of what only this view has, nobody needs to know the content.
         left[name] = File(name, *(content_of(Path(up, name)) if name in shown else (0, "")))
-    left.update(MC.take_in(Path(up), Secrets.of(keys), sorted(kept)))
-    turn = trees.sort_turn(before, shown, writes, left, others)
+    left.update(MC.take_in(Path(up), secrets, sorted(kept)))
+    turn = trees.sort_turn(before, shown, writes, left, others, secrets)
     changed = trees.difference(before, turn.files)
     if changed:
         MC.make(id, now["at"], trees.under(now["folder"], changed))
     kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
-    done = asdict(trees.committed(id if changed else now["at"], kinds))
+    done = secrets.clean(asdict(trees.committed(id if changed else now["at"], kinds)))
     as_before = made & (before.keys() - changed.keys())  # But something may have been built from it meanwhile.
     rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back, *as_before]}
     _store(f"{VIEWS}/{view}/decision.json", {"id": id, "done": done, **rest})

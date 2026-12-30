@@ -236,7 +236,6 @@ class _Item:
             life.workspace = main_workspace(
                 history,
                 first,
-                secrets=self._run.record.secrets,
                 repeat=repeating(call),
                 run=saved_command,
                 on_made=on_made,

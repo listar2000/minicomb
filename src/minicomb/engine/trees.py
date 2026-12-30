@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import FileProblem, WorkspaceBusy
 from minicomb.patterns import Patterns, covers
 
@@ -161,15 +162,18 @@ class Turn:
     left_out: Collection[str]
 
 
-def sort_turn(before: Tree, shown: Tree, writes: Patterns, left: Tree, no_files: Collection[str]) -> Turn:
-    """Sort what a turn `left`, W1 to W5. It began with `before`, of which it saw `shown`. `no_files` names pipes and
-    the like."""
+def sort_turn(
+    before: Tree, shown: Tree, writes: Patterns, left: Tree, no_files: Collection[str], secrets: Secrets
+) -> Turn:
+    """Sort what a turn `left`, W1 to W5 and W9. It began with `before`, of which it saw `shown`. `no_files` names pipes
+    and the like."""
     kept = {name: file for name, file in before.items() if not covers(writes, name)}
     folders = folders_of(kept)
+    never = {*no_files, *(name for name in left if name not in before and secrets.are_in_name(name))}
     new, beside = dict[str, File](), dict[str, File]()
     for name, file in left.items():
         has_room = name not in folders and not (kept and any(way in kept for way in around(name)))
-        if covers(writes, name) and has_room:
+        if covers(writes, name) and has_room and name not in never:
             new[name] = file
         elif name not in shown:
             beside[name] = file

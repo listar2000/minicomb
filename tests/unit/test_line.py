@@ -10,7 +10,6 @@ import pytest
 from minicomb.engine import line
 from minicomb.engine.copies import Copies
 from minicomb.engine.history import Committed, new_id
-from minicomb.engine.secrets import Secrets
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
 from minicomb.workspace import kept_version
@@ -58,9 +57,7 @@ async def start(world, tmp_path):
             else:
                 path.write_text(content)
         first = await history.begin(tmp_path / f"files-{len(histories)}" if files else None, new_id())
-        ws = line.main_workspace(
-            history, first, secrets=Secrets([KEY]), repeat=repeat, run=run, on_made=lambda: history.made.append
-        )
+        ws = line.main_workspace(history, first, repeat=repeat, run=run, on_made=lambda: history.made.append)
         history.calls.clear()
         return ws
 

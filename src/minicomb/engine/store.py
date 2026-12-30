@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.trees import CommitId, File, Tree, around, folders_of, new_id
+from minicomb.engine.trees import CommitId, File, Tree, new_id
 from minicomb.folders import files_and_links, pieces_of
 
 _KEPT_TREES = 4
@@ -138,15 +138,11 @@ class Store:
             new.replace(kept)
 
     def take_in(self, folder: Path, secrets: Secrets, names: Iterable[str] | None = None) -> dict[str, File]:
-        """The files and links with these names in a folder, or all of them, as a commit has them: without keys, and
-        with their contents kept. Nothing changes in the folder, so this can be done again if it was cut off."""
-        clean = {name: secrets.clean(name) for name in (files_and_links(folder) if names is None else names)}
-        files = {name: self._take(f"{folder}/{name}", name, secrets) for name in clean if clean[name] == name}
-        for name in clean.keys() - files.keys():  # A name that had a key gives way to what is there.
-            new = clean[name]
-            if new not in files and new not in folders_of(files) and not any(way in files for way in around(new)):
-                files[new] = self._take(f"{folder}/{name}", new, secrets)
-        return files
+        """The files and links with these names in a folder, or all of them, as a commit has them: without the keys in
+        them, and with their contents kept. Nothing changes in the folder, so this can be done again if it was cut
+        off."""
+        names = files_and_links(folder) if names is None else names
+        return {name: self._take(f"{folder}/{name}", name, secrets) for name in names}
 
     def _take(self, path: str, name: str, secrets: Secrets) -> File:
         status = os.lstat(path)

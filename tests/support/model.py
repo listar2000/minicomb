@@ -136,7 +136,7 @@ class View:
     evidence: Sequence[Patterns] = ()
     folder: str = "."
     clean: Callable[[Tree], Tree] = dict
-    """Replaces the keys in it (W9)."""
+    """Leaves only what a commit can have (W9)."""
     beside: Tree = field(default_factory=dict)
     """What earlier turns left that is in no commit."""
 
@@ -148,14 +148,12 @@ class View:
         before, showed = inside(self.at, self.folder), self._of(self.at)
         outside = {name: what for name, what in before.items() if not covers(self.writes, name)}
         put_back = {name for name in outside if name in showed and left.get(name) != showed[name]}  # W2
-        kept = {  # W1. What cannot be there together with something outside gives way (W4).
-            name: what
-            for name, what in left.items()
-            if covers(self.writes, name) and not isinstance(what, Pipe) and not clashes(name, outside)
-        }
+        # W1. What cannot be there together with something outside gives way (W4).
+        kept = {name: what for name, what in left.items() if covers(self.writes, name) and not clashes(name, outside)}
+        kept = self.clean({name: what for name, what in kept.items() if not isinstance(what, Pipe)})
         ours = kept.keys() | (outside.keys() & showed.keys())
-        left_out = {name: what for name, what in left.items() if name not in ours}  # W3, W4 and W5
-        after = outside | self.clean(kept)
+        left_out = {name: what for name, what in left.items() if name not in ours}  # W3, W4, W5 and W9
+        after = outside | kept
         self.at = put(self.at, self.folder, after)
         self._keep_beside(left_out)
         changed = differences(before, after)
@@ -281,7 +279,7 @@ def real_name(tree: Tree, name: str, follow_last: bool = True) -> str:
 
 
 def without(key: bytes, tree: Tree) -> Tree:
-    """W9: the files with `[secret]` in place of a key."""
+    """W9: the files whose names have no key, with `[secret]` in place of each key in them."""
 
     def clean(text: str) -> str:
         return as_text(as_bytes(text).replace(key, b"[secret]"))
@@ -292,7 +290,8 @@ def without(key: bytes, tree: Tree) -> Tree:
             what = File(what.content.replace(key, b"[secret]"), what.executable)
         elif isinstance(what, Link):
             what = Link(clean(what.to))
-        cleaned[clean(name)] = what
+        if key not in as_bytes(name):
+            cleaned[name] = what
     return cleaned
 
 

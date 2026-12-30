@@ -191,7 +191,10 @@ TURNS = [
     # Keys
     Turn("W9", "a content", {}, f"echo -n x{KEY}{KEY}y > a", {"a": "x[secret][secret]y"}),
     Turn("W9", "a link", {}, f"ln -s b/{KEY} a", {"a": Link("b/[secret]")}),
-    Turn("W9", "a name", {}, f"mkdir d-{KEY}; echo -n 1 > d-{KEY}/{KEY}", {"d-[secret]/[secret]": "1"}),
+    Turn(
+        "W9", "a name", {}, f"mkdir d-{KEY}; echo -n 1 > d-{KEY}/a; ln -s x l-{KEY}; echo -n 2 > b", {"b": "2"}, None,
+        [], [f"d-{KEY}/a", f"l-{KEY}"], {f"d-{KEY}/a": "1", f"l-{KEY}": Link("x")},
+    ),
     Turn("W9", "it stays executable", {"a": RUN}, f"echo -n {KEY} > a", {"a": File(b"[secret]", True)}),
     # From a folder
     Turn(
@@ -231,14 +234,6 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     assert shared.trees[await view.end_turn()] == tree({"a": "3x", "b": "2"})
     assert view.model.beside == tree({"note": "x"})
     await view.end_turn()  # Nothing was done, and `left_out` still names it, which `end_turn` compares.
-    await view.close()
-
-
-async def test_two_files_that_have_one_name_without_the_key(shared, tmp_path):
-    """W9: the commit has the file that was there. What is said of the other one is left open."""
-    view = await shared.open(await commit_of(shared, {"[secret]": "1"}, tmp_path), writes=("w",))
-    await view.do(f"echo 2 > {KEY}; echo 3 > w")
-    assert shared.trees[await view.end_turn()] == tree({"[secret]": "1", "w": "3\n"})
     await view.close()
 
 
@@ -386,6 +381,7 @@ CHANGES = [
         "write follows a link to a file", {"a": "1", "l": Link("a")}, [Write("l", b"3")], {"a": "3", "l": Link("a")}
     ),
     Changes("write a key", {}, [Write("a", f"x{KEY}".encode())], {"a": "x[secret]"}),
+    Changes("write a name with a key", {}, [Write(f"d-{KEY}/a", b"1")], None),
     Changes("write a name that is no text", {}, [Write(f"d/{ODD}", b"1")], {f"d/{ODD}": "1"}),
     Changes("write out of the folder", {}, [Write("../a", b"1")], None),
     Changes("write out through a link", {"l": Link("..")}, [Write("l/a", b"1")], None),
@@ -436,10 +432,15 @@ async def test_what_comes_from_this_computer(shared, tmp_path):
     """W5, W6 and W9 for `Bring`, which makes the folder equal."""
     at = await commit_of(shared, {"d/old": "1", "e": "2"}, tmp_path / "given")
     same: Files = {"a": RUN, "f/l": Link("../../e"), "out": Link("/etc/passwd"), ODD: "3"}
-    lay_out(tree(same) | tree({f"k-{KEY}": KEY}) | {"pipe": Pipe()}, tmp_path / "brought")
+    lay_out(tree(same) | tree({"k": KEY}) | {"pipe": Pipe()}, tmp_path / "brought")
     commit = await shared.change(at, Bring(tmp_path / "brought", "d"), Bring(tmp_path / "brought" / "a", "new/a"))
-    brought = {f"d/{name}": what for name, what in {**same, "k-[secret]": "[secret]"}.items()}
+    brought = {f"d/{name}": what for name, what in {**same, "k": "[secret]"}.items()}
     assert shared.trees[commit] == tree({**brought, "e": "2", "new/a": RUN})
+    lay_out(tree({f"k-{KEY}/a": "1"}), tmp_path / "named")
+    with pytest.raises(model.Refused):
+        await shared.change(at, Bring(tmp_path / "named", "d"))
+    with pytest.raises(FileProblem, match=r"^k-\[secret\]/a cannot be kept"):
+        await shared.history.begin(tmp_path / "named", new_id())
 
 
 # Landing

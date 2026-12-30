@@ -201,7 +201,7 @@ class _View:
             if self._answer and self._answer[0] == id:
                 return self._answer[1]
             if not self._has_begun:  # No command ran, so nothing changed.
-                answer = Committed(self._at, left_out=trees.names_of(self._beside))
+                answer = Committed(self._at, left_out=trees.names_of(self._home.secrets.clean([*self._beside])))
             else:
                 answer = await self._end_turn(id)
                 await self._show(answer.commit)
@@ -269,13 +269,13 @@ class _View:
 
     def _sort(self, all: Path, id: CommitId) -> Committed:
         """Make the commit of a turn that left these files."""
-        own = Store(new_folder())
+        own, secrets = Store(new_folder()), self._home.secrets
         own.prepare()
-        left = own.take_in(all, self._home.secrets)
+        left = own.take_in(all, secrets)
         shutil.rmtree(all)  # Each content has only one name now, so no copy is needed to keep it.
         commit, folder = self._store.tree(self._at), self._spec.folder
         before = trees.inside(commit, folder)
-        turn = trees.sort_turn(before, self._shown(commit), self._spec.writes, left, self._no_files)
+        turn = trees.sort_turn(before, self._shown(commit), self._spec.writes, left, self._no_files, secrets)
         changed = trees.difference(before, turn.files)
         for file in changed.values():
             if file and file.link is None:
@@ -284,7 +284,8 @@ class _View:
             self._store.make(id, self._at, trees.under(folder, changed))
         self._files, self._beside = left, turn.beside
         self._keep_beside(own)
-        kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
+        left_out = secrets.clean([*turn.left_out])
+        kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": left_out}
         return trees.committed(id if changed else self._at, kinds)
 
     def _keep_beside(self, own: Store | None) -> None:

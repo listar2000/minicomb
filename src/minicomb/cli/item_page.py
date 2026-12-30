@@ -238,7 +238,7 @@ def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> li
 
 _FILES = {
     "put_back": "put back, because its `writes` does not cover it",
-    "left_out": "not kept, because its `writes` does not cover it",
+    "left_out": "not kept, because its `writes` does not cover it, or no commit can have it",
 }
 
 
