@@ -19,7 +19,7 @@ from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_t
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.waiting import in_thread
-from minicomb.errors import SettingsError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
 from tests.support.world import KEY, read_files, write_files
@@ -606,3 +606,96 @@ async def test_a_record_among_the_items_is_no_item(world):
         await world.run(pipeline, {"heron": {"bird.md": ""}})
         state = await run_pipeline(pipeline, world.items, world.out, world.settings)
         assert list(state.items) == ["heron"]
+
+
+async def test_a_step_that_puts_another_version_into_its_argument_is_refused(world):
+    @step
+    async def improve(ws, best):
+        await ws.write("page.md", "Better.")
+        best["page"] = ws.version
+
+    @step
+    async def pipeline(ws):
+        best = {"page": ws.version}
+        await improve(ws, best)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return await best["page"].read("page.md")
+
+    first = await world.run_one(pipeline, {"page.md": "Good."})
+    item = await world.run_one(pipeline, {"page.md": "Good."})
+    assert item.value == "Better." or "best" in first.reason, item
+
+
+async def test_a_step_that_changes_its_arguments_and_rejects_is_refused(world):
+    @step
+    async def look(ws, seen):
+        seen.append("heron")
+        raise Reject("only one bird")
+
+    @step
+    async def pipeline(ws):
+        seen = []
+        with contextlib.suppress(Reject):
+            await look(ws, seen)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return seen
+
+    first = await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+    assert item.value == ["heron"] or "seen" in first.reason, item
+
+
+async def test_a_rejection_with_a_key_is_the_same_in_every_run(world):
+    told = []
+
+    @step
+    async def ask(ws):
+        raise Reject(f"{KEY} was refused", problems=[f"no bird knows {KEY}"])
+
+    @step
+    async def pipeline(ws):
+        try:
+            await ask(ws)
+        except Reject as rejection:
+            told.append((rejection.reason, rejection.problems))
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline)
+    assert told[0] == told[1]
+
+
+async def test_a_damaged_commit_of_one_item_does_not_end_the_others(world):
+    @step
+    async def pipeline(ws):
+        await asyncio.sleep(0.05)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run(pipeline, {"heron": {"bird.md": ""}, "owl": {"bird.md": ""}})
+    for about in (world.out / "items/owl/history").glob("*/about.json"):
+        about.write_bytes(b"")  # As after a power failure.
+    items = await world.run(pipeline, {"heron": {"bird.md": ""}, "owl": {"bird.md": ""}})
+
+    assert items["heron"].status == "done"
+
+
+@pytest.mark.parametrize("name", ["run.json", "items/item/calls/*/call.json", "items/item/outcome.json"])
+async def test_a_damaged_file_of_the_record_is_named(world, name):
+    @step
+    async def look(ws):
+        pass
+
+    @step
+    async def pipeline(ws):
+        await look(ws)
+        raise RuntimeError("a bug")
+
+    await world.run_one(pipeline)
+    (damaged,) = world.out.glob(name)
+    damaged.write_bytes(damaged.read_bytes()[:40])
+    with pytest.raises(MinicombError, match=damaged.name):
+        await world.run_one(pipeline)
