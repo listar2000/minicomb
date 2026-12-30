@@ -196,6 +196,7 @@ async def test_a_folder_arrives_whole_or_not_at_all(tmp_path):
     [
         (SailboxTerminatedError("it is gone"), SandboxEnded),
         (SailboxHostLostError("the machine is lost"), SandboxEnded),
+        (SailboxExecutionError("sailbox sb_1 is terminating and cannot be resumed"), SandboxEnded),
         (TransportError("no connection"), TransientError),
         (ApiError("busy", status_code=503, retryable=True), TransientError),
         (SailboxCreationError("too many sandboxes", status_code=429), TransientError),

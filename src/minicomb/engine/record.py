@@ -211,6 +211,8 @@ class Turn(NamedTuple):
     commit: CommitId
     attempts: int
     """The attempts used by then."""
+    text: str
+    """The last message of its agent."""
 
 
 @dataclass(frozen=True)
@@ -239,6 +241,8 @@ class SavedCall:
     """The commits that `result` names."""
     turns: Sequence[Turn] = ()
     """Those of a loop, so that it can go on after one of them."""
+    steps: Sequence[str] = ()
+    """The names of the steps that ran in it, such as in a check, and that have no saved call of their own."""
     problems: Sequence[str] = ()
     rejection: str | None = None
     """The class of the `Reject`. `result` then holds its attributes."""
@@ -344,7 +348,7 @@ class ItemWriter:
         its rejections, but a loop that was rejected can go on."""
         for call in self._calls():
             forgiven = forgive and call.until_again
-            if not steps_in(call.step).isdisjoint(redo) or (forgiven and not call.turns):
+            if not {*steps_in(call.step), *call.steps}.isdisjoint(redo) or (forgiven and not call.turns):
                 _delete(call.folder)
             elif forgiven:
                 call = call.cut_off([turn._replace(attempts=0) for turn in call.turns])
