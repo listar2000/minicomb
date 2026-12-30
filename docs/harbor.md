@@ -25,13 +25,21 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 These are all the settings that [the first example in the README](../README.md#what-a-pipeline-looks-like) needs. Its author and judge use `[agent.default]`.
 
-It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). That includes what Modal needs. For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder. [Other services](#keys) need a key.
+It needs the extra `harbor`. To install it, write `minicomb[harbor]` in the [install command](../README.md#a-first-run). That includes what Modal needs. For Modal, also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder, or name its two variables in [`pass_env`](#keys). [Other services](#keys) need a key.
+
+## A task and its trials
+
+A task is a folder with `task.toml`, `instruction.md`, `environment/Dockerfile`, `solution/solve.sh` and `tests/test.sh`. When the solver has ended, the tests run and write the reward to `/logs/verifier/reward.txt`, usually 1 or 0. [Harbor's own pages](https://docs.harborframework.com/tasks/overview) describe each file.
+
+The check `valid` wants these five files, no link that leads out of the task, and a `task.toml` that Harbor accepts and in which it knows every key. It runs nothing.
+
+`trials.trials`, from [`solve`](pipelines.md#harbor-tasks), has the trials. Each has its `reward`, and is `valid` if there is one and `passed` if that is at least 1. If there is none, `error` says why. `folder` is where its files are, and `usage` has the tokens and the cost of the solver.
 
 ## Options
 
 `[trials.options]` is Harbor's own [job configuration](https://docs.harborframework.com/jobs/configs), and minicomb passes it on as it is. Only the tasks, the agents, the number of trials and the folder for the results are not yours to set, because `solve` decides them. A key that Harbor does not know is an error. Write paths in full, because Harbor does not run in the folder of your settings.
 
-`environment.type` says where the trials run. Without it, that is `docker` on your machine. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
+`environment.type` says where the trials run, and `[sandbox]` does not count for them. Without it, that is `docker` on your machine. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
 
 `retry` has Harbor repeat a trial after a fault that is not the solver's, such as one of the sandbox service, and after any error that Harbor does not know. When no retry is left, the trial has no reward, and its `error` names the fault. If an error that Harbor does not know is the solver's own, `override_error_policy = { NameOfTheError = { should_retry = false } }` keeps the reward. With the solver `pi`, a trial has no reward either if the model's service stopped answering, which Harbor itself does not notice. A refusal or a full context counts as the solver's own failure. Minicomb itself runs all the trials again only when Harbor was killed or lost a result.
 
@@ -128,7 +136,7 @@ uvx harbor view runs/june/harbor
 
 It lists each time that Harbor ran, under the name of the item and of the solver or the check, such as `lisbon-solver-1`. There you see how many trials have ended, what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log.
 
-What [`trials.logs`](pipelines.md#harbor-tasks) shows is there too, under the same names in `logs/`.
+What [`trials.logs`](pipelines.md#harbor-tasks) shows is in `logs/`, in a folder for each `solve` that finished. Its number can be another one than in `harbor/`, which also has what you stopped. [The page of the row](cli.md#the-page-of-an-attempt) names the one in `harbor/`.
 
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 

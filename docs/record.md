@@ -60,7 +60,7 @@ These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.r
 
 A saved call is reused if the files that it made are still there, and if everything it depends on is the same:
 
-- the files that it can see, which `sees` can narrow, and its arguments;
+- the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
 
@@ -87,7 +87,7 @@ A run that is killed cannot stop its sandboxes. `show` lists them, and the next 
 - An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own, also a timestamp, because files that differ each time make every later call differ too.
 - A change in a helper function that a step or check calls does not count. Use `--redo STEP`.
 - Neither does a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.
-- A `Path` that you pass to a step counts by its name, and not by what is in the file. Copy the file into the workspace, or pass its text.
+- A `Path` that you pass to a step counts by its name, and not by what is in the file, unlike a folder in `reading`, where one changed line makes the agent's work again. Copy the file into the workspace, or pass its text.
 - Minicomb reads the source of a step or check when Python defines it. If it is defined inside a function, that happens during the run, so do not edit the file until the run has ended.
 
 `sys.exit` in a step or a check fails its item. In a task of your own that is neither, it ends the run, with that exit code, even while items still wait.

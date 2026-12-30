@@ -42,7 +42,7 @@ A file that is missing or does not parse raises `FileProblem`. Inside a check th
 
 A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`.
 
-`ws.at("task")` is the same files, seen from a subfolder. Copying to a name replaces what is there, also a whole folder.
+`ws.at("task")` is the same files, seen from a subfolder. For an agent, that folder is then all of `/workspace`. Copying to a name replaces what is there, also a whole folder.
 
 Python code that needs real files gets a copy of them on your computer, which is there until the step ends. Never call `os.chdir`, because all items of a run share the current folder:
 
@@ -71,7 +71,23 @@ What the pipeline's own step `writes` is what the run delivers, in [`results/`](
 
 A step can take more arguments than the workspace, and return a value. Both must be made of JSON values, tuples, [versions](#versions-and-forks), paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. `minicomb show` shows what the pipeline returned, so a small dictionary works well.
 
-What you may want to make again by itself, such as a review whose criteria you still change, should be a step of its own, because [`--redo`](record.md#resuming) names a step.
+What you may want to make again by itself, such as a review whose criteria you still change, should be a step of its own, because [`--redo`](record.md#resuming) names a step. In the author's `until`, new criteria would make all of its work again. So put the review behind the loop, and give the author what it finds:
+
+```python
+@step(writes=())
+async def review(ws):
+    return (await verify(ws, [quality])).problems
+
+
+ask = "Write page.md."
+for _ in range(3):
+    await writer.work(ws, ask, writes="page.md", until=[has_title])
+    if not (problems := await review(ws)):
+        break
+    ask = "\n\n".join(["Repair this in page.md:", *problems])
+else:
+    raise Reject("the review still finds problems", problems=problems)
+```
 
 When a step ends, minicomb cancels the calls that are still running inside it, so do not catch `asyncio.CancelledError` and go on. Raise `Reject("why")` to give an item up.
 
