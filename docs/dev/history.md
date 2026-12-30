@@ -62,7 +62,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **A3.** When the pipeline's own code changes or removes a file that was there when its step began, and that the step does not write, that is a mistake in the pipeline, and it raises at once.
 - **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, it starts from a commit that holds only that and what it may write, so whatever it runs or asks sees no more. Asking for another file by its name is a mistake in the pipeline, and it raises.
 - **A5.** Without `writes`, an agent and a step may write everything, and a check, a judge and `ws.run` nothing.
-- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is still there after landing. A pattern with `*` may match nothing. For a command and a check, nothing has to exist.
+- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is still there after landing. A pattern with `*` may match nothing. For a command and a check, nothing has to exist, and neither in a chat, because only the pipeline knows when that is finished.
 - **A7.** Each plain name in the `sees` of an agent has to exist when the call starts. In a rubric, a pattern that covers nothing is a problem, and the judge is not asked.
 
 ## Commits, lines and landing
