@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 import random
+import resource
 import shutil
 import signal
 import sys
@@ -121,6 +122,24 @@ def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
         assert len(done) <= 5 + 1, (moment, done, "only the work that was interrupted is done again")
         assert not [*world.out.rglob(".*"), *world.out.rglob("history/work/*")], "nothing unfinished is left"
     assert moment > 50
+
+
+def test_a_full_disk_leaves_nothing_half_there(tmp_path):
+    store = Store(tmp_path / "history")
+    store.prepare()
+    (tmp_path / "file").write_bytes(os.urandom(3 << 20))
+    os.link(tmp_path / "file", tmp_path / "second name")  # So the store has to copy it.
+    before = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, before[1]))
+    try:
+        with pytest.raises(OSError):
+            store.keep(tmp_path / "file", "ab" * 32)
+        with pytest.raises(OSError):
+            store.add("1", " " * (3 << 20))
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, before)
+
+    assert not store.has("1") and not store.place("ab" * 32).exists()
 
 
 BIRDS = "heron", "owl", "wren"
