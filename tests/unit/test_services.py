@@ -450,13 +450,13 @@ def test_the_options_are_checked_against_the_authors_own_class(options, wrong):
 def test_a_key_reaches_neither_the_screen_nor_a_service_that_nobody_gave_it(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RENDER_KEY", KEY)
-    Path("tells.py").write_text(
+    Path("leaks.py").write_text(
         "from minicomb import Service, SettingsError, step\n"
         "class Tells(Service[dict]):\n    name = 'tells'\n    async def run(self, job): ...\n"
         "    def check(self): raise SettingsError(f'it has {[*self.env.values()]}')\n"
         "Tells()\n@step\nasync def pipe(ws): ...\n"
     )
-    command = ["run", "tells.py:pipe", "--dry", "--set", "service.tells.options.width=800"]
+    command = ["run", "leaks.py:pipe", "--dry", "--set", "service.tells.options.width=800"]
 
     Path("minicomb.toml").write_text('[service.tells]\npass_env = ["RENDER_KEY"]\n')
     assert main(command) == 2
