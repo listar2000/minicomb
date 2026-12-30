@@ -72,7 +72,7 @@ class Machines:
                 process.kill()
                 await process.wait()
 
-    async def clean_up(self) -> None:
+    async def stop_all(self) -> None:
         """Stop every machine and delete every save. Whoever makes one of these calls it at the end."""
         async with asyncio.TaskGroup() as group:
             for id in list(self.running):

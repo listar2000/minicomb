@@ -229,6 +229,14 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     await view.close()
 
 
+async def test_two_files_that_have_one_name_without_the_key(shared, tmp_path):
+    """W9: the commit has the file that was there. What is said of the other one is left open."""
+    view = await shared.open(await commit_of(shared, {"[secret]": "1"}, tmp_path), writes=("w",))
+    await view.do(f"echo 2 > {KEY}; echo 3 > w")
+    assert shared.trees[await view.end_turn()] == tree({"[secret]": "1", "w": "3\n"})
+    await view.close()
+
+
 async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path):
     """W2 and W3: programs like tar and cp take two names with the same inode for one file."""
     view = await shared.open(await commit_of(shared, D, tmp_path))
@@ -515,6 +523,69 @@ async def test_a_commit_never_changes(shared, tmp_path):
     for commit in (first, second):
         await shared.check(commit)
         await (await shared.open(commit, writes=None)).close()
+
+
+MAPPED = "import mmap; f = open('big', 'r+b'); m = mmap.mmap(f.fileno(), 0); m[70000:70003] = b'abc'; m.flush()"
+SAME = "s" * 5000
+WAYS = {
+    "written over": "echo 2 > a; echo 2 > d/a",
+    "written at the end": "echo 2 >> a; echo 2 >> d/a",
+    "written in the middle": "echo 2 | dd of=big bs=1 seek=70000 conv=notrunc status=none",
+    "written in memory": f'python3 -c "{MAPPED}"',
+    "cut short": "truncate -s 1 big; : > a",
+    "mode": "chmod +x a d/a; chmod -x run; chmod 600 big",
+    "owner and times": "chown 1234:1234 a d; touch -d @1 a d/a d",
+    "a new name": "ln a other; echo 2 >> other; ln big d/other; chmod +x d/other",
+    "a name of another": "ln -f a run; echo 2 >> run",
+    "through a link": "echo 2 >> l; chmod +x l",
+    "moved": "mv a moved; echo 2 >> moved; mv run a; mv d e; echo 2 >> e/a",
+    "one of many names": "echo 2 >> same1; chmod +x same2; rm same3; echo 2 > d/same",
+}
+
+
+@pytest.mark.parametrize("way", WAYS)
+async def test_what_a_turn_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path, way):
+    """C1 and S4, however commits and views share what is the same in them."""
+    many = {"same1": SAME, "same2": SAME, "same3": SAME, "d/same": SAME}
+    base = await commit_of(shared, {"a": "1", "run": RUN, "big": "x" * 200_000, "l": Link("a"), **D, **many}, tmp_path)
+    later = await shared.change(base, Write("new", b"1"))
+    copied = await shared.change(base, Copy(".", "copy"), Copy("a", "b"))
+    view, others = await shared.open(later, writes=None), [await shared.open(each) for each in (base, later, copied)]
+    commits = [base, later, copied]
+    for _ in range(2):  # The second time in files of the commit that the view just made.
+        await view.do(WAYS[way])
+        for other in others:
+            await other.check()
+        commits.append(await view.end_turn())
+        for commit in commits:
+            await (await shared.open(commit)).close()
+    for each in (view, *others):
+        await each.check()
+        await each.close()
+
+
+@pytest.mark.parametrize("has_machine", [True, False])
+async def test_a_commit_shares_no_file_with_this_computer(maker, shared, tmp_path, has_machine):
+    """C1 and W6."""
+    item = shared if has_machine else Item(await maker.make(tmp_path / "record"))
+    at = next(iter(item.trees)) if has_machine else await item.begin({})
+    given = tmp_path / "given"
+    lay_out(tree({"a": "1", "run": RUN, "d/a": "2"}), given)
+    (given / "twin").hardlink_to(given / "a")
+    commit = await item.change(at, Bring(given, "x"), Bring(given / "a", "y"))
+    for number, folder in enumerate([given, tmp_path / "1", tmp_path / "2"]):
+        if number:
+            await item.history.fetch(commit, None, folder)
+            assert look_at(folder) == item.trees[commit], "somebody changed the files of a commit"
+        for file in [*folder.rglob("a"), *folder.rglob("run")]:
+            with file.open("r+b") as opened:
+                opened.write(b"9")
+            file.chmod(0o755 if number else 0o644)
+    assert await item.history.read(commit, "x/twin") == b"1"
+    if has_machine:
+        await (await item.open(commit)).close()
+    else:
+        await item.history.close()
 
 
 async def test_two_views_of_one_commit(shared, tmp_path):

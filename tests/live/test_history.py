@@ -42,7 +42,7 @@ async def maker(request):
         crash="pkill -9 -f /mc/helper",
     )
     yield machines
-    await machines.clean_up()
+    await machines.stop_all()
 
 
 @pytest.mark.timeout(SECONDS + 600)
