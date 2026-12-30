@@ -8,7 +8,7 @@ attempts = 5  # of the author, each time that it builds or repairs something
 use = "sail"
 image = "ubuntu:24.04"  # the same as in template/environment/Dockerfile, so that the author can try what it writes
 cpus = 2
-memory_mb = 4096
+memory_mb = 2048
 
 [agent.default]  # the author, who writes everything
 model = "vercel:openai/gpt-6.2-sol"

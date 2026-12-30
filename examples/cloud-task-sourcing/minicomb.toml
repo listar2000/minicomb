@@ -3,6 +3,8 @@ attempts = 5
 
 [sandbox.default]
 use = "modal"
+cpus = 1
+memory_mb = 1024
 
 [agent.default]  # the researcher and the judge
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
