@@ -243,12 +243,10 @@ def _run_again(record: Record, state: RunState, command: Command | None = None) 
     if ids["rejected"]:
         does = "Also try what was rejected again" if ids["waiting"] or ids["failed"] else "Try what was rejected again"
         offers.append((does, to_resume(record, state, "--again", "rejected", command=command)))
-    changed = [id for id in ids["done"] if id in state.plan.changed]
-    named = ids["done"] if state.only and not state.plan.items else []
-    if changed or named:
-        does = "Run again what has changed since it was done" if changed else "Run again what is done already"
-        only = [option for id in changed or named for option in only_option(id)]
-        offers.append((does, _again(record, "--redo", state.pipeline, *only, command=command)))
+    if changed := [id for id in ids["done"] if id in state.plan.changed]:
+        options = ["--redo", state.pipeline, *(option for id in changed for option in only_option(id))]
+        does = "Run again what has changed since it was done"
+        offers.append((does, _again(record, *options, command=command)))
     return offers
 
 
