@@ -4,18 +4,19 @@ import asyncio
 import json
 import time
 from contextlib import suppress
+from unittest.mock import AsyncMock
 
 import pytest
 
 from minicomb import Agent, step
 from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
-from minicomb.engine import item
+from minicomb.engine import item, layers
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
 from tests.support import fakes
-from tests.support.this_machine import ThisMachine, WorldMachines
+from tests.support.this_machine import OneFolder, ThisMachine, WorldMachines
 from tests.support.world import add_event, only_layers
 
 pytestmark = only_layers
@@ -152,6 +153,28 @@ async def test_an_item_is_done_when_its_files_are_here_whatever_becomes_of_its_l
     assert (item.status, item.files) == ("done", {"page.md": "Rain."})
     kinds = [event.kind for event in open_record(world.out).events()]
     assert "machine_saved" not in kinds and "machine_lost" not in kinds
+
+
+@pytest.mark.parametrize("fault", ["refused", "too slow"])
+async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsys, fault):
+    """F2. After a loss or Ctrl-C, what came since the save before is paid for again."""
+    why = "the last save took longer than 0.5 s"
+    if fault == "refused":
+        why = "no room for another save"
+        monkeypatch.setattr(OneFolder, "save", AsyncMock(side_effect=MinicombError(why)))
+    else:
+        monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.5)
+        world.may_save.clear()
+    world.agent("writer", writer)
+
+    await world.run_one(two_pages)
+
+    told = [event.data["error"] for event in open_record(world.out).events() if event.kind == "save_failed"]
+    assert {*told} == {why}
+    assert main(["show", str(world.out)]) == 0
+    assert "1 item not saved" in capsys.readouterr().out
+    assert main(["show", str(world.out), "item"]) == 0
+    assert f"what it did since the one before: {why}" in " ".join(capsys.readouterr().out.split())
 
 
 async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limit(world, monkeypatch):

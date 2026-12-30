@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import suppress
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -84,6 +85,17 @@ async def opened(tmp_path):
     view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
     yield history, view, provider.sandbox, lost
     await history.close()
+
+
+async def test_a_sandbox_that_cannot_be_noted_is_stopped(opened, tmp_path, monkeypatch):
+    """F9. Such as with a full disk here. Nobody would know of it."""
+    history, _, first, _ = opened
+    history.views._provider.folder = tmp_path / "another"
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="the disk is full"):
+        patch.setattr(history.views, "_on_machine", Mock(side_effect=OSError("the disk is full")))
+        await history.open(await history.begin(None, new_id()), ViewSpec())
+    another = history.views._provider.sandbox
+    assert another is not first and another.stopped
 
 
 async def test_a_command_that_still_runs_ends_with_its_turn(opened):

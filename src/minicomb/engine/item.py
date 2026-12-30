@@ -165,6 +165,9 @@ class _Item:
             about: dict[str, Any] = {"settings": settings, "until": time.time() + KEPT_S, "seconds": seconds}
             self._run.publish("machine_saved", item.id, save=save, **about, **machine)
 
+        def note_unsaved(why: str) -> None:
+            self._run.publish("save_failed", item.id, error=why)
+
         def lose(why: str) -> None:
             if not life.over.is_set():
                 self._why_lost = why
@@ -181,6 +184,7 @@ class _Item:
             on_machine=note_machine,
             on_saved=note_save,
             on_lost=lose,
+            on_unsaved=note_unsaved,
         )
 
     async def _carry[T](

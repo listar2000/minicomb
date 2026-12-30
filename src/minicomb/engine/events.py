@@ -17,6 +17,7 @@ type EventKind = Literal[
     "machine_stopped",  # id: str
     "machine_saved",  # save: str, settings: str, a hash of those of its machine, use: str and options, of its provider,
     # until: float, when it expires, and seconds: float, how long it took; what the machine had to do may have waited
+    "save_failed",  # error: str; the save before is still there, and the next commit or the end of the item tries again
     "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
     "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and turns
     # that need them, so they are made again
@@ -176,6 +177,8 @@ class ItemState(Spent):
     """How long it ran in the earlier runs of the record."""
     machines_lost: int = 0
     """How often it started again because its machine had ended, over all runs."""
+    unsaved: str = ""
+    """Why the last save of its machine failed."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     agent: str = ""
@@ -215,6 +218,11 @@ class ItemState(Spent):
                 self.steps.clear()  # What went on before its machine was lost.
                 self._problems.clear()
                 self._forget()
+                self.unsaved = ""
+            case "machine_saved":
+                self.unsaved = ""
+            case "save_failed":
+                self.unsaved = data["error"]
             case "machine_lost":
                 self.machines_lost += 1
             case "step_started":
