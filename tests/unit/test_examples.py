@@ -2,9 +2,11 @@
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
+from harbor.models.task.config import TaskConfig
 
 from minicomb.settings import load_settings
 from tests.support.world import score
@@ -60,3 +62,20 @@ def test_the_readme_of_an_example_follows_the_template(name):
     settings = load_settings(EXAMPLES / name / "minicomb.toml")
     models = {role.model for role in (*settings.agents.values(), *settings.llms.values())}
     assert [model for model in sorted(models) if f"`{model}`" not in page.read_text()] == []
+
+
+def test_the_examples_make_tasks_in_the_latest_format_of_harbor():
+    """Harbor accepts older versions too, and a missing one, so nothing else would notice. An example can also write
+    `task.toml` in its code, or show it to an agent."""
+    latest, wrong = TaskConfig().schema_version, []
+    for file in EXAMPLES.rglob("*"):
+        if file.suffix not in (".md", ".py", ".toml") or "runs" in file.relative_to(EXAMPLES).parts:
+            continue
+        text = file.read_text()
+        if file.name == "task.toml":
+            versions = {tomllib.loads(text).get("schema_version")}
+        else:
+            versions = set(re.findall(r'schema_version = \\?"([\d.]+)', text))
+        if versions - {latest}:
+            wrong.append(f"{file.relative_to(EXAMPLES)}: {versions}")
+    assert not wrong, f'Write `schema_version = "{latest}"` there.'
