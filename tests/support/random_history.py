@@ -332,9 +332,9 @@ class Work:
         folder = {*model.around(view.model.folder), view.model.folder}
         for commit in ways:
             if not folder & self.item.trees[commit].keys():
-                await view.move(commit, ends_at_once=True)
+                await view.move(commit, is_quiet=True)
         if ways or to != mine:
-            await view.move(to, ends_at_once=chance.random() < 0.3)
+            await view.move(to, is_quiet=chance.random() < 0.3)
 
     async def _cut(self, view: View, how: str | None) -> None:
         """W10: end the box in the middle of the turn. The files stay as they are."""

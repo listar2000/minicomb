@@ -159,6 +159,10 @@ class View:
         changed = differences(before, after)
         return Turn(self.at, changed, changed - before.keys(), changed - after.keys(), put_back, set(left_out))
 
+    def end_quiet_turn(self) -> Turn:
+        """No command ran, so nothing changed."""
+        return Turn(self.at, set(), set(), set(), set(), set(self.beside))
+
     def move(self, to: Tree) -> None:
         self.at = to
         self._keep_beside(self.beside)
