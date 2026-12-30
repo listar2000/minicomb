@@ -60,7 +60,7 @@ Minicomb's own tests for sandbox providers can check yours. Get the [repository]
 
 ```sh
 PYTHONPATH=/folder/of/your/file MINICOMB_LIVE_SANDBOX=my_plugins:Machines \
-    uv run --all-extras pytest tests/live/test_sandbox.py -k my_plugins
+    uv run --all-extras pytest tests/live/test_sandbox.py tests/live/test_fetch.py -k my_plugins
 ```
 
-They create real sandboxes on your platform. The last one is skipped, because it cannot list the sandboxes there, so check yourself that none is left.
+They create real sandboxes on your platform. One is skipped, because it cannot list the sandboxes there, so check yourself that none is left. `test_fetch.py` runs a small pipeline, and gets its files back after all sandboxes have ended.
