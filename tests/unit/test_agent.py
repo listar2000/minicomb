@@ -13,7 +13,7 @@ from minicomb.engine.record import open_record
 from minicomb.engine.waiting import to_the_end
 from minicomb.protocols import TurnEvent, Usage
 from tests.support.fakes import FakeHarness, FakeSandboxProvider
-from tests.support.world import KEY
+from tests.support.world import KEY, write_files
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
 
@@ -581,3 +581,59 @@ async def test_a_check_that_is_not_in_a_list_is_an_error_that_says_what_to_chang
     item = await world.run_one(pipeline)
 
     assert item.status == "done" or "list" in item.reason
+
+
+@check
+def wrong(ws):
+    yield "page.md is wrong"
+
+
+@step
+async def draft(ws):
+    await ws.write("page.md", "Herons wade.")
+
+
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited:RuntimeWarning")
+@pytest.mark.xfail(strict=True, reason="A call that nobody awaits never runs, and the item is done all the same.")
+@pytest.mark.parametrize(
+    "forget",
+    [lambda ws: Agent("writer").work(ws, "Write page.md."), lambda ws: verify(ws, [wrong]), lambda ws: draft(ws)],
+    ids=["work", "verify", "step"],
+)
+async def test_a_call_that_works_on_a_workspace_and_is_not_awaited_is_an_error_too(world, forget):
+    @step
+    async def pipeline(ws):
+        forget(ws)
+
+    world.agent("writer", [])
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed" and "await" in item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="The agent finds an empty folder, and nobody says that the name is wrong.")
+async def test_a_folder_to_read_that_is_not_there_is_an_error(world):
+    """At Modal and Sail, a `Path` that leads to nothing or to a single file is an empty folder too."""
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md as the guide says.", reading={"guide": ws.at("guides")})
+
+    world.agent("writer", ["Done."])
+    item = await world.run_one(pipeline, {"guide/style.md": "Short words."})
+
+    assert item.status != "done" and not world.turns("writer")
+
+
+@pytest.mark.xfail(strict=True, reason="Any text is taken for a name, so a folder can land outside /reading.")
+@pytest.mark.parametrize("name", ["../workspace", "", "."])
+async def test_a_folder_to_read_needs_a_name_that_stays_in_reading(world, tmp_path, name):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md as the guide says.", reading={name: tmp_path / "home"})
+
+    write_files(tmp_path / "home", {"style.md": "Short words."})
+    world.agent("writer", ["Done."])
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed" and not world.turns("writer")

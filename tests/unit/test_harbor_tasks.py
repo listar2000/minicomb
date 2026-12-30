@@ -9,7 +9,7 @@ import pytest
 
 from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.engine.record import open_record
-from minicomb.harbor import solution_fails, solve
+from minicomb.harbor import solution_fails, solve, valid
 from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import World, read_files, write_files
@@ -349,3 +349,29 @@ async def test_trials_that_the_platform_cut_off_make_the_cost_of_the_run_incompl
     assert item.status == "done", item.reason
     assert world.state.cost_usd == 0.5
     assert world.state.some_cost_unknown
+
+
+# What nobody has repaired yet
+
+
+@pytest.mark.xfail(strict=True, reason="Trials run with an empty folder when the path of the task is wrong.")
+async def test_a_task_that_is_not_there_is_an_error_before_any_trial(world, tmp_path):
+    @step
+    async def pipeline(ws):
+        await solve(tmp_path / "tsak", None, times=1)
+
+    world.trials([1.0])
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed" and not world.trial_runs
+
+
+@pytest.mark.xfail(strict=True, reason="TOML that is nested too deeply raises `RecursionError`, so the item fails.")
+async def test_a_task_toml_that_python_cannot_read_is_a_problem(world):
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [valid])).problems
+
+    item = await world.run_one(pipeline, {"task.toml": f"x = {'[' * 5000}{']' * 5000}"})
+
+    assert any("task.toml" in problem for problem in item.value or []), item.reason

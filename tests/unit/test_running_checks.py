@@ -363,3 +363,19 @@ async def test_a_check_that_hangs_does_not_hold_up_an_item_whose_time_is_over(wo
         goes_on.set()
 
     assert item.status == "failed" and time.monotonic() - before < 2
+
+
+@pytest.mark.xfail(strict=True, reason="Only the workspace waits by itself in a `def` check, and not a version.")
+async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
+    @check
+    def longer(ws, before=None):
+        if len(ws.read("page.md")) <= len(before.read("page.md")):
+            yield "page.md did not get longer"
+
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [longer.bind(before=ws.version)])).problems
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade."})
+
+    assert item.value == ["page.md did not get longer"], item.reason
