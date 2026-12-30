@@ -29,6 +29,10 @@ class TimeIsUp(Exception):
     """A turn reached its limit, so the program was stopped."""
 
 
+class ProgramKilled(TransientError):
+    """A signal ended the program: a command of the agent sent it, or the sandbox ran out of memory."""
+
+
 class HarnessChat:
     """One conversation of an agent. Each turn is one run of the harness's program."""
 
@@ -126,8 +130,7 @@ exit  # With that, a program that a signal ended has the exit code that bash giv
 
     def _reply(self, exit_code: int, stderr: str, end: TurnEvent | None) -> str:
         if end is None:
-            # A signal ended it, for example because the sandbox ran out of memory.
-            kind = TransientError if exit_code > 128 else MinicombError
+            kind = ProgramKilled if exit_code > 128 else MinicombError
             raise kind(f"{self._name} broke off: exit code {exit_code}, {self._hide(stderr).strip()[-REASON_LENGTH:]}")
         if end.kind == "failed":
             kind = TransientError if end.may_pass else MinicombError
