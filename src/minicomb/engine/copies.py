@@ -1,7 +1,7 @@
 """Views that each have a sandbox of their own, as with Docker.
 
-The files are copied into the sandbox before a turn, and back after it. In between, the sandbox is restarted, which ends
-all that the turn left running."""
+The files are copied into the sandbox before a reply, and back after it. In between, the sandbox is restarted, which
+ends all that the reply left running."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ class Copies:
 
 
 _LIMIT_S = 60
-"""How long it may take to stop a sandbox, or to end what a turn left running."""
+"""How long it may take to stop a sandbox, or to end what a reply left running."""
 
 _NO_FILES = "find . ! -type f ! -type d ! -type l"
 """Finds pipes, sockets and devices, which a copy cannot have."""
@@ -104,8 +104,8 @@ _LOOK = f"""\
 date +%s%N | grep -E '^[0-9]{{19}}$' || echo $(($(date +%s) + 1))000000000
 if [ -L {WORKSPACE} ] || [ ! -d {WORKSPACE} ]; then rm -rf {WORKSPACE}; mkdir {WORKSPACE}; fi
 cd {WORKSPACE} && {_NO_FILES} -print0 | base64 && echo - && find . -type f -printf '%T@ %P\\0' 2> /dev/null | base64"""
-"""Prints the time, which some images only know in seconds, then these, and then when each file changed. A turn may have
-removed the folder, or put a link there."""
+"""Prints the time, which some images only know in seconds, then these, and then when each file changed. A reply may
+have removed the folder, or put a link there."""
 
 
 class _View:
@@ -119,21 +119,21 @@ class _View:
         self._spec = spec
         self._at = at
         self._has_begun = False
-        """Whether a command ran since the last commit, so that there is a turn to end."""
+        """Whether a command ran since the last commit, so that there is a reply to end."""
         self._running = 0
         """How many commands did not return yet."""
         self._files: Tree = {}
-        """What the view shows from the next turn on, and what is beside it. The times are those that the files have in
+        """What the view shows from the next reply on, and what is beside it. The times are those that the files have in
         the view, which may be later than in the commit."""
         self._ended = 0
-        """When the last turn ended, by the clock of the sandbox."""
+        """When the last reply ended, by the clock of the sandbox."""
         self._beside: Tree = {}
-        """What the turns before left beside the commit (W3)."""
+        """What the replies before left beside the commit (W3)."""
         self._own: Store | None = None
         """Has the contents of these, because no commit does."""
         self._no_files: set[str] = set()
-        """What this turn left that is no file, folder or link. It is noted before it is removed, because whoever asks
-        for the end of a turn may be cut off, and ask again."""
+        """What this reply left that is no file, folder or link. It is noted before it is removed, because whoever asks
+        for the end of a reply may be cut off, and ask again."""
         self._answer: tuple[CommitId, Committed] | None = None
         self._lock = asyncio.Lock()
         self._is_closed = False
@@ -178,7 +178,7 @@ class _View:
             await to_the_end(self._cut_off())
             raise
         except TransientError:
-            # The turn may be sent again, but only if the sandbox is still there. With the lock, because it cannot be
+            # The message may be sent again, but only if the sandbox is still there. With the lock, because it cannot be
             # reached while it restarts.
             async with self._lock:
                 if not self._is_closed:
@@ -210,13 +210,13 @@ class _View:
             if not self._has_begun:  # No command ran, so nothing changed.
                 answer = Committed(self._at, left_out=trees.names_of(self._home.secrets.clean([*self._beside])))
             else:
-                answer = await self._end_turn(id)
+                answer = await self._end_reply(id)
                 await self._show(answer.commit)
             self._answer = id, answer
             return answer
 
     async def _show(self, at: CommitId) -> None:
-        """Show this commit from the next turn on, with what can stay beside it (W8)."""
+        """Show this commit from the next reply on, with what can stay beside it (W8)."""
         files, beside = await in_thread(self._files_at, at)
         self._at, self._has_begun, self._files, self._beside, self._no_files = at, False, files, beside, set()
 
@@ -226,7 +226,7 @@ class _View:
         shown = self._shown(tree)
         beside = {name: self._beside[name] for name in trees.fitting_beside(shown, self._beside)}
         files = shown | beside
-        if self._ended:  # What the turn did not leave like this is newer than all that it built (W2, W8).
+        if self._ended:  # What the reply did not leave like this is newer than all that it built (W2, W8).
             for name, file in files.items():
                 was = self._files.get(name)
                 files[name] = replace(file, time=was.time if was and was.hash == file.hash else self._ended)
@@ -240,7 +240,7 @@ class _View:
             self._running -= 1
 
     async def _cut_off(self) -> None:
-        """End all of the turn, because one of its commands took too long or was cancelled (W10)."""
+        """End all of the reply, because one of its commands took too long or was cancelled (W10)."""
         async with self._lock:
             if self._has_begun and not self._home.lost.is_set():
                 await self._home.reach(self._end_all)
@@ -256,13 +256,13 @@ class _View:
                     await asyncio.sleep(0.05)
                     await self._sandbox.restart()
         except TimeoutError as error:
-            raise TransientError(f"what a turn left running did not end within {_LIMIT_S} seconds") from error
+            raise TransientError(f"what a reply left running did not end within {_LIMIT_S} seconds") from error
 
-    async def _end_turn(self, id: CommitId) -> Committed:
+    async def _end_reply(self, id: CommitId) -> Committed:
         await self._home.reach(self._end_all)
         found = await self._home.reach(lambda: self._sandbox.exec(_LOOK, timeout_s=_LIMIT_S))
         if found.exit_code:
-            raise MinicombError(f"what a turn left in {WORKSPACE} could not be listed: {found.stderr[-500:]}")
+            raise MinicombError(f"what a reply left in {WORKSPACE} could not be listed: {found.stderr[-500:]}")
         ended, rest = found.stdout.split("\n", 1)
         names, printed = (os.fsdecode(base64.b64decode(part)).split("\0")[:-1] for part in rest.split("-\n"))
         self._ended = int(ended)
@@ -277,7 +277,7 @@ class _View:
             return await in_thread(self._sort, folder / "all", times, id)
 
     def _sort(self, all: Path, times: Mapping[str, int], id: CommitId) -> Committed:
-        """Make the commit of a turn that left these files."""
+        """Make the commit of a reply that left these files."""
         own, secrets = Store(new_folder()), self._home.secrets
         own.prepare()
         for name in times.keys() & {*files_and_links(all)}:  # Docker copies it in whole seconds, too coarse for `make`.
@@ -286,17 +286,17 @@ class _View:
         shutil.rmtree(all)  # Each content has only one name now, so no copy is needed to keep it.
         commit, folder = self._store.tree(self._at), self._spec.folder
         before = trees.inside(commit, folder)
-        turn = trees.sort_turn(before, self._shown(commit), self._spec.writes, left, self._no_files, secrets)
-        changed = trees.difference(before, turn.files)
+        reply = trees.sort_reply(before, self._shown(commit), self._spec.writes, left, self._no_files, secrets)
+        changed = trees.difference(before, reply.files)
         for file in changed.values():
             if file and file.link is None:
                 self._store.keep(own.place(file.hash), file.hash)
         if changed:
             self._store.make(id, self._at, trees.under(folder, changed))
-        self._files, self._beside = left, turn.beside
+        self._files, self._beside = left, reply.beside
         self._keep_beside(own)
-        left_out = secrets.clean([*turn.left_out])
-        kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": left_out}
+        left_out = secrets.clean([*reply.left_out])
+        kinds = trees.kinds_of({*changed}, before, reply.files) | {"put_back": reply.put_back, "left_out": left_out}
         return trees.committed(id if changed else self._at, kinds)
 
     def _keep_beside(self, own: Store | None) -> None:

@@ -1,4 +1,4 @@
-"""Runs an agent's turns in its view, in the same way for every harness."""
+"""Runs an agent's replies in its view, in the same way for every harness."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any
 from minicomb.engine.line import OpenView
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
-from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, Sandbox, TurnEvent
+from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, ReplyEvent, Sandbox
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
@@ -27,15 +27,15 @@ REASON_LENGTH = 1000
 
 
 class TimeIsUp(Exception):
-    """A turn reached its limit, so the program was stopped."""
+    """A reply reached its limit, so the program was stopped."""
 
 
 class ProgramKilled(TransientError):
     """A signal ended the program: a command of the agent sent it, or the sandbox ran out of memory."""
 
 
-class HarnessChat:
-    """One conversation of an agent. Each turn is one run of the harness's program."""
+class HarnessSession:
+    """One session of an agent. Each reply is one run of the harness's program."""
 
     def __init__(
         self,
@@ -60,12 +60,12 @@ class HarnessChat:
             "MODEL_OPTIONS": json.dumps(dict(agent.options)),
         }
         self._remembered = 0
-        """How many turns the chat remembers."""
+        """How many replies the session remembers."""
 
-    async def turn(self, message: str, *, limit_s: float, on_event: Callable[[TurnEvent], None]) -> str:
+    async def reply(self, message: str, *, limit_s: float, on_event: Callable[[ReplyEvent], None]) -> str:
         """Send a message, wait until the agent stops, and return its last message.
 
-        Raise `TimeIsUp` after `limit_s`. The chat remembers such a turn, as far as it got. It forgets one that was
+        Raise `TimeIsUp` after `limit_s`. The session remembers such a reply, as far as it got. It forgets one that was
         cancelled or that failed. Raise `TransientError` when a failed one may work if it is sent again.
         """
         output = _Output()
@@ -97,8 +97,8 @@ class HarnessChat:
         self._remembered += 1
         return reply
 
-    async def session(self) -> list[Mapping[str, Any]]:
-        """Everything in the chat so far, as the program keeps it."""
+    async def entries(self) -> list[Mapping[str, Any]]:
+        """Everything in the session so far, as the program keeps it."""
         if self._harness.session is None:
             return []
         entries = []
@@ -108,11 +108,11 @@ class HarnessChat:
         return [entry for entry in entries if isinstance(entry, dict)]
 
     def _command(self, limit_s: float) -> str:
-        """The command for a turn. `timeout` interrupts the program and all that it started, as Ctrl-C does."""
+        """The command for a reply. `timeout` interrupts the program and all that it started, as Ctrl-C does."""
         before = f"{MEMORY}.before-{self._remembered}"
         script = f"MEMORY={MEMORY}\nexport -n {' '.join(self._variables)}\n{self._harness.run}"
         return f"""\
-if [[ -e {before} ]]; then  # The same turn failed earlier.
+if [[ -e {before} ]]; then  # The same reply failed earlier.
     rm -rf {MEMORY} && cp -a {before} {MEMORY}
 else
     mkdir -p {MEMORY} && rm -rf {MEMORY}.* && cp -a {MEMORY} {MEMORY}.copy && mv {MEMORY}.copy {before}
@@ -120,17 +120,17 @@ fi || exit
 timeout --signal=INT {limit_s} bash -c {shlex.quote(script)}
 exit  # With that, a program that a signal ended has the exit code that bash gives it."""
 
-    async def _read(self, output: _Output, on_event: Callable[[TurnEvent], None]) -> TurnEvent | None:
-        """Pass the events of a turn on, and return how it ended."""
+    async def _read(self, output: _Output, on_event: Callable[[ReplyEvent], None]) -> ReplyEvent | None:
+        """Pass the events of a reply on, and return how it ended."""
         end = None
         async for event in self._harness.read(output.lines()):
-            if event.kind in ("reply", "failed"):
+            if event.kind in ("done", "failed"):
                 end = event
             else:
                 on_event(event)
         return end
 
-    def _reply(self, exit_code: int, stderr: str, end: TurnEvent | None) -> str:
+    def _reply(self, exit_code: int, stderr: str, end: ReplyEvent | None) -> str:
         # A text loses its keys before it is cut, because a part of a key is not recognised later.
         if end is None:
             kind = ProgramKilled if exit_code > 128 else MinicombError

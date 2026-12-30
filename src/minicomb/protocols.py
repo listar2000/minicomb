@@ -22,12 +22,12 @@ READING = "/reading"
 """Where an agent's sandbox holds the folders passed as `reading`, one folder for each name."""
 
 MEMORY = "/memory"
-"""Where an agent's sandbox holds what the harness has to know in the next turn of the chat."""
+"""Where an agent's sandbox holds what the harness has to know in the next reply of the session."""
 
 
 @dataclass(frozen=True)
 class Usage:
-    """What a turn, a completion or a trial spent."""
+    """What a reply, a completion or a trial spent."""
 
     input_tokens: int = 0
     output_tokens: int = 0
@@ -176,7 +176,7 @@ class SandboxProvider(Protocol):
 
 @dataclass(frozen=True)
 class Message:
-    """One message of a chat."""
+    """One message of a session."""
 
     role: Literal["system", "user", "assistant"]
     text: str
@@ -221,21 +221,21 @@ class Endpoint(Protocol):
 
 
 @dataclass(frozen=True)
-class TurnEvent:
-    """What happened in an agent's turn.
+class ReplyEvent:
+    """What happened in an agent's reply.
 
     - `text`: the agent wrote `text`. A whole message at a time is enough. Word by word, the output of a few hundred
       agents keeps a processor busy.
     - `tool`: the agent uses a tool, and `text` describes it.
-    - `usage`: what was spent since the last such event. A turn without any counts as one whose cost is unknown.
-    - `reply`: the turn is over, and `text` is the agent's last message.
-    - `failed`: the turn is over without a reply, and `text` says why. `may_pass` says whether the same turn may work if
-      it is sent again.
+    - `usage`: what was spent since the last such event. A reply without any counts as one whose cost is unknown.
+    - `done`: the reply is over, and `text` is the agent's last message.
+    - `failed`: the reply broke off, and `text` says why. `may_pass` says whether it may work
+      if the message is sent again.
 
-    If a program goes on after a `reply` or a `failed`, the last one counts.
+    If a program goes on after a `done` or a `failed`, the last one counts.
     """
 
-    kind: Literal["text", "tool", "usage", "reply", "failed"]
+    kind: Literal["text", "tool", "usage", "done", "failed"]
     text: str = ""
     usage: Usage = Usage()
     may_pass: bool = False
@@ -245,12 +245,13 @@ class TurnEvent:
 class Harness(Protocol):
     """A program that lets a model work inside a sandbox, such as Claude Code.
 
-    A harness only describes its program: how to install it, how to run it for one turn, and how to read what it prints.
-    Minicomb does everything else around the turn, and in the same way for each: it starts and stops the program, copies
-    the workspace, sends a turn again, keeps the session and replaces keys. The program itself makes the calls to the
-    model. It knows the providers and their models, signs in, writes the requests, and says what they cost.
+    A harness only describes its program: how to install it, how to run it for one reply, and how to read what it
+    prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
+    program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes
+    the calls to the model. It knows the providers and their models, signs in, writes the requests, and
+    says what they cost.
 
-    All chats of a run use the same object, so it must not remember anything about one of them.
+    All sessions of a run use the same object, so it must not remember anything about one of them.
     """
 
     install: str
@@ -258,7 +259,7 @@ class Harness(Protocol):
     first command that fails. It has to install a fixed version, because its result is kept."""
 
     run: str
-    """A bash script for one turn. It gets the message as its standard input, and starts in `WORKSPACE`. It has these
+    """A bash script for one reply. It gets the message as its standard input, and starts in `WORKSPACE`. It has these
     variables:
 
     - `MODEL`, the ID of the model
@@ -268,28 +269,28 @@ class Harness(Protocol):
     - `MODEL_URL`, the address of the service
     - `MODEL_KEY`, its key, or nothing when it has none
     - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
-    - `MEMORY`, a folder that is empty before the first turn and stays until the end of the chat
+    - `MEMORY`, a folder that is empty before the first reply and stays until the end of the session
 
     They are not exported, so the program and the agent's commands see only what the script passes on.
 
-    The chat has to go on where the last turn ended, so whatever that takes belongs in `$MEMORY`. A turn that fails is
-    forgotten: minicomb puts the folder back as it was before. To stop a turn, minicomb interrupts the program as Ctrl-C
-    does. The program has ten seconds to save what it did, because the chat remembers such a turn. Then everything that
-    the turn started is killed.
+    The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. A reply that fails
+    is forgotten: minicomb puts the folder back as it was before. To stop a reply, minicomb interrupts the program as
+    Ctrl-C does. The program has ten seconds to save what it did, because the session remembers such a reply. Then
+    everything that the reply started is killed.
     """
 
     session: str | None
     """Which file in `$MEMORY` tells how the agent worked: what it thought, each tool call and what came back. The path
     may contain `*`. Each line of the file is a JSON object, in the program's own form. None when there is no such file.
 
-    Minicomb saves it after each turn, also after one that was stopped, and replaces the keys in it. It finds only a
+    Minicomb saves it after each reply, also after one that was stopped, and replaces the keys in it. It finds only a
     whole key, so the file should not repeat a text in another form."""
 
-    def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+    def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         """Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives,
         without its end.
 
-        When neither a `reply` nor a `failed` comes of it, the turn has failed, and the error shows the end of what the
+        When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.
         """
         ...

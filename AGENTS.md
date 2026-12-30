@@ -4,7 +4,7 @@ For everyone who changes this repository, agents and people alike.
 
 Minicomb should stay small enough to read in an afternoon. A good change makes it do more for a pipeline author, or makes it simpler. The best change does both.
 
-Know what we are building: pipelines of agents, their checks, and what an item's files were after each turn. For anything else that is easy to get wrong, such as separating or ending processes, [use what is proven, or remove the need](docs/dev/style.md#build-only-what-is-ours).
+Know what we are building: pipelines of agents, their checks, and what an item's files were after each reply. For anything else that is easy to get wrong, such as separating or ending processes, [use what is proven, or remove the need](docs/dev/style.md#build-only-what-is-ours).
 
 ## Before you start
 

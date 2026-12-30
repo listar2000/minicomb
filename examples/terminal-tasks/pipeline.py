@@ -140,7 +140,7 @@ async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Versio
 @step
 async def investigate(ws: Workspace, trials: Version) -> dict:
     """Why trials of this variant failed: because it is hard, or because of a flaw, and where that is."""
-    return await investigator.chat(ws, writes=(), reading={"trials": trials}).say(prompt("failures"), schema=VERDICT)
+    return await investigator.session(ws, writes=(), reading={"trials": trials}).say(prompt("failures"), schema=VERDICT)
 
 
 @step(writes="spec.md")

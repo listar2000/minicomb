@@ -19,13 +19,13 @@ options = { defaultThinkingLevel = "medium" }
 [agent.solver]  # an agent of Harbor, which tries the finished task
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
-turn_timeout_s = 3600
+reply_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [agent.attacker]  # the same, but it looks for a leak
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
-turn_timeout_s = 1800
+reply_timeout_s = 1800
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [trials]

@@ -239,23 +239,23 @@ def test_an_item_says_that_a_sandbox_starts_while_it_has_nothing_else_to_show():
     assert says(text="I see.") == ("    I see.", where), "that of another agent starts"
 
 
-def test_an_item_seems_to_write_only_while_someone_has_a_turn():
+def test_an_item_seems_to_write_only_while_someone_has_a_reply():
     def page(*happened: tuple[Any, ...]) -> str:
         run = Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []})
         events = [run, Event("item_started", 0, "a"), Event("step_started", 0, "a", "pipe")]
         events += [Event(kind, 0, "a", "pipe", *data_and_call) for kind, *data_and_call in happened]
         return "\n".join(plain(live_page(fold(events), 0, 80, 24)))
 
-    def turn(agent: str) -> list[tuple[Any, dict[str, Any]]]:
-        return [("turn_started", {"agent": agent}), ("text", {"text": '{"clear": 5}'})]
+    def reply(agent: str) -> list[tuple[Any, dict[str, Any]]]:
+        return [("reply_started", {"agent": agent}), ("text", {"text": '{"clear": 5}'})]
 
-    ended = "turn_ended", {"agent": "judge"}
+    ended = "reply_ended", {"agent": "judge"}
     passed = "checks_ended", {"passed": True, "problems": []}
-    assert "judge\n    writing its answer" in page(*turn("judge"))
-    for events in ([*turn("judge"), ended], [*turn("judge"), ended, passed]):
+    assert "judge\n    writing its answer" in page(*reply("judge"))
+    for events in ([*reply("judge"), ended], [*reply("judge"), ended, passed]):
         assert "the pipeline's own code runs" in page(*events)
         assert "writing" not in page(*events)
-    beside = *turn("judge"), ended, *turn("writer"), (*passed, "verify")
+    beside = *reply("judge"), ended, *reply("writer"), (*passed, "verify")
     assert "writer\n    writing its answer" in page(*beside), "the checks of another call"
 
 
@@ -608,17 +608,17 @@ def test_a_run_that_never_started_leaves_nothing():
 
 
 def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_uses_it(capsys):
-    def turn(item: str, number: int, agent: str) -> list[Event]:
+    def reply(item: str, number: int, agent: str) -> list[Event]:
         data = {"agent": agent, "model": "some/model"}
         return [
-            Event("turn_started", 102, item, "pipe", data, turn=number),
-            Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}, turn=number),
+            Event("reply_started", 102, item, "pipe", data, reply=number),
+            Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}, reply=number),
         ]
 
     run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
-    judges = [*turn("a", 2, "judge"), *turn("a", 3, "critic")]
-    events = [run, Event("item_started", 101, "a"), *turn("a", 1, "writer"), *turn("b", 1, "writer")]
-    events += [judges[0], judges[2], judges[1], judges[3]]  # Both have their turns at the same time.
+    judges = [*reply("a", 2, "judge"), *reply("a", 3, "critic")]
+    events = [run, Event("item_started", 101, "a"), *reply("a", 1, "writer"), *reply("b", 1, "writer")]
+    events += [judges[0], judges[2], judges[1], judges[3]]  # Both reply at the same time.
 
     def told(item: str | None, earlier: int = 0) -> list[str]:
         with display(events[:earlier], item=item) as show:
@@ -643,9 +643,9 @@ def test_where_there_is_no_terminal_following_an_item_tells_each_new_version(cap
         Event("item_started", 100, "a"),
         made(100, "1", None, {}, {"page.md": page}),
         Event("step_started", 100, "a", "pipe"),
-        Event("turn_started", 101, "a", "pipe", {"agent": "writer", "model": "some/model"}, turn=1),
+        Event("reply_started", 101, "a", "pipe", {"agent": "writer", "model": "some/model"}, reply=1),
     ]
-    wrote = made(103, "2", "1", {"page.md": page}, {"page.md": longer, "map.svg": page}, step="pipe", turn=1)
+    wrote = made(103, "2", "1", {"page.md": page}, {"page.md": longer, "map.svg": page}, step="pipe", reply=1)
     with display(begun, item="a") as show:
         for event in (wrote, wrote):
             show(event)

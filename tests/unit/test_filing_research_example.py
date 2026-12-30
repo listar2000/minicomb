@@ -75,18 +75,18 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
 
     solver_cites = "0002-25-2_0"  # Only the search for the words of the truth finds this chunk.
 
-    def explorer(turn):
-        if turn.chat == 3:
+    def explorer(reply):
+        if reply.session == 3:
             bridge_again = [SECOND["supporting_items"][0], {"chunk_id": BRIDGE["chunk_id"], "reasoning": "It says so."}]
             drafts = [
                 SECOND | {"supporting_items": bridge_again, "truth": "$400 to $450 million"},
                 SECOND | {"clues": SECOND["clues"].replace("few buyers", "two customers for most of its sales")},
                 SECOND,
             ]
-            return turn.write("hop-2/clues.json", json.dumps(drafts[turn.number - 1]))
-        assert not (turn.reading / "BBB").exists(), "the explorer has the filings of one company only"
-        if turn.chat == 2:
-            return turn.write("hop-1/clues.json", json.dumps(FIRST))
+            return reply.write("hop-2/clues.json", json.dumps(drafts[reply.number - 1]))
+        assert not (reply.reading / "BBB").exists(), "the explorer has the filings of one company only"
+        if reply.session == 2:
+            return reply.write("hop-1/clues.json", json.dumps(FIRST))
         clues = FIRST["clues"]
         drafts = [
             FIRST | {"clues": "Alder Stores opened a depot in 2025.", "truth": "Paris"},
@@ -95,23 +95,23 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
             FIRST | {"clues": clues.replace("a depot", "a depot for its ships")},
             FIRST | {"clues": clues.replace("Last autumn it", "It")},
         ]
-        turn.write("hop-1/clues.json", json.dumps(drafts[turn.number - 1]))
+        reply.write("hop-1/clues.json", json.dumps(drafts[reply.number - 1]))
 
-    def bridger(turn):
-        assert not (turn.reading / "AAA").exists(), "the bridge has to lead to another company"
+    def bridger(reply):
+        assert not (reply.reading / "AAA").exists(), "the bridge has to lead to another company"
         clues = [
             "Company B has its office in Lyon, France, too.",
             "The head office of Company B is there.",
             BRIDGE["clue"],
         ]
-        turn.write("hop-2/bridge.json", json.dumps(BRIDGE | {"clue": clues[turn.number - 1]}))
+        reply.write("hop-2/bridge.json", json.dumps(BRIDGE | {"clue": clues[reply.number - 1]}))
 
-    def collector(turn):
-        hop = max(turn.folder.glob("hop-*"))
+    def collector(reply):
+        hop = max(reply.folder.glob("hop-*"))
         assert not (hop / "also.json").exists(), "the last round's verdicts are about other clues"
-        original = turn.message.split("---- Chunk ID: ")[1].split()[0]
+        original = reply.message.split("---- Chunk ID: ")[1].split()[0]
         found = {"0001-25-1_1": ["0001-25-3_0"], "0001-25-1_2": ["0001-25-1_3", "invented"]}
-        turn.write("also.json", json.dumps([{"chunk_id": i, "reasoning": "Same."} for i in found.get(original, [])]))
+        reply.write("also.json", json.dumps([{"chunk_id": i, "reasoning": "Same."} for i in found.get(original, [])]))
 
     def verifier(request):
         """It quotes the chunk's own words, but finds no ships and invents quotes for `0001-25-1_3`. The stores that
@@ -163,7 +163,7 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
     item = await world.run_one(example.research, {"company.json": {"ticker": "AAA", "name": "Alder", "seed": 7}})
 
     assert item.status == "done", item.reason
-    messages = [turn.message for turn in world.turns("explorer")]
+    messages = [reply.message for reply in world.replies("explorer")]
     assert "names a company (Alder Stores)" in messages[1]
     assert "has the exact year 2025" in messages[1]
     assert "no supporting chunk has the words 'Paris'" in messages[1]
@@ -176,8 +176,8 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
     assert "the bridge's chunk, 0002-25-1_0, must not be a supporting chunk" in messages[7]
     assert "the truth has to be one number, but it is '$400 to $450 million'" in messages[7]
     assert "finds chunk 0002-25-1_2 as hit 1" in messages[8]
-    assert "gives an answer away" in world.turns("bridger")[1].message
-    assert "finds chunk 0002-25-1_0 as hit 1" in world.turns("bridger")[2].message
+    assert "gives an answer away" in world.replies("bridger")[1].message
+    assert "finds chunk 0002-25-1_0 as hit 1" in world.replies("bridger")[2].message
 
     assert item.value["companies"] == ["AAA", "BBB"]
     assert item.value["evidence"] == [1, 1, 2, 1, 2, 1], (
@@ -206,7 +206,7 @@ async def test_a_task_without_a_second_company_is_refused_at_the_start(world, ex
     item = await world.run_one(example.research, {"company.json": {"ticker": "AAA", "name": "Alder", "seed": 7}})
     assert item.status == "failed"
     assert "extensions is 0, but a task needs at least 1" in item.reason
-    assert not world.turns("explorer")
+    assert not world.replies("explorer")
 
 
 @pytest.mark.parametrize(

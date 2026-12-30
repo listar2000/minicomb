@@ -299,11 +299,11 @@ async def pipe(ws):
 """)
     errors = [TransientError("endpoint overloaded")]
 
-    def writer(turn):
+    def writer(reply):
         if errors:
             raise errors.pop()
-        if turn.number == 2:
-            turn.write("page.md", "Rain.")
+        if reply.number == 2:
+            reply.write("page.md", "Rain.")
 
     world.agent("writer", writer)
 

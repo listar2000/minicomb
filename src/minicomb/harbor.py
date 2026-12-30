@@ -98,7 +98,7 @@ async def solve(
     arguments = {
         "task": files,
         "solver": solver,
-        "turn_timeout_s": agent_settings(solver.name).turn_timeout_s if solver else None,
+        "reply_timeout_s": agent_settings(solver.name).reply_timeout_s if solver else None,
         "times": times,
         "replacements": replacements,
         "allow_fewer": allow_fewer,

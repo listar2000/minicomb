@@ -67,7 +67,7 @@ if ! lacks_tools; then
     mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
-"""Installs what the machine needs beside its image. `crun` makes and ends the box of each turn. Where something cannot
+"""Installs what the machine needs beside its image. `crun` makes and ends the box of each reply. Where something cannot
 be installed, `_Machine.prepare` says so."""
 
 HELPER = f"""exec python3 -X utf8 -S -E -c '
@@ -197,7 +197,7 @@ class Layers:
         return said
 
     def note(self, id: CommitId) -> None:
-        """A turn has made a commit on the machine."""
+        """A reply has made a commit on the machine."""
         self._commits.add(id)
         self._save_soon()
 
@@ -368,7 +368,7 @@ class _View:
         self._home = layers.home
         self._spec = spec
         self._box = 1
-        """The number of the box in which commands run now. Each turn has a new one."""
+        """The number of the box in which commands run now. Each reply has a new one."""
         self._lock = asyncio.Lock()
         self._is_closed = False
 
@@ -399,7 +399,7 @@ class _View:
             raise
         except asyncio.CancelledError:
             if not self._home.is_over:
-                with suppress(MinicombError, TimeoutError):  # Otherwise it ends with its turn.
+                with suppress(MinicombError, TimeoutError):  # Otherwise it ends with its reply.
                     async with asyncio.timeout(KILL_LIMIT_S):
                         await self._stop(box)
             raise

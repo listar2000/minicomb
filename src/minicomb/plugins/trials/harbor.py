@@ -193,8 +193,8 @@ def _agent(
         "kwargs": dict(solver.options),
         # The task's own limit holds if it is shorter. Harbor applies the maximum only where there is a limit, and the
         # override to every step, so a step loses its own limit if another step has none.
-        "max_timeout_sec": solver.turn_timeout_s,
-        "override_timeout_sec": None if limited else solver.turn_timeout_s,
+        "max_timeout_sec": solver.reply_timeout_s,
+        "override_timeout_sec": None if limited else solver.reply_timeout_s,
     }
 
 

@@ -23,15 +23,15 @@ class Did:
 
 
 @dataclass
-class Turn(Spent):
-    """One turn of an agent or an LLM, or all trials of a `solve`."""
+class Reply(Spent):
+    """One reply of an agent or an LLM, or all trials of a `solve`."""
 
     agent: str
     """For a `solve`, its solver."""
     started_at: float
     model: str = ""
     message: str = ""
-    """What a chat was told after its first reply."""
+    """What a session was told after its first reply."""
     ended_at: float | None = None
     did: list[Did] = field(default_factory=list)
     error: str | None = None
@@ -46,7 +46,7 @@ class Turn(Spent):
 
 @dataclass
 class Part(Spent):
-    """An attempt of a loop with its checks. Outside a loop, it is a turn, a `verify`, or a `solve`. A step in which
+    """An attempt of a loop with its checks. Outside a loop, it is a reply, a `verify`, or a `solve`. A step in which
     nothing of this happened is one too, but has no number."""
 
     number: int
@@ -63,7 +63,7 @@ class Part(Spent):
     attempt: int = 0
     attempts: int = 0
     """Both are 0 outside a loop."""
-    turns: list[Turn] = field(default_factory=list)
+    replies: list[Reply] = field(default_factory=list)
     """Those of the agent and of the judges that its checks asked."""
     passed: bool | None = None
     """What the checks said, or None if there were none, or none yet."""
@@ -85,8 +85,8 @@ class Part(Spent):
         return self.outcome or ("rejected" if self.passed is False else "done")
 
     @property
-    def is_turn(self) -> bool:
-        """Whether it is a turn or a `solve`, outside a loop and outside checks."""
+    def is_reply(self) -> bool:
+        """Whether it is a reply or a `solve`, outside a loop and outside checks."""
         return bool(self.agent) and not self.attempt
 
 
@@ -98,14 +98,14 @@ class ItemVersion:
     at: float
     run: int
     """As in `Part`."""
-    by: Literal["input", "turn", "command", "check", "code", "landing"]
-    """What made it: the item's own folder, a turn of an agent, a command, a check, the step's own code, or a landing.
+    by: Literal["input", "reply", "command", "check", "code", "landing"]
+    """What made it: the item's own folder, a reply of an agent, a command, a check, the step's own code, or a landing.
     That is what a call brought beside what others had done meanwhile, or from an earlier run, or what a step wrote."""
     step: str
     call: str | None
     """What `Event.call` says."""
     agent: str
-    """Whose turn it was, or for the landing of a loop, its agent."""
+    """Whose reply it was, or for the landing of a loop, its agent."""
     part: Part | None
     """The part in which that was, if there is one. For a landing, it is the last one of the call."""
     parent: str | None
@@ -117,7 +117,7 @@ class ItemVersion:
 
 
 type _Key = tuple[str, str | int | None]
-"""A step, and a call or a turn in it."""
+"""A step, and a call or a reply in it."""
 
 
 class Parts:
@@ -142,11 +142,11 @@ class Parts:
         self._reusing: set[str] = set()
         """The steps in which a saved call was found again."""
         self._open: dict[_Key, Part] = {}
-        """The part to which what happens now in a call belongs, or in a turn outside any call."""
+        """The part to which what happens now in a call belongs, or in a reply outside any call."""
         self._last: dict[_Key, Part] = {}
         """The part that each call began last. It is saved after that has ended."""
-        self._turns: dict[_Key, Turn] = {}
-        """The turns that go on."""
+        self._replies: dict[_Key, Reply] = {}
+        """The replies that go on."""
         self._checking: set[_Key] = set()
         """The calls whose checks run."""
         self._last_at = 0.0
@@ -180,14 +180,14 @@ class Parts:
 
     def _read(self, event: Event) -> None:
         step, data = event.step or "", event.data
-        here = step, event.call or event.turn
-        part, turn = self._open.get(here), self._turns.get((step, event.turn))
+        here = step, event.call or event.reply
+        part, reply = self._open.get(here), self._replies.get((step, event.reply))
         if event.kind == "checks_started":
             self._checking.add(here)
         elif event.kind == "checks_ended":
             self._checking.discard(here)
         elif event.kind == "committed":
-            self._add_version(event, part, turn)
+            self._add_version(event, part, reply)
         match event.kind:
             case "item_started":
                 self._stop(event.at)  # Its machine was lost.
@@ -210,36 +210,38 @@ class Parts:
                     self.found.append(Part(0, self._run, step, *times, event.call, part.agent))
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
-            case "turn_started" | "solve_started":
-                if not part or part.is_turn:
+            case "reply_started" | "solve_started":
+                if not part or part.is_reply:
                     part = self._begin(event, data["agent"])
-                self._turns[step, event.turn] = Turn(data["agent"], event.at, data["model"], data.get("message", ""))
-                part.turns.append(self._turns[step, event.turn])
-            case "text" | "tool" | "retry_started" if turn:
-                _add(turn, event)
-            case "committed" if turn:
-                turn.files = data
+                self._replies[step, event.reply] = Reply(
+                    data["agent"], event.at, data["model"], data.get("message", "")
+                )
+                part.replies.append(self._replies[step, event.reply])
+            case "text" | "tool" | "retry_started" if reply:
+                _add(reply, event)
+            case "committed" if reply:
+                reply.files = data
             case "committed" if not event.call and data["put_back"]["count"]:
                 self.put_back[step] = data["put_back"]
-            case "trials_started" if turn:
-                turn.folders.append(data["folder"])
-            case "trials_ended" if turn and data["trials"]:
-                turn.trials = data
+            case "trials_started" if reply:
+                reply.folders.append(data["folder"])
+            case "trials_ended" if reply and data["trials"]:
+                reply.trials = data
             case "usage":
-                for spent in filter(None, (part, turn)):
+                for spent in filter(None, (part, reply)):
                     spent.add(spent_in(data))
-            case "turn_ended" | "solve_ended" if turn:
-                del self._turns[step, event.turn]
-                turn.ended_at = event.at
+            case "reply_ended" | "solve_ended" if reply:
+                del self._replies[step, event.reply]
+                reply.ended_at = event.at
                 if event.kind == "solve_ended":
-                    turn.trials = {name: data[name] for name in ("passed", "valid", "trials")}
+                    reply.trials = {name: data[name] for name in ("passed", "valid", "trials")}
                 else:
-                    turn.error = data["error"]
-                if part and part.is_turn:
+                    reply.error = data["error"]
+                if part and part.is_reply:
                     _end(part, event.at)
-                    if event.kind == "turn_ended" and data["outcome"] != "done":
+                    if event.kind == "reply_ended" and data["outcome"] != "done":
                         part.outcome, part.error = data["outcome"], data["error"]
-            case "checks_started" if not part or part.is_turn:
+            case "checks_started" if not part or part.is_reply:
                 self._begin(event)
             case "checks_ended" if part:
                 del self._open[here]
@@ -256,17 +258,17 @@ class Parts:
                 _end(part, part.ended_at or event.at)
                 part.outcome, part.error = data["outcome"], data["error"]
 
-    def _add_version(self, event: Event, part: Part | None, turn: Turn | None) -> None:
+    def _add_version(self, event: Event, part: Part | None, reply: Reply | None) -> None:
         """Add a version, if this is the first time that it is named."""
         data, step = event.data, event.step or ""
-        checking = (step, event.call or event.turn) in self._checking
+        checking = (step, event.call or event.reply) in self._checking
         if data["commit"] in self._versions or data["commit"] == data["parent"]:
             return
         if checking and data["parent"] not in self._versions:
             return
         by: Any = "code"
-        if turn:
-            by = "turn"
+        if reply:
+            by = "reply"
         elif checking:
             by = "check"
         elif not event.step:
@@ -275,7 +277,7 @@ class Parts:
             by = "command"
         elif data["lands"] or event.call:  # A loop that goes on with its checks brings what an earlier run made.
             by, part = "landing", self._last.get((step, event.call)) if event.call else None
-        agent = turn.agent if turn else part.agent if part and by == "landing" else ""
+        agent = reply.agent if reply else part.agent if part and by == "landing" else ""
         files = {kind: data[kind] for kind in ("changed", "added", "deleted")}
         self._versions[data["commit"]] = ItemVersion(
             data["commit"], event.at, self._run, by, step, event.call, agent, part, data["parent"], data["lands"], files
@@ -293,7 +295,7 @@ class Parts:
         self._reusing.clear()
         self._open.clear()
         self._last.clear()
-        self._turns.clear()
+        self._replies.clear()
         self._checking.clear()
         self._ended = True
 
@@ -303,7 +305,7 @@ class Parts:
         number = 1 + sum(part.number > 0 for part in self._parts)
         part = Part(number, self._run, step, event.at, call=event.call, agent=agent, attempt=attempt, attempts=attempts)
         self._parts.append(part)
-        self._open[step, event.call or event.turn] = part
+        self._open[step, event.call or event.reply] = part
         if event.call:
             self._last[step, event.call] = part
         return part
@@ -323,23 +325,23 @@ class Parts:
 
 def _end(part: Part, at: float) -> None:
     part.ended_at = at
-    for turn in part.turns:
-        turn.ended_at = turn.ended_at or at
+    for reply in part.replies:
+        reply.ended_at = reply.ended_at or at
 
 
-def _add(turn: Turn, event: Event) -> None:
+def _add(reply: Reply, event: Event) -> None:
     match event.kind:
-        case "text" if turn.did and turn.did[-1].kind == "text":
-            turn.did[-1].text += event.data["text"]
+        case "text" if reply.did and reply.did[-1].kind == "text":
+            reply.did[-1].text += event.data["text"]
         case "text" | "tool":
-            turn.did.append(Did(event.kind, event.data["text"], event.at))
+            reply.did.append(Did(event.kind, event.data["text"], event.at))
         case "retry_started":
-            turn.did.append(Did("retry", event.data["error"], event.at))
+            reply.did.append(Did("retry", event.data["error"], event.at))
 
 
 def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
     """What each agent, LLM and solver of an item spent, over all its runs. The task's own solution uses no model."""
     spent: dict[str, Spent] = {}
-    for turn in (turn for part in parts for turn in part.turns):
-        spent.setdefault(turn.agent, Spent()).add(turn)
+    for reply in (reply for part in parts for reply in part.replies):
+        spent.setdefault(reply.agent, Spent()).add(reply)
     return {agent: each for agent, each in spent.items() if each != Spent()}

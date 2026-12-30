@@ -85,17 +85,17 @@ async def test_business_apps_keeps_the_tasks_that_are_proven(world, load_example
         "# Write the verifier": ("tests/verify.py", ["def verify_task_completion(a, b, c): return {}", VERIFIER]),
     }
 
-    def author(turn):
-        opening = next(t.message for t in world.turns("author") if t.chat == turn.chat).splitlines()[0]
+    def author(reply):
+        opening = next(t.message for t in world.replies("author") if t.session == reply.session).splitlines()[0]
         if opening.startswith("# Do one request"):
-            assert not turn.exists("tests"), "the solution is written without a look at the verifier"
-            turn.write("solution/solve.sh", SOLUTION)
-            turn.write("near-miss.sh", 'cat "$HOME/found"' if turn.number == 1 else "echo hurry")
+            assert not reply.exists("tests"), "the solution is written without a look at the verifier"
+            reply.write("solution/solve.sh", SOLUTION)
+            reply.write("near-miss.sh", 'cat "$HOME/found"' if reply.number == 1 else "echo hurry")
         elif opening.startswith("# Find out who is wrong"):
             return "It cannot be done with this app."
         else:
             file, versions = next(draft for start, draft in drafts.items() if opening.startswith(start))
-            turn.write(file, versions[turn.number - 1])
+            reply.write(file, versions[reply.number - 1])
 
     def trial(run):
         if run.solver:
@@ -112,7 +112,7 @@ async def test_business_apps_keeps_the_tasks_that_are_proven(world, load_example
     item = await world.run_one(pipeline.build_app, {"scenario.json": scenario})
 
     assert item.status == "done", item.reason
-    problems = "\n".join(turn.message for turn in world.turns("author") if turn.number > 1)
+    problems = "\n".join(reply.message for reply in world.replies("author") if reply.number > 1)
     for expected in (
         "is too short",
         "1 of 1 statements fail",
@@ -129,7 +129,8 @@ async def test_business_apps_keeps_the_tasks_that_are_proven(world, load_example
     first, second = json.loads(item.files["report.json"])["tasks"]
     assert first == {"name": "01-close-0", "kept": True, "repaired": False, "solver_passed": 2, "solver_trials": 2}
     assert not second["kept"] and "The task's own solution got a reward of 0.0" in second["why"]
-    [repair] = [turn.message for turn in world.turns("author") if turn.message.startswith("# Find out who is wrong")]
+    messages = [reply.message for reply in world.replies("author")]
+    [repair] = [message for message in messages if message.startswith("# Find out who is wrong")]
     for refused in (
         "A solution that does nothing got the full reward",
         "The wrong solution near-miss.sh got the full reward",

@@ -21,7 +21,7 @@ from weakref import WeakSet
 
 from minicomb.engine.call import Call, Reuse, current_call, running_call
 from minicomb.engine.events import EventKind
-from minicomb.engine.kept import Turn
+from minicomb.engine.kept import SavedReply
 from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
@@ -105,7 +105,7 @@ async def saved_call[T](
     name: str,
     ws: Workspace | None,
     arguments: Mapping[str, Any],
-    body: Callable[[Any, Turn | None], Awaitable[T]],
+    body: Callable[[Any, SavedReply | None], Awaitable[T]],
     *,
     sees: Sequence[Patterns] = (None,),
     writes: Sequence[Patterns] = (),
@@ -115,17 +115,17 @@ async def saved_call[T](
 
     `name` is its name in the record, such as `writer.work`. `arguments` holds everything that the result depends on
     besides the files. Leave out the settings that `agent_settings` and `llm_settings` take care of, but not the
-    `turn_timeout_s` of a solver. Both `arguments` and the value must be something that `codec.encode` takes. `sees` and
-    `writes` say which files the call sees and may write, each list judged by itself. Raise `WorkspaceBusy` when a call
-    that runs may write the same ones.
+    `reply_timeout_s` of a solver. Both `arguments` and the value must be something that `codec.encode` takes. `sees`
+    and `writes` say which files the call sees and may write, each list judged by itself. Raise `WorkspaceBusy` when a
+    call that runs may write the same ones.
 
     `body(mine, start)` does the work and returns the value. `mine` is a workspace of its own, a copy of `ws` as it was
     when this was called, so await nothing before that. What `body` changed there lands on `ws` when it has returned. If
     it raises, `ws` stays as it was. A `Reject` is saved as well, and any other error is not. Without files of its own,
     a call has None for `ws`, and gets None for `mine`.
 
-    `start` is None, except for a loop that goes on because it was cut off after a `save_turn`, or was rejected and its
-    item now starts again. Then it is its last turn, and `mine` has the files of that.
+    `start` is None, except for a loop that goes on because it was cut off after a `save_reply`, or was rejected and its
+    item now starts again. Then it is its last reply, and `mine` has the files of that.
 
     Reusing a call lands again what it changed, and returns the value or raises the `Reject`. `reuse` says how long to
     do so, given the value: "until_again" for a `verify` that found problems, for example. Without it, that is always.
@@ -157,14 +157,14 @@ async def saved_command(ws: Workspace, command: Command) -> Ran:
     )
 
 
-async def save_turn(mine: Workspace, attempts: int, text: str) -> None:
+async def save_reply(mine: Workspace, attempts: int, text: str) -> None:
     """Save where the current loop goes on if it is cut off after this: with the files of `mine`, that many attempts
     used up, and the last message of its agent."""
-    await current_call().save_turn(mine, attempts, text)
+    await current_call().save_reply(mine, attempts, text)
 
 
 def emit_commit(made: Committed) -> None:
-    """Say in an event what became of the files in the current turn, or in a check. If nothing did, there is none."""
+    """Say in an event what became of the files in the current reply, or in a check. If nothing did, there is none."""
     current_call().emit_commit(made)
 
 
@@ -228,13 +228,14 @@ def at_end(close: Callable[[], Awaitable[None]]) -> None:
 
 
 def remember(*messages: Message) -> None:
-    """Add to the chat that is saved with the current call, or for a check, with the `verify` around it."""
+    """Add to the session that is saved with the current call, or for a check, with the `verify` around it."""
     current_call().messages.extend(messages)
 
 
-def keep_session(chat: object, agent: str, entries: Sequence[Mapping[str, Any]]) -> None:
-    """Save all of an agent's chat so far, in the same place as `remember`. It replaces what was kept of `chat`."""
-    current_call().sessions[chat] = agent, entries
+def keep_session(session: object, agent: str, entries: Sequence[Mapping[str, Any]]) -> None:
+    """Save all of an agent's session so far, in the same place as `remember`. It replaces what was kept of
+    `session`."""
+    current_call().sessions[session] = agent, entries
 
 
 def emit(kind: EventKind, **data: Any) -> None:

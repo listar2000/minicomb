@@ -1,4 +1,4 @@
-"""How a turn ends in a sandbox of its own, beyond the rules that hold for every history."""
+"""How a reply ends in a sandbox of its own, beyond the rules that hold for every history."""
 
 import asyncio
 from contextlib import suppress
@@ -98,7 +98,7 @@ async def test_a_sandbox_that_cannot_be_noted_is_stopped(opened, tmp_path, monke
     assert another is not first and another.stopped
 
 
-async def test_a_command_that_still_runs_ends_with_its_turn(opened):
+async def test_a_command_that_still_runs_ends_with_its_reply(opened):
     history, view, _, lost = opened
     started = asyncio.Event()
     running = asyncio.create_task(
@@ -114,7 +114,7 @@ async def test_a_command_that_still_runs_ends_with_its_turn(opened):
     assert (await view.exec("cat a")).stdout == "1\n" and not lost.is_set(), "the sandbox is still there"
 
 
-async def test_a_command_on_its_way_does_not_start_after_its_turn(opened):
+async def test_a_command_on_its_way_does_not_start_after_its_reply(opened):
     _, view, sandbox, lost = opened
     await view.exec("true")
     sandbox.delay_s = 0.3
@@ -130,7 +130,7 @@ async def test_a_command_on_its_way_does_not_start_after_its_turn(opened):
 
 
 @pytest.mark.parametrize("how", ["too long", "cancelled"])
-async def test_a_command_that_is_cut_off_ends_all_of_its_turn(opened, how):
+async def test_a_command_that_is_cut_off_ends_all_of_its_reply(opened, how):
     _, view, _, lost = opened
     await view.exec(f"echo 1 > a; ({LATE}) > /dev/null 2>&1 &")
     await view.exec("exit 124", timeout_s=5)
@@ -143,10 +143,10 @@ async def test_a_command_that_is_cut_off_ends_all_of_its_turn(opened, how):
             await asyncio.wait_for(view.exec(HANGS), 0.1)
 
     assert not await goes_on(view) and not lost.is_set()
-    assert (await view.exec("cat a")).stdout == "1\n", "the turn goes on with its files"
+    assert (await view.exec("cat a")).stdout == "1\n", "the reply goes on with its files"
 
 
-async def test_a_sandbox_that_ends_with_a_turn_is_lost(opened):
+async def test_a_sandbox_that_ends_with_a_reply_is_lost(opened):
     history, view, sandbox, lost = opened
     await view.exec("echo 1 > a")
     sandbox.is_gone = True

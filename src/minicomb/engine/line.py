@@ -349,7 +349,7 @@ async def land(mine: Workspace, ws: Workspace, *, only: Patterns = None) -> Comm
 
 
 async def land_commits(ws: Workspace, base: CommitId, end: CommitId, *, only: Patterns = None) -> Committed:
-    """The same for a call that ended before, or for a turn of it."""
+    """The same for a call that ended before, or for a reply of it."""
     return await _line(ws).land(base, end, only, ws.folder)
 
 
@@ -457,16 +457,16 @@ _OF_ANOTHER = (
 
 
 class OpenView:
-    """A view of a workspace, from one turn to the next. What a turn may write lands on the workspace."""
+    """A view of a workspace, from one reply to the next. What a reply may write lands on the workspace."""
 
     def __init__(self, line: _Line, at: CommitId, spec: ViewSpec, view: View) -> None:
         self._line = line
         self._spec = spec
         self._view = view
         self._base = at
-        """The commit from which this turn started."""
+        """The commit from which this reply started."""
         self._at = at
-        """The commit that the view shows, before what the turn does."""
+        """The commit that the view shows, before what the reply does."""
         self._is_used = False
         """Whether something ran since the last commit."""
 
@@ -485,7 +485,7 @@ class OpenView:
         return await self._view.exec(command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output)
 
     async def update(self) -> None:
-        """Begin a turn: show the workspace as it is now. What a turn did that nobody ended is dropped."""
+        """Begin a reply: show the workspace as it is now. What a reply did that nobody ended is dropped."""
         now = self._line.now()
         if self._is_used:
             await self.pause()
@@ -495,13 +495,13 @@ class OpenView:
             self._at = now
 
     async def pause(self) -> Committed:
-        """End what the turn runs, and make a commit of what it did, which does not land yet. The turn can go on."""
+        """End what the reply runs, and make a commit of what it did, which does not land yet. The reply can go on."""
         done = await self._view.commit(new_id())
         self._at, self._is_used = done.commit, False
         return done
 
     async def keep(self) -> Committed:
-        """End the turn, and land what changed since `update`, also before a `pause`."""
+        """End the reply, and land what changed since `update`, also before a `pause`."""
         done = await self.pause()
         landed = await self._line.land(self._base, done.commit, None, self._spec.folder)
         return replace(landed, put_back=done.put_back, left_out=done.left_out)
