@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import errno
 import functools
 import os
 import resource
@@ -699,3 +700,18 @@ async def test_a_damaged_file_of_the_record_is_named(world, name):
     damaged.write_bytes(damaged.read_bytes()[:40])
     with pytest.raises(MinicombError, match=damaged.name):
         await world.run_one(pipeline)
+
+
+async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch):
+    def history_for(provider):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    @step
+    async def pipeline(ws):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    for _ in range(2):  # The second time, the item has a folder in the record.
+        item = await world.run_one(pipeline)
+        assert "No space left on device" in item.reason
+        assert "damaged" not in item.reason
