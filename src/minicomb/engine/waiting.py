@@ -37,6 +37,9 @@ async def in_own_thread[**P, T](work: Callable[P, T], *arguments: P.args, **name
     def run() -> None:
         try:
             ended.set_result(call())
+        except StopIteration as error:  # A future refuses it. This says the same, from the same line.
+            told = RuntimeError("StopIteration, as from a `next` that finds nothing and has no default")
+            ended.set_exception(told.with_traceback(error.__traceback__))
         except BaseException as error:
             ended.set_exception(error)
 

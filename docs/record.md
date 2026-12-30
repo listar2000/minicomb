@@ -45,7 +45,7 @@ And the files that it made have to be there still: see [below](#where-the-files-
 
 So if you change a late step, a rerun keeps the earlier calls and continues from there. No other setting counts, so you can raise `turn_timeout_s`, or use the same model from another provider, or another sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
-A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. A new chat starts with those files, which are checked first, and has the attempts that were left, or one if there were none.
+A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. Those files are checked first. If the checks refuse them, a new chat starts with them and has the attempts that were left. If none was left, the loop ends as it would have without the break.
 
 A rejection is saved too, and raised again on a rerun, so a pipeline that catches one takes the same path.
 
