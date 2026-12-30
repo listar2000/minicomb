@@ -73,6 +73,7 @@ A run that is killed cannot stop its sandboxes. `machine.json` names them, `show
 - An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own. That includes a timestamp, because files that differ each time make every later call differ too.
 - Minicomb cannot see a change in a helper function that a step or check calls. Use `--redo STEP`.
 - Minicomb cannot see a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.
+- A `Path` that you pass to a step counts by its name, and not by what is in the file. Copy the file into the workspace, or pass its text.
 - Minicomb reads the source of a step or check when Python defines it. If it is defined inside a function, that happens during the run, so do not edit the file until the run has ended.
 - A value from the record is a copy. An object that was in it twice is there as two.
 

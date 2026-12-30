@@ -102,7 +102,7 @@ def some_spec(chance: random.Random, there: Tree) -> dict[str, Any]:
     return {
         "sees": None if chance.random() < 0.5 else some_patterns(chance, there),
         "writes": None if chance.random() < 0.15 else some_patterns(chance, there),
-        "evidence": () if chance.random() < 0.5 else some_patterns(chance, there, 2),
+        "evidence": [some_patterns(chance, there, 2) for _ in range(chance.choice([0, 0, 1, 2]))],
         "folder": folder,
     }
 
@@ -336,11 +336,13 @@ class Work:
             assert (await repeat(lambda: view.view.exec("sleep 60", timeout_s=0.2))).exit_code == 124
         elif how == "cancelled":
             await cut_off(view.view.exec("sleep 60"), after=0.1)
-        self.count["boxes cut off"] += how is not None
+        if how:
+            self.count["boxes cut off"] += 1
+            assert await view.look() == await view.look(), "W10: a process outlived its box"
 
     async def _evidence(self, view: View, at: CommitId, chance: random.Random) -> CommitId:
         """What a check writes: with a command in a view of its own, or from this computer."""
-        folder, covers = view.model.folder, view.model.evidence
+        folder, covers = view.model.folder, chance.choice(view.model.evidence)
         names = [name for name in [*view.model.beside, *PARTS, "d/a", "c/a.md"] if model.covers(covers, name)]
         if not names:
             return at

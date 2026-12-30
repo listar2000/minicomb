@@ -2,7 +2,9 @@
 
 import asyncio
 import contextlib
+import errno
 import functools
+import importlib
 import os
 import resource
 import shutil
@@ -19,7 +21,7 @@ from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_t
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.waiting import in_thread
-from minicomb.errors import SettingsError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
 from tests.support.world import KEY, read_files, write_files
@@ -606,3 +608,197 @@ async def test_a_record_among_the_items_is_no_item(world):
         await world.run(pipeline, {"heron": {"bird.md": ""}})
         state = await run_pipeline(pipeline, world.items, world.out, world.settings)
         assert list(state.items) == ["heron"]
+
+
+async def test_a_step_that_puts_another_version_into_its_argument_is_refused(world):
+    @step
+    async def improve(ws, best):
+        await ws.write("page.md", "Better.")
+        best["page"] = ws.version
+
+    @step
+    async def pipeline(ws):
+        best = {"page": ws.version}
+        await improve(ws, best)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return await best["page"].read("page.md")
+
+    first = await world.run_one(pipeline, {"page.md": "Good."})
+    item = await world.run_one(pipeline, {"page.md": "Good."})
+    assert item.value == "Better." or "best" in first.reason, item
+
+
+async def test_a_step_that_changes_its_arguments_and_rejects_is_refused(world):
+    @step
+    async def look(ws, seen):
+        seen.append("heron")
+        raise Reject("only one bird")
+
+    @step
+    async def pipeline(ws):
+        seen = []
+        with contextlib.suppress(Reject):
+            await look(ws, seen)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return seen
+
+    first = await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+    assert item.value == ["heron"] or "seen" in first.reason, item
+
+
+async def test_a_rejection_with_a_key_is_the_same_in_every_run(world):
+    told = []
+
+    @step
+    async def ask(ws):
+        raise Reject(f"{KEY} was refused", problems=[f"no bird knows {KEY}"])
+
+    @step
+    async def pipeline(ws):
+        try:
+            await ask(ws)
+        except Reject as rejection:
+            told.append((rejection.reason, rejection.problems))
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline)
+    assert told[0] == told[1]
+
+
+async def test_a_damaged_commit_of_one_item_does_not_end_the_others(world):
+    @step
+    async def pipeline(ws):
+        await asyncio.sleep(0.05)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run(pipeline, {"heron": {"bird.md": ""}, "owl": {"bird.md": ""}})
+    for about in (world.out / "items/owl/history").glob("*/about.json"):
+        about.write_bytes(b"")  # As after a power failure.
+    items = await world.run(pipeline, {"heron": {"bird.md": ""}, "owl": {"bird.md": ""}})
+
+    assert items["heron"].status == "done"
+
+
+@pytest.mark.parametrize("name", ["run.json", "items/item/calls/*/call.json", "items/item/outcome.json"])
+async def test_a_damaged_file_of_the_record_is_named(world, name):
+    @step
+    async def look(ws):
+        pass
+
+    @step
+    async def pipeline(ws):
+        await look(ws)
+        raise RuntimeError("a bug")
+
+    await world.run_one(pipeline)
+    (damaged,) = world.out.glob(name)
+    damaged.write_bytes(damaged.read_bytes()[:40])
+    with pytest.raises(MinicombError, match=damaged.name):
+        await world.run_one(pipeline)
+
+
+async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch):
+    def history_for(provider):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    @step
+    async def pipeline(ws):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    for _ in range(2):  # The second time, the item has a folder in the record.
+        item = await world.run_one(pipeline)
+        assert "No space left on device" in item.reason
+        assert "damaged" not in item.reason
+
+
+async def test_a_check_that_changes_what_it_was_bound_to_does_so_again_or_is_refused(world):
+    is_wrong = True
+    found = []
+
+    @check
+    async def has_one(ws, seen):
+        seen.append(await ws.read("a.txt"))
+
+    @step
+    async def pipeline(ws):
+        seen: list[str] = []
+        await verify(ws, [has_one.bind(seen=seen)])
+        found.append(seen)
+        if is_wrong:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline, {"a.txt": "one"})
+    is_wrong = False
+    await world.run_one(pipeline, {"a.txt": "one"})
+    assert "a bug" not in first.reason or found == [["one"], ["one"]]
+
+
+def times(number):
+    def multiply(value):
+        return value * number
+
+    return multiply
+
+
+@pytest.mark.parametrize("make", [times, lambda n: lambda value, n=n: value * n], ids=["closure", "default"])
+async def test_a_function_that_holds_another_value_is_another_argument(world, make):
+    number = 2
+
+    @step
+    async def change(ws, way):
+        return way(10)
+
+    @step
+    async def pipeline(ws):
+        value = await change(ws, make(number))
+        if number == 2:
+            raise RuntimeError("a bug")
+        return value
+
+    await world.run_one(pipeline)
+    number = 3
+    item = await world.run_one(pipeline)
+    assert item.value == 30 or "minicomb cannot save" in (item.reason or "")
+
+
+async def test_a_check_is_made_again_when_the_judge_that_its_class_inherits_changes(world, tmp_path, monkeypatch):
+    source = """
+from minicomb.pipeline.checks import CheckResult
+
+class Base:
+    async def judge(self, ws):
+        return CheckResult(self.name, PASSES)
+
+    def at(self, folder):
+        return self
+
+class Size(Base):
+    name = "size"
+"""
+    monkeypatch.syspath_prepend(tmp_path)
+
+    def checks(passes):
+        (tmp_path / "checks_of_mine.py").write_text(source.replace("PASSES", passes))
+        sys.modules.pop("checks_of_mine", None)
+        importlib.invalidate_caches()
+        return importlib.import_module("checks_of_mine")
+
+    mine = checks("True")
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [mine.Size()])
+        if report.passed:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline)
+    assert "a bug" in first.reason
+    mine = checks("False")
+    assert (await world.run_one(pipeline)).status == "done"

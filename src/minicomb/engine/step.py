@@ -12,7 +12,7 @@ from minicomb.engine.codec import source_of
 from minicomb.engine.line import missing
 from minicomb.errors import FileProblem, Reject
 from minicomb.patterns import Patterns, checked
-from minicomb.workspace import Workspace, all_awaited
+from minicomb.workspace import Workspace, all_awaited, awaited
 
 type StepFunction = Callable[..., Awaitable[Any]]
 
@@ -43,6 +43,7 @@ class Step:
         self._function = function
         self._source = source_of(function)
 
+    @awaited
     async def __call__(self, ws: Workspace, *args: Any, **kwargs: Any) -> Any:
         """Run the step and return what the function returns.
 
@@ -54,7 +55,7 @@ class Step:
         arguments = {"source": self._source, "writes": self.writes, "arguments": given}
 
         async def work(mine: Workspace, _: object) -> Any:
-            with call.arguments_unchanged(given), all_awaited():
+            with all_awaited():
                 value = await self._function(mine, *args, **kwargs)
             await call.end_inner()  # From here on, nothing may write there.
             if absent := await missing(mine, self.writes, onto=ws):
@@ -63,6 +64,7 @@ class Step:
             return value
 
         call = current_call().open(self.name, is_step=True)
+        call.given = given
         call.publish("step_started")
         outcome = "failed"
         try:

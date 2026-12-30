@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import posixpath
 import secrets
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -222,7 +223,7 @@ class Rubric:
         """Add the files that a verdict quotes to `texts`, and return them."""
 
         async def read(file: str) -> None:
-            name = PurePosixPath(file).as_posix()
+            name = posixpath.normpath(file)
             texts[file] = None
             if covers(self._sees, name):  # Asking for another one would be an error.
                 with suppress(FileProblem):
