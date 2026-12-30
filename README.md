@@ -85,7 +85,7 @@ You could write one. For hundreds of inputs, you would then also have to build w
 - **Finished work is kept.** After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming).
 - **It runs at scale.** Agents work in sandboxes, in [Docker](docs/sandboxes/docker.md) on your machine or at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a test at Sail, 100 agents worked at once.
 - **Nothing is hidden.** The [record](docs/record.md) of a run keeps what each agent thought, each command it ran, and the files it left.
-- **Any model.** You choose the model, its provider and the [harness](docs/harnesses/README.md) in a settings file, without touching the pipeline.
+- **Any model.** You choose the model, its provider and the [harness](docs/harnesses/README.md) in a settings file, without touching the pipeline. A role can also run on your own [subscription plan](docs/providers/plans.md), such as ChatGPT.
 - **It is still plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 
 ## A first run
@@ -179,7 +179,7 @@ To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to in
 | [Record](docs/record.md) | What a run saves, and how resuming works. |
 | [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
 | [Harnesses](docs/harnesses/README.md) | Pi, Claude Code, or your own. |
-| [Providers](docs/providers/README.md) | Vercel AI Gateway, Amazon Bedrock, or a proxy: the services that have the models. |
+| [Providers](docs/providers/README.md) | Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy: the services that have the models. |
 | [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, Sail, or your own. |
 | [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |

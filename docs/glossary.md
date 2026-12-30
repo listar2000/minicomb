@@ -200,6 +200,10 @@ Where an item stands: `waiting`, `running`, `done`, `rejected` or `failed`.
 
 An async function over a [workspace](#workspace), marked `@step`. Steps call other steps ([steps](pipelines.md#steps)). **Not** a [round](#round), which may call several steps.
 
+## Subscription plan
+
+What someone pays a company each month to use its [models](#model), such as ChatGPT. A run can use it through a proxy that signs in to it ([subscription plans](providers/plans.md)).
+
 ## Task
 
 A Harbor task: an instruction, an environment, a solution and tests. **Not** an [item](#item), which is what a pipeline runs on.
