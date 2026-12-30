@@ -37,7 +37,7 @@ minicomb run pipeline.py:issue_fixing inputs/ --out runs/first
 minicomb show runs/first
 ```
 
-The result is in `runs/first/results/<item>/`: the task in `task/`, and how it ended in `record.json`. Our run on Docker took 30 minutes and about $5. A task that needs several rounds takes one to two hours.
+The result is in `runs/first/results/<item>/`: the task in `task/`, and how it ended in `record.json`. Our last run took 15 minutes and about $1, with one round. In an earlier version, tasks with several rounds took one to two hours.
 
 ## Source
 
@@ -47,4 +47,4 @@ Ours.
 
 - **A task is kept however it ended.** Use only those whose `status` is `accepted`. [The notes](NOTES.md#how-a-task-can-end) explain the others.
 - **Hard means hard for this solver.** A stronger one may pass every try.
-- **Our run on Docker had Kimi K3.1 in Claude's place.** We have not called Claude directly on Bedrock.
+- **We have not run this version on Docker,** nor with Claude. Our last run was at Sail, with other models.

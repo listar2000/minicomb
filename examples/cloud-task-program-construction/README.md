@@ -36,7 +36,7 @@ minicomb run pipeline.py:program_construction inputs/ --out runs/first --only ss
 minicomb show runs/first
 ```
 
-The result is in `runs/first/results/ssmsh/export/`: the task in `task/`, and how it ended in `record.json`. Our run on Docker took 27 minutes and $6, and the curator needed one attempt.
+The result is in `runs/first/results/ssmsh/export/`: the task in `task/`, and how it ended in `record.json`. Our last run took 22 minutes and $3, and the curator needed two attempts.
 
 ## Source
 
@@ -47,4 +47,5 @@ Ours.
 - **Nobody measures how hard the task is.** No solver takes part.
 - **The task includes the compiled program,** so its licence has to let you pass that on.
 - **A solver can run the real program but not read it,** because of the file's permissions. The tests run in a container of their own, which gets only the solver's folder.
-- **Our run reached Claude on Bedrock through a gateway.** We have not called it there directly.
+- **The choice of the judge matters.** Another model in its place refused a task five times over rare wordings of error messages. That task passed the final trials when we ran them anyway.
+- **We have not run this version on Docker,** nor called Claude directly on Bedrock. Our last run was at Sail. It reached Claude, which was only the judge there, through a gateway.
