@@ -58,7 +58,7 @@ def script(world, *, labels=LABELS, tier=2, passes=(8, 6, 5), verdicts=None, sli
             "harden": {"spec.md": f"{SPECIFICATION} that is harder\n{summary(turn)}"},
         }[stage]
         wrong = slips.get(stage, {}) if turn.number == 1 else {}
-        for name, content in ({"thread.json": json.dumps(THREAD)} | right | wrong).items():
+        for name, content in (right | wrong).items():
             path = turn.folder / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content if isinstance(content, bytes) else content.encode())
@@ -138,10 +138,6 @@ async def test_terminal_tasks_prefers_fewer_hints_when_two_variants_are_equally_
     ("stage", "file", "content", "problem"),
     [
         *(
-            (stage, "thread.json", "{}", "thread.json was changed")
-            for stage in ("rewrite", "build", "evolve", "harden")
-        ),
-        *(
             (stage, "task/tests/test_outputs.py", REFUSES_ALL, "own solution got a reward of 0")
             for stage in ("build", "evolve")
         ),
@@ -160,18 +156,31 @@ async def test_terminal_tasks_sends_a_mistake_back_to_the_author(world, pipeline
     assert all(problem in repair for repair in repairs)
 
 
+async def test_terminal_tasks_keeps_what_the_author_adds_to_the_tests_but_not_a_script_of_its_own_that_grades(
+    world, pipeline
+):
+    script(world, slips={"build": {"task/tests/expected.json": "{}", "task/tests/test.sh": "echo 1"}})
+    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
+
+    assert item.files["task/tests/expected.json"] == "{}"
+    assert item.files["task/tests/test.sh"] == (EXAMPLE / "template/tests/test.sh").read_text()
+
+
 async def test_terminal_tasks_gives_the_author_what_the_judge_found_and_the_trials_of_the_chosen_variant(
     world, pipeline
 ):
     script(world, passes=(8, 6, 0), verdicts={3: "flaw_in_wording"})
-    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
+    await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
 
     build, _, evolve, harden = world.turns("author")[1:5]
     assert "- complete, 2 of 3: The port is missing." in build.message
     assert "- tested, 3 of 4: No test looks if the site still runs." in evolve.message
     assert "coherent" not in evolve.message, "it got full points"
     assert "- fair, 3 of 4: A test leans on one wording." in harden.message
-    assert "4 of 4 trials passed" in item.files["spec.md"], "variant 3 was dropped, so its failures say nothing"
+    second_tier = next(
+        asked for request in world.requests("judge") if "is harder" in (asked := request.messages[0].text)
+    )
+    assert "4 of 4 trials passed" in second_tier, "variant 3 was dropped, so its failures say nothing"
 
 
 @pytest.mark.parametrize(
