@@ -5,6 +5,7 @@ import os
 import pytest
 import pytest_asyncio
 
+from minicomb.engine import copies
 from minicomb.protocols import SandboxSpec
 from tests.support import fakes
 from tests.support.history_rules import *  # noqa: F403
@@ -12,7 +13,6 @@ from tests.support.makers import Machines
 from tests.support.random_history import work_at_random
 from tests.support.world import World
 
-copies = pytest.importorskip("minicomb.engine.copies")
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 SEED = int(os.environ.get("MINICOMB_SEED", 1))
