@@ -45,21 +45,13 @@ def images() -> set[str]:
 
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])
-@pytest.mark.parametrize(
-    "start",
-    [
-        "{} &",
-        "(setsid {} &)",
-        "(env -i setsid nohup {} > /dev/null 2>&1 < /dev/null &)",
-        "su nobody -s /bin/bash -c '(setsid {} &)'",
-        "cp /bin/bash $'/tmp/a\\nb'; ($'/tmp/a\\nb' /tmp/work.sh &) # {}",
-    ],
-)
-async def test_whatever_a_command_started_is_killed_with_it(sandbox, start, how):
-    await sandbox.exec("echo 'sleep 4; echo late >> /tmp/late' > /tmp/work.sh; chmod 777 /tmp")
-    command = start.format("bash /tmp/work.sh") + "\necho started; sleep 60"
+async def test_whatever_a_command_started_is_gone_when_it_was_cut_off(sandbox, how):
+    late = "bash -c 'while sleep 0.05; do echo >> /tmp/late; done'"
+    hidden = f"(env -i setsid nohup {late} > /dev/null 2>&1 < /dev/null &)"
+    command = f"{late} & (setsid {late} &); {hidden}; export -n PATH; sleep 0.5; echo started; {late}"
     if how == "timeout":
-        assert (await sandbox.exec(command, timeout_s=1.5)).exit_code == 124
+        cut_off = await sandbox.exec(command, timeout_s=2)
+        assert (cut_off.exit_code, cut_off.stdout) == (124, "started\n")
     else:
         started = asyncio.Event()
         running = asyncio.create_task(sandbox.exec(command, on_output=lambda _: started.set()))
@@ -67,23 +59,25 @@ async def test_whatever_a_command_started_is_killed_with_it(sandbox, start, how)
         running.cancel()
         with pytest.raises(asyncio.CancelledError):
             await running
-    assert (await sandbox.exec("sleep 5; ls /tmp/late")).exit_code != 0
+    first, second = (await sandbox.exec("wc -l < /tmp/late; sleep 0.5; wc -l < /tmp/late")).stdout.split()
+    assert int(first) > 0
+    assert first == second, "something still writes"
 
 
-async def test_a_process_is_killed_whose_parent_dies_while_it_is_looked_for(sandbox):
-    # The IDs are read in the order of text: the process, which is 1xx, then those that stay, then its parent, 9x or so.
-    # The parent has much memory to give back, so it takes a while to die.
-    await sandbox.exec("while sleep 300 & [ $! -lt 80 ]; do :; done &> /dev/null")
-    parent = """
-import subprocess
-held = b"x" * 200_000_000
-while subprocess.Popen(["true"]).pid < 99: pass
-print("ready", flush=True)
-subprocess.run(["sleep", "77"])
-"""
-    result = await sandbox.exec(f"python3 -c '{parent}'", timeout_s=3)
-    assert (result.exit_code, result.stdout) == (124, "ready\n")
-    assert "sleep\x0077" not in (await sandbox.exec("cat /proc/[0-9]*/cmdline")).stdout
+async def test_a_command_that_is_cancelled_at_any_moment_leaves_nothing(sandbox):
+    # It may be on its way to Docker, or have ended just now.
+    for number in range(40):
+        command = f"(setsid bash -c 'while sleep 0.05; do echo {number} >> /tmp/late; done' > /dev/null 2>&1 &)"
+        running = asyncio.create_task(sandbox.exec(f"{command}; sleep 0.1"))
+        await asyncio.sleep(number * 0.01)
+        if running.cancel():
+            with pytest.raises(asyncio.CancelledError):
+                await running
+        else:
+            await sandbox.restart()
+        shown = "touch /tmp/late; wc -l < /tmp/late; sleep 0.2; wc -l < /tmp/late; tail -1 /tmp/late"
+        first, second, *last = (await sandbox.exec(shown)).stdout.split()
+        assert first == second, f"the command {last} goes on"
 
 
 async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
@@ -105,10 +99,13 @@ async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
         await other.stop()
 
 
-async def test_a_container_still_ends_and_is_removed_by_itself_after_a_restart():
-    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=3))
+async def test_restarts_give_a_container_no_longer_life():
+    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=8))
     try:
-        await sandbox.restart()
+        for _ in range(3):
+            await asyncio.sleep(1.5)
+            await sandbox.restart()
+        await asyncio.gather(sandbox.restart(), sandbox.exec("sleep 60", timeout_s=0.3))
         assert sandbox.id in containers()
         await asyncio.sleep(6)
         assert sandbox.id not in containers()

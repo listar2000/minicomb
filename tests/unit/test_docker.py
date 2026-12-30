@@ -4,13 +4,14 @@ import asyncio
 import io
 import os
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
 
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
-from minicomb.protocols import SandboxSpec
+from minicomb.protocols import ExecResult, SandboxSpec
 
 
 @pytest.fixture
@@ -155,8 +156,8 @@ async def test_a_closed_network_with_one_open_host_is_refused_before_anything_is
 
 RUN_HERE = """
 [[ $1 == exec ]] || { echo true; exit; }
-while [[ $# -gt 0 && $1 != -- ]]; do shift; done
-exec "${@:2}"
+while [[ $1 != bash ]]; do shift; done
+exec "$@"
 """
 """Runs a command for a container as a process of this machine, and says that the container is running."""
 
@@ -220,10 +221,12 @@ async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
 
 async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_path):
     docker(f"[[ $1 != run ]] || echo \"$*\" > '{tmp_path}/run'")
+    before = time.time()
     await DockerProvider().create(SandboxSpec(image="nest", lifetime_s=77))
-    told = (tmp_path / "run").read_text()
+    told, ends_at = (tmp_path / "run").read_text().rsplit(maxsplit=1)
     assert " --rm " in told
-    assert told.endswith('exec sleep "$0" 77\n')
+    assert told.endswith("exec sleep $(($0 - $(date +%s)))")
+    assert before + 77 <= int(ends_at) <= time.time() + 78, "a time, which a restart does not change"
 
 
 async def test_a_restart_ends_the_container_at_once_and_tells_when_there_is_none(docker, tmp_path):
@@ -238,6 +241,50 @@ async def test_a_restart_ends_the_container_at_once_and_tells_when_there_is_none
     (tmp_path / "nest").unlink()
     with pytest.raises(SandboxEnded, match="No such container"):
         await sandbox.restart()
+
+
+@pytest.mark.parametrize("how", ["timeout", "cancel"])
+async def test_a_command_that_is_cut_off_ends_with_all_else_in_the_container(docker, tmp_path, how):
+    docker(f"""
+        echo "$1" >> '{tmp_path}/calls'
+        [[ $1 != exec ]] || {{ echo wren; echo robin >&2; exec sleep 60; }}
+    """)
+    sandbox, said = DockerSandbox("nest", SandboxSpec()), asyncio.Event()
+    if how == "timeout":
+        assert await sandbox.exec("sing", timeout_s=0.5) == ExecResult(124, "wren\n", "robin\n")
+    else:
+        running = asyncio.create_task(sandbox.exec("sing", on_output=lambda _: said.set()))
+        await said.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    assert (tmp_path / "calls").read_text().split() == ["exec", "restart"]
+
+
+async def test_nobody_meets_a_container_in_the_middle_of_a_restart(docker, tmp_path):
+    docker(f"""
+        case $1 in
+            exec) until [[ -e '{tmp_path}/restarting' ]]; do sleep 0.02; done; exit 137 ;;
+            restart) mkdir '{tmp_path}/restarting' && sleep 0.3 && rmdir '{tmp_path}/restarting' ;;
+            container) [[ ! -e '{tmp_path}/restarting' ]] && echo true || echo false ;;
+        esac
+    """)
+    sandbox = DockerSandbox("nest", SandboxSpec())
+    limits = (0.2, 0.2, None)
+    results = await asyncio.gather(*(sandbox.exec("sing", timeout_s=limit) for limit in limits))
+    assert [result.exit_code for result in results] == [124, 124, 137], "it has not ended, and it restarts once a time"
+
+
+async def test_an_upload_that_is_cancelled_deletes_nothing_afterwards(docker, tmp_path):
+    docker(f"[[ $1 != exec ]] || {{ touch '{tmp_path}/begun'; sleep 0.3; touch '{tmp_path}/ended'; }}")
+    (tmp_path / "source").mkdir()
+    uploading = asyncio.create_task(DockerSandbox("nest", SandboxSpec()).upload(tmp_path / "source", "/workspace"))
+    while not (tmp_path / "begun").exists():
+        await asyncio.sleep(0.01)
+    uploading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await uploading
+    assert (tmp_path / "ended").exists()
 
 
 @pytest.mark.parametrize("env", [{"MY-BIRD": "wren"}, {"UID": "7"}, {"SONG": "x" * 200_000}])
