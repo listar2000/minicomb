@@ -288,6 +288,9 @@ class ModalSandbox:
     async def save(self, folder: str, keep_s: float) -> str:
         raise MinicombError("Modal's sandboxes are not saved yet.")
 
+    async def restart(self) -> None:
+        raise MinicombError("A Modal sandbox cannot be started again.")
+
     async def stop(self) -> None:
         with _modal_errors():
             await self._sandbox.terminate.aio()
