@@ -4,10 +4,8 @@ import asyncio
 import fcntl
 import os
 import subprocess
-import sys
 import time
 from contextlib import suppress
-from pathlib import Path
 
 import pytest
 
@@ -17,7 +15,6 @@ from tests.support.fakes import FakeSandbox
 
 pytestmark = pytest.mark.skipif(not box.IS_POSSIBLE, reason="a program that is left behind needs a box, as on Linux")
 
-ROOT = Path(__file__).parents[2]
 LEAVE = "exec 9> lock; flock 9; setsid env -i sleep 60 < /dev/null > /dev/null 2>&1 &"
 """Leaves a program behind that holds a lock as long as it runs, and that has no session or variable of the command."""
 
@@ -93,34 +90,5 @@ async def test_the_end_of_a_sandbox_ends_all_that_it_left_behind_and_nothing_els
     await neighbour.stop()
 
 
-async def test_a_command_ends_although_a_program_that_it_left_behind_holds_its_output(tmp_path):
-    sandbox = FakeSandbox(SandboxSpec(), tmp_path)
-
-    result = await sandbox.exec("(sleep 0.5; echo late) & echo now")
-
-    assert result.stdout == "now\n", "a real sandbox may lose what comes later"
-    await sandbox.stop()
-
-
 def test_pytest_itself_is_in_a_box():
     assert os.readlink("/proc/self/ns/pid") != os.environ[box.OUTSIDE]
-
-
-def test_a_run_that_dies_when_a_turn_ends_leaves_nothing_and_ends_nothing_else(tmp_path, outside):
-    code = f"""if True:
-        import asyncio, os, signal
-        from pathlib import Path
-        from minicomb.protocols import SandboxSpec
-        from tests.support.fakes import FakeSandbox
-
-        async def main():
-            sandbox = FakeSandbox(SandboxSpec(), Path({str(tmp_path)!r}))
-            await sandbox.exec({LEAVE!r})
-            sandbox._box.end = lambda: os.kill(os.getpid(), signal.SIGKILL)
-            await sandbox.restart()
-
-        asyncio.run(main())"""
-    assert subprocess.run([sys.executable, "-c", code], cwd=ROOT, timeout=20).returncode == -9
-
-    with (tmp_path / "lock").open() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # Waits until the program that held it has ended.

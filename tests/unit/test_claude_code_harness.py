@@ -1,25 +1,16 @@
-"""The `claude-code` harness: what it makes of Claude Code's output, and how it starts Claude Code.
+"""What minicomb makes of the lines that Claude Code prints. The live tests run Claude Code itself.
 
-The lines here have the form of Claude Code 2.1.355's, without the fields that the harness ignores.
+The lines here have the form of version 2.1.355's, without the fields that the harness ignores.
 """
 
 import json
-import os
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from minicomb import MinicombError, SettingsError
-from minicomb.engine.secrets import Secrets
-from minicomb.pipeline.harness import HarnessChat
-from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
-from minicomb.protocols import SandboxSpec, TurnEvent, Usage
-from minicomb.providers import ProviderSettings
-from minicomb.settings import AgentSettings
-from tests.support.fakes import FakeSandbox
+from minicomb.protocols import TurnEvent, Usage
 
 
 async def read(*messages: dict[str, Any]) -> list[TurnEvent]:
@@ -106,97 +97,3 @@ async def test_only_some_failures_may_pass(status, error, may_pass):
         TurnEvent("usage", usage=told(9, 1, 0.0)),
         TurnEvent("failed", "API Error", may_pass=may_pass),
     ]
-
-
-PROGRAM = """#!/bin/bash
-# Notes how it was started, and prints what Claude Code would.
-mkdir -p "$CLAUDE_CONFIG_DIR/projects/here"
-printf '%s\n' "$@" > ../options
-env > ../environment
-cp "$CLAUDE_CONFIG_DIR/settings.json" ..
-cat > ../message
-echo 'It broke.' >&2
-exit 3
-"""
-
-
-class Started:
-    """A turn with a script that stands for Claude Code."""
-
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
-        self.sandbox = FakeSandbox(
-            SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}", "LANG": "C.UTF-8"}), folder
-        )
-        (folder / "bin").mkdir()
-        (folder / "bin/claude").write_text(PROGRAM)
-        (folder / "bin/claude").chmod(0o755)
-        (folder / "workspace").mkdir()
-
-    async def turn(
-        self,
-        message: str = "Look.",
-        url: str = "https://birds.example/api/v1",
-        provider: ProviderSettings | None = None,
-    ) -> None:
-        agent = AgentSettings("writer", model="some/model", options={"effortLevel": "high"})
-        provider = (provider or ProviderSettings("birds", url=url)).completed()
-        endpoint = OpenAIEndpoint(provider.url, "sk-fake-123")
-        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint, Secrets([]))
-        with pytest.raises(MinicombError, match="exit code 3, It broke"):
-            await chat.turn(message, limit_s=60, on_event=lambda event: None)
-
-    def environment(self) -> dict[str, str]:
-        return dict(line.split("=", 1) for line in self.read("environment").splitlines() if "=" in line)
-
-    def read(self, name: str) -> str:
-        return (self.folder / name).read_text()
-
-
-@pytest.fixture
-def started(tmp_path: Path) -> Started:
-    return Started(tmp_path)
-
-
-@pytest.mark.timeout(10)  # Escaping the long one would take bash minutes, if it looked at each character.
-@pytest.mark.parametrize(
-    "message", ["/clear", "Say \"hé\"\\n\n\tto $HOME,\r\n `ls` '%s' & {}", "\n".join(['Größe: "3"'] * 10_000)]
-)
-async def test_a_message_reaches_the_program_as_it_is(started, message):
-    await started.turn(message)
-
-    sent = json.loads(started.read("message"))
-    assert sent["message"] == {"role": "user", "content": message}
-    assert sent["client_composed"] is True, "without this, Claude Code runs the command that a message starts with"
-
-
-@pytest.mark.parametrize(
-    "url", ["https://birds.example/api/v1", "https://birds.example/api/v1/", "https://birds.example/api"]
-)
-async def test_the_program_finds_the_address_and_its_settings(started, url):
-    await started.turn(url=url)
-
-    environment = started.environment()
-    assert environment["ANTHROPIC_BASE_URL"] == "https://birds.example/api", "Claude Code adds /v1"
-    assert environment["ANTHROPIC_AUTH_TOKEN"] == "sk-fake-123"
-    assert json.loads(started.read("settings.json")) == {"effortLevel": "high"}
-    assert "sk-fake-123" not in started.read("options")
-
-
-async def test_on_bedrock_the_program_gets_the_region_and_the_key_and_no_address(started):
-    await started.turn(provider=ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env="LAB_KEY"))
-
-    environment = started.environment()
-    assert environment["CLAUDE_CODE_USE_BEDROCK"] == "1"
-    assert (environment["AWS_BEARER_TOKEN_BEDROCK"], environment["AWS_REGION"]) == ("sk-fake-123", "eu-west-1")
-    assert not {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} & environment.keys()
-
-
-@pytest.mark.parametrize(
-    "model", ["us.anthropic.claude-opus-5-6-v1:0", "claude-haiku-5-5", "opus", "arn:aws:bedrock:x"]
-)
-def test_on_bedrock_only_a_model_that_is_surely_of_another_company_is_refused(model):
-    bedrock = ProviderSettings("bedrock", use="bedrock")
-    ClaudeCodeHarness().check(AgentSettings(model=model), bedrock)
-    with pytest.raises(SettingsError, match="only with Claude models"):
-        ClaudeCodeHarness().check(AgentSettings(model="us.moonshotai.kimi-k3.1"), bedrock)

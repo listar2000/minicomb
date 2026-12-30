@@ -126,3 +126,8 @@ jobs:
             echo "This needs the maintainer's approval. See docs/dev/testing.md."
             exit 1
           fi
+      - name: New tests are worth having, and the description says why
+        if: always()
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/check_tests.py HEAD^1

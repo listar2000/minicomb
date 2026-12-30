@@ -138,20 +138,18 @@ async def test_at_gives_a_check_a_subfolder_that_its_problems_name(world):
     assert item.files["pack/task/logs/complete.log"] == "Looked."
 
 
-async def test_checks_in_a_group_run_at_the_same_time(world):
-    both_started = threading.Barrier(2)
+async def test_checks_in_a_group_run_at_the_same_time_and_do_not_see_each_others_files(world):
+    both_wrote = threading.Barrier(2)
 
     @check
-    def one(ws):
-        both_started.wait(5)
+    def builds(ws, page="one.html"):
+        ws.write(page, "")
+        both_wrote.wait(5)
+        return ws.files()
 
-    @check
-    def other(ws):
-        both_started.wait(5)
+    report, _ = await report_on(world, {}, [(builds, builds.bind(page="other.html"))])
 
-    report, _ = await report_on(world, {}, [(one, other)])
-
-    assert report.passed
+    assert report.problems == ("one.html", "other.html")
 
 
 async def test_a_list_of_checks_stops_after_the_first_entry_with_a_problem(world):
@@ -212,7 +210,8 @@ async def test_evidence_reaches_the_agent_and_lands_with_the_loop(world):
 
     @check(sees="logs/")
     def was_looked_at(ws):
-        ws.read("logs/spelling.log")
+        if "We receive." not in ws.read("logs/spelling.log"):
+            yield "logs/spelling.log is about an earlier page.md"
 
     @step
     async def pipeline(ws):
@@ -229,6 +228,7 @@ async def test_evidence_reaches_the_agent_and_lands_with_the_loop(world):
     item = await world.run_one(pipeline, {"topic.md": "Post"})
 
     assert item.status == "done", item.reason
+    assert len(world.turns("writer")) == 2, "a check finds what the one before it wrote"
     assert item.files["page.md"] == "We receive."
     assert item.files["logs/spelling.log"] == "looked at We receive.", "it is the check's file, and not the agent's"
 

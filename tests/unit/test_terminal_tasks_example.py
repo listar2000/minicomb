@@ -1,4 +1,4 @@
-"""The example `terminal-tasks` still runs on this version of minicomb, with scripted agents in place of real ones."""
+"""What code decides in the example `terminal-tasks`, and how its tasks count tests."""
 
 import importlib
 import json
@@ -10,19 +10,11 @@ from xml.etree.ElementTree import Element, ElementTree, SubElement
 
 import pytest
 
-from tests.support.world import score
+from minicomb import Report
+from minicomb.pipeline.checks import CheckResult
 
 EXAMPLE = Path(__file__).parents[2] / "examples" / "terminal-tasks"
-THREAD = json.loads((EXAMPLE / "items/month-old-mail/thread.json").read_text())
-LABELS = {
-    **dict.fromkeys(("why", "category", "execution"), "A text."),
-    **dict.fromkeys(("scriptable", "terminal_compatible", "verifiable", "linux_in_docker"), True),
-    **{"task_type": "repair", "complexity": "moderate", "environment": [], "needs": [], "best_answer": 1},
-}
 TESTS = "\n".join(f"def test_{number}():\n    assert True\n" for number in range(5))
-REFUSES_ALL, ACCEPTS_ALL = f"# refuses all\n{TESTS}", f"# accepts all\n{TESTS}"
-SPECIFICATION = "# A specification"
-UNFINISHED = {"task/tests/test_outputs.py": "def test_it(): ...", "task/environment/site.db": b"\xff\xfe"}
 
 
 @pytest.fixture
@@ -30,176 +22,49 @@ def pipeline(load_example):
     return load_example("terminal-tasks")
 
 
-def script(world, *, labels=LABELS, tier=2, passes=(8, 6, 5), verdicts=None, slips=None):
-    """An author who repairs what it hears of, a judge who is content, and a solver who passes each variant so many
-    times, over both rounds. `verdicts` say why it failed at a variant, if not because that is hard. `slips` are the
-    files that the author gets wrong at first, by the name of the prompt."""
-    slips = {"build": UNFINISHED} if slips is None else slips
-    stage = ""
+@pytest.mark.parametrize(
+    ("file", "content", "told"),
+    [
+        ("tests/test_outputs.py", TESTS, ""),
+        ("tests/test_outputs.py", "def test_it(): ...", "1 test functions"),
+        ("tests/test_outputs.py", "def", "is not valid Python"),
+        ("environment/site.db", b"\xff\xfe", "site.db is not UTF-8 text"),
+        ("environment/site.db", "\u9ce5" * 60_000, "task/ has 180 KB of files"),
+    ],
+)
+async def test_a_task_is_short_plain_text_with_five_to_ten_tests(problems, pipeline, file, content, told):
+    checks = sys.modules["checks"]
+    files = {"tests/test_outputs.py": TESTS, file: content}
 
-    def author(turn):
-        nonlocal stage
-        if turn.number == 1:
-            names = ("rewrite", "build", "evolve", "harden")
-            stage = next(name for name in names if (EXAMPLE / f"prompts/{name}.md").read_text() in turn.message)
-        right = {
-            "rewrite": {"spec.md": SPECIFICATION},
-            "build": {
-                "task/instruction.md": "Variant 1: the site is down.",
-                "task/solution/solve.sh": "#!/bin/bash\ntrue\n",
-                "task/tests/test_outputs.py": TESTS,
-                "task/environment/site.db": "text",
-            },
-            "evolve": {
-                "variants/2.md": "Variant 2: the site is down.",
-                "variants/3.md": "Variant 3: it is down.",
-                "task/tests/test_outputs.py": TESTS,
-            },
-            "harden": {"spec.md": f"{SPECIFICATION} that is harder\n{summary(turn)}"},
-        }[stage]
-        wrong = slips.get(stage, {}) if turn.number == 1 else {}
-        for name, content in (right | wrong).items():
-            path = turn.folder / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    found = await problems(files, checks.is_plain_text, checks.has_five_to_ten_tests)
 
-    def summary(turn):
-        path = turn.reading / "trials/summary.md"
-        return path.read_text() if path.exists() else ""
-
-    def judge(request):
-        asked = request.messages[-1].text
-        if "best_answer" in asked:
-            return labels
-        if "testable" in asked:
-            told = score(tier, ("spec.md", "A specification"), why="The port is missing.")
-            return dict.fromkeys(("testable", "complete", "clear"), told)
-        if "coherent" in asked:
-            told = score(3, ("spec.md", "A specification"), why="No test looks if the site still runs.")
-            return dict.fromkeys(("coherent", "clean", "long"), score(4, ("spec.md", "A specification"))) | {
-                "tested": told
-            }
-        names = ("same_goal", "fewer_hints", "fair", "unified", "strict")
-        return dict.fromkeys(names, score(3, ("variants/3.md", "it is down"), why="A test leans on one wording."))
-
-    left = list(passes)
-
-    def trial(run):
-        if run.solver is None:
-            suite = (run.task / "tests/test_outputs.py").read_text()
-            solved = "true" in (run.task / "solution/solve.sh").read_text() or "accepts all" in suite
-            return int(solved and "refuses all" not in suite)
-        variant = number_of(run.task / "instruction.md")
-        left[variant - 1] -= 1
-        return 1 if left[variant - 1] >= 0 else 0
-
-    def investigator(turn):
-        variant = number_of(turn.folder / "task/instruction.md")
-        return {"why": "A test wants a name.", "verdict": (verdicts or {}).get(variant, "hard")}
-
-    def number_of(instruction):
-        return int(instruction.read_text()[len("Variant ")])
-
-    world.agent("author", author)
-    world.llm("judge", judge)
-    world.agent("investigator", investigator)
-    world.agent("solver")
-    world.trials(trial)
+    assert told in found and bool(told) == bool(found)
 
 
-async def test_terminal_tasks_makes_a_simple_task_harder_and_keeps_the_hardest_fair_variant(world, pipeline):
-    script(world, verdicts={3: "flaw_in_wording"})
-    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
+def test_the_author_hears_only_of_criteria_that_lack_points(pipeline):
+    scores, reasons = {"clear": 3, "complete": 2}, {"clear": "It is.", "complete": "The port is missing."}
+    judged = CheckResult("tier", True, scores=scores, reasons=reasons, out_of=3)
 
-    assert item.status == "done", item.reason
-    repair = world.turns("author")[2].message
-    assert "environment/site.db is not UTF-8 text" in repair
-    assert "1 test functions" in repair
-    assert item.value["chosen"] == 2, "variant 3 is solved less often, but because of a flaw in its wording"
-    assert item.value["pass_rate"] == 0.5
-    assert (item.value["round"], item.value["build_attempts"], item.value["evolve_attempts"]) == (2, 2, 1)
-    assert item.files["task/instruction.md"].startswith("Variant 2")
-    told = item.files["task/SOURCE.md"]
-    assert "It is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)." in told
-    assert (
-        "by [HBruijn](https://serverfault.com/users/37681/hbruijn), "
-        "[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)"
-    ) in told
+    told = sys.modules["checks"].remarks(Report((judged, CheckResult("is_plain_text", True))))
 
-
-async def test_terminal_tasks_prefers_fewer_hints_when_two_variants_are_equally_hard(world, pipeline):
-    script(world, passes=(3, 2, 2))
-    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
-
-    assert item.value["chosen"] == 3
+    assert "- complete, 2 of 3: The port is missing." in told and "clear" not in told
+    assert sys.modules["checks"].remarks(Report(())) == ""
 
 
 @pytest.mark.parametrize(
-    ("stage", "file", "content", "problem"),
-    [
-        *(
-            (stage, "task/tests/test_outputs.py", REFUSES_ALL, "own solution got a reward of 0")
-            for stage in ("build", "evolve")
-        ),
-        *((stage, "task/tests/test_outputs.py", ACCEPTS_ALL, "does nothing") for stage in ("build", "evolve")),
-        ("build", "task/environment/site.db", "\u9ce5" * 60_000, "task/ has 182 KB of files"),
-        ("harden", "spec.md", SPECIFICATION, "spec.md is as it was"),
-    ],
+    ("rates", "flawed", "chosen"),
+    [((1.0, 0.5, 0.25), 3, 2), ((0.5, 0.25, 0.25), None, 3), ((0.0,), 1, None)],
+    ids=["a flaw is no difficulty", "fewer hints of two as hard", "none is fair"],
 )
-async def test_terminal_tasks_sends_a_mistake_back_to_the_author(world, pipeline, stage, file, content, problem):
-    script(world, slips={stage: {file: content}})
-    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
+def test_the_hardest_fair_variant_is_chosen(pipeline, rates, flawed, chosen):
+    tried = [{"variant": number, "pass_rate": rate} for number, rate in enumerate(rates, 1)]
+    for one in tried:
+        if one["variant"] == flawed:
+            one["failures"] = "flaw_in_wording"
 
-    assert item.status == "done", item.reason
-    repairs = [turn.message for turn in world.turns("author") if turn.number > 1]
-    assert repairs
-    assert all(problem in repair for repair in repairs)
+    best = sys.modules["checks"].choose(tried)
 
-
-async def test_terminal_tasks_keeps_what_the_author_adds_beside_the_tests_but_not_another_test_sh(world, pipeline):
-    script(world, slips={"build": {"task/tests/expected.json": "{}", "task/tests/test.sh": "echo 1"}})
-    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
-
-    assert item.files["task/tests/expected.json"] == "{}"
-    assert item.files["task/tests/test.sh"] == (EXAMPLE / "template/tests/test.sh").read_text()
-
-
-async def test_terminal_tasks_gives_the_author_what_the_judge_found_and_the_trials_of_the_chosen_variant(
-    world, pipeline
-):
-    script(world, passes=(8, 6, 0), verdicts={3: "flaw_in_wording"})
-    await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
-
-    build, _, evolve, harden = world.turns("author")[1:5]
-    assert "- complete, 2 of 3: The port is missing." in build.message
-    assert "- tested, 3 of 4: No test looks if the site still runs." in evolve.message
-    assert "coherent" not in evolve.message, "it got full points"
-    assert "- fair, 3 of 4: A test leans on one wording." in harden.message
-    asked = [request.messages[0].text for request in world.requests("judge")]
-    [harder] = [text for text in asked if "testable" in text and "is harder" in text]
-    assert "4 of 4 trials passed" in harder, "variant 3 was dropped, so its failures say nothing"
-
-
-@pytest.mark.parametrize(
-    ("change", "reason"),
-    [
-        (
-            {"labels": LABELS | {"complexity": "trivial", "needs": ["init_system"]}},
-            "it needs init_system; it is trivial",
-        ),
-        ({"tier": 1}, "tier did not pass"),
-        ({"passes": (8, 8, 8)}, "the task is too simple"),
-        ({"passes": (8, 8, 7), "verdicts": {3: "flaw_in_wording"}}, "every fair variant was solved every time"),
-        ({"passes": (3, 2, 0), "verdicts": dict.fromkeys((1, 2, 3), "flaw_in_wording")}, "a flaw in its wording"),
-        ({"passes": (3, 4, 3), "verdicts": {3: "flaw_in_task"}}, "the environment have a flaw: A test wants a name."),
-    ],
-)
-async def test_terminal_tasks_rejects_at_each_filter(world, pipeline, change, reason):
-    script(world, **change)
-    item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
-
-    assert item.status == "rejected", item.reason
-    assert reason in item.reason
+    assert (best and best["variant"]) == chosen
 
 
 @pytest.mark.parametrize(

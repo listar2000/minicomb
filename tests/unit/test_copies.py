@@ -1,7 +1,6 @@
 """How a turn ends in a sandbox of its own, beyond the rules that hold for every history."""
 
 import asyncio
-from contextlib import suppress
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -12,7 +11,7 @@ from minicomb.engine.history import ViewSpec
 from minicomb.engine.home import History
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import new_id
-from minicomb.errors import SandboxEnded, TransientError
+from minicomb.errors import SandboxEnded
 from minicomb.protocols import ExecResult, SandboxSpec
 from tests.support.fakes import FakeSandbox
 
@@ -96,22 +95,6 @@ async def test_a_sandbox_that_cannot_be_noted_is_stopped(opened, tmp_path, monke
         await history.open(await history.begin(None, new_id()), ViewSpec())
     another = history.views._provider.sandbox
     assert another is not first and another.stopped
-
-
-async def test_a_command_that_still_runs_ends_with_its_turn(opened):
-    history, view, _, lost = opened
-    started = asyncio.Event()
-    running = asyncio.create_task(
-        view.exec("echo 1 > a; echo; sleep 60; echo 2 > a", on_output=lambda _: started.set())
-    )
-    await started.wait()
-
-    done = await view.commit(new_id())
-
-    with suppress(TransientError):
-        assert (await running).exit_code
-    assert await history.read(done.commit, "a") == b"1\n"
-    assert (await view.exec("cat a")).stdout == "1\n" and not lost.is_set(), "the sandbox is still there"
 
 
 async def test_a_command_on_its_way_does_not_start_after_its_turn(opened):

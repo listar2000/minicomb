@@ -63,8 +63,9 @@ async def test_only_the_agent_that_a_key_is_passed_to_has_it(world):
     assert seen == {"deployer": TOKEN, "check": "none", "reviewer": "none", "step": "none"}
 
 
-async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
+async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world, monkeypatch):
     shown = []
+    later = "tok-9876543210-fedcba"
 
     @check
     def deployed(ws):
@@ -73,6 +74,7 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
     @step
     async def pipeline(ws):
         await Agent("deployer").chat(ws).say(f"Deploy it with {TOKEN}.")
+        monkeypatch.setenv(NAME, later)  # The record would not know this one.
         await Agent("deployer").work(ws, "Deploy it again.", until=[deployed], attempts=1)
 
     world.agent("deployer", lambda turn: f"I used {turn.read('seen.txt')}", harness=LOOKS, pass_env=[NAME])
@@ -81,7 +83,7 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
     assert item.status == "rejected", item.reason
     assert item.files == {"seen.txt": "[secret]\n"}
     written = {path: path.read_text() for path in world.out.rglob("*") if path.is_file()}
-    assert [path for path, text in written.items() if TOKEN in text] == []
+    assert [path for path, text in written.items() if TOKEN in text or later in text] == []
     assert TOKEN not in str(shown)
     assert "I used [secret]" in "".join(event.data["text"] for event in shown if event.kind == "text")
 
@@ -101,8 +103,8 @@ class FailingHarness(FakeHarness):
             yield TurnEvent("failed", json.loads(line)["fail"])
 
 
-@pytest.mark.parametrize("agent", ["told", "broken"])
-async def test_no_part_of_a_key_is_left_where_an_error_is_cut(world, agent):
+@pytest.mark.parametrize(("agent", "why"), [("told", "failed"), ("broken", "broke off: exit code 3")])
+async def test_an_error_says_what_the_program_told_and_has_no_part_of_a_key_where_it_is_cut(world, agent, why):
     @step
     async def pipeline(ws):
         await Agent(agent).chat(ws).say("Deploy it.")
@@ -110,7 +112,7 @@ async def test_no_part_of_a_key_is_left_where_an_error_is_cut(world, agent):
     world.agent(agent, harness=f"{__name__}:FailingHarness", pass_env=[NAME])
     item = await world.run_one(pipeline)
 
-    assert "0" * 900 in item.reason
+    assert why in item.reason and "0" * 900 in item.reason
     assert TOKEN[:4] not in item.reason and TOKEN[-4:] not in item.reason
 
 
@@ -173,20 +175,6 @@ async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):
     assert "[secret]" in session.read_text()
 
 
-async def test_a_variable_that_changes_during_the_run_does_not_reach_the_agent(world, monkeypatch):
-    seen = []
-
-    @step
-    async def pipeline(ws):
-        monkeypatch.setenv(NAME, "tok-9876543210-fedcba")
-        await Agent("deployer").work(ws, "Deploy it.")
-
-    world.agent("deployer", lambda turn: seen.append(turn.read("seen.txt").strip()), harness=LOOKS, pass_env=[NAME])
-    await world.run_one(pipeline)
-
-    assert seen == [TOKEN], "the record would not know the new value, so it could not replace it"
-
-
 @pytest.mark.parametrize("table", ["agent.deployer", "trials"])
 async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, table):
     @step
@@ -237,33 +225,18 @@ class TellingTrials:
         return [Trial(None, out / "trial", told)] * times
 
 
-async def solve_with_keys(world, file: str):
-    """The outcome of a `solve` by `TellingTrials`, for a task that has `file`."""
-
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file")
+async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_read(world):
     @step
     async def pipeline(ws):
-        await ws.write(file, "")
+        await ws.write("locked", "")  # As a folder of root, which Docker leaves when Harbor is killed.
         await solve(ws, Agent("solver"), times=1, allow_fewer=True)
 
     world.agent("solver")
     settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))
     await run_pipeline(pipeline, None, world.out, settings)
+
     [item] = world.outcomes().values()
-    return item
-
-
-async def test_the_keys_are_gone_from_the_files_of_trials_that_broke_off(world):
-    item = await solve_with_keys(world, "broken")
-
-    assert "Harbor broke off" in item.reason
-    [log] = world.out.rglob("agent.log")
-    assert log.read_text() == "[secret] and [secret]"
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file")
-async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_read(world):
-    item = await solve_with_keys(world, "locked")  # As a folder of root, which Docker leaves when Harbor is killed.
-
     [folder] = world.out.glob("harbor/*/trial")
     folder.chmod(0o700)
     assert item.status == "failed"
@@ -278,6 +251,10 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
         monkeypatch.setenv(NAME, later)  # The record would not know this one.
         trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
         await ws.write("told.txt", trials.trials[0].error)
+        broken = ws.fork()
+        await broken.write("broken", "")
+        with pytest.raises(MinicombError, match="Harbor broke off"):
+            await solve(broken, Agent("solver"), times=1)
         return await trials.logs.read("trial-1/agent.log")
 
     world.agent("solver")
@@ -288,5 +265,5 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     assert item.value == "[secret] and [secret]", item.reason
     assert item.files == {"told.txt": "[secret] and [secret]"}
     written = [path for path in world.out.rglob("*") if path.is_file()]
-    assert "agent.log" in {path.name for path in written}
+    assert len({path.parent for path in written if path.name == "agent.log"}) > 2, "also of the trial that broke off"
     assert not [path for path in written if any(key in path.read_text() for key in (TOKEN, KEY, later))]

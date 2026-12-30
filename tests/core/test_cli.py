@@ -405,6 +405,7 @@ async def pipe(ws):
     assert re.search(r"\b1 done\b", run)
     assert re.search(r"\b1 rejected\b", run)
     assert "otter" in run
+    assert "271" in run
 
     done = shown("heron")
     for part in ("done", "draft", "271", "june/items/heron"):

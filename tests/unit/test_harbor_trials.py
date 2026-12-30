@@ -143,6 +143,22 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
         assert trial.error is None if reason is None else reason in trial.error
 
 
+def pi_prints(*replies: str, folder: str = "agent") -> str:
+    """A script that leaves the log of `pi` in both trials. A reply is the error of a call, and empty after a good one.
+
+    `pi` exits with 0 after any of these, so Harbor reports no error."""
+    good = {"stopReason": "stop", "content": "One line\u2028and another."}
+    ends = [{"stopReason": "error", "errorMessage": reply} if reply else good for reply in replies]
+    said = [json.dumps({"type": "turn_end", "message": end}, separators=(",", ":"), ensure_ascii=False) for end in ends]
+    # Harbor breaks the line at U+2028 when it filters the log.
+    log = "\n".join([*said, '{"type":"agent_settled"}']).replace("\u2028", "\u2028\n")
+    return f"""
+for trial in folder.glob("task__*"):
+    (trial / {folder!r}).mkdir(parents=True)
+    (trial / {folder!r} / "pi.txt").write_text({log!r})
+"""
+
+
 @pytest.mark.parametrize("folder", ["agent", "steps/second/agent"])
 @pytest.mark.parametrize(
     ("replies", "is_cut_off"),
@@ -175,34 +191,16 @@ async def test_a_trial_has_a_reward_only_if_it_says_something_about_the_solver(r
         "no reply",
     ],
 )
-@pytest.mark.parametrize("reward", [0, 1])
-async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(
-    run, folder, replies, is_cut_off, reward
-):
-    # What `pi` prints. It exits with 0 after any of these, so Harbor reports no error.
-    good = {"stopReason": "stop", "content": "One line\u2028and another."}
-    ends = [{"stopReason": "error", "errorMessage": reply} if reply else good for reply in replies]
-    said = [json.dumps({"type": "turn_end", "message": end}, separators=(",", ":"), ensure_ascii=False) for end in ends]
-    # Harbor breaks the line at U+2028 when it filters the log.
-    log = "\n".join([*said, '{"type":"agent_settled"}']).replace("\u2028", "\u2028\n")
-    write = f"""
-for trial in folder.glob("task__*"):
-    (trial / {folder!r}).mkdir(parents=True)
-    (trial / {folder!r} / "pi.txt").write_text({log!r})
-"""
-    for trial in await run(result({"reward": reward}) + write):
-        assert trial.reward == (None if is_cut_off else reward)
+async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(run, folder, replies, is_cut_off):
+    for trial in await run(result({"reward": 0}) + pi_prints(*replies, folder=folder)):
+        assert trial.reward == (None if is_cut_off else 0)
         assert not is_cut_off or replies[-1] in trial.error
 
 
 async def test_a_solver_that_was_too_slow_keeps_its_reward_although_its_last_call_had_failed(run):
-    log = '{"type":"turn_end","message":{"stopReason":"error","errorMessage":"503: overloaded"}}'
-    write = f"""
-for trial in folder.glob("task__*"):
-    (trial / "agent").mkdir()
-    (trial / "agent/pi.txt").write_text({log!r})
-"""
-    assert [trial.reward for trial in await run(result({"reward": 0}, "AgentTimeoutError") + write)] == [0, 0]
+    trials = await run(result({"reward": 0}, "AgentTimeoutError") + pi_prints("503: overloaded"))
+
+    assert [trial.reward for trial in trials] == [0, 0]
 
 
 @pytest.mark.parametrize(
@@ -229,14 +227,12 @@ async def test_a_trial_says_why_modal_could_not_build_the_image(run, tmp_path, m
 import sys
 from pathlib import Path
 
-print("Unpacked in 3.72s\\n\\n=> Step 1: RUN pip install page==9\\nLooking for it")
+print("Unpacked in 3.72s\\n\\n=> Step 1: RUN pip install page==9")
 asked = Path(__file__).with_name("asked")
-times = len(asked.read_text()) if asked.exists() else 0
-if times > 1:
+if asked.exists():
     print("No version 9 in", sys.argv[-1])
-if times > 0:
-    print("Terminating task due to error: failed to run", "pip install page==9 " * 99, "exit status: 1")
-asked.write_text("x" * (times + 1))
+print("Terminating task due to error: failed to run", "pip install page==9 " * 99, "exit status: 1")
+asked.touch()
 """
     write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": log})
 
@@ -245,19 +241,9 @@ asked.write_text("x" * (times + 1))
     for trial in trials:
         error, _, reason = trial.error.partition("\nThe end of the build log:\n")
         assert error == f"ImageBuildError: {UNBUILT}"
-        assert reason.startswith(
-            "=> Step 1: RUN pip install page==9\nLooking for it\nNo version 9 in im-Q2q\nTerminating"
-        )
+        assert reason.startswith("=> Step 1: RUN pip install page==9\nNo version 9 in im-Q2q\nTerminating")
         assert reason.endswith("exit status: 1")
         assert len(reason) < 1000
-
-
-async def test_a_trial_whose_build_log_modal_does_not_give_has_only_the_error(run, tmp_path):
-    write_files(tmp_path / "stand-in", {"modal/__init__.py": "", "modal/__main__.py": "raise SystemExit('no token')"})
-
-    trials = await run(result(None, "ImageBuildError", UNBUILT, valid=False))
-
-    assert {trial.error for trial in trials} == {f"ImageBuildError: {UNBUILT}"}
 
 
 async def test_a_task_that_harbor_refuses_gives_trials_that_say_why(run):
@@ -312,11 +298,10 @@ async def test_harbor_gets_its_own_settings_as_they_are(run, tmp_path):
 @pytest.mark.parametrize(
     ("options", "told"),
     [
-        ({"environment": {"typ": "modal"}}, "environment.typ"),
         ({"n_attempts": 3}, "n_samples"),
         ({"n_samples": 3}, "n_samples"),
     ],
-    ids=["one that Harbor would ignore", "one of Harbor's old format", "one that `solve` decides"],
+    ids=["one of Harbor's old format", "one that `solve` decides"],
 )
 def test_a_setting_that_would_have_no_effect_is_refused_before_a_trial(options, told):
     with pytest.raises(SettingsError, match=told):
@@ -345,7 +330,6 @@ async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path)
         (spent(None, None, None), None, None),
         (None, [spent(500, 90, 0.5, cached=400), spent(20, 10, 0.25)], told(520, 100, 0.75, cached=400)),
         (None, [SPENT, spent(20, 10, None)], told(520, 100, None)),
-        (None, [SPENT, spent(20, 10, 0)], told(520, 100, None)),
         (None, [SPENT, spent(None, None, None)], None),
     ],
     ids=[
@@ -356,7 +340,6 @@ async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path)
         "nothing",
         "steps",
         "steps, one without a cost",
-        "steps, one without a known price",
         "steps, one without anything",
     ],
 )

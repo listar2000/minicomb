@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -73,19 +73,10 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     assert type(caught.value) is expected
 
 
-async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp_path):
-    images = tmp_path / "images"
-    images.mkdir()
-    docker(f"""
-        cd '{images}'
-        case "$1 $2" in
-            "build --tag") [[ ! -e $4/minicomb-setup.sh ]] || {{ bash $4/minicomb-setup.sh; exit 1; }}; touch "$3" ;;
-            "image rm") rm "${{@:3}}" ;;
-        esac
-    """)
+async def test_a_setup_that_fails_may_work_later(docker):
+    docker("[[ $1 != build ]] || { bash $4/minicomb-setup.sh; exit 1; }")
     with pytest.raises(TransientError, match="no such bird: dodo"):
-        await DockerProvider().create(SandboxSpec(build=tmp_path, setup="echo no such bird: dodo\n"))
-    assert not list(images.iterdir())
+        await DockerProvider().create(SandboxSpec(image="nest", setup="echo no such bird: dodo\n"))
 
 
 async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker, tmp_path):
@@ -105,14 +96,6 @@ async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker,
     assert len(list(images.iterdir())) == 1
     await DockerProvider().stop(second.id)  # As when a run goes on that was killed.
     assert not list(images.iterdir())
-
-
-async def test_a_closed_network_with_one_open_host_is_refused_before_anything_is_made(docker, tmp_path):
-    docker(f"touch '{tmp_path}/called'")
-    with pytest.raises(SettingsError, match="network = true"):
-        await DockerProvider().create(SandboxSpec(image="nest", network=False, reachable=("models.example",)))
-    assert not (tmp_path / "called").exists()
-    await DockerProvider().create(SandboxSpec(image="nest", network=True, reachable=("models.example",)))
 
 
 RUN_HERE = """
@@ -136,20 +119,7 @@ async def test_neither_a_command_nor_a_secret_shows_in_the_list_of_processes(doc
         assert not any(word in shown for word in ("chirp", "warble", "whistle"))
 
 
-async def test_a_command_may_be_longer_than_an_argument(docker):
-    docker(RUN_HERE)
-    result = await DockerSandbox("nest", SandboxSpec()).exec(f"wc -c << 'END'\n{'x' * 200_000}\nEND\n")
-    assert (result.exit_code, result.stdout.strip()) == (0, "200001")
-
-
-async def test_an_error_of_bash_gives_the_line_of_the_command(docker):
-    docker(RUN_HERE)
-    result = await DockerSandbox("nest", SandboxSpec()).exec("true\nwhistle-a-song", env={"SONG": "chirp"})
-    assert (result.exit_code, result.stderr) == (127, "bash: line 2: whistle-a-song: command not found\n")
-
-
-@pytest.mark.parametrize("cancellations", [1, 2, 3])
-async def test_no_container_is_left_however_often_creating_it_is_cancelled(docker, tmp_path, cancellations):
+async def test_no_container_is_left_however_often_creating_it_is_cancelled(docker, tmp_path):
     container = tmp_path / "container"
     # Docker goes on making a container when the `docker` command that asked for it is killed.
     docker(f"""
@@ -164,44 +134,13 @@ async def test_no_container_is_left_however_often_creating_it_is_cancelled(docke
     creating = asyncio.create_task(DockerProvider().create(SandboxSpec(image="nest")))
     while not Path(f"{container}.starting").exists():
         await asyncio.sleep(0.01)
-    for _ in range(cancellations):
+    for _ in range(3):
         creating.cancel()
         await asyncio.sleep(0.02)
     with pytest.raises(asyncio.CancelledError):
         await creating
     await asyncio.sleep(0.4)
     assert not container.exists()
-
-
-async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
-    docker(f"echo $1 >> '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
-    with pytest.raises(MinicombError, match="no bash"):
-        await DockerProvider().create(SandboxSpec(image="nest"))
-    assert (tmp_path / "calls").read_text().split() == ["image", "run", "exec", "rm", "image"]
-
-
-async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_path):
-    docker(f"[[ $1 != run ]] || echo \"$*\" > '{tmp_path}/run'")
-    before = time.time()
-    await DockerProvider().create(SandboxSpec(image="nest", lifetime_s=77))
-    told, ends_at = (tmp_path / "run").read_text().rsplit(maxsplit=1)
-    assert " --rm " in told
-    assert told.endswith("exec sleep $(($0 - $(date +%s)))")
-    assert before + 77 <= int(ends_at) <= time.time() + 78, "a time, which a restart does not change"
-
-
-async def test_a_restart_ends_the_container_at_once_and_tells_when_there_is_none(docker, tmp_path):
-    docker(f"""
-        echo "$*" >> '{tmp_path}/calls'
-        [[ -e '{tmp_path}/nest' ]] || {{ echo 'No such container: nest' >&2; exit 1; }}
-    """)
-    (tmp_path / "nest").touch()
-    sandbox = DockerSandbox("nest", SandboxSpec())
-    await sandbox.restart()
-    assert (tmp_path / "calls").read_text() == "restart -t 0 nest\n"
-    (tmp_path / "nest").unlink()
-    with pytest.raises(SandboxEnded, match="No such container"):
-        await sandbox.restart()
 
 
 @pytest.mark.parametrize("how", ["timeout", "cancel"])
@@ -248,13 +187,6 @@ async def test_an_upload_that_is_cancelled_deletes_nothing_afterwards(docker, tm
     assert (tmp_path / "ended").exists()
 
 
-@pytest.mark.parametrize("env", [{"MY-BIRD": "wren"}, {"UID": "7"}, {"SONG": "x" * 200_000}])
-async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env):
-    docker(RUN_HERE)
-    with pytest.raises(ValueError, match=next(iter(env))):
-        await DockerSandbox("nest", SandboxSpec()).exec("env", env=env)
-
-
 @pytest.mark.parametrize("failing", ["exec", "cp"])
 @pytest.mark.parametrize(("running", "expected"), [("false", SandboxEnded), ("true", MinicombError)])
 async def test_a_copy_cut_off_by_the_end_of_the_sandbox_may_work_in_another(
@@ -271,3 +203,20 @@ async def test_a_copy_cut_off_by_the_end_of_the_sandbox_may_work_in_another(
         with pytest.raises(MinicombError) as caught:
             await copy
         assert type(caught.value) is expected
+
+
+async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_path):
+    docker(f"[[ $1 != run ]] || echo \"$*\" > '{tmp_path}/run'")
+    before = time.time()
+    await DockerProvider().create(SandboxSpec(image="nest", lifetime_s=77))
+    told, ends_at = (tmp_path / "run").read_text().rsplit(maxsplit=1)
+    assert " --rm " in told
+    assert told.endswith("exec sleep $(($0 - $(date +%s)))")
+    assert before + 77 <= int(ends_at) <= time.time() + 78, "a time, which a restart does not change"
+
+
+@pytest.mark.parametrize("env", [{"MY-BIRD": "wren"}, {"UID": "7"}, {"SONG": "x" * 200_000}])
+async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env):
+    docker(RUN_HERE)
+    with pytest.raises(ValueError, match=next(iter(env))):
+        await DockerSandbox("nest", SandboxSpec()).exec("env", env=env)

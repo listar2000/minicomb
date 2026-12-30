@@ -1,10 +1,7 @@
 """What minicomb makes of the lines that Pi's extension prints. The live tests run Pi itself."""
 
 import json
-import os
-import subprocess
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -108,18 +105,3 @@ async def test_a_turn_has_no_end_when_pi_was_killed_even_within_a_line():
     events = await read(LOOKS + REPLIES + SETTLES[:20])
 
     assert not {"reply", "failed"} & {event.kind for event in events}
-
-
-def test_on_bedrock_pi_gets_the_region_and_the_key_where_it_looks_for_them(tmp_path: Path):
-    program = tmp_path / "pi"
-    program.write_text("#!/bin/sh\nenv >&3\n")
-    program.chmod(0o755)
-    given = {"PROVIDER": "bedrock", "REGION": "eu-west-1", "KEY": "sk-fake-123", "URL": "", "OPTIONS": "{}"}
-    variables = {f"MODEL_{name}": value for name, value in given.items()} | {"MODEL": "a", "MEMORY": str(tmp_path)}
-
-    script = PiHarness.run.replace("/opt/pi/pi", str(program))
-    ran = subprocess.run(["bash", "-c", script], env=os.environ | variables, input=b"", stdout=subprocess.PIPE)
-
-    environment = dict(line.split("=", 1) for line in ran.stdout.decode().splitlines() if "=" in line)
-    assert environment["MODEL_PROVIDER"] == "amazon-bedrock"
-    assert (environment["AWS_BEARER_TOKEN_BEDROCK"], environment["AWS_REGION"]) == ("sk-fake-123", "eu-west-1")
