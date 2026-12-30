@@ -47,7 +47,7 @@ from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, closest, instead
-from minicomb.settings import load_settings
+from minicomb.settings import SOURCE, load_settings
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ class _Command:
     examples: tuple[str, ...] = ()
 
 
-_DOCS = f"https://github.com/listar2000/minicomb/blob/v{version('minicomb')}/docs"
+_DOCS = f"https://github.com/listar2000/minicomb/blob/{SOURCE}/docs"
 _RECORD = "the folder that --out named"
 _ITEM = "an item's ID, which is the name of its folder"
 _GRAPH = "draw the stages of the pipeline, with how its items stand in each and how they moved"

@@ -20,6 +20,10 @@ from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
 
+_VERSION = version("minicomb")
+SOURCE = "main" if ".dev" in _VERSION else f"v{_VERSION}"
+"""The branch or the tag of this version in minicomb's repository."""
+
 _NAMED = ("agent", "llm", "provider", "sandbox")
 """The tables that hold one table for each name."""
 
@@ -242,7 +246,7 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
         problem = str(error) if isinstance(error, SettingsError) else f"{type(error).__name__}: {error}"
         if isinstance(error, ImportError) and use in _EXTRAS:
             # Not the name alone: minicomb is not on PyPI, where that name could be anybody's package.
-            source = f"git+https://github.com/listar2000/minicomb@v{version('minicomb')}"
+            source = f"git+https://github.com/listar2000/minicomb@{SOURCE}"
             problem += f'; it needs the extra "{use}": install "minicomb[{use}] @ {source}"'
         key = str(options.get("key") or "").strip()
         if key:

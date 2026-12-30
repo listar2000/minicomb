@@ -2,13 +2,12 @@
 
 import sys
 import traceback
-from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
 from minicomb import SettingsError
-from minicomb.settings import Settings, load_plugin, load_settings
+from minicomb.settings import SOURCE, Settings, load_plugin, load_settings
 
 KEY = "sk-secret-0123456789"
 
@@ -138,7 +137,7 @@ def test_a_plugin_that_cannot_be_made_says_why_without_showing_the_key(tmp_path,
 def test_a_built_in_plugin_without_its_extra_says_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "minicomb.plugins.sandboxes.modal", None)  # Importing it now fails.
 
-    with pytest.raises(SettingsError, match=rf"minicomb\[modal\] @ git\+https\S+@v{version('minicomb')}"):
+    with pytest.raises(SettingsError, match=rf"minicomb\[modal\] @ git\+https\S+@{SOURCE}"):
         load_plugin("sandbox", "modal", {})
 
 

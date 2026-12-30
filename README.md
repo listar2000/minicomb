@@ -92,10 +92,10 @@ You could write one. For hundreds of inputs, you would then also have to build w
 
 Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and Docker, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/providers/README.md).
 
-**1. Install the `minicomb` command.** It is on GitHub only.
+**1. Install the `minicomb` command.** It is on GitHub only. This installs the newest state, which this page describes. The last release, v0.1.1, has other settings.
 
 ```sh
-uv tool install "minicomb @ git+https://github.com/listar2000/minicomb@v0.1.1"
+uv tool install "minicomb @ git+https://github.com/listar2000/minicomb"
 ```
 
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:
