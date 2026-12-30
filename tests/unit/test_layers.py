@@ -256,21 +256,6 @@ async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, m
         await first[0]
 
 
-async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
-    """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
-    await view.exec("echo 1 > a; echo 1 > b")
-    first = await view.commit(new_id())
-    place = Path(view.history.views.machine.place) / "views" / view.id
-    done = json.loads((place / "view.json").read_text())["answers"][first.commit]
-    decision = {"id": first.commit, "done": done, "beside": []}
-    (place / "decision.json").write_text(json.dumps(decision))
-    await view.exec("echo 2 > a; rm b")
-    second = await view.commit(new_id())
-    assert set(second.changed.first) == {"a", "b"}
-    assert await view.history.read(second.commit, "a") == b"2\n"
-    assert not (place / "decision.json").exists()
-
-
 KILLED_AT = """
 import signal
 FILES = "rename link symlink remove mkdir rmdir truncate utime setxattr removexattr"
@@ -318,7 +303,8 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         helper.write(KILLED_AT)
 
     async def work(killed: int, step: int) -> tuple[list[Any], bool]:
-        """Three turns. The operation number `killed` is killed at a step. Say what came of it, and if there was one."""
+        """Four turns, of which nothing runs in one. The operation number `killed` is killed at a step. Say what came of
+        it, and if there was one."""
         seen, number, asked = [], itertools.count(), []
 
         def doing(do: str, key: str) -> None:
@@ -355,6 +341,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         await history.change(end, [Write("keep", b"4"), Write("other", b"4")], landed)
         doing("move", view.id)
         await view.move(landed)
+        await commit()
         await run("cat d/* s other keep gone/x; ls; echo 5 > d/c; rm d/a")
         await commit()
         doing("close", view.id)
@@ -375,7 +362,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
             if not was_killed:
                 return step
 
-    steps = await asyncio.gather(*map(every_step, range(10)))
+    steps = await asyncio.gather(*map(every_step, range(11)))
     assert min(steps) >= 6, "this tests nothing"
     await history.close()
 

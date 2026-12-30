@@ -247,7 +247,8 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
         os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{new}/docker")
     _new_network(view)
-    _store(f"{new}/view.json", {**spec, "is_laid_out": False, "shows": None, "over": 0, "answers": {}, "left": None})
+    ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each turn.
+    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0})
     os.rename(new, f"{VIEWS}/{view}")
 
 
@@ -255,7 +256,6 @@ def move(view: str, to: str, box: int) -> dict[str, Any]:
     """Show another commit from the next command on."""
     with _locked(view):
         _end_turn(view, box)
-        _finish_commit(view)
         now = _load(f"{VIEWS}/{view}/view.json")
         _store(f"{VIEWS}/{view}/view.json", {**now, "at": to, "is_laid_out": False})
     return {}
@@ -279,24 +279,25 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
             _end_turn(view, box)
-            _finish_commit(view)
             now = _load(f"{VIEWS}/{view}/view.json")
-        if id not in now["answers"]:
-            _lay_out(view)  # If nothing has run since the last move, that would count as done by this turn.
-            _decide(view, id, keys)
-            _finish_commit(view)
-            now = _load(f"{VIEWS}/{view}/view.json")
+            now = _sort(view, now, id, Secrets.of(keys))
+            _store(f"{VIEWS}/{view}/view.json", now)  # Until here, a second try finds everything as it was.
+            _leave_only(f"{VIEWS}/{view}/workspace/up", now["beside"])  # Else a save would have the rest too.
+            _sweep()
         done = now["answers"][id]
     return {"done": done, "made": MC.commit(id) if done["commit"] == id else None}
 
 
-def _decide(view: str, id: str, keys: Sequence[str]) -> None:
-    """Sort what the turn left, and write down what becomes of it. Until that is written, nothing is changed that a
-    second try would not find as it was."""
-    now = _load(f"{VIEWS}/{view}/view.json")
-    up, writes, secrets = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"]), Secrets.of(keys)
+def _sort(view: str, now: Mapping[str, Any], id: str, secrets: Secrets) -> dict[str, Any]:
+    """Make a commit of what the turn left, and return what becomes of `view.json`: the commit that the view is `at` and
+    that its turn `left`, which files have to look new to a build because they were `put_back`, what stays `beside` the
+    commit, and the answer."""
+    up, writes = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"])
     before = trees.inside(MC.tree(now["at"]), now["folder"])
     shown = _shown(before, now)
+    if not now["is_laid_out"]:  # No command ran, so nothing changed.
+        done = trees.committed(now["at"], {"left_out": trees.fitting_beside(shown, now["beside"])})
+        return {**now, "answers": {id: secrets.clean(asdict(done))}}
     made, others, gone = _changes(up, shown)
     # What stays beside the commit may change again, and a kept content must not.
     fitting = trees.sort_turn(before, shown, writes, {name: File(name, 0, "") for name in made}, (), secrets).files
@@ -310,28 +311,11 @@ def _decide(view: str, id: str, keys: Sequence[str]) -> None:
     changed = trees.difference(before, turn.files)
     if changed:
         MC.make(id, now["at"], trees.under(now["folder"], changed))
+    at = id if changed else now["at"]
     kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
-    done = secrets.clean(asdict(trees.committed(id if changed else now["at"], kinds)))
     as_before = made & (before.keys() - changed.keys())  # But something may have been built from it meanwhile.
-    rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back, *as_before]}
-    _store(f"{VIEWS}/{view}/decision.json", {"id": id, "done": done, **rest})
-
-
-def _finish_commit(view: str) -> None:
-    """Do what the last `_decide` wrote down, if that has not been done to its end."""
-    path = f"{VIEWS}/{view}"
-    decision = _load(f"{path}/decision.json")
-    if not decision:
-        return
-    id, done = decision["id"], decision["done"]
-    now = _load(f"{path}/view.json")
-    if id not in now["answers"]:  # Else it was killed after that, and what is there now is of a later turn.
-        _leave_only(f"{path}/workspace/up", decision["beside"])
-        left = {"left": done["commit"], "put_back": decision["put_back"]}
-        now = {**now, **left, "at": done["commit"], "is_laid_out": False, "answers": {id: done}}
-        _store(f"{path}/view.json", now)
-    os.unlink(f"{path}/decision.json")
-    _sweep()
+    rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back, *as_before], "is_laid_out": False}
+    return {**now, "at": at, "left": at, "answers": {id: secrets.clean(asdict(trees.committed(at, kinds)))}, **rest}
 
 
 def _changes(folder: str, shown: Collection[str]) -> tuple[set[str], list[str], set[str]]:
@@ -362,8 +346,7 @@ def _leave_only(folder: str, names: Sequence[str]) -> None:
     """Remove everything from what a view changed, but not these files and the folders on the way to them."""
     if not names:
         _discard(folder)
-        os.makedirs(folder, exist_ok=True)
-        return
+    os.makedirs(folder, exist_ok=True)
     staying = set(names)
     folders = staying | trees.folders_of(names)
     for name, entry in _walk(folder, folders):
@@ -559,12 +542,13 @@ def _lay_out(view: str) -> None:
         same = {name for name, file in new.items() if as_left.get(name) == (file.hash, file.time)}
         others = new.keys() - same | new.keys() & {*now["put_back"]}
         new |= {name: replace(new[name], time=time.time_ns()) for name in others}
-    _make_room(f"{path}/workspace/up", new, trees.folders_of(new))
+    _leave_only(f"{path}/workspace/up", trees.fitting_beside(new, now["beside"]))
     _store(f"{path}/view.json", {**now, "shows": None})  # Until this has come to its end.
     if not now["shows"]:
         shutil.rmtree(folder, ignore_errors=True)
     _show(folder, old, new)
     _store(f"{path}/view.json", {**now, "is_laid_out": True, "shows": now["at"]})
+    _sweep()
 
 
 def _show(folder: str, old: Tree, new: Tree) -> None:
@@ -593,16 +577,6 @@ def _show(folder: str, old: Tree, new: Tree) -> None:
             os.setxattr(made, "trusted.overlay.redirect", f"/{name_of(file.hash)}".encode())
             os.close(made)
         os.utime(f"{folder}/{name}", ns=(file.time, file.time), follow_symlinks=False)
-
-
-def _make_room(folder: str, shown: Collection[str], folders: Collection[str]) -> None:
-    """Remove what is where the commit has a file that the view shows, or needs a folder."""
-    if os.path.isdir(folder):
-        for name, entry in _walk(folder, folders):
-            if name in shown and entry.is_dir(follow_symlinks=False):
-                _discard(entry.path)
-            elif name in shown or (name in folders and not entry.is_dir(follow_symlinks=False)):
-                os.unlink(entry.path)
 
 
 def _new_network(view: str) -> None:
