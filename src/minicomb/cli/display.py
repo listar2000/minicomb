@@ -27,7 +27,7 @@ from minicomb.cli.run_page import (
     retry_or_trials,
     to_follow,
 )
-from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, many, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.parts import Parts
 from minicomb.engine.stages import Stages
@@ -179,6 +179,11 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         item = state.items.get(event.item or "")
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
+            if event.kind == "machine_lost":
+                write(item, event.at, "its machine ended, so it starts again on another one")
+            if event.kind == "calls_gone":
+                gone = many(event.data["count"], "finished call")
+                write(item, event.at, f"makes {gone} again, which the last save of its machine does not have")
             if only and event.kind == "tool":
                 write(item, event.at, cut(f"{clean(item.whose(event))} → {clean(event.data['text'])}", ENDLESS).plain)
 

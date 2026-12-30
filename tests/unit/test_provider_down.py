@@ -89,7 +89,7 @@ async def test_items_that_run_go_on_as_far_as_they_can(world, outage):
 
     @step
     async def pipeline(ws):
-        if ws.exists("first.md"):
+        if await ws.exists("first.md"):
             try:
                 await LLM("judge").ask("Is it good?")
             finally:
@@ -123,7 +123,7 @@ async def test_no_item_starts_while_the_provider_is_asked_and_its_retries_can_be
 
     @step
     async def pipeline(ws):
-        if ws.exists("slow.md"):
+        if await ws.exists("slow.md"):
             await bee_goes_on.wait()
             await LLM("editor").ask("Is it good?")
         else:
@@ -166,13 +166,13 @@ async def test_a_model_that_answers_others_meanwhile_is_not_down(world, outage, 
 
     @step
     async def pipeline(ws):
-        if ws.exists("adder.md"):
+        if await ws.exists("adder.md"):
             if when == "before":
                 await bee_was_answered.wait()
             await LLM("judge").ask("Fail.")
-        while ws.exists("bee.md") and when == "meanwhile" and not asked:
+        while await ws.exists("bee.md") and when == "meanwhile" and not asked:
             await asyncio.sleep(0)
-        await LLM(who if ws.exists("bee.md") else "judge").ask("Is it good?")
+        await LLM(who if await ws.exists("bee.md") else "judge").ask("Is it good?")
         bee_was_answered.set()
 
     ended = await world.run(pipeline, {**ITEMS, "adder": {"adder.md": ""}, "bee": {"bee.md": ""}})
@@ -213,7 +213,7 @@ async def test_what_an_agent_or_a_solver_does_can_show_that_its_model_answers(wo
 
     @step
     async def pipeline(ws):
-        if not ws.exists("bee.md"):
+        if not await ws.exists("bee.md"):
             return await LLM("judge").ask("Is it good?")
         while not asked:
             await asyncio.sleep(0)
@@ -243,7 +243,7 @@ async def test_several_items_that_fail_at_once_ask_each_model_once_and_the_next_
         await all_four.wait()
         asyncio.get_running_loop().call_later(0.05, soon.set)
         asyncio.get_running_loop().call_later(0.1, later.set)
-        await LLM("editor" if ws.exists("editor.md") else "judge").ask("Is it good?")
+        await LLM("editor" if await ws.exists("editor.md") else "judge").ask("Is it good?")
 
     items = {"adder": {}, "bee": {}, "crab": {"editor.md": ""}, "dove": {"editor.md": ""}, "eel": {}}
 

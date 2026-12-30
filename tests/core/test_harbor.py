@@ -129,7 +129,7 @@ async def test_solve_replaces_invalid_trials_and_runs_no_more_than_it_needs(worl
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=3, replacements=5)
-        told = [trials.logs.read(f"trial-{n}/reward.txt") for n in range(1, 7)]
+        told = [await trials.logs.read(f"trial-{n}/reward.txt") for n in range(1, 7)]
         assert told == [str(trial.reward) for trial in trials.trials], "each folder belongs to its trial"
         return [trials.valid, trials.passes, trials.pass_rate]
 
@@ -183,8 +183,9 @@ async def test_a_solver_gets_its_endpoint_and_not_the_solution_and_changes_nothi
     async def pipeline(ws):
         await solve(ws, Agent("solver"), times=1)
         own = await solve(ws, None, times=1)
-        assert (own.pass_rate, own.logs.read("trial-1/reward.txt")) == (1, "1.0"), "without a solver, its own solution"
-        assert ws.files() == sorted(TASK)
+        reward = await own.logs.read("trial-1/reward.txt")
+        assert (own.pass_rate, reward) == (1, "1.0"), "without a solver, its own solution"
+        assert await ws.files() == sorted(TASK)
         (await verify(ws, [harbor.oracle_passes, harbor.noop_fails])).require()
 
     item = await world.run_one(pipeline, TASK)

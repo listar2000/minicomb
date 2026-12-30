@@ -5,73 +5,63 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import shutil
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import AsyncExitStack, aclosing, contextmanager
+from collections import defaultdict
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Any, Self
 
 from jsonschema.validators import validator_for
 
-from minicomb.engine.codec import fingerprint
 from minicomb.engine.context import (
-    Start,
     agent_settings,
     answered,
     at_end,
     at_work,
-    changing,
     check_works,
     emit,
+    emit_commit,
     emit_usage,
     ended_by,
-    in_thread,
     is_in_check,
     keep_session,
     llm_settings,
     plugin,
     remember,
     retrying,
-    save_start,
+    save_turn,
     saved_call,
     settings,
-    to_the_end,
     variables_for,
 )
-from minicomb.errors import MinicombError, Reject, TransientError
-from minicomb.pipeline.checks import Checks, Report, check, mismatches, require_checks, verify
-from minicomb.pipeline.harness import HarnessChat, setup_of
-from minicomb.pipeline.sandbox import open_agent_sandbox
-from minicomb.protocols import (
-    READING,
-    WORKSPACE,
-    CompletionRequest,
-    Message,
-    Sandbox,
-    TurnEvent,
-    Usage,
-)
+from minicomb.engine.history import Committed, Names
+from minicomb.engine.line import OpenView, claiming, missing, open_view
+from minicomb.engine.waiting import to_the_end
+from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
+from minicomb.patterns import Patterns, checked, leads_to, names_in, within
+from minicomb.pipeline.checks import Checks, Report, mismatches, require_checks, run_checks, seen_by, written_by
+from minicomb.pipeline.harness import HarnessChat
+from minicomb.pipeline.sandbox import version_of
+from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, TurnEvent, Usage
 from minicomb.settings import AgentSettings, LLMSettings
-from minicomb.workspace import Workspace, new_folder, patterns_of
-
-_KEPT = f"""\
-Your working folder is {WORKSPACE}. Everything in it is kept when you stop, so put what does not belong to the result \
-in a folder outside it, such as /tmp/scratch: downloads, caches, build output, and files you make only to try \
-something. When you have finished, stop."""
-"""What a loop adds to its prompt."""
+from minicomb.workspace import Version, Workspace
 
 _BROKE_OFF = """\
 Your last turn broke off because a service failed, and you do not remember it. The files are as it left them, so look \
 at them first, and go on from there. It was the answer to this message:"""
 
-_PROBLEMS = "/problems"
-"""Where an agent's sandbox holds the problems that are too long for a message."""
+_PROBLEMS = f"{READING}/problems.md"
+"""Where an agent finds the problems that are too long for a message."""
 
 _LONGEST_LIST = 20_000
 """How many characters of problems a message may have. More would fill the chat, which the agent keeps in mind."""
 
-type Reading = Mapping[str, Workspace | Path]
+_MOST_NAMES = 6
+"""How many files or folders a message names of those that were put back, and of those that are not kept."""
+
+type Reading = Mapping[str, Workspace | Version | Path]
 """Folders an agent may read beside its workspace, by name. It finds each at `/reading/<name>`, and its first message
 says so."""
 
@@ -125,7 +115,7 @@ class Chat:
         self._closed = True
         try:
             if self._turn and not self._turn.done():
-                # Wait for it: it may be creating a sandbox, or changing the workspace.
+                # Wait for it: it may be opening its view, or changing the workspace.
                 self._turn.cancel()
                 await to_the_end(asyncio.wait([self._turn]))
         finally:
@@ -163,39 +153,46 @@ class Agent:
         ws: Workspace,
         prompt: str,
         *,
+        sees: str | Sequence[str] | None = None,
+        writes: str | Sequence[str] | None = None,
         until: Checks = (),
-        makes: str | Sequence[str] = (),
         reading: Reading | None = None,
         attempts: int | None = None,
         patience: int | None = None,
         check_first: bool = False,
     ) -> Work:
-        """Have the agent edit `ws` until the checks pass. This is the loop.
+        """Have the agent work on the files of `ws` until the checks pass. This is the loop.
 
         Each attempt is one turn in the same chat, followed by the checks. The problems they find are the next
-        message, or a file that it names if they are very long. `makes` are patterns that must match before any check
-        runs, and a missing one is a problem.
+        message, or a file that it names if they are very long.
+
+        `sees` are patterns for the only files that the agent finds, besides those that it may write and the evidence of
+        the checks. `writes` are patterns for what is kept of its work, and each plain name in them has to exist after a
+        turn, or that is a problem. Another file that it changes is put back, and one that it adds is not kept. Without
+        `sees`, it finds everything, and without `writes`, everything is kept.
 
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
         problems and the last attempt's files. A turn that takes longer than `turn_timeout_s` is stopped, and the
-        checks run on what is there. A turn that a service broke off is retried with the files that it left, and
-        when the sandbox has ended, in a new one with a new chat. `patience` ends the loop early after that many
-        attempts in a row with the same problems. With `check_first`, the checks run before the first turn, which is
-        skipped if they pass and otherwise carries their problems.
+        checks run on what is there. A turn that a service broke off is sent again, with the files that it left.
+        `patience` ends the loop early after that many attempts in a row with the same problems. With `check_first`, the
+        checks run before the first turn, which is skipped if they pass and otherwise carries their problems.
         """
-        checks = [_made.bind(patterns=patterns_of(makes)), *until] if makes else until
-        require_checks(checks)  # Here too, because the first turn costs money and comes before `verify`.
-        folders = _workspaces(reading)
+        # Nothing may be awaited before `saved_call`, so that calls of one `gather` start from the same files.
+        require_checks(until)  # Here too, because the first turn costs money and comes before the checks.
+        seen, written = _limits(sees, writes)
+        folders = _versions(reading)
+        evidence = written_by(until)
 
-        async def loop(start: Start | None) -> Work:
-            files = await in_thread((start.files if start else ws).fork)
-            used = start.attempts if start else 0
+        async def loop(mine: Workspace, start: int | None) -> Work:
+            used = start or 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
-            message = text = ""
+            message, text = prompt, ""
             found: list[tuple[str, ...]] = []
 
-            async with aclosing(_OpenAgent(self.name, files, folders, f"{prompt}\n\n{_KEPT}")) as agent:
-                report = await verify(files, checks) if start or check_first else None
+            note = f"{_kept(seen, written)} When you have finished, stop."
+            agent = _OpenAgent(self.name, mine, seen, written, evidence=evidence, reading=folders, note=note)
+            async with aclosing(agent):
+                report = await run_checks(mine, until, writes=written) if start is not None or check_first else None
                 while not (report and report.passed):
                     used += 1
                     if not is_in_check():  # There, all of it is a part of the attempt that is checked.
@@ -203,37 +200,50 @@ class Agent:
                     reply = await agent.send(message, found=report)
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
-                    await save_start(Start(files, used))
+                    await save_turn(mine, used)
 
-                    report = await verify(files, checks)
+                    report = await run_checks(mine, until, writes=written)
                     found.append(report.problems)
                     stuck = patience and found[-patience:] == [report.problems] * patience
                     if not report.passed and (used == last or stuck):
                         reason = f"{self.name} left problems after attempt {used} of {last}: "
-                        raise Reject(reason + "".join(report.problems[:1]), problems=report.problems, workspace=files)
+                        reason += "".join(report.problems[:1])
+                        raise Reject(reason, problems=report.problems, version=mine.version)
                     message = reply.unfinished
 
-            await _replace(ws, files)
-            own = report.results[1:] if makes else report.results  # The check of `makes` is not one of the pipeline's.
-            return Work(used, text, Report(own))
+            # The result about `writes` is not one of the pipeline's checks.
+            return Work(used, text, Report(report.results[bool(names_in(written)) :]))
 
-        with changing(ws):
-            arguments = {
-                "prompt": prompt,
-                "checks": checks,
-                "reading": await in_thread(lambda: {name: fingerprint(folders[name]) for name in folders}),
-                "attempts": attempts,
-                "patience": patience,
-                "check_first": check_first,
-            }
-            return await saved_call(f"{self.name}.work", ws, arguments, loop)
+        arguments = {
+            "prompt": prompt,
+            "sees": seen,
+            "writes": written,
+            "checks": until,
+            "reading": folders,
+            "attempts": attempts,
+            "patience": patience,
+            "check_first": check_first,
+        }
+        sees_all, writes_all = [seen, written, *seen_by(until)], [written, *evidence]
+        return await saved_call(f"{self.name}.work", ws, arguments, loop, sees=sees_all, writes=writes_all)
 
-    def chat(self, ws: Workspace, *, reading: Reading | None = None) -> Chat:
-        """Open a conversation. The agent gets `ws` as it is at each message, and after each reply `ws` holds its
+    def chat(
+        self,
+        ws: Workspace,
+        *,
+        sees: str | Sequence[str] | None = None,
+        writes: str | Sequence[str] | None = None,
+        reading: Reading | None = None,
+    ) -> Chat:
+        """Open a conversation. The agent finds `ws` as it is at each message, and after each reply `ws` holds its
         edits. So it does after a turn that `turn_timeout_s` stopped, because the agent remembers making them. If you
-        cancel `say` yourself, the edits of that turn are lost. A chat ends with its sandbox, so `lifetime_s` has to
-        allow for the longest one."""
-        return Chat(_OpenAgent(self.name, ws, _workspaces(reading)))
+        cancel `say` yourself, or if it raises, the edits of that turn are lost.
+
+        `sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With
+        `writes=()`, nothing is kept."""
+        seen, written = _limits(sees, writes)
+        note = "" if written is None else _kept(seen, written)
+        return Chat(_OpenAgent(self.name, ws, seen, written, reading=_versions(reading), note=note))
 
 
 @dataclass(frozen=True)
@@ -258,91 +268,105 @@ class _Reply:
 
 
 class _OpenAgent:
-    """An agent in its sandbox, for one loop or one chat. The sandbox starts with the first message."""
+    """An agent in a view of a workspace, for one loop or one chat. The view opens with the first message."""
 
-    def __init__(self, name: str, ws: Workspace, reading: Mapping[str, Workspace], opening: str = "") -> None:
-        """`opening` begins the first message. With it, a new chat can stand in for one whose sandbox has ended."""
+    def __init__(
+        self,
+        name: str,
+        ws: Workspace,
+        sees: Patterns,
+        writes: Patterns,
+        *,
+        reading: Mapping[str, Version],
+        evidence: Sequence[Patterns] = (),
+        note: str = "",
+    ) -> None:
+        """`note` goes with the first message."""
         self.name = name
         self._ws = ws
+        self._sees = sees
+        self._writes = writes
+        self._evidence = evidence
         self._reading = reading
-        self._opening = opening
-        self._sandbox: Sandbox | None = None
+        self._note = note
+        self._view: OpenView | None = None
         self._chat: HarnessChat | None = None
         self._is_new = True
-        self._open = AsyncExitStack()
+        self._news = ""
+        """What the agent should know about its last turn, besides what the checks found."""
+        self._not_kept: Collection[str] = ()
+        """The files beside those that are kept, after its last turn."""
 
     async def send(
         self, message: str, schema: Mapping[str, Any] | None = None, *, found: Report | None = None
     ) -> _Reply:
-        """Take one turn on the workspace as it is now, and leave the agent's edits in it. The message ends with
-        what checks `found`.
+        """Take one turn on the workspace as it is now, and leave there what is kept of it. The message ends with what
+        checks `found`.
 
-        When a service breaks the turn off, the next try goes on with the files that it left. When the sandbox has
-        ended, it starts another one, unless that would lose what was said in the chat."""
+        When a service breaks the turn off, the next try goes on with the files that it left."""
         mine = agent_settings(self.name)
-        files, broke_off = self._ws, False
+        broke_off = False
 
-        async def turn() -> tuple[_Reply, Workspace]:
-            nonlocal files, broke_off
-            sandbox = self._sandbox or await self._start_sandbox(mine)
-            has_ended = False
+        async def turn() -> _Reply:
+            nonlocal broke_off
             try:
-                await sandbox.upload(files.path, WORKSPACE)
-                told = await self._whole(message, schema, found, sandbox)
-            except TransientError as error:
-                failure, has_ended = error, True  # Copying was retried already.
-            else:
-                try:
-                    return await self._try(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, sandbox, mine, shown)
-                except TransientError as error:
-                    failure = error
-                try:
-                    left = await _download(sandbox)
-                except TransientError:
-                    has_ended = True
-                except MinicombError:
-                    pass  # There is nothing to go on from, so the next try starts from the same files.
-                else:
-                    if await in_thread(lambda: left.hashes() != files.hashes()):
-                        files, broke_off = left, True
-            if has_ended and (self._opening or self._is_new):
-                await self._open.aclose()
-                self._sandbox, self._chat, self._is_new = None, None, True
-                # A new error, because `retrying` does not try again after one that it has given up on.
-                raise TransientError(str(failure))
-            raise failure
+                told = await self._whole(message, schema, found, view)
+                return await self._try(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, view, mine, shown)
+            except TransientError:
+                broke_off = (await view.pause()).changed.count > 0 or broke_off
+                raise
 
-        with changing(self._ws):
-            with _shown(mine) as shown:
-                reply, left = await retrying(turn)
-                shown.unfinished = reply.unfinished
-            self._is_new = False
-            await _replace(self._ws, left)
+        with claiming(self._ws, self._writes), _shown(mine) as shown:
+            view = await self._show(mine)
+            reply = await retrying(turn)
+            shown.unfinished = reply.unfinished
+            kept = await view.keep()
+            emit_commit(kept)
+        if self._writes != ():  # Otherwise it knows already that nothing is kept.
+            self._news = _in_vain(kept, self._writes, self._not_kept)
+            self._not_kept = kept.left_out.first
+        self._is_new = False
         return reply
 
-    async def _whole(
-        self, message: str, schema: Mapping[str, Any] | None, found: Report | None, sandbox: Sandbox
-    ) -> str:
+    async def _show(self, mine: AgentSettings) -> OpenView:
+        """The agent's view, with the files as they are now."""
+        if self._view:
+            await self._view.update()
+            return self._view
+        check_works(mine, plugin("provider", mine.provider).url)
+        if absent := await missing(self._ws, self._sees):
+            raise FileProblem(f"{self.name} cannot start without {', '.join(absent)}")
+        self._view = await open_view(
+            self._ws,
+            sees=self._sees,
+            writes=self._writes,
+            # As one list, a `!` of one check can hide what another leaves, but nothing shows that should not.
+            evidence=None if None in self._evidence else tuple(chain(*filter(None, self._evidence))),
+            sandbox=mine.sandbox,
+            reading=self._reading,
+            env=variables_for(mine),
+        )
+        return self._view
+
+    async def _whole(self, message: str, schema: Mapping[str, Any] | None, found: Report | None, view: OpenView) -> str:
         """The message, with all that the agent has to know beside it."""
-        parts = [self._opening, message] if self._is_new else [message]
+        parts = [message, self._note] if self._is_new else [message]
         if self._is_new and self._reading:
             folders = _listed([f"{READING}/{name}" for name in self._reading])
             parts.append(f"You can also read these folders:\n{folders}")
+        parts.append(self._news)
         if schema is not None:
             wanted = json.dumps(schema, ensure_ascii=False)
             parts.append(f"Reply with only a JSON value that matches this JSON Schema:\n{wanted}")
         if found:
-            parts.append(await _told(found, sandbox))
+            parts.append(await _told(found, view))
         return "\n\n".join(filter(None, parts))
 
-    async def _try(
-        self, message: str, sandbox: Sandbox, mine: AgentSettings, shown: _Shown
-    ) -> tuple[_Reply, Workspace]:
-        """The agent's reply, and the files as it leaves them."""
+    async def _try(self, message: str, view: OpenView, mine: AgentSettings, shown: _Shown) -> _Reply:
         if self._chat is None:
             provider = settings().provider(mine.provider)
             harness, endpoint = plugin("harness", mine.harness), plugin("provider", mine.provider)
-            self._chat = HarnessChat(harness, sandbox, mine, provider, endpoint)
+            self._chat = HarnessChat(harness, view, mine, provider, endpoint)
         limit = asyncio.timeout(mine.turn_timeout_s)
         try:
             with shown.counting():
@@ -356,21 +380,11 @@ class _OpenAgent:
         remember(*_exchange(message, reply.text))
         if session := await retrying(self._chat.session):
             keep_session(self._chat, self.name, session)
-        return reply, await _download(sandbox)
-
-    async def _start_sandbox(self, mine: AgentSettings) -> Sandbox:
-        url = plugin("provider", mine.provider).url
-        check_works(mine, url)
-        setup = setup_of(plugin("harness", mine.harness))
-        opening = open_agent_sandbox(mine.sandbox, setup=setup, url=url, env=variables_for(mine))
-        sandbox = await self._open.enter_async_context(opening)
-        for folder, files in self._reading.items():
-            await sandbox.upload(files.path, f"{READING}/{folder}")
-        self._sandbox = sandbox
-        return sandbox
+        return reply
 
     async def aclose(self) -> None:
-        await self._open.aclose()
+        if self._view:
+            await self._view.close()
 
 
 class _OpenLLM:
@@ -452,33 +466,66 @@ def _shown(of: AgentSettings | LLMSettings) -> Iterator[_Shown]:
         emit("turn_ended", agent=of.name, outcome=outcome, error=told)
 
 
-@check
-def _made(ws: Workspace, patterns: Sequence[str] = ()):
-    for pattern in patterns:
-        if not ws.exists(pattern):
-            yield f"no file matches {pattern}"
+def _limits(sees: str | Sequence[str] | None, writes: str | Sequence[str] | None) -> tuple[Patterns, Patterns]:
+    if sees is not None and writes is None:
+        raise ValueError("an agent with `sees` needs `writes` too; with `writes=()`, nothing is kept of what it does")
+    return checked(sees), checked(writes)
 
 
-def _workspaces(reading: Reading | None) -> dict[str, Workspace]:
-    folders = (reading or {}).items()
-    return {name: folder if isinstance(folder, Workspace) else Workspace(folder) for name, folder in folders}
+def _versions(reading: Reading | None) -> dict[str, Version]:
+    return {name: version_of(folder) for name, folder in (reading or {}).items()}
 
 
-async def _download(sandbox: Sandbox) -> Workspace:
-    # Into a new folder, where no link that the agent left earlier can lead the download astray.
-    files = Workspace(new_folder())
-    await sandbox.download(WORKSPACE, files.path)
-    return files
+def _kept(sees: Patterns, writes: Patterns) -> str:
+    """What an agent has to know about its folder before it begins."""
+    outside = "a folder outside it, such as /tmp/scratch"
+    if writes is None:
+        kept = (
+            f"Everything in it is kept when you stop, so put what does not belong to the result in {outside}: "
+            "downloads, caches, build output, and files you make only to try something."
+        )
+    elif writes == ():
+        kept = "You can change and run what you like there, but nothing of it is kept."
+    else:
+        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "other files"
+        # A name that it does not see is not for it to know.
+        others = [pattern[1:] for pattern in writes if pattern.startswith("!") and not within((pattern[1:],), sees)]
+        but = f" Do not change {', '.join(others)}." if others else ""
+        kept = (
+            f"What you write to {mine} is kept when you stop.{but} If you change another file there, it is put back, "
+            f"and if you add one, it is lost. To try something, use {outside}."
+        )
+    return f"Your working folder is {WORKSPACE}. {kept}"
 
 
-async def _replace(ws: Workspace, files: Workspace) -> None:
-    """Make `ws` equal `files`, and delete `files`."""
+def _in_vain(turn: Committed, writes: Patterns, known: Collection[str]) -> str:
+    """What an agent did in its folder that was not kept, without what is `known` to it."""
+    told = []
+    if turn.put_back.count:
+        named = _named(turn.put_back, writes)
+        told.append(f"You changed or removed files that you may not write, so they are again as they were: {named}.")
+    if not set(known).issuperset(turn.left_out.first):
+        named = _named(turn.left_out, writes)
+        told.append(f"These files that you made are not kept, which is fine unless the result needs them: {named}.")
+    return "\n\n".join(told)
 
-    def move() -> None:
-        ws.adopt(files)
-        shutil.rmtree(files.path, ignore_errors=True)  # What cannot be deleted goes when the call ends.
 
-    await in_thread(move)
+def _named(names: Names, writes: Patterns) -> str:
+    """The names for a message. A folder stands for several files in it if the agent may write nothing there."""
+
+    def folder_of(name: str) -> str:
+        parts = name.split("/")
+        ways = ("/".join(parts[:depth]) for depth in range(1, len(parts)))
+        return next((f"{way}/" for way in ways if not leads_to(writes, way)), name)
+
+    groups = defaultdict[str, list[str]](list)
+    for name in names.first:
+        groups[folder_of(name)].append(name)
+    largest = sorted(groups.items(), key=lambda group: -len(group[1]))
+    short = [folder if len(files) > 1 else files[0] for folder, files in largest]
+    if len(short) <= _MOST_NAMES and names.count <= len(names.first):
+        return ", ".join(short)
+    return f"{', '.join(short[:_MOST_NAMES])} and more, {names.count:,} files in all"
 
 
 def _exchange(message: str, reply: str) -> tuple[Message, ...]:
@@ -487,15 +534,16 @@ def _exchange(message: str, reply: str) -> tuple[Message, ...]:
     return (question, Message("assistant", reply)) if reply.strip() else (question,)
 
 
-async def _told(found: Report, sandbox: Sandbox) -> str:
+async def _told(found: Report, view: OpenView) -> str:
     """What an agent is told after the checks."""
     notes = [result.note for result in found.results if result.note]
     told = "\n\n".join([f"The files have these problems:\n{_listed(found.problems)}", *notes])
     if len(told) > _LONGEST_LIST:
-        folder = Workspace(new_folder())
-        folder.write("problems.md", told.encode(errors="replace"))  # A file's name can have bytes that are no text.
-        await sandbox.upload(folder.path, _PROBLEMS)
-        told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}/problems.md."
+        text = told.encode(errors="replace").decode()  # A file's name can have bytes that are no text.
+        written = await view.exec(f"mkdir -p {READING} && cat > {_PROBLEMS}", stdin=text)
+        if written.exit_code:
+            raise MinicombError(f"the problems could not be written into the sandbox: {written.stderr.strip()}")
+        told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}."
     return f"{told}\n\nGo on with the same files. When every problem is solved, stop."
 
 

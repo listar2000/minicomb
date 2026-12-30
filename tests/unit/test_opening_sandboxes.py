@@ -23,13 +23,13 @@ def once(function):
     return flaky
 
 
-async def test_an_upload_and_a_download_are_retried_but_a_command_is_not(world, monkeypatch):
+async def test_an_upload_and_a_download_are_retried_but_a_command_is_not(world, monkeypatch, tmp_path):
     @step
     async def pipeline(ws):
         async with open_sandbox() as sandbox:
-            await sandbox.upload(ws.path, "/birds")
+            await sandbox.upload(await ws.fetch(), "/birds")
             await sandbox.exec("cp /birds/wren.md /birds/copy.md")
-            await sandbox.download("/birds", ws.path)
+            await sandbox.download("/birds", tmp_path / "copy")
             world.command_errors.append(TransientError("the command was lost"))
             await sandbox.exec("true")
 
@@ -158,7 +158,7 @@ async def test_a_sandbox_is_stopped_even_when_an_error_ends_the_step_meanwhile(w
 async def test_a_build_in_the_settings_is_not_the_agents_to_repair(world, monkeypatch):
     @check
     async def builds(ws):
-        async with open_sandbox(image="web" if ws.exists("own image") else None):
+        async with open_sandbox(image="web" if await ws.exists("own image") else None):
             pass
 
     @step

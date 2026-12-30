@@ -21,7 +21,7 @@ from rich.text import Text
 
 from minicomb.cli.data import attempt_data, history_data, run_data
 from minicomb.cli.display import display
-from minicomb.cli.doubts import doubts, doubts_about_models
+from minicomb.cli.doubts import doubts, doubts_about_models, doubts_about_saves
 from minicomb.cli.output import (
     Phase,
     asked_for,
@@ -44,7 +44,7 @@ from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, type
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.parts import Parts
 from minicomb.engine.record import Command, Record, is_record, open_record
-from minicomb.engine.runner import check_run, has_work, load_pipeline, run_pipeline
+from minicomb.engine.runner import check_run, items_to_run, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, closest, instead
 from minicomb.settings import SOURCE, load_settings
@@ -311,7 +311,8 @@ def _run(options: argparse.Namespace) -> int:
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
     if options.dry:
         plan = asyncio.run(check_run(pipeline, items, settings, out, **chosen))
-        doubtful += asyncio.run(doubts_about_models(settings)) if plan.items else ()
+        if plan.items:
+            doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
             start = {"pipeline": pipeline.name, "only": options.only, "items": plan.items, "changed": plan.changed}
@@ -326,7 +327,8 @@ def _run(options: argparse.Namespace) -> int:
             print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0
     assert out
-    doubtful += asyncio.run(doubts_about_models(settings)) if has_work(items, out, **chosen) else ()
+    if to_run := items_to_run(items, out, **chosen):
+        doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, to_run)
     for doubt in doubtful:
         print_note(doubt)
     record = Record(out.absolute())  # A step may change the current folder.
@@ -516,20 +518,20 @@ def _show(options: argparse.Namespace) -> int:
     if options.item:
         options.item = _id(options.item)
         record.item(options.item, state)  # Raises an error for an unknown one.
-    parts = Parts(options.item, events).parts if options.item else []
+    history = Parts(options.item, events) if options.item else None
     if options.json:
         now = time.time()
-        if options.attempt:
-            data = attempt_data(record, options.item, numbered(options.item, parts, options.attempt), parts, now)
-        elif options.item:
-            data = history_data(record, state.items[options.item], parts, now)
+        if history and options.attempt:
+            data = attempt_data(record, history, numbered(history, options.attempt), now)
+        elif history:
+            data = history_data(record, state.items[options.item], history, now)
         else:
             data = run_data(record, phase, state, Stages(events), now)
         print_json(data)
-    elif options.attempt:
-        print_all(*describe_part(record, state, options.item, parts, options.attempt))
-    elif options.item:
-        print_all(*describe_item(record, phase, state, options.item, parts))
+    elif history and options.attempt:
+        print_all(*describe_part(record, state, history, options.attempt))
+    elif history:
+        print_all(*describe_item(record, phase, state, history))
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if options.graph else None))
     return 0
@@ -566,7 +568,7 @@ def _finish(record: Record, item: str | None = None, *, graph: bool = False) -> 
     phase, events = _read(record)
     state = fold(events)
     if item:
-        print_all(*describe_item(record, phase, state, item, Parts(item, events).parts))
+        print_all(*describe_item(record, phase, state, Parts(item, events)))
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
     ids = [item] if item else asked_for(state)

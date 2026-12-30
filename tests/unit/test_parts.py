@@ -51,7 +51,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
 
     @step
     async def prepare(ws):
-        ws.write("topic.md", "rain")
+        await ws.write("topic.md", "rain")
 
     @step
     async def draft(ws):
@@ -119,7 +119,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     @step
     async def pipeline(ws):
         page = ws.fork()
-        page.write("page.md", "Rain.")
+        await page.write("page.md", "Rain.")
         await asyncio.gather(verify(ws, [is_there]), verify(page, [is_there]))
         await asyncio.gather(*(LLM("editor").ask(title) for title in ("Rain", "Wind", "Snow")))
         await asyncio.gather(*(solve(fork, Agent("solver"), times=2) for fork in (ws.fork(), page)))
@@ -663,7 +663,7 @@ def test_when_a_criterion_lacks_points_that_says_enough():
 async def test_the_files_that_a_loop_makes_are_a_check_like_any_other(world, capsys):
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write page.md.", until=[_is_short], makes="page.md", attempts=1)
+        await Agent("writer").work(ws, "Write page.md.", until=[_is_short], writes="page.md", attempts=1)
 
     @check
     def _is_short(ws):
@@ -673,7 +673,7 @@ async def test_the_files_that_a_loop_makes_are_a_check_like_any_other(world, cap
     await world.run_one(pipeline)
     assert main(["show", str(world.out), "item", "1"]) == 0
     assert "✓ made   ✗ _is_short" in capsys.readouterr().out
-    assert [result["name"] for result in parts_of(world)[0].results] == ["made", "_is_short"]
+    assert [result["name"] for result in parts_of(world)[0].results] == ["writes", "_is_short"]
 
 
 async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(world, capsys, monkeypatch):

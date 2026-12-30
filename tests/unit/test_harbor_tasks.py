@@ -59,14 +59,17 @@ async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     assert bad == again, "`patience` has to see that a problem repeats"
 
 
-async def test_valid_finds_a_link_that_leads_out_of_the_task(world):
+async def test_valid_finds_a_link_that_leads_out_of_the_task(world, tmp_path):
+    write_files(tmp_path, TASK)
+    (tmp_path / "environment" / "birds").symlink_to("/workspace/birds")
+    (tmp_path / "tests" / "answer.txt").symlink_to("../solution/heron.txt")
+
     @step
     async def pipeline(ws):
-        (ws.path / "environment" / "birds").symlink_to("/workspace/birds")
-        (ws.path / "tests" / "answer.txt").symlink_to("../solution/heron.txt")
-        return list((await verify(ws, [harbor.valid])).problems)
+        await ws.copy(tmp_path, "task")
+        return list((await verify(ws, [harbor.valid.at("task")])).problems)
 
-    item = await world.run_one(pipeline, TASK)
+    item = await world.run_one(pipeline)
 
     [problem] = item.value
     assert "environment/birds" in problem
@@ -127,7 +130,7 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=3, allow_fewer=True)
-        return trials.logs.read("summary.md").split("\n## ")
+        return (await trials.logs.read("summary.md")).split("\n## ")
 
     summary, failed, passed, invalid = (await world.run_one(pipeline, TASK)).value
 
@@ -176,7 +179,7 @@ def lock(folder):
     "lose",
     [shutil.rmtree, pytest.param(lock, marks=pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file"))],
 )
-async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_without_it(world, lose):
+async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(world, lose):
     world.agent("solver")
     world.trials([1.0])
     told = []
@@ -184,20 +187,19 @@ async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_wit
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=1)
-        told.append(trials.logs.read("trial-1/reward.txt"))
-        # A change of the private copy does not reach the record.
-        trials.logs.write("trial-1/reward.txt", "changed")
+        told.append(await trials.logs.read("trial-1/reward.txt"))
         assert len(told) == 3, "the first two runs stop here"
 
     await world.run_one(pipeline, TASK)
-    kept = [path.relative_to(world.out).as_posix() for path in world.out.rglob("reward.txt")]
+    kept = {path.relative_to(world.out).as_posix(): path.stat().st_ino for path in world.out.rglob("reward.txt")}
     world.out = world.out.rename(world.out.with_name("moved"))
     await world.run_one(pipeline, TASK)
 
-    assert kept == ["harbor/item-solver-1/fake-1/reward.txt"]
+    assert kept.keys() == {"harbor/item-solver-1/fake-1/reward.txt", "logs/item-solver-1/trial-1/reward.txt"}
+    assert len({*kept.values()}) == 1, "two names of one file"
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    lose(world.out / "harbor")
+    lose(world.out / "logs")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 
