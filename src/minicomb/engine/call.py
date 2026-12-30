@@ -306,11 +306,6 @@ class Call:
         encoded = encode(value, lambda _: nothing)
         json.dumps(encoded)  # Python refuses to write a number of more than 4300 digits.
         if self._is_whole():
-            if self.run.record.secrets.clean(encoded) != encoded:
-                raise TypeError(
-                    "minicomb cannot save this value, because it holds a key, and the record keeps none. Return it "
-                    "without the key, and add that where it is needed."
-                )
             try:
                 decode(encoded, lambda _: nothing)
             except LookupError as error:
