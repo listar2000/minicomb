@@ -321,7 +321,7 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
         assert again in told, "owl has not"
     said()
     assert main(["show", "june", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["changed"] == ["heron"]
+    assert json.loads(capsys.readouterr().out)["plan"]["changed"] == ["heron"]
     assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
 
     Path("items/newt/topic.md").write_text("ice")

@@ -568,12 +568,8 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
 
     assert main(["show", out, "--json"]) == 0
     stage = json.loads(capsys.readouterr().out)["stages"][5]
-    assert (stage["step"], stage["agent"], stage["items"][1]) == (
-        None,
-        "agent5",
-        {"id": "item-1", "status": "done"},
-    )
-    assert stage["back"] == [{"step": None, "agent": "agent2", "times": 2}]
+    assert (stage["step"], stage["agent"], stage["items"]["item-1"]) == ("", "agent5", "done")
+    assert stage["back"] == [{"step": "", "agent": "agent2", "times": 2}]
 
     lines = (world.out / "events.jsonl").read_text().splitlines(keepends=True)
     (world.out / "events.jsonl").write_text("".join(lines[:9]))  # As if the process had died.

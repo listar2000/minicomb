@@ -405,7 +405,7 @@ def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_j
     if as_json:
         now = time.time()
         if history and attempt:
-            data = attempt_data(opened, history, numbered(history, attempt), now)
+            data = attempt_data(opened, history, numbered(history, attempt))
         elif history:
             data = history_data(opened, state.items[history.id], history, now)
         else:

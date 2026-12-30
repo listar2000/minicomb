@@ -97,7 +97,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
     assert stopped == ["left"]
     assert open_record(world.out).machines().keys() == {"item"}
     assert main(["show", str(world.out), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["sandboxes_left"] == [{"item": "item", "id": "stuck", "use": use}]
+    assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": ["stuck"]}
     assert main(["show", str(world.out)]) == 0
     assert "may still run: stuck" in " ".join(capsys.readouterr().out.split())
 
@@ -154,7 +154,7 @@ async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(worl
     assert item.value == "Mine.", item.reason
     assert main(["show", str(world.out), "item", "--json"]) == 0
     shown = json.loads(capsys.readouterr().out)
-    assert shown["put_back"] == [{"step": "pipeline/rewrite", "count": 1, "first": ["notes.md"]}]
+    assert shown["put_back"] == {"pipeline/rewrite": {"count": 1, "first": ["notes.md"]}}
     number = shown["history"][-1]["number"]
     assert main(["show", str(world.out), "item", str(number), "--json"]) == 0
     [turn] = json.loads(capsys.readouterr().out)["turns"]

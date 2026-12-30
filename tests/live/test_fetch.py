@@ -93,7 +93,7 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         page = capsys.readouterr().out
         main(["show", "june", id, "--json"])
         versions = json.loads(capsys.readouterr().out)["versions"]
-        assert [version["made_by"] for version in versions] == ["input", "command", "turn", "turn"]
+        assert [version["by"] for version in versions] == ["input", "command", "turn", "turn"]
         pages = []
         for version in versions:
             is_here = (record.history(id) / version["id"]).exists()
@@ -103,9 +103,9 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
             page += f"{version['id'][:7]} fetched in {time.monotonic() - started:.1f} s\n"
             assert (to / "photos/1.raw").read_bytes() == photo
             pages.append((to / "page.md").read_text() if (to / "page.md").exists() else None)
-            if version["made_by"] != "input":
+            if version["by"] != "input":
                 assert os.access(to / "photos/show", os.X_OK)
-            assert (to / "photos/cover").is_symlink() == (version["made_by"] == "command")
+            assert (to / "photos/cover").is_symlink() == (version["by"] == "command")
         assert pages == [None, None, "Rain.\n", last]
         assert (record.path / "results" / id).exists() == (id == "heron")
         capsys.readouterr()

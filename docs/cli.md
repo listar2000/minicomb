@@ -239,25 +239,22 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 
 ## As JSON
 
-`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and it cuts no text to fit a screen. These are the fields:
+`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and cuts no text to fit a screen. The names are those of minicomb's own classes, so they can change with any release. Their docstrings say what each field means, and these are the ones that you may want:
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `provider_down` with the `provider`, `model` and `error` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, `resume`, the command that goes on with it, if items wait or failed, and `sandboxes_left` with those that an earlier run could not stop, each with its `item`, its `id` and the provider that it `use`s |
-| a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
-| an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `machines_lost` with how often it started again because its sandbox was gone, and its [folders](record.md), as far as they are there: `results`, `files` with what its pipeline had when it was rejected or failed, `last_attempt` and `calls` |
-| an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
-| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `starts_a_sandbox`, which is true while one starts, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
-| `show RECORD ITEM` | those of the item, `spent_by` each agent, `history`, with the rows of its page, `versions` of its files, and `put_back` with the files that a `step` changed and that did not leave it, because its `writes` does not cover them |
-| a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
-| a version | `id`, `made_at`, `made_by` (`input`, `turn`, `command`, `check`, `code` or `landing`), the `run`, `step`, `agent` and `row` in which that was, the version that it `follows`, for a landing the last version of what `lands`, and `files` |
-| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, the `version` that it left, its `files`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
-| the `files` of a turn or a version | those that it `changed`, and which of these it `added` or `deleted`. For a turn, also those that were `put_back`, and those that were `left_out`, because its `writes` does not cover them |
-| files, there and in `put_back` | the `count`, and the names of the `first` few |
-| a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
-| a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
+| [a run](../src/minicomb/engine/events.py) | `record`, `pipeline`, `phase` (`live`, `ended`, or `died` if its process did), `counts` of items by status, `items`, `stages`, `models` with the agents that worked with each, `without_price`, `provider_down` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with what the last one took if there were others, `resume`, the command that goes on with it if items wait or failed, and `sandboxes_left`, the IDs of those that no run could stop, by item |
+| [an item](../src/minicomb/engine/events.py) | `id`, `status`, `reason`, `problems`, `checks` with what the last ones found, `returned`, `folders` with the path of each [folder](record.md) that is there, `machines_lost`, `place` and `cut_off` with where it is or was when the run stopped, `text` with the end of what its agent does now, `retrying`, and `last_at`, when something last happened in it |
+| `show RECORD ITEM` | those of the item, `history` with the rows of its page, `versions` of its files, `spent_by` each agent, and `put_back` with the files that a step changed and that its `writes` does not cover |
+| [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step`, `agent`, `attempt`, `status`, `problems`, `results` of its checks, and `turns`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |
+| [a version](../src/minicomb/engine/parts.py) | `id`, who or what it was made `by`, `step`, `agent`, `part`, the number of its row, `parent`, the version that it follows, and `files` |
+| `show RECORD ITEM ATTEMPT` | those of the row, and the paths that the record has `kept`: `messages`, `sessions` and `trials` |
+| [a stage](../src/minicomb/engine/stages.py) | `step`, `agent`, `items` with their status there, `median_seconds`, `attempts`, `sent_back_by` each check, and to which stages items went, `then` or `back` |
+| a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores` and `reasons` |
+| [a problem](../src/minicomb/engine/shortfall.py) | `why`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
+| files | those `changed`, and which of these were `added` or `deleted`, each with the `count` and the `first` few names |
 
-A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. A run and an item have `ended_at` too. A stage has the last four of these. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
+A run, an item, a row, a turn and a stage also have `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. `seconds` counts all runs of the record. A time such as `started_at` is in seconds since 1970.
 
 This prints each rejected item with the criteria that lack points:
 
