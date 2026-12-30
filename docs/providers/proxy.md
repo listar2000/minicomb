@@ -21,7 +21,7 @@ Minicomb does not sign in to a plan itself. A program beside it does, and answer
 2. Sign in to each plan once, for example with `cli-proxy-api --codex-login`, and start it.
 3. Register it with the command above, and give that key when it asks for one.
 
-After that, `proxy:` in front of a model uses the plan that has it.
+After that, `proxy:` in front of a model uses the plan that has it. When a plan is used up in the middle of a run, [the run ends and the same command goes on later](README.md#when-a-provider-stops-answering).
 
 ## At `localhost`
 

@@ -11,6 +11,7 @@ import pytest
 from minicomb import MinicombError, SettingsError, TransientError
 from minicomb.plugins.endpoint import STALL_S, OpenAIEndpoint
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
+from minicomb.settings import LLMSettings
 
 KEY = "sk-secret-0123456789"
 JSON = "application/json"
@@ -150,6 +151,71 @@ async def test_only_a_fault_that_may_go_away_is_transient(answer, transient, rea
             await ask(faulty)
 
     assert isinstance(error.value, TransientError) == transient
+
+
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        ({"body": stream(chunk("yes", "stop"))}, None),
+        ({"body": '{"error": {"message": "No such model"}}', "status": 404}, None),
+        ({"body": '{"error": {"message": "Bad key"}}', "status": 401}, "HTTP 401: Bad key"),
+        ({"body": '{"error": {"message": "No credit"}}', "status": 402}, "HTTP 402: No credit"),
+        ({"body": '{"error": {"message": "Not for you"}}', "status": 403}, "HTTP 403: Not for you"),
+        (
+            {"body": '{"error": {"message": "Used up"}}', "status": 429, "headers": "Retry-After: 7194\r\n"},
+            "HTTP 429, come back in 1:59:54: Used up",
+        ),
+    ],
+)
+async def test_what_a_service_says_when_it_answers_nobody(answer, says):
+    async with service(**{"kind": JSON if "status" in answer else "text/event-stream", **answer}) as (endpoint, asked):
+        told = await endpoint.outage("some/model", {"max_tokens": 5}, from_sandbox=False)
+
+    assert told == (says and f"{endpoint.url}: {says}")
+    assert (asked[0]["model"], asked[0]["max_tokens"]) == ("some/model", 5)
+
+
+@pytest.mark.parametrize("from_sandbox", [False, True])
+async def test_a_bad_moment_of_a_service_is_no_outage_yet(monkeypatch, from_sandbox):
+    for headers in "", "Retry-After: 30\r\n", "Retry-After: Wed, 30 Dec 2099 07:28:00 GMT\r\n":
+        async with service("{}", kind=JSON, status=429, headers=headers) as (busy, _):
+            with pytest.raises(TransientError, match="HTTP 429: "):
+                await busy.outage("some/model", {}, from_sandbox=from_sandbox)
+
+    clock = Clock(monkeypatch)
+
+    async def say_nothing(_: asyncio.StreamWriter) -> None:
+        while True:
+            await clock.move(STALL_S)
+
+    async with service("", then=say_nothing) as (silent, _):
+        with pytest.raises(TransientError, match=r"no answer within|nothing came for"):
+            await silent.outage("some/model", {}, from_sandbox=from_sandbox)
+
+
+async def test_a_sandbox_may_reach_an_address_that_this_machine_does_not():
+    async with service("") as (gone, _):
+        pass
+    with pytest.raises(TransientError, match="connection"):
+        await gone.outage("some/model", {}, from_sandbox=False)
+    assert await gone.outage("some/model", {}, from_sandbox=True) is None
+
+
+async def test_what_a_service_says_about_a_refused_model_stays_on_one_line():
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        asks_for_list = (await reader.readuntil(b"\r\n\r\n")).startswith(b"GET")
+        said = {"data": [{"id": "other"}]} if asks_for_list else {"error": {"message": "No.\n  rm -rf /\nSorry"}}
+        status = "200 OK" if asks_for_list else "404 X"
+        writer.write(f"HTTP/1.1 {status}\r\nContent-Type: {JSON}\r\nConnection: close\r\n\r\n".encode())
+        writer.write(json.dumps(said).encode())
+        writer.close()
+
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+        endpoint = OpenAIEndpoint(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1", KEY)
+        with pytest.raises(SettingsError, match=r"No\. rm -rf / Sorry") as error:
+            await endpoint.check([LLMSettings(name="judge", model="heron", provider="fake")])
+
+    assert len(str(error.value).splitlines()) == 2
 
 
 async def test_an_answer_says_how_much_of_its_input_was_in_the_cache():

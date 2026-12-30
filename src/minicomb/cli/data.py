@@ -30,6 +30,7 @@ def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now:
         "seconds": round(state.seconds(now), 1),
         **_spent(state.spent),
         "without_price": state.without_price,
+        "provider_down": state.provider_down,
         "models": state.models,
         "last_run": None if last is None else {"seconds": round(last[0], 1), **_spent(last[1])},
         "changed": state.plan.changed,

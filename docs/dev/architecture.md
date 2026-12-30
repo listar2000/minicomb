@@ -57,6 +57,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
 | `engine/step.py` | Private copy, and swapping it in. |
 | `engine/runner.py` | Runs a pipeline over items. |
+| `engine/starts.py` | Whether more items may start, or a provider answers nobody any more. |
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
 | `cli/commands.py` | The command line and its commands. |
 | `cli/doubts.py` | What is probably a mistake in a run that is about to start. |

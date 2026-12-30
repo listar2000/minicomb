@@ -19,6 +19,7 @@ from minicomb.engine.context import (
     Start,
     agent_settings,
     at_end,
+    at_work,
     changing,
     check_works,
     emit,
@@ -437,7 +438,8 @@ def _shown(of: AgentSettings | LLMSettings) -> Iterator[_Shown]:
     shown = _Shown(of)
     outcome, told = "done", None
     try:
-        yield shown
+        with at_work(of):
+            yield shown
         if shown.unfinished:
             outcome, told = "failed", shown.unfinished
     except BaseException as error:

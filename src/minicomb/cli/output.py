@@ -18,7 +18,7 @@ from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import item_page, part_page
-from minicomb.cli.run_page import asked_for, final_page, goes_on
+from minicomb.cli.run_page import asked_for, final_page, goes_on, no_more
 from minicomb.cli.text import (
     ENDLESS,
     MARKS,
@@ -174,6 +174,9 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
             left_behind = "A sandbox that it left behind stops by itself when its `lifetime_s` is over, which is "
             left_behind += f"{hours:g} hours if the settings do not say otherwise."
             lines += map(Text, wrap(left_behind, min(width, READABLE) if height else width))
+    elif phase == "ended" and left and state.provider_down:
+        why = f"{no_more(state)}\n{many(left, 'item')} {'is' if left == 1 else 'are'} left."
+        lines += [Text(line, "yellow") for line in wrap(why, min(width, READABLE) if height else width)]
     elif phase == "ended" and left:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
     if state.count("done"):

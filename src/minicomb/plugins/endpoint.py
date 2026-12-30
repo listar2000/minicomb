@@ -8,6 +8,7 @@ import json
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -17,6 +18,8 @@ from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import LLMSettings
 
 CHECK_S = 10
+LONG_WAIT_S = 10 * 60
+"""When a service says to come back later than this, trying again now is no use."""
 STALL_S = 5 * 60
 ANSWER_S = 60 * 60
 REASON_LENGTH = 1000
@@ -72,14 +75,40 @@ class OpenAIEndpoint:
         for llm in llms:
             if llm.model not in doubts:
                 continue
-            asked = CompletionRequest(llm.model, (Message("user", "Say only: yes"),), options=llm.options)
             try:
                 async with asyncio.timeout(CHECK_S):
-                    await self.complete(asked)
+                    await self._word(llm.model, llm.options)
             except (TransientError, TimeoutError):  # No mistake in the settings, and it may pass until the run asks.
                 continue
             except MinicombError as error:
-                raise SettingsError(f"{doubts[llm.model]}\nIt says: {error}") from error
+                said = " ".join(str(error).split())  # The command line prints an indented line as a command.
+                raise SettingsError(f"{doubts[llm.model]}\nIt says: {said}") from error
+
+    async def outage(self, model: str, options: Mapping[str, Any], *, from_sandbox: bool) -> str | None:
+        """What the service says if it refuses everyone who asks `model`, for example because a plan is used up. None if
+        the model answers, or if what is wrong may be about this one request.
+
+        Raise `TransientError` when it may just be a bad moment. With `from_sandbox`, the question is whether the model
+        answers someone in a sandbox. That one may reach an address that this machine does not, so then a connection
+        that fails here proves nothing.
+        """
+        try:
+            async with asyncio.timeout(STALL_S):
+                await self._word(model, options)
+        except TimeoutError as error:
+            raise TransientError(f"{self.url} gave no answer within {STALL_S} seconds") from error
+        except _Closed as error:
+            return str(error)
+        except TransientError as error:
+            if from_sandbox and isinstance(error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+                return None
+            raise
+        except MinicombError:
+            return None
+        return None
+
+    async def _word(self, model: str, options: Mapping[str, Any]) -> None:
+        await self.complete(CompletionRequest(model, (Message("user", "Say only: yes"),), options=options))
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         client = httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=httpx.Timeout(STALL_S, connect=30))
@@ -129,19 +158,31 @@ class OpenAIEndpoint:
             body = content.decode(errors="replace")
         failure = body.get("error", body) if isinstance(body, dict) else body
         if response.is_error:
-            # A service that says when to come back expects the same request to work then, whatever the status.
-            come_back = "Retry-After" in response.headers
-            return self._error(f"HTTP {response.status_code}", response.status_code, failure, come_back=come_back)
+            what = f"HTTP {response.status_code}"
+            return self._error(what, response.status_code, failure, wait_s=_wait_in(response))
         if isinstance(body, dict) and "error" in body:
             return self._error("no answer", _status_of(failure), failure)
         return self._error(f"HTTP {response.status_code} without a stream; is the url right?", 400, failure)
 
-    def _error(self, what: str, status: int, failure: Any, *, come_back: bool = False) -> MinicombError:
-        transient = come_back or status in (408, 409, 429) or status >= 500
+    def _error(self, what: str, status: int, failure: Any, *, wait_s: float | None = None) -> MinicombError:
+        """`wait_s` is for how long the service wants no more requests, if it says so. It then expects the same request
+        to work, whatever the status."""
         reason = _reason(failure)
         if self.key:  # Some services repeat a key that they refuse.
             reason = reason.replace(self.key, "[secret]")
-        return (TransientError if transient else MinicombError)(f"{self.url}: {what}: {reason[:REASON_LENGTH]}")
+        if wait_s and wait_s > LONG_WAIT_S:
+            what += f", come back in {timedelta(seconds=round(wait_s))}"
+        told = f"{self.url}: {what}: {reason[:REASON_LENGTH]}"
+        if wait_s and wait_s > LONG_WAIT_S:
+            return _Closed(told)
+        if wait_s is not None or status in (408, 409, 429) or status >= 500:
+            return TransientError(told)
+        return (_Closed if status in (401, 402, 403) else MinicombError)(told)
+
+
+class _Closed(MinicombError):
+    """The service refuses more than this one request: the key is not good, no money or plan is left, or it says to come
+    back much later."""
 
 
 @dataclass
@@ -188,6 +229,12 @@ def _models_in(response: httpx.Response) -> list[str]:
         return [model["id"] for model in response.json()["data"]]
     except (ValueError, LookupError, TypeError):
         return []
+
+
+def _wait_in(response: httpx.Response) -> float | None:
+    """For how many seconds a service wants no more requests, if it says so. It may give a date, which counts as 0."""
+    said = response.headers.get("Retry-After")
+    return None if said is None else float(said) if said.isdecimal() else 0
 
 
 def _failure_in(chunk: Mapping[str, Any]) -> Any:

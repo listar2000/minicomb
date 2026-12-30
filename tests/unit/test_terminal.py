@@ -54,6 +54,17 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
         assert shown.count(kind) + left_out == 30
 
 
+def test_why_no_more_items_start_takes_little_room_and_is_whole_afterwards():
+    state = run_of(running("heron"), ItemState("otter", "failed", reason="No."), ItemState("newt"))
+    state.provider_down = {"provider": "proxy", "model": "heron-2", "error": "HTTP 429: " + "It is used up. " * 90}
+
+    lines = plain(live_page(state, 9, 80, 24))
+
+    assert lines[-3].startswith("No more items start, because proxy gives no answers from heron-2: HTTP 429: It")
+    assert lines[-1].endswith("…")
+    assert len(lines) <= 24
+
+
 def test_a_running_item_gets_as_many_lines_as_there_is_room_for():
     problems = tuple(str(Shortfall(name, 1, 5, "", "")) for name in ("clear", "complete", "correct", "consistent"))
     items = [running(f"item-{n}", agent="writer", text="→ bash: ls", problems=problems) for n in range(4)]

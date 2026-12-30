@@ -13,6 +13,7 @@ import tempfile
 import traceback
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -22,6 +23,7 @@ from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.preflight import check_settings
 from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
+from minicomb.engine.starts import Starts
 from minicomb.engine.step import Step
 from minicomb.errors import MinicombError, Reject, SettingsError, instead, nearest
 from minicomb.settings import Settings
@@ -122,7 +124,8 @@ async def run_pipeline(
     """Run `pipeline` once for each folder in `items` and keep the record in `out`. See docs/record.md for resuming.
 
     `items` None gives one item named `item` with an empty workspace. The folders in `items` are never changed.
-    One item's rejection or failure does not stop the others. An item that already ended keeps its status, unless
+    One item's rejection or failure does not stop the others. When a provider answers nobody any more, no more items
+    start, and those that did not are left for the next run. An item that already ended keeps its status, unless
     `again` names that status. `redo` names steps whose saved calls are not reused; an item that called one runs again
     however it ended. `command` is what someone typed to start this, and the record keeps it.
 
@@ -137,7 +140,7 @@ async def run_pipeline(
     redone = await in_thread(_items_that_called, redo, out)
     keys = [key_of(provider) for provider in settings.providers.values()]
     record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
-    if await in_thread(lambda: any(_has_to_run(record.item(id), again, redone) for id in folders)):
+    if await in_thread(partial(has_work, items, out, only=only, again=again, redo=redo)):
         await check_settings(plugins)
     run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
@@ -150,13 +153,15 @@ async def run_pipeline(
             item.restart(forgive=item.status() == "rejected" and "rejected" in again, redo=redo)
         return plan
 
-    async def run_item(id: str) -> None:
+    async def run_item(id: str, starts: Starts) -> None:
         async with at_once:
-            await _run_item(run, id, pipeline, folders[id])
+            if await starts.another():
+                await _run_item(run, id, pipeline, folders[id], starts)
 
     async def run_items(chosen: Sequence[str]) -> None:
+        starts = Starts(run, len(chosen))
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(run_item(id)) for id in chosen]
+            tasks = [group.create_task(run_item(id, starts)) for id in chosen]
             try:
                 if tasks:
                     await asyncio.wait(tasks)
@@ -191,7 +196,7 @@ class _End:
     value: Any = None
 
 
-async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> None:
+async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None, starts: Starts) -> None:
     item = run.record.item(id)
     folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="minicomb-")))
     copies.set(folder)
@@ -208,6 +213,8 @@ async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> N
             if run.stopping:
                 raise asyncio.CancelledError from error
             end = _end_after(error) if not limit.expired() else _End("failed", f"it took longer than {limit_s:g} s")
+            if end.status == "failed":
+                await starts.look_into(error, item)
         # The event first: if a crash separates them, the item runs again, and until then nothing says that it ended.
         run.publish("item_ended", id, status=end.status, reason=end.reason)
         await in_thread(item.end, end.status, end.reason, end.problems, end.value)

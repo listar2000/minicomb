@@ -29,6 +29,8 @@ A record of a run with `ITEMS` needs them each time, so that a command that forg
 
 An item that ended does not run again because its folder changed. The run says so then, and ends with the command that runs it again. The same goes for `--dry`. The page at the end shows all items of the record, also those that had ended before, and what this run took and cost by itself.
 
+A run can also end before all items have started, when a provider [stops answering](providers/README.md#when-a-provider-stops-answering). It says why, and the same command goes on with the rest.
+
 Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
 Two things do not stop at the first Ctrl-C. When the pipeline's own code blocks the event loop, press it again after a second to interrupt that code. When code in a thread is still running, such as a check that hangs, minicomb cannot stop it: `run` tells you two seconds after the run has ended, and another Ctrl-C ends it.
@@ -223,7 +225,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `provider_down` with the `provider`, `model` and `error` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
 | a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |

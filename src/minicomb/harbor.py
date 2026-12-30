@@ -15,6 +15,7 @@ from typing import Any
 from minicomb.engine.context import (
     Start,
     agent_settings,
+    at_work,
     emit,
     emit_usage,
     in_thread,
@@ -81,17 +82,19 @@ async def _solve(
         )
 
     async def body(start: Start | None) -> _Ran:
-        emit("solve_started", agent=name, model=agent_settings(solver.name).model if solver else "")
-        ran = await _run_trials(ws, solver, name, times, replacements)
-        valid = _valid(ran)
-        emit("solve_ended", agent=name, passed=sum(trial.passed for trial, _ in ran), valid=valid, trials=len(ran))
-        if valid < times and not allow_fewer:
-            errors = dict.fromkeys(_error(trial) for trial, _ in ran if not trial.valid)
-            who = f"agent.{solver.name}" if solver else "the task's own solution"
-            raise MinicombError(
-                f"only {valid} of {len(ran)} trials of {who} got a reward, and {times} have to. "
-                f"The others: {'; '.join(errors)}"
-            )
+        settings = agent_settings(solver.name) if solver else None
+        emit("solve_started", agent=name, model=settings.model if settings else "")
+        with at_work(settings):
+            ran = await _run_trials(ws, solver, name, times, replacements)
+            valid = _valid(ran)
+            emit("solve_ended", agent=name, passed=sum(trial.passed for trial, _ in ran), valid=valid, trials=len(ran))
+            if valid < times and not allow_fewer:
+                errors = dict.fromkeys(_error(trial) for trial, _ in ran if not trial.valid)
+                who = f"agent.{solver.name}" if solver else "the task's own solution"
+                raise MinicombError(
+                    f"only {valid} of {len(ran)} trials of {who} got a reward, and {times} have to. "
+                    f"The others: {'; '.join(errors)}"
+                )
         return ran
 
     arguments = {
