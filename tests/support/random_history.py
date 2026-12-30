@@ -210,7 +210,7 @@ class Work:
         crashing = asyncio.create_task(self._crash(step.get("crash") or []))
         working = asyncio.create_task(self._step(self.main, step))
         try:
-            if self.maker.lose and step.get("lose") is not None:
+            if step.get("lose") is not None:
                 await asyncio.wait([working], timeout=step["lose"])
                 if not working.done():
                     return await self._lose(working)
@@ -228,7 +228,7 @@ class Work:
 
     async def _lose(self, working: asyncio.Task[CommitId]) -> None:
         """F1 to F4: a new machine has all that the last save held, and whatever else it has is whole."""
-        saved = await self.maker.lose(self.item.history.whole)
+        save_began = await self.maker.lose(self.item.history.whole)
         await asyncio.wait([working], timeout=0.2)
         assert not working.done() or not working.exception(), f"F4: {working}"
         await self.item.history.close()
@@ -236,15 +236,16 @@ class Work:
         await asyncio.gather(working, return_exceptions=True)
         self.item.history = await self._make()
         assert await self.item.begin(self.first) in self.item.trees
-        made = list(self.item.trees)
+        made, seen = list(self.item.trees), self.item.seen
         here = {commit for commit, there in zip(made, await self.item.history.has(made), strict=True) if there}
-        assert not {commit for commit in saved if commit in made} - here, "the last save held a commit that is gone"
+        safe = {commit for commit in made if seen.get(commit, save_began) < save_began - 1}
+        assert not safe - here, "the last save held a commit that is gone"
         for commit in made:
             if commit not in here:
                 del self.item.trees[commit]
         for commit in list(self.item.trees)[-20:]:
             await self.item.check(commit)
-        self.main = next((commit for commit in reversed(saved) if commit in here), next(iter(self.item.trees)))
+        self.main = next(reversed(self.item.trees))
         self.count["machines lost"] += 1
 
     async def _step(self, at: CommitId, step: Step) -> CommitId:

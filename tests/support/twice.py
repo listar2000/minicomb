@@ -12,6 +12,7 @@ import re
 import shlex
 import tarfile
 import tempfile
+import time
 import warnings
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -44,14 +45,16 @@ class Maker(Protocol):
     """Kill what works for this history outside this process, in the middle of what it does. It has to go on by
     itself. None if there is nothing."""
 
-    lose: Callable[[History], Awaitable[Sequence[CommitId]]] | None
-    """End its machine without a warning, and give the commits that the last save holds. None if it has no machine."""
+    async def lose(self, history: History) -> float:
+        """End its machines without a warning, and say when its last save began, as `time.monotonic` counts. A commit
+        that was there a second before that is in the save."""
+        ...
 
     async def outside(self, history: History, command: str) -> str:
         """The output of a command that runs where the views of this history run, but in none of them."""
         ...
 
-    async def make(self, record: Path) -> History:
+    async def make(self, record: Path, on_lost: Callable[[str], None] = ...) -> History:
         """The history of the item with this folder. If the folder had one already, it goes on."""
         ...
 
@@ -107,6 +110,8 @@ class Item:
     history: History
     trees: dict[CommitId, Tree] = field(default_factory=dict)
     """What each commit has to hold."""
+    seen: dict[CommitId, float] = field(default_factory=dict)
+    """When each of them was found to be complete, as `time.monotonic` counts."""
     uncertain: dict[CommitId, dict[str, bytes]] = field(default_factory=dict)
     """Files of which only the kind of their lines is known, because a process went on writing until the commit."""
     digests: dict[frozenset[tuple[str, File | Link]], str] = field(default_factory=dict)
@@ -186,6 +191,7 @@ class Item:
             if found.get(name) != expected.get(name)
         }
         assert not different, f"the commit differs in (found, expected): {different}"
+        self.seen.setdefault(commit, time.monotonic())
 
     async def check_digest(self, commit: CommitId, patterns: Patterns = None) -> None:
         """C3: equal files have the same digest, and others another one."""
