@@ -115,7 +115,7 @@ class Reply:
     folder: str = "."
 
 
-REPLIES = [
+TURNS = [
     # What it may write
     Reply("W1", "changed, added and gone", D, "echo -n 3 > d/a; rm d/b; echo -n 4 > c", {"d/a": "3", "c": "4"}),
     Reply("W1", "only what is covered", D, "echo -n 3 > d/a; rm d/b", {**D, "d/a": "3"}, ("d/a",), ["d/b"]),
@@ -210,7 +210,7 @@ REPLIES = [
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize("case", REPLIES, ids=named)
+@pytest.mark.parametrize("case", TURNS, ids=named)
 async def test_what_becomes_of_a_reply(shared, tmp_path, case):
     at = await commit_of(shared, case.given, tmp_path)
     view = await shared.open(at, case.sees, case.writes, folder=case.folder)
