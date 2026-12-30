@@ -1,4 +1,4 @@
-"""Runs an agent's turns in its sandbox, in the same way for every harness."""
+"""Runs an agent's turns in its view, in the same way for every harness."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import suppress
 from typing import Any
 
+from minicomb.engine.line import OpenView
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, Sandbox, TurnEvent
 from minicomb.providers import ProviderSettings
@@ -18,16 +19,7 @@ STOP_LIMIT_S = 10
 REASON_LENGTH = 1000
 """How much of an explanation goes into an error. Some services answer with a whole web page."""
 
-STOPPING = f"{MEMORY}.stopping"
-"""A file that is there while a turn is being stopped."""
-
-SETUP = """\
-set -euo pipefail
-command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; }
-"""
-
 STOP = f"""\
-touch {STOPPING}
 kill -INT -- -"$PROCESS"
 for _ in {{1..{STOP_LIMIT_S * 10}}}; do
     kill -0 "$PROCESS" 2> /dev/null || break
@@ -36,20 +28,20 @@ done
 """
 
 
-def setup_of(harness: Harness) -> str:
-    """What the image of an agent's sandbox needs."""
-    return SETUP + harness.install
-
-
 class HarnessChat:
     """One conversation of an agent. Each turn is one run of the harness's program."""
 
     def __init__(
-        self, harness: Harness, sandbox: Sandbox, agent: AgentSettings, provider: ProviderSettings, endpoint: Endpoint
+        self,
+        harness: Harness,
+        view: OpenView | Sandbox,
+        agent: AgentSettings,
+        provider: ProviderSettings,
+        endpoint: Endpoint,
     ) -> None:
         """`endpoint` is what was made from the `provider` of the agent."""
         self._harness = harness
-        self._sandbox = sandbox
+        self._view = view
         self._name = agent.harness
         self._key = endpoint.key
         self._variables = {
@@ -71,7 +63,7 @@ class HarnessChat:
         """
         output = _Output()
         running = asyncio.create_task(
-            self._sandbox.exec(self._command(), cwd=WORKSPACE, env=self._variables, stdin=message, on_output=output.add)
+            self._view.exec(self._command(), cwd=WORKSPACE, env=self._variables, stdin=message, on_output=output.add)
         )
         running.add_done_callback(lambda _: output.end())
         reading = asyncio.create_task(self._read(output, on_event))
@@ -87,7 +79,6 @@ class HarnessChat:
                     await self._interrupt(output.process)
             raise
         finally:
-            # This also kills what the turn has left, because a call that is stopped here has not ended by itself.
             running.cancel()
             reading.cancel()
             await asyncio.gather(running, reading, return_exceptions=True)
@@ -99,7 +90,7 @@ class HarnessChat:
         if self._harness.session is None:
             return []
         entries = []
-        for line in (await self._sandbox.exec(f"cat {MEMORY}/{self._harness.session}")).stdout.split("\n"):
+        for line in (await self._view.exec(f"cat {MEMORY}/{self._harness.session}")).stdout.split("\n"):
             with suppress(ValueError):  # The program may have been killed while it wrote the last one.
                 entries.append(json.loads(line))
         return [entry for entry in entries if isinstance(entry, dict)]
@@ -108,11 +99,8 @@ class HarnessChat:
         """The command for a turn. Its first line of output is the ID of the program's process."""
         before = f"{MEMORY}.before-{self._remembered}"
         script = f"MEMORY={MEMORY}\nexport -n {' '.join(self._variables)}\necho $$\n{self._harness.run}"
-        # `set -m` gives the program a process group of its own, so that all of it can be interrupted. The command of a
-        # turn that is being stopped does not end by itself, because only then what it started is killed with it. So the
-        # program runs in the background: bash itself would end with one that an interrupt has killed.
+        # `set -m` gives the program a process group of its own, so that all of it can be interrupted.
         return f"""\
-rm -f {STOPPING}
 if [[ -e {before} ]]; then  # The same turn failed earlier.
     rm -rf {MEMORY} && cp -a {before} {MEMORY}
 else
@@ -121,10 +109,7 @@ fi || exit
 program={shlex.quote(script)}
 set -m
 bash -c "$program" <&0 &
-wait $!
-code=$?
-[[ ! -e {STOPPING} ]] || sleep {STOP_LIMIT_S * 2}
-exit $code"""
+wait $!"""
 
     async def _read(self, output: _Output, on_event: Callable[[TurnEvent], None]) -> TurnEvent | None:
         """Pass the events of a turn on, and return how it ended."""
@@ -147,8 +132,8 @@ exit $code"""
         return end.text
 
     async def _interrupt(self, process: int) -> None:
-        with suppress(MinicombError):  # The sandbox may have ended. Whatever still runs is killed next.
-            await self._sandbox.exec(STOP, env={"PROCESS": str(process)}, timeout_s=STOP_LIMIT_S * 2)
+        with suppress(MinicombError):  # Whatever still runs ends with the view's turn.
+            await self._view.exec(STOP, env={"PROCESS": str(process)}, timeout_s=STOP_LIMIT_S * 2)
 
     def _hide(self, text: str) -> str:
         # Before the text is cut, because a part of a key is not recognised later.

@@ -21,6 +21,7 @@ from minicomb.cli.text import (
     flow,
     in_short,
     is_json,
+    listed,
     many,
     needed_in_all,
     pad,
@@ -75,6 +76,8 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
 def _head(item: ItemState, now: float, width: int) -> list[Text]:
     mark, style = MARKS[item.status]
     figures = [Text(duration(item.seconds(now))), Text(cost(item)), Text(f"{tokens(item.tokens)} tokens", "dim")]
+    if item.machines_lost:
+        figures.append(Text(f"{many(item.machines_lost, 'machine')} lost", "yellow"))
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     head = flow([name, Text(item.status, style), *figures], width)
     if item.status == "running":
@@ -208,9 +211,19 @@ def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> li
     if turn.trials:
         lines.append(Text(f"  {_trials(turn.trials)}"))
     lines += _did(turn, now, width, is_verdict=is_verdict)
+    for kind, told in _FILES.items():
+        if turn.files and turn.files[kind]["count"]:
+            lines += [Text(f"  {line}", "dim") for line in wrap(f"{told}: {listed(turn.files[kind], 20)}", width - 2)]
     if turn.error:
         lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(turn.error, width - 4)]
     return lines
+
+
+_FILES = {
+    "changed": "changed",
+    "put_back": "put back, because its `writes` does not cover it",
+    "left_out": "not kept, because its `writes` does not cover it",
+}
 
 
 def _who(turn: Turn, now: float, width: int) -> list[Text]:

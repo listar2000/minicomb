@@ -211,7 +211,7 @@ async def solve_with_keys(world, file: str):
 
     @step
     async def pipeline(ws):
-        ws.write(file, "")
+        await ws.write(file, "")
         await solve(ws, Agent("solver"), times=1, allow_fewer=True)
 
     world.agent("solver")
@@ -246,8 +246,8 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     async def pipeline(ws):
         monkeypatch.setenv(NAME, later)  # The record would not know this one.
         trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
-        ws.write("told.txt", trials.trials[0].error)
-        return trials.logs.read("trial-1/agent.log")
+        await ws.write("told.txt", trials.trials[0].error)
+        return await trials.logs.read("trial-1/agent.log")
 
     world.agent("solver")
     settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))

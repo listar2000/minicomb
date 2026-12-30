@@ -1,19 +1,30 @@
-"""A run that is killed at any moment, and the next one, which goes on from there."""
+"""A run that is killed, stopped or loses its machine at any moment, and the next one, which goes on from there."""
 
 import asyncio
+import contextlib
+import hashlib
 import itertools
+import json
 import os
+import random
+import signal
 import sys
-import tempfile
+import threading
+import time
 
 import pytest
 
-from minicomb import step
-from minicomb.engine.context import Start, save_start, saved_call
-from minicomb.engine.record import open_record
-from tests.support.world import KEY, World
+from minicomb import Agent, Reject, check, step
+from minicomb.engine.context import save_turn, saved_call
+from minicomb.engine.record import Record, open_record
+from minicomb.engine.runner import run_pipeline
+from minicomb.harbor import solve
+from tests.support.machine import history_for
+from tests.support.world import KEY, World, write_files
 
-WRITES = {"open", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.symlink", "shutil.rmtree"}
+pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+
+WRITES = {"open", "os.link", "os.mkdir", "os.remove", "os.rename", "os.rmdir", "os.symlink", "shutil.rmtree"}
 
 
 def pipeline_in(world):
@@ -28,56 +39,68 @@ def pipeline_in(world):
 
     @step
     async def draft(ws):
-        async def loop(start):
-            files = (start.files if start else ws).fork()
-            for attempt in range(start.attempts if start else 0, 2):
+        async def loop(mine, start):
+            for attempt in range(start or 0, 2):
                 number = work("attempt")
-                files.write("draft.md", f"by {number}" if attempt == 0 else files.read("draft.md") + ", twice")
-                await save_start(Start(files, attempt + 1))
-            ws.adopt(files)
+                await mine.write("draft.md", f"by {number}" if not attempt else await mine.read("draft.md") + ", twice")
+                await save_turn(mine, attempt + 1)
 
         await saved_call("writer.work", ws, {}, loop)
 
     @step
     async def publish(ws):
         work("publish")
-        ws.write("page.md", f"The key is {KEY}.")
-        ws.remove("draft.md")
+        await ws.write("page.md", f"The key is {KEY}.")
+        await ws.remove("draft.md")
 
     @step
     async def pipeline(ws):
         forks = [ws.fork() for _ in range(2)]
         for fork in forks:
             await draft(fork)
-        ws.adopt(forks[1])
+        await ws.copy("draft.md", of=forks[1])
         await publish(ws)
-        return [fork.read("draft.md") for fork in forks]
+        return [await fork.read("draft.md") for fork in forks]
 
     return pipeline
+
+
+def in_a_process(work):
+    """Do `work` in a copy of this process, and return its exit code, or less than 0 for the signal that ended it."""
+    if child := os.fork():
+        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    try:
+        work()
+        os._exit(0)
+    except BaseException:
+        sys.excepthook(*sys.exc_info())
+    finally:
+        os._exit(1)
+
+
+def die():
+    os.kill(os.getpid(), signal.SIGKILL)
 
 
 def killed(world, moment):
     """Run the pipeline in a process that dies when it writes to the record for the `moment`-th time. Return whether it
     got that far."""
-    if child := os.fork():
-        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9
     writes = itertools.count(1)
 
     def watch(event, arguments):
         in_record = event in WRITES and any(str(world.out) in str(argument) for argument in arguments[:2])
         if in_record and next(writes) == moment:
-            os._exit(9)
+            die()
 
-    sys.addaudithook(watch)
-    try:
+    def run():
+        sys.addaudithook(watch)
         asyncio.run(world.run_one(pipeline_in(world)))
-    finally:
-        os._exit(0)
+
+    return in_a_process(run) == -signal.SIGKILL
 
 
-@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
-def test_a_run_that_is_killed_at_any_moment_goes_on_from_there(world, monkeypatch):
-    monkeypatch.setattr(tempfile, "tempdir", str(world.folder))  # A killed run leaves its private copies there.
+@pytest.mark.timeout(200)
+def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
     for moment in itertools.count(1):
         world = World(world.folder.parent / f"killed at {moment}")
         world.folder.mkdir()
@@ -95,3 +118,169 @@ def test_a_run_that_is_killed_at_any_moment_goes_on_from_there(world, monkeypatc
         assert len(done) <= 5 + 1, (moment, done, "only the work that was interrupted is done again")
         assert not [*world.out.rglob(".*")], "nothing unfinished is left"
     assert moment > 50
+
+
+BIRDS = "heron", "owl", "wren"
+
+
+def paid_pipeline_in(world):
+    """Three loops at once, a command, a step that rejects, trials, and a step that is saved whole. Each time that
+    something is paid for, `work.log` gets the place of the call, and which of its turns that was."""
+    log = world.folder / "work.log"
+
+    async def work(place, number=1):
+        with log.open("a") as lines:
+            lines.write(f"{place} {number}\n")
+        await asyncio.sleep(random.uniform(0, 0.02))
+
+    @check(writes="seen.txt")
+    async def three_lines(ws):
+        found = len((await ws.read("draft.md")).split())
+        await ws.write("seen.txt", f"{found} lines")
+        if found < 3:
+            yield f"draft.md has {found} lines and needs 3"
+
+    @step(writes="draft.md")
+    async def draft(ws):
+        await Agent("writer").work(ws, "Write draft.md.", until=[three_lines], attempts=9, writes="draft.md")
+
+    @step
+    async def doubt(ws):
+        await work("doubt")
+        await ws.write("doubts.md", "Is an owl a bird?")
+        raise Reject("not sure", version=ws.version)
+
+    @step
+    async def publish(ws):
+        await work("publish")
+        await ws.write("page.md", await ws.read("all.txt"))
+
+    @step
+    async def pipeline(ws):
+        await asyncio.gather(*(draft(ws.at(bird)) for bird in BIRDS))
+        await ws.run(f"echo run 1 >> '{log}'; cat */draft.md > all.txt", writes="all.txt")
+        try:
+            await doubt(ws)
+        except Reject as rejection:
+            doubts = await rejection.version.read("doubts.md")
+        trials = await solve(ws, Agent("solver"), times=2)
+        await publish(ws)
+        return [doubts, trials.passes]
+
+    async def writer(turn):
+        lines = turn.read("draft.md").split() if turn.exists("draft.md") else []
+        bird = turn.read("bird.txt")
+        place = "draft" if bird == "heron" else f"draft#{1 + BIRDS.index(bird)}"
+        await work(f"{place}/writer.work", len(lines) + 1)
+        turn.write("draft.md", " ".join([*lines, f"{bird}-{len(lines) + 1}"]) + "\n")
+
+    async def trial(run):
+        await work("solve")
+        return 1
+
+    world.agent("writer", writer)
+    world.agent("solver")
+    world.trials(trial)
+    return pipeline
+
+
+def note_what_is_there(world):
+    """Write into `work.log` how many turns of each call never have to be paid for again."""
+    item = world.out / "items/item"
+    machine = item / "machine.json"
+    save = json.loads(machine.read_text())["save"] if machine.exists() else None
+    home = f"home-{hashlib.sha256(str(item / 'history').encode()).hexdigest()}"
+    saves = [world.folder / "saves" / name for name in (home, save and save["id"]) if name]
+    held = {commit for path in saves if path.exists() for commit in json.loads(path.read_text())}
+    there = {}
+    for call in Record(world.out).saved_calls("item"):
+        left = call if world.history == "copies" else call.left_with(held)
+        if left:
+            there[call.place] = len(left.turns) or 1
+    with (world.folder / "work.log").open("a") as lines:
+        lines.write(f"there {json.dumps(there)}\n")
+
+
+def go_on(world, how, after_s):
+    """Run the pipeline in a process of its own, and break it off after so many seconds, if it has not ended by then.
+    Whenever it breaks off, `work.log` gets what is there."""
+
+    async def run():
+        pipeline = paid_pipeline_in(world)
+        running = asyncio.ensure_future(run_pipeline(pipeline, world.items, world.out, world.settings))
+        if how != "kill":
+            await asyncio.wait([running], timeout=after_s)
+            if not running.done() and how == "lose":
+                world.lose_machines()
+                note_what_is_there(world)
+            elif not running.done():
+                running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
+
+    def work():
+        if how == "kill":  # From a thread, so that it can come in the middle of anything.
+            timer = threading.Timer(after_s, die)
+            timer.daemon = True
+            timer.start()
+        asyncio.run(run())
+
+    code = in_a_process(work)
+    assert code in (0, -signal.SIGKILL), "see above for what it raised"
+    if not has_ended(world):
+        note_what_is_there(world)
+
+
+def has_ended(world):
+    return (world.out / "items/item/outcome.json").exists()
+
+
+def check_work(world):
+    """Nothing is paid for again that was in the record, and on the machine, when the item broke off. Return how often
+    it did."""
+    there, broken = {}, 0
+    log = (world.folder / "work.log").read_text().splitlines()
+    for line in log:
+        place, _, told = line.partition(" ")
+        if place == "there":
+            there, broken = json.loads(told), broken + 1
+        else:
+            assert int(told) > there.get(place, 0), (line, there, log)
+    return broken
+
+
+@pytest.mark.timeout(3600)
+@pytest.mark.parametrize("history", ["copies", "machine"])
+def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history, monkeypatch):
+    """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""
+    if history == "machine":
+        monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    seed, breaks = int(os.environ.get("MINICOMB_SEED", 1)), int(os.environ.get("MINICOMB_BREAKS", 12))
+    choose = random.Random(seed)
+
+    def new_world(name):
+        new = World(world.folder.parent / f"{history}-{name}")
+        new.folder.mkdir()
+        new.history = history
+        write_files(new.items / "item", {f"{bird}/bird.txt": bird for bird in BIRDS})
+        return new
+
+    first = new_world("whole")
+    began = time.monotonic()
+    asyncio.run(run_pipeline(paid_pipeline_in(first), first.items, first.out, first.settings))
+    whole_s = time.monotonic() - began
+    whole = first.outcomes()["item"]
+    assert whole.status == "done", whole.reason
+    assert whole.files["page.md"].split()[:3] == ["heron-1", "heron-2", "heron-3"]
+
+    broken = items = 0
+    while broken < breaks:
+        items += 1
+        world = new_world(items)
+        while not has_ended(world):
+            go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s))
+        broken += check_work(world)
+        assert world.outcomes()["item"] == whole, (seed, items)
+        assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
+        assert not open_record(world.out).machines()
+    print(f"{broken} breaks in {items} items")
