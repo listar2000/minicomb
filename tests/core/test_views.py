@@ -83,6 +83,22 @@ async def test_an_agent_cannot_overwrite_what_it_does_not_see(world):
     assert not world.turns("writer")
 
 
+async def test_a_hidden_file_stays_when_an_agent_makes_one_of_the_same_name(world):
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", sees="facts/", writes="page.md")
+
+    def writer(turn):
+        turn.write("secret.md", "Mine.")
+        turn.write("page.md", "Rain.")
+
+    world.agent("writer", writer)
+    files = {"facts/size.md": "9", "secret.md": "Hidden."}
+    item = await world.run_one(pipeline, files)
+
+    assert item.files == {**files, "page.md": "Rain."}, item.reason
+
+
 async def test_what_an_agent_may_not_write_is_put_back_and_it_is_told(world):
     @check
     def long_enough(ws):

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from minicomb.engine import trees
-from minicomb.engine.commits import Commit, Commits, Held, hold
+from minicomb.engine.commits import Commit, Commits, Held, OnMade, hold
 from minicomb.engine.history import (
     Bring,
     Change,
@@ -48,6 +48,10 @@ from minicomb.workspace import Files, KeptFolder, Ran, Version, Workspace
 _MOST_COLLECTED = 4_000_000
 """How many bytes a line collects before it makes a commit of them."""
 
+_QUICK = 1_000_000
+"""How much of a text is encoded in one go, and how many bytes are cleaned and hashed outside of a thread. More would
+hold up everything else."""
+
 
 @dataclass(frozen=True)
 class Command:
@@ -71,6 +75,8 @@ class _Item:
     secrets: Secrets
     repeat: Repeat
     run: Run
+    on_made: Callable[[], OnMade]
+    """Called when a commit of the pipeline's own code begins, for what is to be told about it once it is there."""
 
 
 @dataclass(frozen=True)
@@ -190,24 +196,30 @@ class _Line(_Files):
             self.check_open()
             yield
 
-    async def write(self, folder: str, name: str, content: bytes) -> None:
-        content = self.item.secrets.clean_content(content)
-        file = File("", len(content), hashlib.sha256(content).hexdigest())
+    async def write(self, folder: str, name: str, content: str | bytes) -> None:
+        def clean() -> tuple[bytes, File]:
+            encoded = _encoded(name, content) if isinstance(content, str) else content
+            cleaned = self.item.secrets.clean_content(encoded)
+            return cleaned, File("", len(cleaned), hashlib.sha256(cleaned).hexdigest())
+
+        cleaned, file = clean() if len(content) < _QUICK else await in_thread(clean)
 
         def change(tree: dict[str, File]) -> Change:
             _check_folder(tree, folder)
             real = trees.real_name(tree, self.item.secrets.clean(name), folder=folder)
             trees.write(tree, real, file)
-            return Write(real, content)
+            return Write(real, cleaned)
 
-        await self._change(change, size=len(content))
-        self.item.commits.keep(file.hash, content)
+        await self._change(change, size=len(cleaned))
+        self.item.commits.keep(file.hash, cleaned)
 
     async def copy(self, folder: str, source: str, to: str, *, of: Files, of_folder: str) -> None:
         if isinstance(of, KeptFolder):
             await self.bring(folder, of.place(of_folder, source), to)
             return
         assert isinstance(of, _Files)
+        if of.item is not self.item:
+            raise MinicombError(_OF_ANOTHER)
         given = None if of is self else of.now()
         theirs = await self.item.commits.tree(given) if given else None
 
@@ -242,6 +254,7 @@ class _Line(_Files):
             target = _place(tree, folder, self.item.secrets.clean(to))
             _check_whole(folder, target, not source.is_dir())
             after = Commit(new_id(), [self.now()])
+            after.on_made = self.item.on_made()
             after.changes = [Bring(source, target)]
             await self._check_change(tree, await self.item.commits.tree(after))
             self.at = after
@@ -273,12 +286,12 @@ class _Line(_Files):
         async with self._changing():
             onto = await self.item.commits.make(self.now())
             if base.id == end.id:
-                return Committed(onto)
+                return Committed(onto, parent=onto)
             ids = [await self.item.commits.make(commit) for commit in (base, end)]
             done = await self.item.commits.history.land(onto, *ids, new_id(), only=only, folder=folder)
             if done.commit != onto:
                 self.at = Commit(done.commit)
-            return done
+            return replace(done, parent=onto, lands=None if done.commit in (onto, end.id) else end.id)
 
     async def _change(
         self, change: Callable[[dict[str, File]], Change | Held], *, needs: Sequence[Commit] = (), size: int = 0
@@ -293,6 +306,7 @@ class _Line(_Files):
             await self._check_change(before, after)
             if not self.at.is_open:
                 self.at = Commit(new_id(), [self.at], is_open=True)
+                self.at.on_made = self.item.on_made()
             self.at.changes.append(done)
             self.at.needs += needs
             self.at.size += size
@@ -319,10 +333,13 @@ class _Line(_Files):
 # For the engine and the pipeline side. Each `Workspace` and `Version` here is of one item, on a line of this module.
 
 
-def main_workspace(history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run) -> Workspace:
+def main_workspace(
+    history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run, on_made: Callable[[], OnMade]
+) -> Workspace:
     """The workspace of an item, which starts from the commit `at`. `run` does what its `run` is asked, and that of
-    every workspace that comes from it, by calling `run_command` on a branch."""
-    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run), Commit(at)))
+    every workspace that comes from it, by calling `run_command` on a branch. `on_made` is called when the pipeline's
+    own code begins to change files, and what it returns gets the commit of these changes."""
+    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run, on_made), Commit(at)))
 
 
 @contextmanager
@@ -467,9 +484,21 @@ async def open_view(
     line = _line(ws)
     at = line.now()
     line.check_asked(await line.item.commits.tree(at), ws.folder, sees)
-    beside = {name: await _reading(files) for name, files in (reading or {}).items()}
+    beside = {name: await _reading(files, ws) for name, files in (reading or {}).items()}
     spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
     return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))
+
+
+def check_own(files: Workspace | Version, ws: Workspace) -> None:
+    """Raise `MinicombError` when files are not of the item that `ws` belongs to."""
+    if _files(files).item is not _line(ws).item:
+        raise MinicombError(_OF_ANOTHER)
+
+
+_OF_ANOTHER = (
+    "a workspace or version of another item was given, and an item can use only its own; give the files as a `Path` on "
+    "this computer instead"
+)
 
 
 class OpenView:
@@ -517,22 +546,23 @@ class OpenView:
         return done
 
     async def keep(self) -> Committed:
-        """End the turn, and land what changed since `update`. The names are those of `View.commit`."""
+        """End the turn, and land what changed since `update`, also before a `pause`."""
         done = await self.pause()
-        await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
-        return done
+        landed = await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
+        return replace(landed, put_back=done.put_back, left_out=done.left_out)
 
     async def close(self) -> None:
         """End what still runs. Closing twice is fine."""
         await self._view.close()
 
 
-async def _reading(files: Path | Version | Workspace) -> Path | Reading:
+async def _reading(files: Path | Version | Workspace, ws: Workspace) -> Path | Reading:
     if isinstance(files, Path):
         return files
     source = _source(files)
     if isinstance(source, KeptFolder):
         return source.path / files.folder
+    check_own(files, ws)
     return Reading(await commit_of(files), files.folder)
 
 
@@ -555,6 +585,14 @@ def _line(ws: Workspace) -> _Line:
 
 
 # Names
+
+
+def _encoded(name: str, text: str) -> bytes:
+    try:
+        return b"".join(text[at : at + _QUICK].encode() for at in range(0, len(text), _QUICK))
+    except UnicodeEncodeError as error:  # Models write half an emoji in JSON.
+        half = error.object[error.start]
+        raise FileProblem(f"{name} cannot be written, because {half!r} in its text is no whole character") from None
 
 
 def _place(tree: Tree, folder: str, name: str, *, follow_last: bool = False) -> str:

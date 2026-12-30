@@ -20,8 +20,10 @@ type EventKind = Literal[
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
     "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
-    "committed",  # commit: str, its ID, changed, put_back and left_out: what became of the files in a turn, a check or
-    # a step, each with the count: int and the first: list[str] of the names, as in `history.Committed`
+    "committed",  # the fields of `history.Committed`, where changed, added, deleted, put_back and left_out each have a
+    # count: int and the first: list[str] of the names. An item begins with one that has no parent. Then there is one
+    # for what became of the files in a turn, a command, a check or a step, and one for each commit of the pipeline's
+    # own code. When a line lands, it may be a commit that an earlier event has named.
     "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM, model: str

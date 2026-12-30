@@ -3,6 +3,7 @@ stand now."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import inf
@@ -87,6 +88,32 @@ class Part(Spent):
         return bool(self.agent) and not self.attempt
 
 
+@dataclass(frozen=True)
+class ItemVersion:
+    """A version of the files of an item, and what made it."""
+
+    id: str
+    at: float
+    run: int
+    """As in `Part`."""
+    by: Literal["input", "turn", "command", "check", "code", "landing"]
+    """What made it: the item's own folder, a turn of an agent, a command, a check, the step's own code, or a call that
+    landed beside what others had done meanwhile."""
+    step: str
+    call: str | None
+    """What `Event.call` says."""
+    agent: str
+    """Whose turn it was, or for the landing of a loop, its agent."""
+    part: Part | None
+    """The part in which that was, if there is one. For a landing, it is the last one of the call."""
+    parent: str | None
+    """The version that this one follows, or None for the first one."""
+    lands: str | None
+    """For a landing, the last version of what landed."""
+    files: Mapping[str, Mapping[str, Any]]
+    """What the event says of the files `changed`, `added` and `deleted`: how many there are, and the first names."""
+
+
 type _Key = tuple[str, str | int | None]
 """A step, and a call or a turn in it."""
 
@@ -104,6 +131,7 @@ class Parts:
         self.put_back: dict[str, Mapping[str, Any]] = {}
         """For each step that changed files of the step around it which it does not write, their names. These changes
         ended with it."""
+        self._versions: dict[str, ItemVersion] = {}
         self._parts: list[Part] = []
         self._run = 0
         self._ended = True
@@ -117,6 +145,8 @@ class Parts:
         """The part that each call began last. It is saved after that has ended."""
         self._turns: dict[_Key, Turn] = {}
         """The turns that go on."""
+        self._checking: set[_Key] = set()
+        """The calls whose checks run."""
         self._last_at = 0.0
         for event in events:
             self.apply(event)
@@ -125,6 +155,12 @@ class Parts:
     def parts(self) -> list[Part]:
         """In the order they started."""
         return sorted(self._parts, key=lambda part: part.started_at)
+
+    @property
+    def versions(self) -> list[ItemVersion]:
+        """In the order they were made. A check that says what it `sees` works on a copy with nothing else in it. What
+        it makes there is no version of the item, but what lands of it is."""
+        return [*self._versions.values()]
 
     @property
     def begun(self) -> list[Part]:
@@ -144,6 +180,12 @@ class Parts:
         step, data = event.step or "", event.data
         here = step, event.call or event.turn
         part, turn = self._open.get(here), self._turns.get((step, event.turn))
+        if event.kind == "checks_started":
+            self._checking.add(here)
+        elif event.kind == "checks_ended":
+            self._checking.discard(here)
+        elif event.kind == "committed":
+            self._add_version(event, part, turn)
         match event.kind:
             case "item_started":
                 self._stop(event.at)  # Its machine was lost.
@@ -212,6 +254,31 @@ class Parts:
                 _end(part, part.ended_at or event.at)
                 part.outcome, part.error = data["outcome"], data["error"]
 
+    def _add_version(self, event: Event, part: Part | None, turn: Turn | None) -> None:
+        """Add a version, if this is the first time that it is named."""
+        data, step = event.data, event.step or ""
+        checking = (step, event.call or event.turn) in self._checking
+        if data["commit"] in self._versions or data["commit"] == data["parent"]:
+            return
+        if checking and data["parent"] not in self._versions:
+            return
+        by: Any = "code"
+        if turn:
+            by = "turn"
+        elif checking:
+            by = "check"
+        elif data["lands"]:
+            by, part = "landing", self._last.get((step, event.call)) if event.call else None
+        elif not event.step:
+            by = "input"
+        elif re.fullmatch(r"run(#\d+)?", event.call or ""):
+            by = "command"
+        agent = turn.agent if turn else part.agent if part and by == "landing" else ""
+        files = {kind: data[kind] for kind in ("changed", "added", "deleted")}
+        self._versions[data["commit"]] = ItemVersion(
+            data["commit"], event.at, self._run, by, step, event.call, agent, part, data["parent"], data["lands"], files
+        )
+
     def _stop(self, at: float) -> None:
         """The run ends. What an item did when it was cut off did not fail, although each step says so."""
         if self._ended:
@@ -225,6 +292,7 @@ class Parts:
         self._open.clear()
         self._last.clear()
         self._turns.clear()
+        self._checking.clear()
         self._ended = True
 
     def _begin(self, event: Event, agent: str = "", attempt: int = 0, attempts: int = 0) -> Part:

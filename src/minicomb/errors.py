@@ -18,15 +18,15 @@ class MinicombError(Exception):
 class Reject(MinicombError):
     """Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
 
-    `problems` are the problems still open, if checks found any. `version` has the files of the last attempt when a loop
-    ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
+    `problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the
+    last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
     """
 
     def __init__(self, reason: str, *, problems: Sequence[str] = (), version: Version | None = None) -> None:
         # `str`, because `raise Reject(error)` is an easy slip.
         self.reason = str(reason)
         super().__init__(self.reason)
-        self.problems = tuple(map(str, problems))
+        self.problems = (problems,) if isinstance(problems, str) else tuple(map(str, problems))
         self.version = version
 
 

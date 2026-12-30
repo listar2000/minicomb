@@ -21,6 +21,7 @@ from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
+from minicomb.engine.secrets import Secrets
 from minicomb.engine.waiting import in_thread
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import Checker, CheckResult
@@ -912,3 +913,90 @@ async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_w
     item = await world.run_one(pipeline)
 
     assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})
+
+
+async def test_a_check_is_made_again_when_the_default_of_an_argument_changes(world):
+    now = {"minimum": 1}
+
+    def long_enough():
+        @check
+        def is_long(ws, minimum=now["minimum"]):
+            if len(ws.read("page.md").split()) < minimum:
+                yield f"page.md needs {minimum} words"
+
+        return is_long
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [long_enough()])
+        if now["minimum"] == 1:
+            raise RuntimeError("a bug in the first run")
+        return report.passed
+
+    await world.run_one(pipeline, {"page.md": "Herons."})
+    now["minimum"] = 5
+    assert (await world.run_one(pipeline, {"page.md": "Herons."})).value is False
+
+
+async def test_a_text_as_the_problems_of_a_rejection_is_one_problem(world):
+    @step
+    async def pipeline(ws):
+        raise Reject("not good enough", problems="no photo")
+
+    assert (await world.run_one(pipeline)).problems == ("no photo",)
+
+
+OTHERS = {
+    "copy": lambda ws, other: ws.copy("page.md", of=other.version),
+    "reading": lambda ws, other: Agent("writer").work(ws, "Write.", reading={"other": other.version}),
+    "work": lambda ws, other: Agent("writer").work(other, "Write."),
+    "run": lambda ws, other: other.run("ls"),
+    "value": lambda ws, other: hand_back(ws, other.version),
+}
+
+
+@step
+async def hand_back(ws, version):
+    return version
+
+
+@pytest.mark.parametrize("use", OTHERS)
+async def test_the_files_of_another_item_are_refused_in_one_sentence(world, use):
+    world.agent("writer")
+    known, is_known, is_over = [], asyncio.Event(), asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        if await ws.exists("page.md"):
+            known.append(ws)
+            is_known.set()
+            await is_over.wait()
+            return
+        await is_known.wait()
+        try:
+            await OTHERS[use](ws, known[0])
+        finally:
+            is_over.set()
+
+    items = await world.run(pipeline, {"one": {"page.md": "Rain."}, "two": {}})
+
+    assert items["one"].status == "done"
+    assert "an item can use only its own; give the files as a `Path`" in items["two"].reason
+
+
+async def test_a_large_file_is_written_without_holding_up_the_others(world, monkeypatch):
+    others_go_on, clean = threading.Event(), Secrets.clean_content
+
+    def clean_slowly(secrets, content):
+        assert len(content) < 1_000_000 or others_go_on.wait(10), "nothing else went on"
+        return clean(secrets, content)
+
+    monkeypatch.setattr(Secrets, "clean_content", clean_slowly)
+
+    @step
+    async def pipeline(ws):
+        asyncio.get_running_loop().call_later(0.05, others_go_on.set)
+        await ws.write("large.txt", "é" * 1_500_000)
+        return len(await ws.read("large.txt"))
+
+    assert (await world.run_one(pipeline)).value == 1_500_000
