@@ -42,7 +42,7 @@ A finished task is in `runs/first/results/<item>/task/`. Beside it are all three
 
 ## Source
 
-Terminal-Gym, section 4.1.3 of [the report on MiniMax-M2](https://arxiv.org/abs/2605.26494), which made its tasks from Stack Overflow. The report describes the steps without prompts, so we adapt those of [SETA](https://github.com/camel-ai/seta), a similar process with open code. Most numbers are ours. [The notes](NOTES.md) compare them.
+Terminal-Gym, section 4.1.3 of [the report on MiniMax-M2](https://arxiv.org/abs/2605.26494), which made its tasks from Stack Overflow. The report describes the steps without prompts, so we adapt those of [SETA](https://github.com/camel-ai/seta), a similar process with open code. Most numbers are ours. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

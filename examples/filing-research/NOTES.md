@@ -16,13 +16,15 @@ The task is graded by [code](grade.py). The answer has to be right, in any usual
 
 ## Where we differ from the source
 
-The source is Chroma's [page about Context-1](https://www.trychroma.com/research/context-1) and [its code](https://github.com/chroma-core/context-1-data-gen/tree/0685d48a2bb864972f5968a4d30fd44a47c3b554). What is not here follows it. We did not compare the results with Chroma's.
+The source is Chroma's [page about Context-1](https://www.trychroma.com/research/context-1) and [its code](https://github.com/chroma-core/context-1-data-gen/tree/0685d48a2bb864972f5968a4d30fd44a47c3b554). These are the main differences. We did not compare the results with Chroma's.
 
 | In the source | Here |
 | --- | --- |
 | 1,707 companies, 20 of them listed in the code | 43: 15 of the 20, and 28 that we chose from the same trades |
 | Filings from sec.gov, cut item by item | A published copy, cut as a whole: annual, quarterly and current reports with their press releases |
 | Search by meaning and by words, with a reranker | [One command](tool/filings.py) that counts words and matches patterns, the same for authors and solver |
+| Claude Sonnet 4.5 writes, and Claude Opus 4.5 verifies | Other models, and the verifier is of another family than the author |
+| At most 20 turns to explore | The prompt names this limit, and nothing enforces it |
 | Clues should need "at least a few search attempts" | Code tests this, with one search for each sentence |
 | A task whose quotes are not found is dropped | The agent gets five attempts |
 | | The verifier also looks for words that contradict a clue, and such a clue is written again, twice at most |

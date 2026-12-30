@@ -17,7 +17,7 @@ A solver has two commands, `tool list` and `tool call NAME '{"argument": "value"
 
 ## Where we differ from the source
 
-What is not here follows the [paper](https://arxiv.org/abs/2602.10090).
+These are the main differences from the [paper](https://arxiv.org/abs/2602.10090).
 
 | In the source | Here | Why |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ What is not here follows the [paper](https://arxiv.org/abs/2602.10090).
 | Sample data that makes every task possible (App. A.3) | At least ten times the records | Look-alikes, history, and more than one list of the app shows |
 | FastAPI, SQLAlchemy and MCP | MCP and `sqlite3` | Less code. Ours also refuses bad input |
 | A model judges the evidence, with four outcomes (§3.3.1) | Code alone: 1 or 0, and no reward if the verifier itself breaks off | A finished task needs no model. The paper finds this less robust (§6.2), so each task is proven first |
-| Each new try starts from nothing (App. A.3) | Five tries in one session, whose next message is the error | The author can run what it writes |
+| Each new try starts from nothing, and the best of five is taken (App. A.3) | Five tries in one session, whose next message is the error. After that, the item is given up | The author can run what it writes |
 | The agent makes one call at each step (App. A.4) | The commands `tool list` and `tool call` in a shell | Any agent with a terminal can use them |
 
 Ours are also the drawn day and names, the solution, the near miss, the three Harbor checks, one repair, and the trials. The source never proves that a task can be done, or that its verifier refuses wrong work.

@@ -21,16 +21,18 @@ The grader runs in a sandbox of its own that gets only the files that were hande
 
 ## Where we differ from the source
 
-The numbers in brackets are sections of the [Beam report](https://arxiv.org/abs/2611.26358). What is not here follows it.
+The numbers in brackets are sections of the [Beam report](https://arxiv.org/abs/2611.26358). These are the main differences.
 
 | In the report | Here | Why |
 | --- | --- | --- |
 | The builder makes the image too (4.1.10) | The image and the grader are ours | Nothing that an agent wrote runs beside the grader's key |
 | Eight checks in code and nine judged criteria, without their names (4.1.10) | The same numbers and themes, and **our own checks and criteria** | |
 | The filter drops what it refuses, and keeps about 42 percent (4.1.10) | The author may repair it, up to three times. **The five classes of defects are ours** | |
+| The filter is of another model family than the judge of the gate (4.1.10) | By default, both are the same model, so the filter shows less | |
 | Work that the judge of the goal refuses counts against the rubric (4.1.10) | Work that is right in the main but lacks a part is no finding | It can fairly fall on either side of 80 percent |
 | The grader is a judge with tools that scores each criterion by itself (4.1.10) | It has no tools and gets all criteria in one question. Code shows it where to look | It costs less |
 | Nothing about criteria that decide alone | A missed decisive criterion gives 0 | Right figures cannot make up for the wrong decision |
+| Duplicates are removed (4.1.6) | They are not | There are few inputs |
 | Tasks that are too easy are dropped (4.1.3) | The pass rate is in the result, and nothing is dropped | The report gives no limit |
 
 The threshold of 80 percent, the least shares of the points and the three tries of the solver are ours too, because the report does not say its own. The numbers are the defaults of `office_work` in [`pipeline.py`](pipeline.py).

@@ -14,7 +14,7 @@ For a reader who wants more than [the overview](README.md): each step, where we 
 
 ## Where we differ from the sources
 
-The steps are those of MiniMax. Where its report has no detail, we follow [SETA](https://github.com/camel-ai/seta). What is not here is the same.
+The steps are those of MiniMax. Where its report has no detail, we follow [SETA](https://github.com/camel-ai/seta). These are the main differences.
 
 | In the source | Here | Why |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ On 2026-12-29 and 2026-12-30, with DeepSeek V4.1 Flash as the solver. The costs 
 
 Two more threads, which are no longer here, were rejected early: one as trivial, and one for its specification.
 
-Read the failures before you call a task hard. In the third row, two of the three tries that failed missed a rule that has to be found on the machine, as intended. The third ran out of time, because a command that stops the mail system never returned.
+Read the failures before you call a task hard. In the third row, four tries failed over two variants. Two missed a rule that has to be found on the machine, as intended. One saw the rule, but not all the mails that it needed. The last ran out of time, because a command that stops the mail system never returned.
 
 ## Where the threads come from
 

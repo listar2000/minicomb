@@ -15,7 +15,7 @@ Within a stage, an agent may repair its work until the checks pass. After stage 
 
 ## Where we differ from the paper
 
-What is not here follows section 3 of the [paper](https://arxiv.org/abs/2609.22068).
+These are the main differences from section 3 of the [paper](https://arxiv.org/abs/2609.22068).
 
 | In the paper | Here | Why |
 | --- | --- | --- |
