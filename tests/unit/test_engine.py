@@ -880,3 +880,17 @@ async def test_a_write_after_the_end_of_a_step_is_not_lost_in_silence(world, how
 
     item = await world.run_one(pipeline)
     assert item.value or "written" not in late, (item, late)
+
+
+async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_was_killed_at_its_end(world):
+    @step
+    async def pipeline(ws):
+        await ws.write("page.md", "Herons wade.")
+        raise Reject("no photo of a heron")
+
+    assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
+
+    (world.out / "items/item/outcome.json").unlink()  # As if it was killed before it wrote this.
+    item = await world.run_one(pipeline)
+
+    assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})
