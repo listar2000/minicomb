@@ -51,7 +51,7 @@ def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[
 
 def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: int = 0, written: int = 0) -> Usage:
     in_cache = {"cache_read_tokens": read, "cache_write_tokens": written}
-    return Usage(input_tokens, output_tokens, cost_usd, from_price_list=True, is_sum=True, **in_cache)
+    return Usage(input_tokens, output_tokens, cost_usd, is_estimate=True, is_sum=True, **in_cache)
 
 
 async def test_a_turn_reports_texts_tools_and_what_it_spent():

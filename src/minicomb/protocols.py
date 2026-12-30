@@ -34,8 +34,8 @@ class Usage:
     cost_usd: float | None = None
     """None when nobody says what it cost, also when only a part of the cost is known. Minicomb then works it out from
     the tokens and public prices, if there is one for the model."""
-    from_price_list: bool = False
-    """Whether `cost_usd` comes from a list of prices, and not from the service's answers."""
+    is_estimate: bool = False
+    """Whether `cost_usd` may differ from what the service asks, because it comes from someone else's list of prices."""
     cache_read_tokens: int = 0
     """How many of the `input_tokens` the service still knew from an earlier request. They cost much less."""
     cache_write_tokens: int = 0

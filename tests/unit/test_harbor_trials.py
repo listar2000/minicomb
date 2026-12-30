@@ -75,7 +75,7 @@ def spent(
 
 def told(input_tokens: int, output_tokens: int, cost_usd: float | None, cached: int = 0) -> Usage:
     """What a trial says about it."""
-    return Usage(input_tokens, output_tokens, cost_usd, cache_read_tokens=cached, from_price_list=True, is_sum=True)
+    return Usage(input_tokens, output_tokens, cost_usd, cache_read_tokens=cached, is_estimate=True, is_sum=True)
 
 
 SPENT = spent(500, 90, 0.5)

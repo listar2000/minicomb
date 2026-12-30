@@ -42,7 +42,7 @@ SETTLES = line("agent_settled")
 
 def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: int = 0, written: int = 0) -> Usage:
     in_cache = {"cache_read_tokens": read, "cache_write_tokens": written}
-    return Usage(input_tokens, output_tokens, cost_usd, from_price_list=True, **in_cache)
+    return Usage(input_tokens, output_tokens, cost_usd, **in_cache)
 
 
 async def read(printed: str) -> list[TurnEvent]:

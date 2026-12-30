@@ -1,8 +1,11 @@
 """What a run says about its cost when the service says nothing, as a proxy in front of a subscription plan does."""
 
+import json
+
 import pytest
 
 from minicomb import LLM, Agent, step
+from minicomb.cli import main
 from minicomb.engine.prices import price_of
 from minicomb.engine.record import open_record
 from minicomb.protocols import Completion, TurnEvent, Usage
@@ -21,20 +24,44 @@ def test_the_price_of_a_model_is_found_under_the_names_that_services_give_it():
         assert price_of(REQUEST, name) == price
     assert price_of(REQUEST, "claude-haiku-5.5") == price_of(REQUEST, "claude-haiku-5-5")
     assert price_of(REQUEST, "claude-opus-5-6[1m]") == price_of(REQUEST, "claude-opus-5-6")
-    assert price_of(REQUEST, f"openai.{KNOWN}", "bedrock")
+    assert price_of(REQUEST, "deepseek/deepseek-v4-flash-0731") == price_of(REQUEST, "deepseek-v4-flash")
+    for name in (
+        f"openai.{KNOWN}",
+        "us.anthropic.claude-opus-5-6",
+        "anthropic.claude-haiku-4-5-20251001-v1:0",
+        "openai.gpt-oss-120b-1:0",
+    ):
+        assert price_of(REQUEST, name, "bedrock"), name
 
 
 @pytest.mark.parametrize(
-    "name", ["", "some/bird", "gpt-99", f"{KNOWN}-bird", "claude-haiku-5-5-max", f"openai.{KNOWN}"]
+    ("name", "service"),
+    [
+        ("", ""),
+        ("some/bird", ""),
+        ("gpt-99", ""),
+        (f"{KNOWN}-bird", ""),
+        ("claude-haiku-5-5-max", ""),
+        ("anthropic/claude-opus-5.5-fast", ""),
+        ("claude-opus-5.6:batch", ""),
+        ("DeepSeek-R1-Distill-Llama-8B", ""),
+        (f"openai.{KNOWN}", ""),
+        (KNOWN, "bedrock"),
+        ("us.anthropic.claude-opus-5-6-fast", "bedrock"),
+    ],
 )
-def test_no_model_gets_the_price_of_another(name):
-    assert price_of(REQUEST, name) is None
+def test_no_model_gets_the_price_of_another(name, service):
+    assert price_of(REQUEST, name, service) is None
 
 
-def test_what_was_in_the_cache_costs_less():
-    whole, cached = price_of(REQUEST, KNOWN), price_of(Usage(10_000, 1_000, cache_read_tokens=9_000), KNOWN)
-    assert whole and cached and cached < whole / 2
-    assert price_of(Usage(10, 1, cache_read_tokens=11), KNOWN) is None, "these numbers cannot be"
+def test_what_was_read_from_the_cache_costs_less_and_what_was_written_to_it_more():
+    model = "claude-opus-5-6"
+    read = Usage(10_000, 1_000, cache_read_tokens=9_000)
+    whole, cached = price_of(REQUEST, model), price_of(read, model)
+    written = price_of(Usage(10_000, 1_000, cache_write_tokens=9_000), model)
+    assert whole and cached and written
+    assert cached < whole < written
+    assert price_of(Usage(1_000, 1_000, cache_read_tokens=9_000), model) == cached, "counted beside the input"
 
 
 def test_many_short_requests_do_not_cost_as_much_as_a_long_one():
@@ -49,12 +76,12 @@ def test_many_short_requests_do_not_cost_as_much_as_a_long_one():
     ("said", "service", "estimated"),
     [
         (Usage(100, 20, 0.25), "", False),
-        (Usage(100, 20, 0.25, from_price_list=True), "", True),
-        (Usage(100, 20, 0.25, from_price_list=True), "vercel", False),
+        (Usage(100, 20, 0.25, is_estimate=True), "", True),
+        (Usage(100, 20, 0.25, is_estimate=True), "vercel", True),
         (Usage(100, 20), "", True),
         (Usage(100, 20), "vercel", True),
     ],
-    ids=["the service says it", "a list says it", "the list of that service", "nobody says it", "nor there"],
+    ids=["the service says it", "a list says it", "also at vercel", "nobody says it", "nor at vercel"],
 )
 async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeypatch, said, service, estimated):
     async def complete(self, request, *, on_text=None):
@@ -82,7 +109,7 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
     assert world.state.without_price == []
 
 
-async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world, monkeypatch):
+async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world, monkeypatch, capsys):
     async def read(self, output):
         yield TurnEvent("usage", usage=Usage(100, 20))
         yield TurnEvent("reply", "Done.")
@@ -101,3 +128,27 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     assert state.without_price == ["painter/bird"]
     assert (state.tokens, state.cost_usd) == (360, price_of(Usage(100, 20), KNOWN))
     assert (state.spent.some_cost_estimated, state.spent.some_cost_unknown) == (True, True)
+    assert main(["show", str(world.out), "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["without_price"], shown["some_cost_estimated"]) == (["painter/bird"], True)
+
+
+async def test_what_an_item_spent_in_an_earlier_run_stays_an_estimate(world, monkeypatch):
+    async def complete(self, request, *, on_text=None):
+        return Completion("Done.", Usage(100, 20) if request.model.startswith("judge") else Usage(1, 1, 0.5))
+
+    @step
+    async def pipeline(ws, fails: bool):
+        await LLM("judge" if fails else "editor").ask("Is it good?")
+        if fails:
+            raise ValueError("a bug")
+
+    monkeypatch.setattr(FakeEndpoint, "complete", complete)
+    world.llm("judge", [], model=f"judge/{KNOWN}")
+    world.llm("editor", [])
+    for world.arguments["fails"] in True, False:
+        await world.run_one(pipeline)
+
+    item = world.state.items["item"]
+    assert (item.status, item.some_cost_estimated) == ("done", True)
+    assert item.cost_usd == pytest.approx(0.5 + (price_of(Usage(100, 20), KNOWN) or 0))

@@ -66,7 +66,7 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 
 ## What to look out for
 
-- **The cost.** Give what the service says, or None. If your program works it out from a list of prices, set `from_price_list`. Without a cost, minicomb [estimates it](../providers/README.md#what-it-costs) from the tokens, so say how many of them were in the cache, and set `is_sum` if the numbers are those of several requests.
+- **The cost.** Give what the service says, or None. If your program works it out from a list of prices that may not be those of the service, set `is_estimate`. Without a cost, minicomb [estimates it](../providers/README.md#what-it-costs) from the tokens, so say how many of them were in the cache, and set `is_sum` if the numbers are those of several requests.
 - **Files that configure the program.** A workspace may come from anywhere. Settings, hooks or instructions that the program finds there could send the key away, so turn all of that off.
 - **Output word by word.** Let the program print whole messages, or drop the rest in the sandbox with `grep`. With a few hundred agents at once, each word that reaches minicomb keeps your machine busy.
 - **Requests for permission.** Nobody is there to answer.

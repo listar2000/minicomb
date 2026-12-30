@@ -140,7 +140,6 @@ def _usage(spent: Mapping[str, Any], has_price: bool) -> Usage:
         input_tokens=spent["input"] + spent["cacheRead"] + spent["cacheWrite"],
         output_tokens=spent["output"],
         cost_usd=spent["cost"]["total"] or None if has_price else None,
-        from_price_list=True,
         cache_read_tokens=spent["cacheRead"],
         cache_write_tokens=spent["cacheWrite"],
     )

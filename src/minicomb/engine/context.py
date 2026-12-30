@@ -217,16 +217,11 @@ def emit(kind: EventKind, **data: Any) -> None:
 
 
 def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
-    """Add a `usage` event for what an agent, LLM or solver spent, with an estimate when nobody said what it cost.
-
-    A program that knows the service also has its prices, so its list is as good as the service's word. At any other
-    address, what a list says is an estimate too: a request on a subscription plan, for example, has no price.
-    """
-    service = settings().provider(agent.provider).service
-    cost_usd, estimated = usage.cost_usd, usage.from_price_list and not service
+    """Add a `usage` event for what an agent, LLM or solver spent, with an estimate when nobody said what it cost."""
+    cost_usd, is_estimate = usage.cost_usd, usage.is_estimate
     if cost_usd is None:
-        cost_usd = price_of(usage, agent.model, service)
-        estimated = cost_usd is not None
+        cost_usd = price_of(usage, agent.model, settings().provider(agent.provider).service)
+        is_estimate = cost_usd is not None
     emit(
         "usage",
         agent=agent.name,
@@ -236,7 +231,7 @@ def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
         cost_usd=cost_usd,
-        estimated=estimated,
+        estimated=is_estimate,
     )
 
 
