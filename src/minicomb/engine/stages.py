@@ -16,7 +16,8 @@ from minicomb.engine.events import Event, ItemState, Spent, Status
 from minicomb.engine.parts import Part, Parts
 
 type Name = tuple[str, str]
-"""A step, without the pipeline's own around it, and who works there. Either can be empty."""
+"""A step, without the pipeline's own around it, and who works there: an agent, or `checks` on their own. Either can be
+empty."""
 
 
 @dataclass
@@ -103,8 +104,13 @@ class Stages:
 
     def _ways(self) -> dict[str, list[Part]]:
         """The parts of each item, and a step that has just begun, unless an item before this one did more in it. That
-        is still to come then, and the step itself is no stage."""
-        ways = {id: history.parts for id, history in self._histories.items()}
+        is still to come then, and the step itself is no stage. Neither is one whose own code broke in an earlier run of
+        the item."""
+        ways = {
+            id: [part for part in parts if part.number or part.outcome == "done" or part.run == parts[-1].run]
+            for id, history in self._histories.items()
+            for parts in [history.parts]
+        }
         within = {f"{_name(part)[0]}{'/' if part.number else ''}" for way in ways.values() for part in way}
         for id, history in self._histories.items():
             for part in history.begun:
@@ -115,7 +121,8 @@ class Stages:
 
 def _name(part: Part) -> Name:
     # A step that an item runs again has a number behind its name. A loop can begin with its checks, without its agent.
-    return re.sub(r"#\d+", "", part.step.partition("/")[2]), part.agent or (part.call or "").rpartition(".work")[0]
+    agent = part.agent or (part.call or "").rpartition(".work")[0] or ("checks" if part.call else "")
+    return re.sub(r"#\d+", "", part.step.partition("/")[2]), agent
 
 
 def _in_order(ways: Iterable[Sequence[Part]]) -> list[Name]:

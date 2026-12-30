@@ -138,7 +138,7 @@ def _card(
 
 def _named(state: RunState, stage: Stage) -> tuple[str, str]:
     """What a stage is called, and the step around it, if there is one."""
-    if stage.agent or any(part.number for parts in stage.parts.values() for part in parts):
-        return clean(stage.agent) or "checks", clean(stage.step)
+    if stage.agent:
+        return clean(stage.agent), clean(stage.step)
     around, _, name = stage.step.rpartition("/")
     return clean(name or state.pipeline), clean(around)

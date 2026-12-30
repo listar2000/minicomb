@@ -119,7 +119,7 @@ async def test_stages_at_the_same_time_stand_in_one_column(world):
     await world.run_one(pipeline)
 
     _, stages = read(world)
-    scout, painter, writer, checks = (("", name) for name in ("scout", "painter", "writer", ""))
+    scout, painter, writer, checks = (("", name) for name in ("scout", "painter", "writer", "checks"))
     assert columns(stages) == {scout: 0, painter: 1, writer: 1, checks: 2}
     assert stages[scout].then == {painter: 1, writer: 1}
     assert stages[painter].then == stages[writer].then == {checks: 1}
@@ -432,19 +432,28 @@ async def test_an_item_can_be_cut_off_at_several_stages(world):
 
 
 async def test_a_run_that_goes_on_with_an_item_did_not_send_it_back(world):
-    """It asks the LLM again, and finds the loop again that it saved."""
+    """It asks the LLM again, and finds the loop again that it saved. Where the code broke in the first run is no stage
+    any more."""
+    disk_is_full = True
 
     @step
     async def pipeline(ws):
+        if disk_is_full:
+            raise OSError("no space left")
         await LLM("scout").ask("Where?")
         await Agent("writer").work(ws, "Write.")
         await Agent("painter").work(ws, "Paint.")
+        await verify(ws, [])
 
     world.llm("scout", lambda _: "Here.")
     for agent in ("writer", "painter"):
         world.agent(agent, lambda turn: "Done.")
+    await world.run(pipeline, {"heron": {}})
+    assert {name: stage.items for name, stage in read(world)[1].items()} == {("", ""): {"heron": "failed"}}
+
+    disk_is_full = False
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
-    scout, writer, painter = ("", "scout"), ("", "writer"), ("", "painter")
+    scout, writer, painter, checks = (("", name) for name in ("scout", "writer", "painter", "checks"))
 
     _, stages = read(world)
     assert stages[painter].items == {"heron": "waiting"}
@@ -453,9 +462,9 @@ async def test_a_run_that_goes_on_with_an_item_did_not_send_it_back(world):
     await world.run(pipeline, {"heron": {}})
 
     _, stages = read(world)
-    assert columns(stages) == {scout: 0, writer: 1, painter: 2}
-    assert [len(stage.parts["heron"]) for stage in stages.values()] == [2, 1, 2]
-    assert [stage.then for stage in stages.values()] == [{writer: 1}, {painter: 1}, {}]
+    assert columns(stages) == {scout: 0, writer: 1, painter: 2, checks: 3}
+    assert [len(stage.parts["heron"]) for stage in stages.values()] == [2, 1, 2, 1]
+    assert [stage.then for stage in stages.values()] == [{writer: 1}, {painter: 1}, {checks: 1}, {}]
     assert not any(stage.back for stage in stages.values())
 
 
