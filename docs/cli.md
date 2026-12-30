@@ -193,7 +193,7 @@ Try it again:
   minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
-The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
+The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. `writer#2` is the writer's second loop in that step. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
 
 A row that did not come to its own end says why, such as `failed: the service is down`, and one whose checks stopped at the first problem names those that did not run.
 
@@ -203,7 +203,7 @@ Below that is what the last checks found. When that does not fit on the screen, 
 
 ## The page of an attempt
 
-`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. Then come the checks, and what they found:
+`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. If a judge had to answer again, the page says why. Then come the checks, and what they found:
 
 ```text
 ✗ otter   1 problem   row 4   draft   attempt 3 of 3   4:20   $0.24
@@ -245,9 +245,9 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 | Of | Fields |
 | --- | --- |
 | [a run](../src/minicomb/engine/events.py) | `record`, `pipeline`, `phase` (`live`, `ended`, or `died` if its process did), `counts` of items by status, `items`, `stages`, `models` with the agents that worked with each, `without_price`, `no_more` with the reason if no more items started because several in a row [failed for it](providers/README.md#when-a-provider-stops-answering), `last_run` with what the last one took if there were others, `resume`, the command that goes on with it if items wait or failed, and `sandboxes_left`, the IDs of those that no run could stop, by item, each with its provider |
-| [an item](../src/minicomb/engine/events.py) | `id`, `status`, `reason`, `problems`, `checks` with what the last ones found, `returned`, `folders` with the path of each [folder](record.md) that is there, `machines_lost`, `place` and `cut_off` with where it is or was when the run stopped, `text` with the end of what its agent does now, `retrying`, and `last_at`, when something last happened in it |
+| [an item](../src/minicomb/engine/events.py) | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found, `returned`, `folders` with the path of each [folder](record.md) that is there, `machines_lost`, `place` and `cut_off` with where it is or was when the run stopped, `text` with the end of what its agent does now, `retrying`, and `last_at`, when something last happened in it |
 | `show RECORD ITEM` | those of the item, `history` with the rows of its page, `versions` of its files, `spent_by` each agent, and `put_back` with the files that a step changed and that its `writes` does not cover |
-| [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step`, `agent`, `attempt`, `status`, `problems`, `results` of its checks, and `turns`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |
+| [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step` with those around it, such as `field_guide/draft`, `agent`, `attempt`, `status` (`running`, `done`, `rejected`, `failed` or `stopped`; one that passed is `done`), `problems`, `results` of its checks, and `turns`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |
 | [a version](../src/minicomb/engine/parts.py) | `id`, who or what it was made `by`, `step`, `agent`, `part`, the number of its row, `parent`, the version that it follows, and `files` |
 | `show RECORD ITEM ATTEMPT` | those of the row, and the paths that the record has `kept`: `messages`, `sessions` and `trials` |
 | [a stage](../src/minicomb/engine/stages.py) | `step`, `agent`, `items` with their status there, `median_seconds`, `attempts`, `sent_back_by` each check, and to which stages items went, `then` or `back` |
