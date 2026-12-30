@@ -649,12 +649,17 @@ async def test_the_files_that_patterns_cover(shared, tmp_path):
 async def test_fetching_leaves_out_links_that_lead_away(shared, tmp_path):
     files = {"d/run": RUN, "d/in": Link("e/x"), "d/e/x": "2", "d/none": Link("missing"), f"d/{ODD}": "4"}
     away = {"a": "1", "d/up": Link("../a"), "d/etc": Link("/etc/passwd"), "d/out": Link("../../a")}
+    away |= {"d/whole": Link(".."), "d/e/whole": Link("..")}  # Out of `d` or to `d` itself, and never out of the top.
     at = await commit_of(shared, {**files, **away}, tmp_path / "given")
     for number, (some, folder) in enumerate([(None, "."), (None, "d"), (("e/", "in", "up"), "d"), (("!d/e/",), ".")]):
         to = tmp_path / str(number)
         to.mkdir()
         await shared.history.fetch(at, some, to, folder)
-        assert look_at(to) == model.fetch(shared.trees[at], some, folder)
+        fetched = look_at(to)
+        assert fetched == model.fetch(shared.trees[at], some, folder)
+        if some is None:
+            whole = {name for name in fetched if name.endswith("whole")}
+            assert whole == ({"d/whole", "d/e/whole"} if folder == "." else {"e/whole"})
 
 
 async def test_an_item_that_goes_on_gets_the_commit_that_it_had(maker, tmp_path):
