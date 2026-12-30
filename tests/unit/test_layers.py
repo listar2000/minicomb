@@ -85,6 +85,19 @@ async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
     assert (await view.exec(f"find / -xdev -not -path '/proc/*' \\( {either} \\)")).stdout == ""
 
 
+async def test_a_view_does_not_notice_that_others_open_and_close(view):
+    """S10. The tar of Debian 12 fails if the ctime of a file changes while it reads, and `git diff-index` names it."""
+    await view.exec("echo 1 > a")
+    at, look = (await view.commit(new_id())).commit, "stat -c 'names %h, inode %i, ctime %z' a"
+    before = (await view.exec(look)).stdout
+    other = await view.history.open(at, ViewSpec())
+    await other.exec("true")
+    opened = (await view.exec(look)).stdout
+    await other.close()
+    await asyncio.sleep(1)
+    assert [opened, (await view.exec(look)).stdout] == [before, before]
+
+
 async def test_a_command_that_takes_too_long_ends_its_box_and_no_file_is_lost(view):
     ended = await view.exec("(while :; do echo >> written; done) & echo mine > a; sleep 100", timeout_s=2)
     assert ended.exit_code == 124
@@ -119,13 +132,53 @@ async def test_a_command_that_comes_after_its_turn_does_nothing(view):
             await machine.ask(do, view=view.id, box=1, **given)
 
 
+async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
+    """F1 and F7. The first try waits for the disk, its connection breaks, and it is asked again."""
+    machine, held = await view.history.views.running(), tmp_path / "held"
+    slow = tmp_path / "bin" / "sync"
+    slow.parent.mkdir()
+    slow.write_text(f"#!/bin/bash\ntouch {held}\nwhile [ -e {held} ]; do sleep 0.01; done\n")
+    slow.chmod(0o755)
+    path = {"PATH": f"{slow.parent}:{os.environ['PATH']}"}
+    first = asyncio.create_task(machine.sandbox.exec(layers.HELPER, stdin=layers._request("name_safe", {}), env=path))
+    while not held.exists():
+        await asyncio.sleep(0.01)
+    await view.exec("touch a")
+    made = (await view.commit(new_id())).commit
+    second = asyncio.create_task(machine.ask("name_safe"))
+    await asyncio.wait([second], timeout=2)  # It may wait for the first.
+    while not first.done():
+        held.unlink(missing_ok=True)
+        await asyncio.sleep(0.01)
+    assert made in (await second)["commits"]
+    assert made in json.loads((machine.sandbox.place / "safe.json").read_text())
+
+
+async def test_an_upload_that_broke_off_does_not_stay_on_the_disk(view, monkeypatch):
+    """It may be as large as the workspace, and this may happen many times on one machine."""
+    machine, at = await view.history.views.running(), (await view.commit(new_id())).commit
+    upload = machine.sandbox.upload
+
+    async def breaking(source: Path, target: str) -> None:
+        monkeypatch.undo()
+        await upload(source, target)
+        raise TransientError("the connection broke")
+
+    monkeypatch.setattr(machine.sandbox, "upload", breaking)
+    await view.history.change(at, [Write("big", bytes(2 << 20))], big := new_id())
+    assert (await (await view.history.open(big, ViewSpec())).exec("wc -c < big")).stdout == f"{2 << 20}\n"
+    await asyncio.sleep(1)  # What is discarded is deleted in the background.
+    left = await machine.sandbox.exec("cd /mc/; find . -path ./data -prune -o -size +1M -print")
+    assert not left.stdout
+
+
 async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
     """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
     await view.exec("echo 1 > a; echo 1 > b")
     first = await view.commit(new_id())
     place = Path(view.history.views.machine.place) / "views" / view.id
-    answer = json.loads((place / "view.json").read_text())["answers"][first.commit]
-    decision = {"id": first.commit, "answer": answer, "beside": []}
+    done = json.loads((place / "view.json").read_text())["answers"][first.commit]
+    decision = {"id": first.commit, "done": done, "beside": []}
     (place / "decision.json").write_text(json.dumps(decision))
     await view.exec("echo 2 > a; rm b")
     second = await view.commit(new_id())
@@ -136,7 +189,7 @@ async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the
 
 KILLED_AT = """
 import signal
-FILES = "rename link remove mkdir rmdir chmod chown removexattr"
+FILES = "rename link symlink remove mkdir rmdir truncate utime setxattr removexattr"
 STEPS = {"open", "subprocess.Popen", *(f"os.{do}" for do in FILES.split())}
 def kill_at_a_step(do):
     real = globals()[do]
@@ -275,6 +328,28 @@ except RuntimeError:
     assert (await view.exec("echo lives")).stdout == "lives\n"
 
 
+async def test_a_folder_that_an_earlier_turn_left_moves_file_by_file(view):
+    """OverlayFS could note that it was renamed, but nobody here would read that. So it refuses, and `mv` copies."""
+    await view.exec("mkdir d; echo 1 > d/a; echo 1 > d/b")
+    before = (await view.commit(new_id())).commit
+    renamed = await view.exec("""python3 -c "import os; os.rename('d', 'e')" """)
+    assert "cross-device" in renamed.stderr
+    assert not (await view.exec("mv d e && echo 2 > e/a")).exit_code
+    end = await view.commit(new_id())
+    assert [end.added.first, end.deleted.first] == [("e/a", "e/b"), ("d/a", "d/b")]
+    for at, seen in (before, "d/a:1\nd/b:1\n"), (end.commit, "e/a:2\ne/b:1\n"):
+        assert (await (await view.history.open(at, ViewSpec())).exec("grep -r . | sort")).stdout == seen
+
+
+async def test_what_is_too_deep_for_a_commit_is_not_lost_in_silence(view):
+    """W1. Whether the commit has the file or `left_out` names it is left open."""
+    deep = "import os\nfor _ in range(50): os.mkdir('d' * 100); os.chdir('d' * 100)\nopen('deep', 'w').close()"
+    assert not (await view.exec(f'echo 1 > a; python3 -c "{deep}"')).exit_code
+    end = await view.commit(new_id())
+    assert end.changed.count + end.left_out.count == 2
+    assert await view.history.read(end.commit, "a") == b"1\n"
+
+
 async def test_two_views_share_the_processors_equally(view):
     other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
     busy = "for i in $(seq $(($(nproc) * {}))); do timeout 3 bash -c 'while :; do :; done' & done; wait; "
@@ -367,7 +442,7 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
         return time.monotonic()
 
     async def all_is_saved() -> None:
-        while view.history._saving:
+        while view.history.views._saving:
             await asyncio.sleep(0.01)
 
     await all_is_saved()
@@ -483,7 +558,7 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     assert not start.running
 
 
-@pytest.mark.parametrize("asked", ["prepare", "pick"])
+@pytest.mark.parametrize("asked", ["prepare", "contents"])
 async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_path, monkeypatch, asked):
     """Nobody has worked on it, so this is no loss (F4), and it does not reach the pipeline."""
     ended, ask = [], layers._Machine.ask
@@ -520,10 +595,41 @@ async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypa
     start = Starts(tmp_path)
     monkeypatch.setattr(start, "saves", ())  # Nothing can be appended.
     history = start()
-    await history.open(await history.begin(None, new_id()), ViewSpec())
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("touch a")
+    made = asyncio.create_task(view.commit(new_id()))
     while not start.losses:
         await asyncio.sleep(0.01)
     assert start.losses == ["'tuple' object has no attribute 'append'"]
+    await history.close()
+    await asyncio.wait({made})
+
+
+async def test_what_was_made_here_during_a_save_stays_here(tmp_path, monkeypatch):
+    """F7. The machine had it before the save ended, but not when it began."""
+    start = Starts(tmp_path)
+    history = start()
+    first = await history.begin(None, new_id())
+    view = await history.open(first, ViewSpec(writes=None))
+    save, is_saving, may_end = this_machine.OneFolder.save, asyncio.Event(), asyncio.Event()
+
+    async def slow(*given: Any) -> str:
+        saved = await save(*given)
+        is_saving.set()
+        await may_end.wait()
+        return saved
+
+    monkeypatch.setattr(this_machine.OneFolder, "save", slow)
+    await view.exec("echo 1 > a")
+    turn = (await view.commit(new_id())).commit
+    await is_saving.wait()
+    await history.change(first, [Write("b", b"2")], here := new_id())
+    await history.open(here, ViewSpec())
+    may_end.set()
+    await history.close()
+    history = start()
+    assert await history.has([turn, here]) == [True, True]
+    assert await history.read(here, "b") == b"2"
     await history.close()
 
 

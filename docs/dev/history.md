@@ -1,8 +1,10 @@
 # The history of an item
 
-How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/history.py` or one of its implementations.
+How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or one of the two kinds of views.
 
 An item is one folder with a history. Every call works in a private view of that folder, and what it did becomes a commit. Nothing that failed ever reaches the folder, so nothing has to be cleaned up.
+
+A commit is a small table: which files differ from the commit before it, with their sizes, hashes and times. The tables are always on this computer, so whatever only concerns names, such as landing, happens here. A content is where it was made, and travels only when somebody needs it elsewhere.
 
 Each rule has a number. The tests name the rules that they hold, so if you change a rule, search for its number.
 
@@ -46,14 +48,14 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 
 When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts what changed.
 
-- **W1.** What `writes` covers is in the commit as the turn left it: changed, added, or gone.
+- **W1.** What `writes` covers is in the commit as the turn left it: changed, added, or gone. Only what is in a folder whose path has more than about 3,700 bytes is left out, and `left_out` names the folder.
 - **W2.** A file outside `writes` that was changed or removed is put back, and `put_back` names it. One that ends as it began, with the same content and mode, is not named.
 - **W3.** A file outside `writes` that is new stays in this view for its next turns. It never gets into a commit, and after each turn `left_out` names all that is there. New means that the view did not show it. If the commit has a hidden file of that name, nothing tells the agent, and the hidden file stays as it is.
 - **W4.** If a file that `writes` covers and one that it does not cover cannot both be there, because one is where the other needs a folder, the one outside `writes` stays as the commit has it. The other is not in the commit, and `left_out` names it.
 - **W5.** Links are kept as links, wherever they lead. Pipes, sockets and devices never get into a commit, and `left_out` names them.
-- **W6.** Of a file's mode, only whether its owner can execute it is kept. Its times are not kept, but a version that is written later is also newer in every view, even if a file had the same content before, so that `make` builds it again. Two names of one file (hard links) become two files, so in a new view no change of one name changes another. An empty folder may come and go, so nothing may depend on one.
+- **W6.** Of a file's mode, only whether its owner can execute it is kept. The time of its last change is kept too, for programs like `make`, but a file that differs only in that has not changed. Two names of one file (hard links) become two files, so in a new view no change of one name changes another. An empty folder may come and go, so nothing may depend on one.
 - **W7.** A turn that changed nothing makes no new commit.
-- **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts.
+- **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts. A file that the view then shows otherwise than the turn left it, also one that was put back, has the time of the move there, as after a checkout with Git, so that a build in the view notices it.
 - **W9.** A key that minicomb knows never gets into a commit, on no way: neither in a content nor in a name or in what a link leads to. It is replaced, as it is in the record, and the next turn finds the replaced text.
 - **W10.** The commands of a turn run in one box. `commit`, `move` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that turn ends with it, and no other command of the turn that was still running counts as a success. The files stay, and the next command starts a new box.
 
@@ -93,11 +95,11 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 
 - **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that was complete when it began, and no other.
 - **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, but not before nine times as long as the last save took, so that saves take at most a tenth of the time. After two minutes it starts in any case. There is one at a time. An older save is deleted only after the ID of the newer one is in the record.
-- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed. A machine that ends before it has the whole history is only replaced by another one, because nobody has worked on it. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
+- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing counts as the item's result.
 - **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and turns to reuse, one after the other.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
-- **F7.** Until a save holds them, commits that were made on this computer stay in the record. While they go over to a machine, every other operation on the history waits.
+- **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
 - **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten.
 

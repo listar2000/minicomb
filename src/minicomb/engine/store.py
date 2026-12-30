@@ -157,7 +157,8 @@ class Store:
         status = path.lstat()
         if stat.S_ISLNK(status.st_mode):
             to = secrets.clean(os.readlink(path))
-            return File(name, len(os.fsencode(to)), hashlib.sha256(os.fsencode(to)).hexdigest(), link=to)
+            hash = hashlib.sha256(os.fsencode(to)).hexdigest()
+            return File(name, len(os.fsencode(to)), hash, link=to, time=status.st_mtime_ns)
         new = self.folder / "work" / new_id()
         source = new if secrets.clean_copy(path, new) else path
         about = content_of(source)

@@ -268,8 +268,10 @@ async def test_an_error_of_sail_says_whether_to_try_again(error, expected, monke
 
 
 async def test_only_a_save_to_start_from_may_not_be_gone(monkeypatch):
+    gone = NotFoundError("it is gone")
+
     async def fail(*_: Any, **__: Any) -> Any:
-        raise NotFoundError("it is gone")
+        raise gone
 
     monkeypatch.setattr(sail.Sailbox, "get", aio(fail))
     monkeypatch.setattr(sail.Sailbox, "from_checkpoint", aio(fail))
@@ -277,6 +279,9 @@ async def test_only_a_save_to_start_from_may_not_be_gone(monkeypatch):
     await SailProvider().stop("sb_1")
     await SailProvider().forget("sbcp_1")
     with pytest.raises(SaveGone, match="it is gone"):
+        await SailProvider().create(SandboxSpec(image="python:3.12", saved="sbcp_1"))
+    gone = ApiError("a checkpoint is no longer available", status_code=409)  # It is just being deleted.
+    with pytest.raises(SaveGone, match="no longer available"):
         await SailProvider().create(SandboxSpec(image="python:3.12", saved="sbcp_1"))
 
 

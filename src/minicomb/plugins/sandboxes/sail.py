@@ -124,7 +124,9 @@ class SailProvider:
                     box = await sail.Sailbox.from_checkpoint.aio(
                         spec.saved, name="minicomb", max_lifetime_seconds=lifetime_s
                     )
-                except NotFoundError as error:
+                except SailError as error:  # While a save is being deleted, there is no error of its own.
+                    if not isinstance(error, NotFoundError) and "no longer available" not in str(error):
+                        raise
                     raise SaveGone(f"Sail: {error}") from error
                 sandbox = SailSandbox(box, spec.env, ends_at=time.monotonic() + spec.lifetime_s)
                 sandbox._finished = ["*"]  # The copies that the save has are of no use any more.

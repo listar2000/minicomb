@@ -159,7 +159,7 @@ class Record:
         return Parts(id, self.events()).versions
 
     def history(self, id: str) -> Path:
-        """The folder with those commits of an item that are on this computer, for `engine/plain.py`."""
+        """The folder of an item's history, for `engine/home.py`."""
         return self.path / "items" / id / _HISTORY
 
     def save(self, id: str) -> Save | None:
