@@ -88,7 +88,7 @@ model = "vercel:your/model"
 ```
 
 - **`settings, endpoint = job.model(agent)`** gives the agent's table, and the address and the key of its model.
-- **`job.spent(settings, usage)`** adds what the agent spent to the cost of the run. Without it, the run says that some cost is unknown.
+- **`job.spent(settings, usage)`** adds what the agent spent to the cost of the run. Call it once for each `job.model`. Without it, the run says that some cost is unknown.
 - **`async def check_agent(self, agent, provider)`** raises `SettingsError` for an agent that the service cannot run. A service without this method runs none.
 
 The agent has no sandbox of minicomb, so its table cannot have `env`, `pass_env` or `privileged`. The call is made again when the agent's harness, model, options or `reply_timeout_s` change. [`harbor.py`](../src/minicomb/harbor.py) is a whole example.

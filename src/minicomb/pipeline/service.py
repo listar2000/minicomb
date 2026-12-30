@@ -54,7 +54,7 @@ class Job:
         changes nothing: its verdict is saved with the loop or the `verify` around it."""
         self._service = service
         self._agent = agent
-        self._owed: AgentSettings | None = None
+        self._owed: list[AgentSettings] = []
 
     def model(self, agent: Agent) -> tuple[AgentSettings, Endpoint]:
         """What an agent's table says, and the address and key of its model, for a program that runs the agent.
@@ -65,20 +65,19 @@ class Job:
         if settings.service != self._service:
             needs = f'service = "{self._service}"'
             raise SettingsError(f"agent.{agent.name}: its table needs `{needs}`, because that service is to run it")
-        self._settle()
-        self._owed = settings
+        self._owed.append(settings)
         return settings, plugin("provider", settings.provider)
 
     def spent(self, agent: AgentSettings, *usages: Usage | None) -> None:
-        """Add to the cost of the run what an agent spent. None means that nobody knows."""
-        self._owed = None
+        """Add to the cost of the run what an agent spent since one `model`. None means that nobody knows."""
+        del self._owed[-1:]
         for usage in usages:
             emit_usage(agent, usage or Usage())
 
     def _settle(self) -> None:
-        """If the model that was asked for last has no `spent`, its cost is unknown, and the run says so."""
-        if self._owed:
-            self.spent(self._owed, None)
+        """Each `model` that got no `spent` has an unknown cost, and the run says so."""
+        while self._owed:
+            self.spent(self._owed[-1], None)
 
     def tell(self, line: str) -> None:
         """Show a line about how it goes, in place of the last one. The final one stays on the pages of the run."""
