@@ -26,8 +26,11 @@ async def check_settings(plugins: Plugins) -> None:
     settings = plugins.settings
     if settings.trials != TrialSettings() and not _is_own(settings.trials.use):
         plugins.get("trials", "")
+    for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
+        _check_provider(name, plugins)
     for agent in settings.agents.values():
         if agent.model:
+            _check_sandbox(agent, plugins)
             _check_agent_or_solver(agent, plugins)
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
@@ -46,7 +49,6 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
     """Raise `SettingsError` when the agent cannot work with its harness, its sandbox and `provider`."""
     try:
         sandbox = plugins.settings.sandbox(agent.sandbox)
-        _check_sandbox(agent.sandbox, plugins)
         if not _is_own(agent.harness):
             _ask(plugins.get("harness", agent.harness), agent, provider)
             if provider.is_here and not _is_own(sandbox.use):
@@ -67,17 +69,27 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
         raise SettingsError(f"agent.{agent.name}: {error}") from None
 
 
-def _check_sandbox(name: str, plugins: Plugins) -> None:
+def _check_provider(name: str, plugins: Plugins) -> None:
+    """Raise `SettingsError` when a sandbox provider of someone's own lacks something that every one needs."""
+    provider = plugins.get("sandbox", name)
+    if absent := [each for each in ("mounts", "saves", "create", "stop", "forget") if not hasattr(provider, each)]:
+        use = plugins.settings.sandbox(name).use
+        raise SettingsError(
+            f"sandbox.{name}: {use} has no `{absent[0]}`; docs/sandboxes/custom.md says what a provider needs"
+        )
+
+
+def _check_sandbox(agent: AgentSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when an agent wants another sandbox than its item can give it."""
-    its, items = plugins.settings.sandbox(name), plugins.settings.sandbox(DEFAULT)
+    own, items = plugins.settings.sandbox(agent.sandbox), plugins.settings.sandbox(DEFAULT)
     shares = plugins.get("sandbox", DEFAULT).mounts
-    for each in fields(its):
-        if each.name in ("use", "options") or (shares and each.name != "name"):
-            if getattr(its, each.name) != getattr(items, each.name):
-                why = "all agents of an item share its machine" if shares else "an item stays with one provider"
-                raise SettingsError(
-                    f"`{each.name}` in sandbox.{name} cannot differ from that in sandbox.{DEFAULT}, because {why}"
-                )
+    counts = {each.name for each in fields(own)} - {"name"} if shares else {"use", "options"}
+    if different := [name for name in sorted(counts) if getattr(own, name) != getattr(items, name)]:
+        why = f"with `{items.use}`, all agents of an item share one machine" if shares else "an item has one provider"
+        raise SettingsError(
+            f"agent.{agent.name}: sandbox.{agent.sandbox} has another `{'` and `'.join(different)}` than "
+            f"sandbox.{DEFAULT}, but {why}; make them the same"
+        )
 
 
 def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:

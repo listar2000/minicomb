@@ -157,7 +157,8 @@ async def run_pipeline(
                     await run_item(run, id, pipeline, folders[id], starts)
 
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(stop_left_machines(run, record.item(id))) for id in Record(record.path).machines()]
+            left = Record(record.path).machines()
+            tasks = [group.create_task(stop_left_machines(run, record.item(id))) for id in left]
             tasks += [group.create_task(run_one(id)) for id in chosen]
             try:
                 if tasks:

@@ -1,4 +1,4 @@
-"""One running call: a step, loop, `verify`, `solve`, command or check. What it is a part of, saving it, and ending it."""
+"""One running call: a step, loop, `verify`, `solve`, command or check. What is around it, saving it, and ending it."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import shutil
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from itertools import count
@@ -229,7 +229,7 @@ class Call:
                 self.publish("call_reused", name=self.name)
                 if isinstance(result, Reject):
                     raise result
-                if self.saved.end:
+                if self.saved.base and self.saved.end:
                     if self.life.left is mine:
                         self.life.left = version_at(mine, self.saved.end, mine.folder)
                     await land_commits(ws, self.saved.base, self.saved.end, only=only)
@@ -298,10 +298,8 @@ class Call:
             await self._save("cut off")
 
     async def _save_rejection(self, rejection: Reject) -> None:
-        try:
+        with suppress(TypeError):  # A class of the pipeline's own can hold something that minicomb cannot save.
             await self._save("rejected", rejection, until_again=True)
-        except TypeError:
-            pass  # A class of the pipeline's own can hold something that minicomb cannot save.
 
     async def _save(
         self,

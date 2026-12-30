@@ -121,8 +121,8 @@ async def saved_call[T](
     `start` is None, except for a loop that goes on because it was cut off after a `save_turn`, or was rejected and its
     item now starts again. Then it is how many attempts are used up, and `mine` has the files of its last turn.
 
-    Reusing a call lands again what it changed, and returns the value or raises the `Reject`. `reuse` says how long to do
-    so, given the value: "until_again" for a `verify` that found problems, for example. Without `reuse` it is always.
+    Reusing a call lands again what it changed, and returns the value or raises the `Reject`. `reuse` says how long to
+    do so, given the value: "until_again" for a `verify` that found problems, for example. Without it, that is always.
 
     Inside a check or another saved call, `body` runs and nothing is saved.
     """
@@ -163,7 +163,7 @@ def emit_commit(made: Committed) -> None:
 
 def outlives_machine() -> None:
     """The current call needs nothing any more that is on the machine of its item, such as when it only waits for trials
-    elsewhere. So if the machine is lost from now on, the call can finish, and is saved, before the item starts again."""
+    elsewhere. If the machine is lost from now on, the call can finish, and is saved, before the item starts again."""
     call = current_call()
     if call.key:
         call.life.let_finish(call)

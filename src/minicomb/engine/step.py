@@ -20,10 +20,10 @@ type StepFunction = Callable[..., Awaitable[Any]]
 class Step:
     """An async function over a workspace. Calling it runs it within the current run.
 
-    The function works on a private copy of the workspace. When it has returned, what it changed and `writes` covers lands
-    on the workspace, and the rest ends with the step. If anything raises, the workspace stays as it was. Each plain name
-    in `writes` has to exist then, or the item is rejected. Calls still running inside the step when it ends are
-    cancelled.
+    The function works on a private copy of the workspace. When it has returned, what it changed and `writes` covers
+    lands on the workspace, and the rest ends with the step. If anything raises, the workspace stays as it was. Each
+    plain name in `writes` has to exist then, or the item is rejected. Calls still running inside the step when it ends
+    are cancelled.
     """
 
     name: str
@@ -47,7 +47,7 @@ class Step:
         """Run the step and return what the function returns.
 
         Raise `MinicombError` outside a run, `WorkspaceBusy` when a call that runs may write the same files, and
-        `TypeError` for an argument or a value of a type that minicomb cannot save. docs/pipelines.md lists those it can.
+        `TypeError` for an argument or a value of a type that minicomb cannot save. docs/pipelines.md lists what it can.
         """
         # Nothing may be awaited before `make`, so that calls of one `gather` start from the same files.
         arguments = {"source": self._source, "writes": self.writes, "arguments": self._arguments(ws, *args, **kwargs)}

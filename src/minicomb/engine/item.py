@@ -1,5 +1,5 @@
-"""The life of one item: its history and the machine that holds it, starting again when that is lost, and what comes home
-at the end. docs/dev/history.md has the rules, from F1 to F9."""
+"""The life of one item: its history and the machine that holds it, starting again when that is lost, and what comes
+home at the end. docs/dev/history.md has the rules, from F1 to F9."""
 
 from __future__ import annotations
 
@@ -49,8 +49,8 @@ def hash_of(folder: Path) -> str:
 
 
 async def stop_left_machines(run: Run, item: ItemWriter) -> None:
-    """Stop the sandboxes that an earlier run left when it was killed. One that cannot be stopped stays in the record, so
-    that the page of the run can name it."""
+    """Stop the sandboxes that an earlier run left when it was killed. One that cannot be stopped stays in the record,
+    so that the page of the run can name it."""
     repeat = repeating(Call(run, Life(item)))
 
     async def stop(id: str, machine: Machine) -> None:
@@ -63,8 +63,8 @@ async def stop_left_machines(run: Run, item: ItemWriter) -> None:
 
 
 async def run_item(run: Run, id: str, pipeline: Step, source: Path | None, starts: Starts) -> None:
-    """Run the pipeline on a copy of the folder `source`, or on an empty one, and write down how the item ended. When its
-    machine is lost, it starts again and reuses what it had finished."""
+    """Run the pipeline on a copy of the folder `source`, or on an empty one, and write down how the item ended. When
+    its machine is lost, it starts again and reuses what it had finished."""
     folder = new_folder()
     scratch.set(folder)
     try:
@@ -161,8 +161,8 @@ class _Item:
         )
 
     async def _carry[T](self, life: Life, history: History, work: Coroutine[Any, Any, T]) -> T:
-        """What `work` gives. It is cancelled, and this raises when it has ended, if the time is up, if the run stops, or
-        if the machine is lost. Then the history is closed at the same moment, because some work goes on until then."""
+        """What `work` gives. It is cancelled, and this raises when it has ended, if the time is up, if the run stops,
+        or if the machine is lost. Then the history is closed at once, because some work goes on until that happens."""
         working, losing = asyncio.create_task(work), asyncio.create_task(life.settled.wait())
         broke_off: BaseException | None = None
         while not working.done():
@@ -211,7 +211,7 @@ class _Item:
             )
             async with call.running():
                 return _End("done", value=await self._pipeline(life.workspace, **self._run.settings.pipeline))
-        except (Exception, asyncio.CancelledError) as error:  # If the item itself is cancelled, nobody asks how it ended.
+        except (Exception, asyncio.CancelledError) as error:  # Nobody asks this when the item itself is cancelled.
             return _end_after(error)
 
     async def _bring_home(self, life: Life, history: History, end: _End) -> _End:
