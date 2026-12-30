@@ -38,6 +38,12 @@ class Secrets:
             return [self.clean(each) for each in value]
         return value
 
+    def clean_content(self, content: bytes) -> bytes:
+        """The content of a file, with the keys in it replaced."""
+        for key in self._keys:
+            content = content.replace(key.encode(), _SECRET.encode())
+        return content
+
     def clean_start(self, text: str) -> tuple[str, str]:
         """The part of `text` that can be written now, without keys, and the rest, which may be the start of a key."""
         text = self.clean(text)
@@ -72,9 +78,7 @@ class Secrets:
             path.rename(path.with_name(self.clean(path.name)))
 
     def _clean_file(self, path: Path) -> None:
-        content, mode = path.read_bytes(), path.stat().st_mode
-        for key in self._keys:
-            content = content.replace(key.encode(), _SECRET.encode())
+        content, mode = self.clean_content(path.read_bytes()), path.stat().st_mode
         path.unlink()  # It may be read-only.
         path.write_bytes(content)
         path.chmod(stat.S_IMODE(mode))
