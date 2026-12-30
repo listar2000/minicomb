@@ -172,9 +172,9 @@ async def test_a_command_sees_the_folder_and_keeps_only_what_it_says(world):
         script = "cat b.txt; echo $SIZE > made/size.txt; echo Changed. | tee a.txt > new.txt; rm b.txt; exit 3"
         ran = await ws.run(f"mkdir made; {script}", writes="made/", env={"SIZE": "9"})
         assert (ran.exit_code, ran.stdout) == (3, "B"), "a command that fails is a result, not an error"
-        assert ran.changed.first == ("made/size.txt",)
-        assert ran.put_back.first == ("a.txt", "b.txt")
-        assert ran.left_out.first == ("new.txt",)
+        assert ran.changed == ("made/size.txt",)
+        assert ran.put_back == ("a.txt", "b.txt")
+        assert ran.left_out == ("new.txt",)
 
         assert (await ws.at("made").run("ls", sees="*.txt")).stdout == "size.txt\n"
         assert (await ws.run("ls", sees="a.txt", writes="made/")).stdout == "a.txt\nmade\n"

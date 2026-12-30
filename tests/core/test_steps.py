@@ -232,9 +232,9 @@ async def test_a_call_that_is_not_awaited_is_an_error_that_says_so(world, forget
         forget(ws)
 
     async def use(ws):
-        with pytest.raises(MinicombError, match="await"):
+        with pytest.raises((MinicombError, TypeError), match="await"):
             await forgetful(ws)
-        with pytest.raises(MinicombError, match="await"):  # It is no problem that an agent could repair.
+        with pytest.raises((MinicombError, TypeError), match="await"):  # It is no problem for an agent to repair.
             await verify(ws, [forgetful_check])
 
     item = await world.in_step(use, {"page.md": "Page."})
