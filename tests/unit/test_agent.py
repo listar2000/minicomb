@@ -637,3 +637,46 @@ async def test_a_folder_to_read_needs_a_name_that_stays_in_reading(world, tmp_pa
     item = await world.run_one(pipeline)
 
     assert item.status == "failed" and not world.turns("writer")
+
+
+@pytest.mark.xfail(
+    strict=True, reason="Only the first 100 names are compared, so a new one behind them is not noticed."
+)
+async def test_an_agent_hears_of_a_file_in_the_wrong_place_also_after_many_others(world):
+    @check
+    def good(ws):
+        yield "page.md is too short"
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", writes="page.md", until=[good])
+
+    def writer(turn):
+        turn.write("page.md", "Herons wade.")
+        for n in range(100 if turn.number == 1 else 0):
+            turn.write(f"build/{n}.o", "")
+        if turn.number == 2:
+            turn.write("sources.md", "Where I read about herons.")
+
+    world.agent("writer", writer)
+    await world.run_one(pipeline)
+
+    _, second, third = [turn.message for turn in world.turns("writer")]
+    assert "build/" in second
+    assert "sources.md" in third
+
+
+@pytest.mark.xfail(
+    strict=True, reason="The number of mismatches has no limit, so the correction can be a megabyte long."
+)
+async def test_a_reply_with_very_many_mismatches_gets_a_short_correction(world):
+    @step
+    async def pipeline(ws):
+        birds = {"type": "array", "items": {"type": "object", "required": ["name"]}}
+        return await LLM("editor").ask("Which birds?", schema=birds)
+
+    world.llm("editor", [[{"bird": "heron"}] * 5000, []])
+    item = await world.run_one(pipeline)
+
+    assert item.value == [], item.reason
+    assert len(world.requests("editor")[1].messages[-1].text) < 50_000

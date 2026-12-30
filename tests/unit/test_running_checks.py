@@ -8,6 +8,7 @@ import time
 import pytest
 
 from minicomb import (
+    Agent,
     Check,
     CheckResult,
     Reject,
@@ -379,3 +380,42 @@ async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.value == ["page.md did not get longer"], item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="It is a problem without words, which no agent can solve.")
+@pytest.mark.parametrize("nothing", ["", " \n"])
+async def test_a_check_that_answers_with_an_empty_text_finds_no_problem(world, nothing):
+    """`return ""` is how many would say that all is well. An error would do as well."""
+
+    @check
+    def short(ws):
+        return nothing
+
+    assert (await judged(world, short)).passed
+
+
+@pytest.mark.xfail(strict=True, reason="The problem names `index.html`, which is there, and not `site/index.html`.")
+async def test_a_file_that_is_missing_in_a_subfolder_has_its_whole_name_in_the_problem(world):
+    @check
+    def has_page(ws):
+        ws.at("site").read("index.html")
+
+    found = await judged(world, has_page, {"index.html": "Not this one."})
+
+    assert "site" in found.problems[0], found
+
+
+@pytest.mark.xfail(strict=True, reason="The check hides the file, and the problem says that the agent cannot start.")
+async def test_an_agent_inside_a_check_that_sees_more_is_an_error_and_not_a_problem(world):
+    @check(sees="page.md")
+    async def follows_outline(ws):
+        await Agent("editor").work(ws, "Compare page.md with outline.md.", sees=["page.md", "outline.md"], writes=())
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [follows_outline])
+
+    world.agent("editor", [])
+    item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
+
+    assert item.status == "failed" and "`sees`" in item.reason
