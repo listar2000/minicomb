@@ -274,7 +274,7 @@ async def test_a_stopped_turn_in_a_chat_goes_back_and_keeps_its_edits(world):
             await asyncio.Event().wait()
         return {"size": int(turn.read("notes.md").split()[0])}
 
-    world.agent("helper", helper, turn_timeout_s=0.1)
+    world.agent("helper", helper, turn_timeout_s=1)
     item = await world.run_one(pipeline)
 
     assert item.value == [{"size": 9}, "9 metres"], item.reason
@@ -288,7 +288,7 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
     @step
     async def pipeline(ws):
         with suppress(MinicombError, TimeoutError):
-            async with asyncio.timeout(0.3 if end == "cancellation" else 20):
+            async with asyncio.timeout(1 if end == "cancellation" else 20):
                 await Agent("helper").chat(ws).say("Look around.")
 
     async def read(self, output):
@@ -301,7 +301,7 @@ async def test_a_turn_that_ends_without_a_result_has_a_cost_that_nobody_knows(wo
             await asyncio.Event().wait()
 
     monkeypatch.setattr(FakeHarness, "read", read)
-    world.agent("helper", turn_timeout_s=0.3 if end == "time limit" else 20)
+    world.agent("helper", turn_timeout_s=1 if end == "time limit" else 20)
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason

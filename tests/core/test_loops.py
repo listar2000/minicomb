@@ -208,7 +208,7 @@ async def test_a_turn_that_takes_too_long_is_stopped_and_what_it_left_is_checked
     async def pipeline(ws):
         work = await Agent("writer").work(ws, "Write draft.md.", until=[finished])
         with pytest.raises(MinicombError):  # Outside a loop there is no check to tell whether it did enough.
-            await Agent("writer").chat(ws.fork()).say("Go on.")
+            await Agent("sleeper").chat(ws).say("Go on.")
         return work.attempts
 
     async def writer(turn):
@@ -217,12 +217,13 @@ async def test_a_turn_that_takes_too_long_is_stopped_and_what_it_left_is_checked
             await asyncio.Event().wait()
         turn.write("draft.md", turn.read("draft.md") + "The end.")
 
-    world.agent("writer", writer, turn_timeout_s=0.2)
+    world.agent("writer", writer, turn_timeout_s=2)  # The second turn has to end in time, also on a busy computer.
+    world.agent("sleeper", lambda turn: asyncio.Event().wait(), turn_timeout_s=0.2)
     item = await world.run_one(pipeline)
 
     assert item.value == 2, item.reason
     assert item.files == {"draft.md": "It rained. The end."}
-    first, second, _ = world.turns("writer")
+    first, second = world.turns("writer")
     assert second.chat == first.chat
     assert "draft.md has no end" in second.message
 

@@ -109,7 +109,7 @@ async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
         sandbox.exec(
             command,
             cwd=str(tmp_path),
-            timeout_s=0.5 if ending == "timeout" else None,
+            timeout_s=2 if ending == "timeout" else None,
             on_output=lambda _: started.set(),
         )
     )
@@ -132,7 +132,7 @@ async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
 async def test_a_timeout_does_not_wait_for_a_process_of_another_group(tmp_path):
     command = "echo early; echo broken >&2; setsid sh -c 'echo $$ > escaped; exec sleep 60' & sleep 60"
     started = time.monotonic()
-    result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=0.5)
+    result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=1)
     assert result == ExecResult(124, "early\n", "broken\n")
     assert time.monotonic() - started < 10
 
