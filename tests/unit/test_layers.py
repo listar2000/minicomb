@@ -409,6 +409,28 @@ async def test_a_second_name_of_a_file_is_another_file_after_the_turn(view):
     await reader.exec("ln a b")
     assert (await reader.commit(new_id())).left_out.first == ("b",)
     assert (await reader.exec("echo 2 > b; cat a; cp b a && cat a")).stdout == "1\n2\n"
+    await reader.exec("ln -f b a")
+    end = await reader.commit(new_id())
+    await reader.exec("echo 3 > b")
+    assert await view.history.read(end.commit, "a") == b"2\n"
+
+
+async def test_reading_many_small_files_is_one_journey(view, monkeypatch):
+    """One after the other, or all at once."""
+    await view.exec("mkdir d e; for i in $(seq 40); do echo d$i > d/$i; echo e$i > e/$i; done")
+    at = (await view.commit(new_id())).commit
+    journeys, bring = [], view.history.views.bring
+
+    async def count(files: Any) -> None:
+        journeys.append(files)
+        await bring(files)
+
+    monkeypatch.setattr(view.history.views, "bring", count)
+    for number in range(1, 41):
+        assert await view.history.read(at, f"d/{number}") == f"d{number}\n".encode()
+    assert len(journeys) == 1
+    await asyncio.gather(*(view.history.read(at, f"e/{number}") for number in range(1, 41)))
+    assert len(journeys) == 2
 
 
 async def test_what_is_too_deep_for_a_commit_is_not_lost_in_silence(view):
