@@ -25,7 +25,6 @@ from minicomb.engine.context import (
     retrying,
     saved_call,
 )
-from minicomb.engine.waiting import in_thread
 from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.folders import copy_folder, new_folder
 from minicomb.patterns import checked
@@ -33,6 +32,7 @@ from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.checks import Check, check
 from minicomb.pipeline.sandbox import exact_copy, version_of
 from minicomb.protocols import Trial, Usage
+from minicomb.waiting import in_thread
 from minicomb.workspace import KeptFolder, Version, Workspace, awaited, kept_version
 
 

@@ -25,10 +25,10 @@ from minicomb.engine.history import (
 )
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
-from minicomb.engine.waiting import in_thread
 from minicomb.errors import FileProblem
 from minicomb.folders import content_of, copy_folder, files_and_links
 from minicomb.patterns import Patterns
+from minicomb.waiting import in_thread
 
 type Source = tuple[Path, Tree]
 """A folder of this computer, and the files in it that a commit or a copy may link to."""

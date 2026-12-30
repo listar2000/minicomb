@@ -29,10 +29,10 @@ from minicomb.engine.history import (
 from minicomb.engine.plain import PlainCommits, Source, lay_out
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
-from minicomb.engine.waiting import Repeat, in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.patterns import Patterns, covers
 from minicomb.protocols import READING, WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
+from minicomb.waiting import Repeat, in_thread, to_the_end
 
 
 class Copies:

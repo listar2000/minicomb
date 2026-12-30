@@ -10,8 +10,8 @@ import pytest
 from minicomb import LLM, Agent, MinicombError, TransientError, check, step, verify
 from minicomb.engine.copies import Copies
 from minicomb.engine.record import open_record
-from minicomb.engine.waiting import to_the_end
 from minicomb.protocols import TurnEvent, Usage
+from minicomb.waiting import to_the_end
 from tests.support.fakes import FakeHarness, FakeSandboxProvider
 from tests.support.world import KEY, write_files
 

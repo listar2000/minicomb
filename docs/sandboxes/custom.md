@@ -42,6 +42,8 @@ options = { size = "large" }
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. `options` are the arguments of the class, and the rest of the table arrives in `spec`.
 
+If your platform can only run a script in `bash`, inherit from `ShellSandbox` in [`shell.py`](../../src/minicomb/shell.py). Then `run` takes the place of `exec`, `upload` and `download`. The built-in `sail` and `modal` are made like this.
+
 Start with both `False`. Then each agent and each command has a sandbox of its own, and [the files are in the record](../record.md#every-version-of-the-files). With `mounts`, an item has one sandbox for all of them, which is faster, above all with many files. That needs `saves` too, because otherwise an item starts again from nothing when its sandbox is lost.
 
 ## What takes the most care

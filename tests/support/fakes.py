@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, SandboxEnded, TransientError
 from minicomb.protocols import (
     MEMORY,
@@ -37,6 +36,7 @@ from minicomb.protocols import (
     Usage,
 )
 from minicomb.settings import AgentSettings
+from minicomb.waiting import to_the_end
 from tests.support import box
 
 if TYPE_CHECKING:

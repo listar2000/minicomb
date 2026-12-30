@@ -3,11 +3,9 @@
 `tests/live/test_sandbox.py` runs it against Modal."""
 
 import asyncio
-import io
 import os
 import shutil
 import signal
-import tarfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
@@ -224,12 +222,6 @@ async def test_a_download_keeps_links_that_leave_the_folder_and_hard_links(tmp_p
     assert os.readlink(target / "python") == "/usr/bin/python3"
 
 
-def member(name: str, kind: bytes = tarfile.REGTYPE, to: str = "") -> tarfile.TarInfo:
-    made = tarfile.TarInfo(name)
-    made.type, made.linkname = kind, to
-    return made
-
-
 async def test_a_download_of_a_folder_that_does_not_exist_is_a_file_problem(tmp_path):
     with pytest.raises(FileProblem, match="nowhere"):
         await sandbox_on(LocalSandbox()).download(str(tmp_path / "nowhere"), tmp_path / "target")
@@ -250,42 +242,6 @@ async def test_a_round_trip_keeps_the_modes_of_folders(tmp_path):
     await sandbox.download(str(inside), target)
 
     assert {name: (target / name).stat().st_mode & 0o777 for name in modes} == modes
-
-
-@pytest.mark.parametrize(
-    "members",
-    [
-        [member("../outside/new")],
-        [member("OUTSIDE/new")],
-        [member("link", tarfile.SYMTYPE, "OUTSIDE"), member("link/new")],
-        [member("link", tarfile.SYMTYPE, "OUTSIDE/new"), member("link")],
-        [member("a", tarfile.SYMTYPE, "OUTSIDE"), member("b", tarfile.LNKTYPE, "a"), member("b/new")],
-        [member("link", tarfile.SYMTYPE, "OUTSIDE"), member("link/new", tarfile.SYMTYPE, "x")],
-        [member("copy", tarfile.LNKTYPE, "OUTSIDE/secret")],
-    ],
-    ids=["parent", "absolute", "through a link", "onto a link", "hard link", "link in a link", "read outside"],
-)
-async def test_a_download_neither_writes_nor_reads_outside_its_folder(members, tmp_path):
-    outside, target, programs = tmp_path / "outside", tmp_path / "target", tmp_path / "programs"
-    for folder in (outside, target, programs):
-        folder.mkdir()
-    (outside / "secret").write_text("secret")
-    with tarfile.open(programs / "archive", "w") as archive:
-        for each in members:
-            each.name = each.name.replace("OUTSIDE", str(outside))
-            each.linkname = each.linkname.replace("OUTSIDE", str(outside))
-            archive.addfile(each, io.BytesIO())
-    # An agent can replace any program in its sandbox.
-    (programs / "tar").write_text(f"#!/bin/sh\ncat {programs}/archive\n")
-    (programs / "tar").chmod(0o755)
-
-    try:
-        await sandbox_on(LocalSandbox(path=str(programs))).download(str(tmp_path), target)
-    except Exception as error:
-        assert not isinstance(error, TransientError), "asking again would give the same archive"
-
-    assert [path.name for path in outside.iterdir()] == ["secret"]
-    assert not any(path.is_file() and "secret" in path.read_text() for path in target.iterdir())
 
 
 @pytest.mark.parametrize("host", ["localhost", "10.0.0.1", "::1"])

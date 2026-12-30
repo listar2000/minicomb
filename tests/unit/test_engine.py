@@ -22,11 +22,11 @@ from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_t
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.waiting import in_thread
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import Checker, CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
+from minicomb.waiting import in_thread
 from tests.support.world import KEY, read_files, write_files
 
 

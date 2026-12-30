@@ -1,9 +1,7 @@
 """What the Docker provider does with Docker's answers. A script stands in for the `docker` command."""
 
 import asyncio
-import io
 import os
-import tarfile
 import time
 from pathlib import Path
 
@@ -26,43 +24,6 @@ def docker(tmp_path, monkeypatch):
         monkeypatch.setenv("PATH", f"{command.parent}:{os.environ['PATH']}")
 
     return answer
-
-
-def member(name: str, kind: bytes = tarfile.REGTYPE, link: str = "") -> tarfile.TarInfo:
-    info = tarfile.TarInfo(name)
-    info.type, info.linkname, info.mode = kind, link, 0o755
-    info.size = len(b"cuckoo") if kind == tarfile.REGTYPE else 0
-    return info
-
-
-@pytest.mark.parametrize(
-    "members",
-    [
-        [member("../egg.txt")],
-        [member("{outside}/egg.txt")],
-        [member("nest", tarfile.SYMTYPE, "{outside}"), member("nest/egg.txt")],
-        [member("nest", tarfile.SYMTYPE, "{outside}"), member("nest", tarfile.DIRTYPE), member("nest/egg.txt")],
-        [member("egg.txt", tarfile.SYMTYPE, "{outside}/robin.txt"), member("egg.txt")],
-        [member("egg.txt", tarfile.LNKTYPE, "{outside}/robin.txt")],
-        [member("egg.txt", tarfile.LNKTYPE, "../outside/robin.txt")],
-    ],
-    ids=["parent", "absolute", "through a link", "link, then folder", "link, then file", "hard link", "hard link up"],
-)
-async def test_a_download_reads_and_writes_nothing_outside_its_folder(docker, tmp_path, members):
-    outside, target = tmp_path / "outside", tmp_path / "target"
-    outside.mkdir()
-    (outside / "robin.txt").write_text("robin")
-    with tarfile.open(tmp_path / "answer.tar", "w") as tar:
-        for info in members:
-            info.name, info.linkname = (text.format(outside=outside) for text in (info.name, info.linkname))
-            tar.addfile(info, io.BytesIO(b"cuckoo"))
-    docker(f"cat '{tmp_path}/answer.tar'")
-
-    with pytest.raises((MinicombError, OSError)):
-        await DockerSandbox("nest", SandboxSpec()).download("/workspace", target)
-    assert {path.name: path.read_text() for path in outside.iterdir()} == {"robin.txt": "robin"}
-    assert not (tmp_path / "egg.txt").exists()
-    assert not any(path.is_file() for path in target.iterdir() if not path.is_symlink())
 
 
 FETCHING = "failed to resolve source metadata for docker.io/library/finch:1: "

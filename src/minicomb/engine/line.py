@@ -38,11 +38,11 @@ from minicomb.engine.history import (
 )
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
-from minicomb.engine.waiting import Repeat, in_thread
 from minicomb.errors import FileProblem, MinicombError, WorkspaceBusy
 from minicomb.folders import content_of, files_and_links, new_folder
 from minicomb.patterns import Patterns, below, covers, names_in, overlap
 from minicomb.protocols import ExecResult
+from minicomb.waiting import Repeat, in_thread
 from minicomb.workspace import Files, KeptFolder, Ran, Version, Workspace
 
 _MOST_COLLECTED = 4_000_000
