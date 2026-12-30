@@ -74,6 +74,7 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
         data["checking"] = place.checking
     if item.status == "running":
         data |= {"doing": item.text.strip().rpartition("\n")[2] or None}
+        data["starts_a_sandbox"] = item.starting > 0
         data["retrying"] = item.retrying
         data["trials"] = {"ended": item.trials_ended, "trials": item.trials} if item.trials else None
         data["quiet_seconds"] = None if item.waits_for_trials else round(now - (item.last_at or now), 1)

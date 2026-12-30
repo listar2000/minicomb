@@ -92,7 +92,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and in which attempt. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried.
+- **A running item** says who works on it, in which step and in which attempt. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried. If it says that a sandbox starts, that can take a minute the first time, because the image is built.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
 - **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.
@@ -247,7 +247,7 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 | a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `machines_lost` with how often it started again because its sandbox was gone, and its [folders](record.md), as far as they are there: `results`, `files` with what its pipeline had when it was rejected or failed, `last_attempt` and `calls` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
-| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
+| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `starts_a_sandbox`, which is true while one starts, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
 | `show RECORD ITEM` | those of the item, `spent_by` each agent, `history`, with the rows of its page, `versions` of its files, and `put_back` with the files that a `step` changed and that did not leave it, because its `writes` does not cover them |
 | a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
 | a version | `id`, `made_at`, `made_by` (`input`, `turn`, `command`, `check`, `code` or `landing`), the `run`, `step`, `agent` and `row` in which that was, the version that it `follows`, for a landing the last version of what `lands`, and `files` |
@@ -267,7 +267,7 @@ minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected")
 
 ## When the output is not a terminal
 
-`run` and `watch` print one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. When an item goes [quiet](glossary.md#quiet), a line says so, and again each time that this has lasted twice as long. Each line begins with how long the run has taken. `watch` begins with what is running already.
+`run` and `watch` print one plain line for each change of an item's status, step or attempt, for each retry, and each time that more trials of a `solve` have ended. When an item goes [quiet](glossary.md#quiet), a line says so, and again each time that this has lasted twice as long. Another says when a sandbox takes long to start. Each line begins with how long the run has taken. `watch` begins with what is running already.
 
 ```text
    4:12  heron    running   writer in draft, attempt 2/3  1 problem: clear 3/5

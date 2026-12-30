@@ -342,7 +342,14 @@ def doing(item: ItemState) -> Text:
     if item.checking:
         return Text("the checks are running", "dim")
     nothing = "no output yet" if item.agent else "the pipeline's own code runs"
-    return Text(last_said(item.text) or nothing, "dim")
+    return Text(last_said(item.text) or starts_a_sandbox(item) or nothing, "dim")
+
+
+def starts_a_sandbox(item: ItemState) -> str:
+    """What a running item waits for that has nothing to show yet. The first time, the image may have to be built."""
+    if item.text or item.checking or not item.starting:
+        return ""
+    return "a sandbox starts from the last save" if item.from_save else "a sandbox starts"
 
 
 def retry_or_trials(item: ItemState) -> str:

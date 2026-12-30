@@ -25,6 +25,7 @@ from minicomb.cli.run_page import (
     quiet_for,
     quiet_s,
     retry_or_trials,
+    starts_a_sandbox,
     to_follow,
 )
 from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, many, pad, reason_of
@@ -121,7 +122,10 @@ _ENDS = ("checks_ended", "committed", "call_saved", "call_stopped", "step_ended"
 """Events after which no line says where the item is, because what comes next does."""
 
 _LOOK_S = 10
-"""How long to wait before looking again whether an item has gone quiet."""
+"""How long to wait before looking again whether an item has gone quiet, or a sandbox takes long to start."""
+
+_SLOW_S = 10
+"""A sandbox that takes this long to start gets a line. Most take a few seconds."""
 
 
 @contextmanager
@@ -130,7 +134,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
     history = Parts(only, earlier) if only else None
     printed: dict[str, tuple[object, ...]] = {}
     told: dict[tuple[str, float | None], float] = {}
-    """How long an item had been quiet when a line said so, by its ID and when something last happened in it."""
+    """How long nothing had happened in an item when a line said so, by its ID and when something last did."""
     lock = threading.Lock()
     over = threading.Event()
 
@@ -148,12 +152,15 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             printed[item.id] = change
 
     def look() -> None:
-        """Say which items are quiet, and say it again when that has become twice as long."""
+        """Say which items are quiet, and say it again when that has become twice as long. Of a sandbox that takes long
+        to start, say it once."""
         now = time.time()
         for item in state.items.values():
             if item.status == "running" and only in (None, item.id) and not item.retrying:
-                seconds = quiet_s(item, now)
-                if seconds and seconds >= 2 * told.get((item.id, item.last_at), 0):
+                before, seconds = told.get((item.id, item.last_at), 0), quiet_s(item, now)
+                if not before and starts_a_sandbox(item) and now - (item.last_at or now) >= _SLOW_S:
+                    seconds = seconds or _SLOW_S
+                if seconds and seconds >= 2 * before:
                     told[item.id, item.last_at] = seconds
                     parts = at_work(item), quiet_for(item, now).plain, doing(item).plain
                     write(item, now, "  ".join(filter(None, parts)))
