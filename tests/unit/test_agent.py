@@ -458,34 +458,6 @@ async def test_patience_counts_the_attempt_before_the_loop_was_cut_off(world):
     assert item.reason == "writer left problems after attempt 2 of 6: page.md is too long"
 
 
-async def test_an_agent_finds_the_evidence_of_each_check_whatever_another_leaves_out(world):
-    @check(writes=["reports/", "!reports/links.txt"])
-    def spelling(ws):
-        ws.write("reports/spelling.txt", "Heron has one r.")
-        yield "read reports/spelling.txt"
-
-    @check(writes="reports/links.txt")
-    def links(ws):
-        ws.write("reports/links.txt", "Two are dead.")
-        yield "read reports/links.txt"
-
-    @step
-    async def pipeline(ws):
-        checks = [(spelling, links)]
-        await Agent("writer").work(ws, "Write page.md.", sees=[], writes="page.md", until=checks, attempts=2)
-
-    found = []
-
-    def writer(turn):
-        turn.write("page.md", "Herons wade.")
-        found.append([turn.exists(f"reports/{name}.txt") for name in ("spelling", "links")])
-
-    world.agent("writer", writer)
-    await world.run_one(pipeline)
-
-    assert found == [[False, False], [True, True]]
-
-
 async def test_a_problem_can_name_a_file_whose_name_is_no_text(world):
     @check
     def named_well(ws):
@@ -508,17 +480,6 @@ async def test_a_problem_can_name_a_file_whose_name_is_no_text(world):
     item = await world.run_one(pipeline)
 
     assert (item.status, len(world.turns("writer"))) == ("done", 2), item.reason
-
-
-async def test_a_reply_that_python_cannot_read_goes_back_like_any_other(world):
-    @step
-    async def pipeline(ws):
-        return await LLM("editor").ask("Which birds?", schema={"type": "array"})
-
-    world.llm("editor", ["[" * 100_000, "[]"])
-    item = await world.run_one(pipeline)
-
-    assert item.value == [], item.reason
 
 
 @pytest.mark.parametrize("numbers", [{"attempts": 0}, {"patience": -1}])

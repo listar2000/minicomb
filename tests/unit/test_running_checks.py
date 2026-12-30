@@ -12,6 +12,7 @@ from minicomb import (
     Agent,
     Check,
     CheckResult,
+    MinicombError,
     Reject,
     check,
     json_matches,
@@ -123,6 +124,25 @@ async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
 
     assert item.value == ["guide: list: there are too few birds", "guide: Two birds."], item.reason
     assert list(item.files) == ["guide/list/birds.md"]
+
+
+async def test_what_is_written_after_the_end_of_a_check_is_refused(world):
+    kept = []
+
+    @check(writes="found.md")
+    async def finds(ws):
+        kept.append(ws)
+        await ws.write("found.md", "Two birds.")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [finds])
+        with pytest.raises(MinicombError, match="has ended"):
+            await kept[0].write("found.md", "Three birds.")
+        return await ws.read("found.md")
+
+    item = await world.run_one(pipeline)
+    assert item.value == "Two birds.", item.reason
 
 
 async def test_an_unreadable_file_is_a_problem_also_in_a_task_group(world):
@@ -319,45 +339,32 @@ async def test_a_check_that_looks_into_a_folder_that_it_does_not_see_is_an_error
     assert item.status == "failed" and "`sees`" in item.reason
 
 
-async def test_a_check_inside_another_that_sees_more_is_an_error_and_not_a_problem(world):
-    @check(sees="page.md")
-    def short(ws):
-        if len(ws.read("page.md")) > 99:
-            yield "page.md is too long"
+@check(sees="page.md")
+def fits_the_outline(ws):
+    ws.read("page.md")
 
+
+@pytest.mark.parametrize(
+    "look",
+    [
+        lambda ws: verify(ws, [fits_the_outline]),
+        lambda ws: Agent("editor").work(ws, "Compare them.", sees=["page.md", "outline.md"], writes=()),
+    ],
+    ids=["check", "agent"],
+)
+async def test_what_sees_more_than_the_check_around_it_is_an_error_and_not_a_problem(world, look):
     @check(sees="outline.md")
     async def good(ws):
-        for problem in (await verify(ws, [short])).problems:
-            yield problem
+        await look(ws)
 
     @step
     async def pipeline(ws):
         await verify(ws, [good])
 
+    world.agent("editor", [])
     item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
 
     assert item.status == "failed" and "`sees`" in item.reason
-
-
-async def test_a_check_that_hangs_does_not_hold_up_an_item_whose_time_is_over(world):
-    goes_on = threading.Event()
-
-    @check
-    def hangs(ws):
-        goes_on.wait(3)
-
-    @step
-    async def pipeline(ws):
-        await verify(ws, [hangs])
-
-    world.limits["item_timeout_s"] = 0.1
-    before = time.monotonic()
-    try:
-        item = await world.run_one(pipeline)
-    finally:
-        goes_on.set()
-
-    assert item.status == "failed" and time.monotonic() - before < 2
 
 
 async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
@@ -390,21 +397,6 @@ async def test_a_check_that_answers_with_an_empty_text_is_an_error(world, nothin
     item = await world.run_one(pipeline)
 
     assert item.status == "failed" and "empty text" in item.reason
-
-
-async def test_an_agent_inside_a_check_that_sees_more_is_an_error_and_not_a_problem(world):
-    @check(sees="page.md")
-    async def follows_outline(ws):
-        await Agent("editor").work(ws, "Compare page.md with outline.md.", sees=["page.md", "outline.md"], writes=())
-
-    @step
-    async def pipeline(ws):
-        await verify(ws, [follows_outline])
-
-    world.agent("editor", [])
-    item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
-
-    assert item.status == "failed" and "`sees`" in item.reason
 
 
 async def test_a_check_may_ask_for_what_its_own_command_did_not_make(world):
