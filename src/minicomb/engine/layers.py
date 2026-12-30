@@ -17,11 +17,13 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
 from functools import partial
+from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -98,6 +100,11 @@ ASK_LIMIT_S = 1800
 KILL_LIMIT_S = 30
 STOP_LIMIT_S = 60
 LAST_SAVE_LIMIT_S = 120
+QUIET_S = 2
+"""A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
+waits for its end."""
+MOST_UNSAVED_S = 30
+"""How long a save waits for that at most."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
@@ -158,6 +165,7 @@ class Layers:
         self._starting: asyncio.Task[None] | None = None
         self._saving: asyncio.Task[None] | None = None
         self._is_saved = True
+        self._ending = asyncio.Event()
         self._at_home = asyncio.Lock()
         """Held while something works with the commits at home, and while they go over to a machine (F7)."""
         self._lost = asyncio.Event()
@@ -405,6 +413,7 @@ class Layers:
 
     async def _settle(self) -> None:
         """Wait for the commits that are being made, and for the last save."""
+        self._ending.set()
         if making := [task for task in self._made.values() if not task.done()]:
             await asyncio.wait(making)
         if self._machine and not self._is_saved:
@@ -480,9 +489,11 @@ class Layers:
         """Bring the history to a machine with other settings (F9)."""
         new, state = await self._new_machine(spec, None)
         try:
+            known = (await old.ask("everything"))["commits"]
+            parents_first = TopologicalSorter({id: {about["parent"]} - {None} for id, about in known.items()})
             commits = [
-                _New(id, about["parent"], {name: _file(name, it) for name, it in about["changed"].items()}, {})
-                for id, about in (await old.ask("everything"))["commits"].items()
+                _New(id, known[id]["parent"], {name: _file(name, it) for name, it in known[id]["changed"].items()}, {})
+                for id in parents_first.static_order()
             ]
             contents = {}
             for commit in commits:
@@ -522,7 +533,7 @@ class Layers:
                 self._on_machine(machine.sandbox.id, False)
 
     def _save_soon(self) -> None:
-        """Save the machine in the background. If a save is under way, another one follows it (F2)."""
+        """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
         self._is_saved = not self._provider.saves
         if not self._is_saved and not self._saving:
             self._saving = self._task(self._save(), self._context)
@@ -530,11 +541,15 @@ class Layers:
     async def _save(self) -> None:
         try:
             while not self._is_saved:
+                machine = await self.running()
+                latest = time.monotonic() + MOST_UNSAVED_S
+                while (wait_s := min(machine.quiet_in(), latest - time.monotonic())) > 0 and not self._ending.is_set():
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(self._ending.wait(), wait_s)
                 self._is_saved = True
-                sandbox = (await self.running()).sandbox
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
-                    saved = await self._repeat(partial(sandbox.save, PLACE, KEPT_S))
+                    saved = await self._repeat(partial(machine.sandbox.save, PLACE, KEPT_S))
                 except SandboxEnded:
                     await self.lose()
                 except MinicombError:  # The save before is still there, and the next commit tries again.
@@ -625,7 +640,7 @@ class Layers:
         async with self._work() as work:
             await in_thread(_link_all, {work / hash: contents[hash] for hash in sizes})
             there = new_id()
-            await machine.sandbox.upload(work, f"{PLACE}/stage/{there}")
+            await machine.upload(work, there)
             await machine.ask("make", commits=asked, blobs={}, uploaded=there, first=first)
 
     def learn_from(self, turn: Mapping[str, Any], parent: CommitId) -> None:
@@ -709,7 +724,7 @@ class Layers:
             there = new_id()
             await machine.ask("lay_out", files=places, folder=there)
             async with self._work() as work:
-                await machine.sandbox.download(f"{PLACE}/stage/{there}", work)
+                await machine.download(there, work)
                 await machine.ask("discard", folder=there)
                 await in_thread(self._move_in, work, places)
 
@@ -838,6 +853,31 @@ class _Machine:
 
     def __init__(self, sandbox: Sandbox) -> None:
         self.sandbox = sandbox
+        self._asking = 0
+        self._last = time.monotonic()
+        """When something last began or ended here."""
+
+    def quiet_in(self) -> float:
+        """In how many seconds it can be quiet at the earliest. Commands that are running in views do not count."""
+        return QUIET_S if self._asking else self._last + QUIET_S - time.monotonic()
+
+    @contextmanager
+    def _in_use(self) -> Iterator[None]:
+        self._asking += 1
+        try:
+            yield
+        finally:
+            self._asking -= 1
+            self._last = time.monotonic()
+
+    async def upload(self, source: Path, name: str) -> None:
+        """Bring a folder there, as `name` in `stage/`."""
+        with self._in_use():
+            await self.sandbox.upload(source, f"{PLACE}/stage/{name}")
+
+    async def download(self, name: str, target: Path) -> None:
+        with self._in_use():
+            await self.sandbox.download(f"{PLACE}/stage/{name}", target)
 
     async def prepare(self, settings: str) -> dict[str, Any]:
         """Bring the helper there, and let it make the machine ready. Return its `commits`, its `first` one and the
@@ -852,7 +892,8 @@ class _Machine:
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Asking again is always fine."""
-        result = await self.sandbox.exec(HELPER, stdin=_request(do, arguments), timeout_s=ASK_LIMIT_S)
+        with self._in_use():
+            result = await self.sandbox.exec(HELPER, stdin=_request(do, arguments), timeout_s=ASK_LIMIT_S)
         hash, _, text = result.stdout.partition(" ")
         if _hash(text) != hash:
             said = result.stderr.strip()[-1000:]
@@ -865,6 +906,11 @@ class _Machine:
                 raise FileProblem(answer["text"])
             case "image":
                 raise _unfit(answer["text"])
+            case "machine":
+                raise SettingsError(
+                    f"sandbox.default: a view does not start on its machine: {answer['text']}\nIt has to be a virtual "
+                    "machine with a new Linux, as those of Modal and Sail are"
+                )
             case "lost":
                 raise TransientError(answer["text"])
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
@@ -875,9 +921,13 @@ class _Machine:
         """Run a command in a view. `stdin` starts with the command and a NUL. Return its result, and whether its box
         ended with it."""
         mark = new_id()
-        result = await self.sandbox.exec(
-            HELPER, stdin=_request("run", {**arguments, "mark": mark}) + stdin, on_output=on_output
-        )
+        self._last = time.monotonic()
+        try:
+            result = await self.sandbox.exec(
+                HELPER, stdin=_request("run", {**arguments, "mark": mark}) + stdin, on_output=on_output
+            )
+        finally:
+            self._last = time.monotonic()
         said = re.search(f"{mark}(.*?){mark}", result.stderr, re.DOTALL)
         # Without the mark, something killed the helper.
         end: dict[str, Any] = json.loads(said[1]) if said else {"problem": result.stderr}

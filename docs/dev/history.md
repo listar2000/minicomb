@@ -33,7 +33,7 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 
 - **S1.** A view shows the files of its commit that `sees` or `writes` covers, each judged by itself, so a `!` in one takes nothing from the other. Nothing else is there, neither its content nor its name. The folders on the way to what is shown are there too.
 - **S2.** An agent's call that says what it `sees` has to say what it `writes`, because what it may write it also sees. For a check, a judge and `ws.run`, saying nothing means that they write nothing (A5).
-- **S3.** An agent in a loop is also shown what the loop's own checks may write, so that it finds their evidence.
+- **S3.** An agent in a loop is also shown what the loop's own checks may write, so that it finds their evidence. The `writes` of each check is judged by itself, as in S1.
 - **S4.** Two views never see each other's changes, processes, ports, temporary files or variables. They meet only in commits.
 - **S5.** Everything outside `/workspace` is the view's own too, and stays until the view is closed: what a command installs in `/usr`, writes to `/tmp` or keeps in `/memory`.
 - **S6.** Folders passed as `reading` are at `/reading/<name>`. What a view changes there reaches nobody.
@@ -61,10 +61,10 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **A1.** An agent, a command and a step may write what their `writes` covers. None means everything in the workspace that they were given.
 - **A2.** From a step, only what its `writes` covers lands. The rest is its scratch: calls inside the step may use it, and it ends with the step. If a file of the outer line was changed or removed that way, the run says so.
 - **A3.** When the pipeline's own code changes or removes a file that was there when its step began, and that the step does not write, that is a mistake in the pipeline, and it raises at once.
-- **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, it starts from a commit that holds only that and what it may write, so whatever it runs or asks sees no more. Asking for another file by its name is a mistake in the pipeline, and it raises.
+- **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, it starts from a commit that holds only that and what it may write, so whatever it runs or asks sees no more. To ask, by a name, a pattern or a folder, only for files that are there and that it does not say it sees or writes is a mistake in the pipeline, and it raises. If no such file is there, it finds nothing, as anywhere else. A check inside another sees no more than that one.
 - **A5.** Without `writes`, an agent and a step may write everything, and a check, a judge and `ws.run` nothing.
 - **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is still there after landing. A pattern with `*` may match nothing. For a command and a check, nothing has to exist, and neither in a chat, because only the pipeline knows when that is finished.
-- **A7.** Each plain name in the `sees` of an agent has to exist when the call starts. In a rubric, a pattern that covers nothing is a problem, and the judge is not asked.
+- **A7.** Each plain name in the `sees` of an agent has to exist when the call starts, and each folder of its `reading` has to hold at least one file. In a rubric, a pattern that covers nothing is a problem, and the judge is not asked.
 
 ## Commits, lines and landing
 

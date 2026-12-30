@@ -15,14 +15,3 @@ With `network = false`, an agent's sandbox still reaches the service of its mode
 ## Docker inside a sandbox
 
 Docker works in each sandbox whose image has it, such as the packages `docker.io` and `docker-compose` of Debian 13 or newer. Nothing starts it by itself, so the agent runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
-
-## Without a virtual machine
-
-As a virtual machine, a sandbox has its own Linux kernel, so programs behave as on any other machine. Modal also has [another runtime](https://modal.com/docs/guide/runtime-and-platform), gVisor, which imitates the kernel. Some programs fail there, Docker among them. If you need it anyway, for example to compare with earlier runs, choose it with an option:
-
-```toml
-[sandbox.default]
-use = "modal"
-image = "python:3.12"
-options = { runtime = "gvisor" }
-```

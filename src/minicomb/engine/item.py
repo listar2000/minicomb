@@ -45,8 +45,14 @@ def history_for(provider: SandboxProvider) -> Callable[..., History]:
 
 
 def hash_of(folder: Path) -> str:
-    """A hash of everything that counts in the folder that an item starts from."""
-    return digest_of(File(name, *content_of(folder / name)) for name in files_and_links(folder))
+    """A hash of everything that counts in the folder that an item starts from. Raise `MinicombError` when it cannot be
+    read."""
+    if not folder.is_dir():
+        raise MinicombError(f"{folder} is gone, and the item starts from what is in it")
+    try:
+        return digest_of(File(name, *content_of(folder / name)) for name in files_and_links(folder))
+    except OSError as error:
+        raise MinicombError(f"{folder}, which the item starts from, cannot be read: {error.strerror}") from error
 
 
 async def stop_left_machines(run: Run, item: ItemWriter) -> None:
@@ -105,8 +111,6 @@ class _Item:
         """When its time is up, by the clock of the event loop."""
 
     async def run(self) -> None:
-        if self._source:
-            self._input = await in_thread(hash_of, self._source)
         while True:
             self._found.append(0)
             try:
@@ -121,7 +125,11 @@ class _Item:
         """The item from a start to its end. Raise `_MachineLostError` when it has to start again."""
         self._run.publish("item_started", self._item.id)
         life = Life(self._item)
-        history = self._history(life)
+        try:
+            history = await in_thread(self._history, life)  # It looks through the commits that are there.
+        except Exception as error:
+            told = f"{self._item.history} is damaged ({error}); without this folder, the item makes again what needs it"
+            return await self._end(_End("failed", told))
         is_late = False
         try:
             try:
@@ -197,6 +205,8 @@ class _Item:
     async def _call_pipeline(self, life: Life, history: History) -> _End:
         call = Call(self._run, life)
         try:
+            if self._source:
+                self._input = await in_thread(hash_of, self._source)
             needed = sorted(await in_thread(self._item.start))
             there = await history.has(needed) if needed else []
             left = {commit for commit, is_there in zip(needed, there, strict=True) if is_there}

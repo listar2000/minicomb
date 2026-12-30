@@ -5,6 +5,7 @@ import contextlib
 import functools
 import os
 import resource
+import shutil
 import sys
 import threading
 import time
@@ -13,12 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from minicomb import Reject, TransientError, check, step
+from minicomb import Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
 from minicomb.engine.record import ItemWriter, open_record
-from minicomb.engine.runner import check_run
+from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.waiting import in_thread
-from minicomb.errors import SettingsError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
 from tests.support.world import KEY, read_files, write_files
@@ -267,11 +268,11 @@ async def test_a_call_that_a_crash_left_beside_its_successor_is_never_used(world
     attempts, crashed = [], []
 
     async def loop(ws, start):
-        used = start or 0
+        used = start.attempts if start else 0
         attempts.append(used)
         while used < 3:
             used += 1
-            await save_turn(ws, used)
+            await save_turn(ws, used, "")
             if used == 2 and not crashed:
                 crashed.append(True)
                 raise RuntimeError("the process dies here")
@@ -408,10 +409,10 @@ async def test_a_loop_that_goes_on_depends_on_the_model_that_it_began_with(world
     begun = []
 
     async def loop(ws, start):
-        begun.append(start)
+        begun.append(start and start.attempts)
         if not start:
             llm_settings("writer")
-            await save_turn(ws, 1)
+            await save_turn(ws, 1, "")
             raise RuntimeError("the service is down")
 
     @step
@@ -459,3 +460,242 @@ async def test_a_solver_may_be_an_agent_that_only_harbor_knows():
 
     settings = Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")})
     assert (await check_run(pipeline, None, settings)).items
+
+
+async def test_a_step_that_takes_any_arguments_is_made_again_when_one_changes(world):
+    now = {"number": 1}
+
+    @step
+    async def double(*given):
+        return given[1] * 2
+
+    @step
+    async def pipeline(ws):
+        value = await double(ws, now["number"])
+        if now["number"] == 1:
+            raise RuntimeError("a bug in the first run")
+        return value
+
+    await world.run_one(pipeline)
+    now["number"] = 5
+    assert (await world.run_one(pipeline)).value == 10
+
+
+async def test_two_functions_from_one_line_are_two_arguments(world):
+    ways = {"up": lambda number: number + 1, "down": lambda number: number - 1}
+    now = {"way": "up"}
+
+    @step
+    async def move(ws, way):
+        return way(10)
+
+    @step
+    async def pipeline(ws):
+        value = await move(ws, ways[now["way"]])
+        if now["way"] == "up":
+            raise RuntimeError("a bug in the first run")
+        return value
+
+    await world.run_one(pipeline)
+    now["way"] = "down"
+    assert (await world.run_one(pipeline)).value == 9
+
+
+async def test_a_step_that_changes_its_arguments_does_so_again_or_is_refused(world):
+    @step
+    async def look(ws, seen):
+        seen.append("heron")
+
+    @step
+    async def pipeline(ws):
+        seen = []
+        await look(ws, seen)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return seen
+
+    first = await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+    assert item.value == ["heron"] or "seen" in first.reason, item
+
+
+async def test_an_item_whose_folder_is_gone_does_not_run_on_an_empty_one(world):
+    world.limits["at_once"] = 1
+
+    @step
+    async def pipeline(ws):
+        shutil.rmtree(world.items / "wren", ignore_errors=True)
+        return await ws.files()
+
+    items = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {"bird.md": ""}})
+
+    assert items["owl"].status == "done"
+    assert items["wren"].status == "failed", items["wren"]
+
+
+async def test_an_item_whose_folder_cannot_be_read_does_not_end_the_others(world):
+    @step
+    async def pipeline(ws):
+        if await ws.exists("deep"):  # A path that is too long to be read, also by root.
+            await asyncio.sleep(0.1)
+
+    write_files(world.items / "heron", {"bird.md": ""})
+    write_files(world.items / "owl", {"bird.md": ""})
+    folder = os.open(world.items / "owl", os.O_RDONLY)
+    for _ in range(20):
+        os.mkdir("d" * 250, dir_fd=folder)
+        inner = os.open("d" * 250, os.O_RDONLY, dir_fd=folder)
+        os.close(folder)
+        folder = inner
+    os.close(folder)
+    await run_pipeline(pipeline, world.items, world.out, world.settings)
+
+    assert {name: item.status for name, item in world.outcomes().items()} == {"heron": "done", "owl": "failed"}
+
+
+async def test_redo_makes_a_step_again_that_a_check_calls(world):
+    measured = []
+
+    @step
+    async def measure(ws):
+        measured.append(True)
+
+    @check
+    async def is_deep(ws):
+        await measure(ws)
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [is_deep])
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline, redo=["measure"])
+
+    assert len(measured) == 2
+
+
+async def test_a_value_that_holds_a_key_does_not_change_in_silence(world):
+    given = []
+
+    @step
+    async def address(ws):
+        return f"https://birds.invalid/?key={KEY}"
+
+    @step
+    async def look(ws, address):
+        given.append(address)
+
+    @step
+    async def pipeline(ws):
+        await look(ws, await address(ws))
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    first = await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+    assert len(given) == 1 or "key" in f"{first.reason} {item.reason}", given
+
+
+async def test_a_record_among_the_items_is_no_item(world):
+    @step
+    async def pipeline(ws):
+        pass
+
+    world.out = world.items / "record"
+    with contextlib.suppress(SettingsError):  # Refusing it would do as well.
+        await world.run(pipeline, {"heron": {"bird.md": ""}})
+        state = await run_pipeline(pipeline, world.items, world.out, world.settings)
+        assert list(state.items) == ["heron"]
+
+
+async def test_a_step_that_puts_another_version_into_its_argument_is_refused(world):
+    @step
+    async def improve(ws, best):
+        await ws.write("page.md", "Better.")
+        best["page"] = ws.version
+
+    @step
+    async def pipeline(ws):
+        best = {"page": ws.version}
+        await improve(ws, best)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return await best["page"].read("page.md")
+
+    first = await world.run_one(pipeline, {"page.md": "Good."})
+    item = await world.run_one(pipeline, {"page.md": "Good."})
+    assert item.value == "Better." or "best" in first.reason, item
+
+
+async def test_a_step_that_changes_its_arguments_and_rejects_is_refused(world):
+    @step
+    async def look(ws, seen):
+        seen.append("heron")
+        raise Reject("only one bird")
+
+    @step
+    async def pipeline(ws):
+        seen = []
+        with contextlib.suppress(Reject):
+            await look(ws, seen)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+        return seen
+
+    first = await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+    assert item.value == ["heron"] or "seen" in first.reason, item
+
+
+async def test_a_rejection_with_a_key_is_the_same_in_every_run(world):
+    told = []
+
+    @step
+    async def ask(ws):
+        raise Reject(f"{KEY} was refused", problems=[f"no bird knows {KEY}"])
+
+    @step
+    async def pipeline(ws):
+        try:
+            await ask(ws)
+        except Reject as rejection:
+            told.append((rejection.reason, rejection.problems))
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run_one(pipeline)
+    await world.run_one(pipeline)
+    assert told[0] == told[1]
+
+
+async def test_a_damaged_commit_of_one_item_does_not_end_the_others(world):
+    @step
+    async def pipeline(ws):
+        await asyncio.sleep(0.05)
+        if not world.state.items:
+            raise RuntimeError("a bug in the first run")
+
+    await world.run(pipeline, {"heron": {"bird.md": ""}, "owl": {"bird.md": ""}})
+    for about in (world.out / "items/owl/history").glob("*/about.json"):
+        about.write_bytes(b"")  # As after a power failure.
+    items = await world.run(pipeline, {"heron": {"bird.md": ""}, "owl": {"bird.md": ""}})
+
+    assert items["heron"].status == "done"
+
+
+@pytest.mark.parametrize("name", ["run.json", "items/item/calls/*/call.json", "items/item/outcome.json"])
+async def test_a_damaged_file_of_the_record_is_named(world, name):
+    @step
+    async def look(ws):
+        pass
+
+    @step
+    async def pipeline(ws):
+        await look(ws)
+        raise RuntimeError("a bug")
+
+    await world.run_one(pipeline)
+    (damaged,) = world.out.glob(name)
+    damaged.write_bytes(damaged.read_bytes()[:40])
+    with pytest.raises(MinicombError, match=damaged.name):
+        await world.run_one(pipeline)

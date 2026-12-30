@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from itertools import count
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
@@ -132,6 +132,8 @@ class Call:
     is_step: bool = False
     saves_inner: bool = True
     """Whether the calls in it are saved. If not, they are a part of this one."""
+    given: Mapping[str, Any] = field(default_factory=dict)
+    """The arguments of a step by name, which it may not change."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
     saved: SavedCall | None = None
@@ -144,10 +146,13 @@ class Call:
     names: Counter[str] = field(default_factory=Counter)
     uses: set[str] = field(default_factory=set)
     """The settings tables it depends on, such as `agent.writer`."""
+    steps: set[str] = field(default_factory=set)
+    """What `SavedCall.steps` says."""
     messages: list[Message] = field(default_factory=list)
     sessions: dict[object, Session] = field(default_factory=dict)
     """Each chat with an agent, as its harness keeps it."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    _versions_given: list[Version] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
     task: asyncio.Task[Any] | None = None
     tasks: WeakKeyDictionary[asyncio.Task[Any], int] = field(default_factory=WeakKeyDictionary)
@@ -191,7 +196,7 @@ class Call:
         self,
         ws: Workspace | None,
         arguments: Mapping[str, Any],
-        body: Callable[[Any, int | None], Awaitable[T]],
+        body: Callable[[Any, Turn | None], Awaitable[T]],
         *,
         sees: Sequence[Patterns] = (),
         writes: Sequence[Patterns] = (),
@@ -218,8 +223,9 @@ class Call:
         if self.saved and self.saved.outcome == "cut off":
             self.turns = [*self.saved.turns]
             self.uses |= self.saved.uses.keys()
-            start = self.turns[-1].attempts
-            await land_commits(mine, self.turns[-1].base, self.turns[-1].commit)
+            self.steps |= {*self.saved.steps}
+            start = self.turns[-1]
+            await land_commits(mine, start.base, start.commit)
         elif self.saved:
             try:
                 result = self._load(self.saved)
@@ -235,16 +241,21 @@ class Call:
                     self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
+        before = self._given_now()
         try:
             async with self.running():
                 value = await body(mine, start)
         except Reject as rejection:
             if self._is_whole():
-                await self._save_rejection(rejection)
+                self._check_given(before)
+                if (saved := await self._save_rejection(rejection)) is not rejection:
+                    raise saved from rejection
             raise
         if self._is_whole() and (how_long := reuse(value)) != "never":
+            self._check_given(before)
             changed = await commits(mine) if mine else None
             await self._save("done", value, changed=changed, until_again=how_long == "until_again")
+            value = self._as_saved(value)
         if mine:
             self.emit_commit(await land(mine, ws, only=only))
         return value
@@ -271,6 +282,34 @@ class Call:
             return decode_rejection(saved.rejection, saved.result, load)
         return decode(saved.result, load)
 
+    def _as_saved(self, value: Any) -> Any:
+        """A value or a `Reject` as a later run gets it, which is without keys, so that both do the same with it."""
+        assert self.saved
+        result = self.run.record.secrets.clean(self.saved.result)
+        if result != self.saved.result:
+            with suppress(LookupError):  # Then no later run reuses it.
+                return self._load(replace(self.saved, result=result))
+        return value
+
+    def _given_now(self) -> dict[str, str]:
+        """`given` as text, to notice when a step changes it."""
+
+        def number(version: Version) -> int:
+            if version not in self._versions_given:
+                self._versions_given.append(version)
+            return self._versions_given.index(version)
+
+        return {name: json.dumps(encode(value, number), sort_keys=True) for name, value in self.given.items()}
+
+    def _check_given(self, before: Mapping[str, str]) -> None:
+        """Raise `MinicombError` when an argument changed during a step that is saved as one: a run that reuses it would
+        go on with the argument as it was."""
+        if changed := [name for name, now in self._given_now().items() if now != before[name]]:
+            raise MinicombError(
+                f"`{changed[0]}` changed while {self.name} ran, and a later run that reuses this step would not change "
+                "it; return the new value instead"
+            )
+
     def check_value(self, value: Any) -> None:
         """Raise `TypeError` for a value that minicomb cannot save, or could not read back to reuse this call."""
         nothing: Any = None
@@ -291,15 +330,19 @@ class Call:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
         return bool(self.key) and not (self.is_step and self.has_calls)
 
-    async def save_turn(self, mine: Workspace, attempts: int) -> None:
+    async def save_turn(self, mine: Workspace, attempts: int, text: str) -> None:
         """Save where a loop goes on if it is cut off after this."""
         if self.key:
-            self.turns.append(Turn(*await commits(mine), attempts))
+            self.turns.append(Turn(*await commits(mine), attempts, text))
             await self._save("cut off")
 
-    async def _save_rejection(self, rejection: Reject) -> None:
-        with suppress(TypeError):  # A class of the pipeline's own can hold something that minicomb cannot save.
+    async def _save_rejection(self, rejection: Reject) -> Reject:
+        """Save it, and return what a later run gets."""
+        try:
             await self._save("rejected", rejection, until_again=True)
+        except TypeError:  # A class of the pipeline's own can hold something that minicomb cannot save.
+            return rejection
+        return self._as_saved(rejection)
 
     async def _save(
         self,
@@ -333,6 +376,7 @@ class Call:
             end,
             [place["commit"] for place in told.values() if "commit" in place],
             [*self.turns],
+            sorted(self.steps),
             problems,
             rejection,
             encoded,
@@ -418,6 +462,7 @@ class Call:
             self._write_rest(text)
         if self.around and not self.around.saves_inner:
             self.around.uses |= self.uses
+            self.around.steps |= self.steps | ({self.name} if self.is_step else set())
             self.around.messages += self.messages
             self.around.sessions |= self.sessions
         return errors
