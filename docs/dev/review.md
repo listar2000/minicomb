@@ -77,6 +77,6 @@ If `main` is broken, fixing or reverting comes before all other work.
 
 ## A change in many parts
 
-Make small pull requests to `main`, each with its own review, for as long as `main` works after every one of them. Only when it would not, make them to a branch of their own. They get the same review and the same CI there. Merge `main` into that branch often.
+Make small pull requests to `main`, each with its own review, for as long as `main` works after every one of them. Only when it would not, make them to a branch of their own. They get the same review and the same CI there. Bring `main` into that branch often, with `git merge origin/main` and a push, because a squash would lose the merge.
 
 The last pull request brings the branch to `main`. What was reviewed on the way is not reviewed again: its reviewer only looks for what came without a review, such as the way a conflict with `main` was solved.
