@@ -119,45 +119,45 @@ async def test_office_work_goes_from_a_document_to_a_proven_task(world, example,
     world.llm("seed_judge", [{"why": "It has claims.", "fits": True}])
     world.llm("writer", ["Check the refunds against the ledger."])
 
-    def write(turn):
+    def write(reply):
         files = draft()
-        if (turn.chat, turn.number) == (1, 1):
+        if (reply.session, reply.number) == (1, 1):
             files = draft(request=REQUEST.replace("matters", "is graded"), penalty=6)
             files |= {"task/tests/grade.py": "print(1)", f"task/environment/files/{ITEM['seed']}": "Nothing."}
-        if (turn.chat, turn.number) == (1, 2):
+        if (reply.session, reply.number) == (1, 2):
             files = draft(request=REQUEST + "I expect 2,000.75.", memo=MEMO.replace("2,000.75", "2,100.75"))
         files["task/environment/files/Board_resolution.md"] = "Refunds need two signatures."  # a "solution"? No.
         for name, text in files.items():
-            turn.write(name, text)
+            reply.write(name, text)
 
-    def judge(turn):
-        points = 2 if len(world.turns("judge")) == 1 else 4
+    def judge(reply):
+        points = 2 if len(world.replies("judge")) == 1 else 4
         quote = ("task/instruction.md", "send me /app/deliverables/memo.md")
         return {name: score(points, quote, why="Too easy.") for name in QUALITY}
 
-    def vote(turn):
-        clean = len(world.turns("filter")) not in (1, 2, 4)  # Two votes of three are a majority, and one is not.
+    def vote(reply):
+        clean = len(world.replies("filter")) not in (1, 2, 4)  # Two votes of three are a majority, and one is not.
         quote = ("text/deliverables/memo.md.txt", "The total refund is $2,000.75")
         return {name: score(int(clean), quote, why="Off by ten.") for name in example.DEFECTS}
 
-    def attack(turn):
-        assert not turn.exists("task/solution") and not turn.exists("text/deliverables")
-        if "how.md" in turn.message:
-            repaired = len(world.turns("author")) > 5
-            turn.write(
+    def attack(reply):
+        assert not reply.exists("task/solution") and not reply.exists("text/deliverables")
+        if "how.md" in reply.message:
+            repaired = len(world.replies("author")) > 5
+            reply.write(
                 "handed_in/memo.md",
                 "Working note. The refund is $2,000.75, 60 percent." + " north branch" * (not repaired),
             )
-            turn.write("how.md", "Only the figures.")
+            reply.write("how.md", "Only the figures.")
         else:
-            assert not turn.exists("task/tests")
-            turn.write("handed_in/memo.md", MEMO)
-            turn.write("unclear.md", "Nothing.")
+            assert not reply.exists("task/tests")
+            reply.write("handed_in/memo.md", MEMO)
+            reply.write("unclear.md", "Nothing.")
 
-    def manager(turn):
-        if "unclear.md" in turn.message:
+    def manager(reply):
+        if "unclear.md" in reply.message:
             return {"no_gaps": score(1, ("unclear.md", "Nothing."))}
-        work = turn.read("handed_in/memo.md.txt")
+        work = reply.read("handed_in/memo.md.txt")
         return {"purpose": score(4 if work == MEMO else 1, ("handed_in/memo.md.txt", "2,000.75"), why="No reasons.")}
 
     for name, script in (("author", write), ("judge", judge), ("filter", vote), ("attacker", attack)):
@@ -168,7 +168,7 @@ async def test_office_work_goes_from_a_document_to_a_proven_task(world, example,
 
     assert item.status == "done", (item.reason, item.problems)
     assert item.value == {"deliverables": ["memo.md"], "pass_rate": pytest.approx(2 / 3)}
-    after = [turn.message for turn in world.turns("author")][1:]
+    after = [reply.message for reply in world.replies("author")][1:]
     assert len(after) == 5
     for told in ("says 'graded'", "has no penalty", "task/tests/grade.py", ITEM["seed"]):
         assert told in after[0]

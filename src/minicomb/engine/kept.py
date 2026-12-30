@@ -9,8 +9,8 @@ from typing import Any, Literal, NamedTuple
 from minicomb.engine.trees import CommitId
 
 
-class Turn(NamedTuple):
-    """What a turn of a loop left."""
+class SavedReply(NamedTuple):
+    """What a reply of a loop left."""
 
     base: CommitId
     """Where the loop began."""
@@ -27,8 +27,8 @@ class SavedCall:
     `call_saved`. The files are in the history of the item."""
 
     folder: str
-    """Its name in `calls/`, where `chat.json` is for a call that had one, and `sessions/` with a file for each agent
-    whose harness gives its session. No other call of the item has the same."""
+    """Its name in `calls/`, where `messages.json` is for a call that had some, and `sessions/` with a file for each
+    agent whose harness gives its session. No other call of the item has the same."""
     name: str
     step: str
     place: str
@@ -46,7 +46,7 @@ class SavedCall:
     `Reject`, only the pipeline's own step has them, for the files of the item."""
     versions: Sequence[CommitId] = ()
     """The commits that `result` names."""
-    turns: Sequence[Turn] = ()
+    replies: Sequence[SavedReply] = ()
     """Those of a loop, so that it can go on after one of them."""
     steps: Sequence[str] = ()
     """The names of the steps that ran in it, such as in a check, and that have no saved call of their own."""
@@ -58,7 +58,7 @@ class SavedCall:
 
     def commits(self) -> set[CommitId]:
         """All commits that it could need."""
-        return {*self._needed(), *(commit for turn in self.turns for commit in turn[:2])}
+        return {*self._needed(), *(commit for reply in self.replies for commit in reply[:2])}
 
     def all_steps(self) -> set[str]:
         """The names of the steps around it and in it."""
@@ -69,16 +69,16 @@ class SavedCall:
 
     def left_with(self, there: Collection[CommitId]) -> SavedCall | None:
         """What can be reused of it if only the commits in `there` are left: all of it, or a loop that goes on after an
-        earlier turn, or None."""
-        turns = [turn for turn in self.turns if turn.base in there and turn.commit in there]
+        earlier reply, or None."""
+        replies = [reply for reply in self.replies if reply.base in there and reply.commit in there]
         if self.outcome != "cut off" and self._needed() <= {*there}:
-            return replace(self, turns=turns)
-        return self.cut_off(turns) if turns else None
+            return replace(self, replies=replies)
+        return self.cut_off(replies) if replies else None
 
-    def cut_off(self, turns: Sequence[Turn]) -> SavedCall:
-        """The same loop, as if it had been cut off after the last of `turns`."""
+    def cut_off(self, replies: Sequence[SavedReply]) -> SavedCall:
+        """The same loop, as if it had been cut off after the last of `replies`."""
         nothing: Any = {"base": None, "end": None, "versions": (), "problems": (), "rejection": None, "result": None}
-        return replace(self, outcome="cut off", until_again=False, turns=turns, **nothing)
+        return replace(self, outcome="cut off", until_again=False, replies=replies, **nothing)
 
     def after_restart(self, forgive: bool, redo: Collection[str]) -> SavedCall | None:
         """What is left of it when its item runs again without the calls in the steps that `redo` names. With
@@ -87,7 +87,7 @@ class SavedCall:
             return None
         if not (forgive and self.until_again):
             return self
-        return self.cut_off([turn._replace(attempts=0) for turn in self.turns]) if self.turns else None
+        return self.cut_off([reply._replace(attempts=0) for reply in self.replies]) if self.replies else None
 
 
 class Machine(NamedTuple):
@@ -124,7 +124,7 @@ class Kept:
                 self.steps |= steps_in(step or "")
             case "call_saved":
                 self.calls.pop(data["folder"], None)
-                call: Any = {**data, "step": step or "", "turns": [Turn(*turn) for turn in data["turns"]]}
+                call: Any = {**data, "step": step or "", "replies": [SavedReply(*reply) for reply in data["replies"]]}
                 self.calls[data["folder"]] = SavedCall(**call)
             case "calls_gone":
                 self.calls = self.without(data["commits"])
@@ -152,15 +152,15 @@ class Kept:
         return {folder: left for folder, call in self.calls.items() if (left := call.left_with(there))}
 
     def expired(self, now: float) -> int:
-        """How many finished calls and turns have to be made again, because the last save has expired."""
+        """How many finished calls and replies have to be made again, because the last save has expired."""
         if self.save is None or now < self.save.until:
             return 0
         return worth(self.calls.values()) - worth(self.without(self.commits()).values())
 
 
 def worth(calls: Iterable[SavedCall]) -> int:
-    """How many finished calls and turns they save an item that goes on."""
-    return sum((call.outcome != "cut off") + len(call.turns) for call in calls)
+    """How many finished calls and replies they save an item that goes on."""
+    return sum((call.outcome != "cut off") + len(call.replies) for call in calls)
 
 
 def steps_in(path: str) -> set[str]:

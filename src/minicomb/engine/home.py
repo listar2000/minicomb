@@ -207,7 +207,7 @@ class History:
     `read` and `Write` follow one too, and `Copy` and `Bring` take the link itself. A pattern follows none.
 
     Whatever breaks off on the way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the
-    turn may be sent again. On a machine that is lost, every call waits until its task is cancelled or the history is
+    message may be sent again. On a machine that is lost, every call waits until its task is cancelled or the history is
     closed, and then raises `CancelledError`, and `close` waits for no save.
     """
 
@@ -344,7 +344,7 @@ class History:
         there = await in_thread(self._whole, commits, ())
         if not all(there):  # Only now, because it may start a machine.
             try:
-                held = {*await self._views.holds()}  # A copy, because turns add to it meanwhile.
+                held = {*await self._views.holds()}  # A copy, because replies add to it meanwhile.
                 there = await in_thread(self._whole, commits, held)
             except SaveGone:
                 if self._home.reads_only:

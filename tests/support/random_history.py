@@ -40,7 +40,7 @@ ODD_PARTS = ["x y", "\udcff", "é\n", "[a]", "-r", "$HOME", ".hidden", "a'b\"", 
 
 
 def random_step(chance: random.Random, depth: int = 0) -> Step:
-    """A `line` has steps of its own and lands, a `view` has turns and lands, and those of one step run at once."""
+    """A `line` has steps of its own and lands, a `view` has replies and lands, and those of one step run at once."""
     kind = chance.choices(["calls", "change", "look", "back"], [6, 1.5, 1.5, 0 if depth else 1])[0]
     step: Step = {"do": kind, "seed": _seed(chance)}
     if kind == "calls":
@@ -57,14 +57,14 @@ def _random_call(chance: random.Random, depth: int) -> Step:
     if depth < 2 and chance.random() < 0.25:
         call["steps"] = [random_step(chance, depth + 1) for _ in range(chance.randint(1, 3))]
         return call
-    turns = chance.choice([1, 1, 2, 3])
-    call["turns"] = [
+    replies = chance.choice([1, 1, 2, 3])
+    call["replies"] = [
         {
             "acts": [_seed(chance) for _ in range(chance.choice([0, 1, 3, 6, 10]))],
             "cut": chance.choice(["too long", "cancelled"]) if chance.random() < 0.15 else None,
             "then": _seed(chance),
         }
-        for _ in range(turns)
+        for _ in range(replies)
     ]
     return call
 
@@ -262,14 +262,14 @@ class Work:
     async def _calls(self, base: CommitId, calls: list[Step], chance: random.Random) -> CommitId:
         """All from one commit and at once. They land in a random order, each as soon as those before it have."""
         order = chance.sample(range(len(calls)), len(calls))
-        turns = [asyncio.Event() for _ in range(len(calls) + 1)]
-        turns[0].set()
+        replies = [asyncio.Event() for _ in range(len(calls) + 1)]
+        replies[0].set()
         onto = base
 
         async def one(call: Step, place: int) -> None:
             nonlocal onto
             end, only, folder, view = await self._call(base, call)
-            await turns[place].wait()
+            await replies[place].wait()
             if view:  # What the others did meanwhile changed nothing in it.
                 await view.check()
                 await view.close()
@@ -280,7 +280,7 @@ class Work:
                     self.count["landed"] += 1
                 except model.Busy:
                     self.count["conflicts"] += 1
-            turns[place + 1].set()
+            replies[place + 1].set()
 
         async with together() as start:
             for call, place in zip(calls, order, strict=True):
@@ -306,27 +306,27 @@ class Work:
             assert unpack(await view.packed("/reading/other"))[0] == self.item.trees[other], (
                 "S6: /reading is not the commit"
             )
-        for turn in call["turns"]:
-            await self._turn(view, turn)
+        for reply in call["replies"]:
+            await self._reply(view, reply)
         return view.commit, None, ".", view
 
-    async def _turn(self, view: View, turn: Step) -> None:
-        self.count["turns"] += 1
+    async def _reply(self, view: View, reply: Step) -> None:
+        self.count["replies"] += 1
         commands = []
-        for seed in turn["acts"]:
+        for seed in reply["acts"]:
             act, file = some_act(random.Random(seed), view.model.shown(), self.maker.own_system)
             commands.append(f"{act}\n")
             if file:
                 view.writers[file] = f"{file} ".encode()
-        self.story.append(f"turn at {view.commit[:4]}:\n{''.join(commands)}")
+        self.story.append(f"reply at {view.commit[:4]}:\n{''.join(commands)}")
         half = len(commands) // 2
         if half:
             await view.do("".join(commands[:half]))
-        await self._cut(view, turn["cut"])
+        await self._cut(view, reply["cut"])
         if commands:
             await view.do("".join(commands[half:]))
-        mine = await view.end_turn()
-        chance = random.Random(turn["then"])
+        mine = await view.end_reply()
+        chance = random.Random(reply["then"])
         to = await self._evidence(view, mine, chance) if view.model.evidence and chance.random() < 0.5 else mine
         ways = chance.choices(self.known, k=chance.choice([0, 0, 0, 3]))
         folder = {*model.around(view.model.folder), view.model.folder}
@@ -337,7 +337,7 @@ class Work:
             await view.move(to, is_quiet=chance.random() < 0.3)
 
     async def _cut(self, view: View, how: str | None) -> None:
-        """W10: end the box in the middle of the turn. The files stay as they are."""
+        """W10: end the box in the middle of the reply. The files stay as they are."""
         if how == "too long":
             assert (await repeat(lambda: view.view.exec("sleep 60", timeout_s=0.2))).exit_code == 124
         elif how == "cancelled":
@@ -360,7 +360,7 @@ class Work:
                 return await self.item.change(at, Write(name if folder == "." else f"{folder}/{name}", b"evidence"))
             check = await self.item.open(at, writes=covers, folder=folder)
             await check.do(f"mkdir -p {quoted(name.rpartition('/')[0] or '.')}; echo evidence > {quoted(name)}")
-            end = await check.end_turn()
+            end = await check.end_reply()
             await check.close()
             return await self.item.land(at, at, end, only=covers, folder=folder)
         return at
@@ -405,7 +405,7 @@ class Work:
 
 
 def _in_words(tree: Tree) -> str:
-    """What a commit holds, but for how far a process got that wrote until its turn ended."""
+    """What a commit holds, but for how far a process got that wrote until its reply ended."""
     return repr(sorted((name, repr(what)) for name, what in tree.items() if not re.fullmatch(r"(.*/)?w\d+", name)))
 
 

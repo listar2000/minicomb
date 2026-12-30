@@ -8,7 +8,7 @@ import pytest
 from minicomb import Agent, MinicombError, open_sandbox, step
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
-from minicomb.protocols import TurnEvent
+from minicomb.protocols import ReplyEvent
 from minicomb.providers import ProviderSettings
 from tests.support.world import KEY, KEY_ENV
 
@@ -22,7 +22,7 @@ class Program:
 
     async def read(self, output):
         async for line in output:
-            yield TurnEvent(**json.loads(line))
+            yield ReplyEvent(**json.loads(line))
 
 
 class Repeats(Program):
@@ -31,14 +31,14 @@ class Repeats(Program):
     run = """
         given=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \\
             "$MODEL" "$MODEL_URL" "$MODEL_KEY" "$MODEL_OPTIONS" "$(ls -A "$MEMORY")" "$(cat)" "$(pwd)" "$(env)")
-        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$given"
+        python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$given"
     """
 
 
 async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
     @step
     async def pipeline(ws):
-        return json.loads(await Agent("helper").chat(ws).say("Look\naround."))
+        return json.loads(await Agent("helper").session(ws).say("Look\naround."))
 
     world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"})
     item = await world.run_one(pipeline)
@@ -54,7 +54,7 @@ class Tells(Program):
     """It replies with what it learns about the service that has the model."""
 
     run = """
-        printf '{"kind": "reply", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_REGION, $BIRDS_REGION"
+        printf '{"kind": "done", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_REGION, $BIRDS_REGION"
     """
 
 
@@ -63,7 +63,7 @@ async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it
     async def pipeline(ws):
         async with open_sandbox() as sandbox:
             elsewhere = (await sandbox.exec('echo "[$BIRDS_REGION]"')).stdout.strip()
-        return [await Agent(name).chat(ws).say("Look.") for name in ("knows", "asks")] + [elsewhere]
+        return [await Agent(name).session(ws).say("Look.") for name in ("knows", "asks")] + [elsewhere]
 
     world.agent("knows", harness=f"{__name__}:Tells", provider="aws", env={"BIRDS_REGION": "north"})
     world.agent("asks", harness=f"{__name__}:Tells")
@@ -77,7 +77,7 @@ async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
+        await Agent("helper").session(ws).say("Look around.")
         async with open_sandbox():
             pass
 
@@ -96,7 +96,7 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
 async def test_without_a_network_an_agent_needs_a_model_that_https_reaches(world, url, status):
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
+        await Agent("helper").session(ws).say("Look around.")
 
     world.agent("helper", harness=f"{__name__}:Repeats")
     settings = replace(
@@ -131,25 +131,27 @@ class Remembers(Program):
                 sleep 60 &> /dev/null & wait
                 ;;
         esac
-        echo '{"kind": "reply", "text": "Yes."}'
+        echo '{"kind": "done", "text": "Yes."}'
     """
     session = "log-*.jsonl"
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, monkeypatch, message, noted):
+async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_stopped(
+    world, monkeypatch, message, noted
+):
     monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
 
     @step
     async def pipeline(ws):
-        chat = Agent("helper").chat(ws)
-        await chat.say("start")
-        await chat.say("break")
+        session = Agent("helper").session(ws)
+        await session.say("start")
+        await session.say("break")
         with pytest.raises(MinicombError, match="took longer"):
-            await chat.say(message)
-        await chat.say("end")
+            await session.say(message)
+        await session.say("end")
 
-    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=2)
+    world.agent("helper", harness=f"{__name__}:Remembers", reply_timeout_s=2)
     await world.run_one(pipeline)
 
     [session] = world.out.glob("items/item/calls/*/sessions/*")
@@ -164,14 +166,14 @@ class BreaksOff(Program):
         message=$(cat)
         printf "%s$MODEL_KEY%0990d" 'bad key ' 0 >&2
         [[ -e ../broken ]] || { touch ../broken; eval "$message"; }
-        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$message"
+        python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$message"
     """
 
 
 async def test_a_program_that_breaks_off_is_an_error_that_tells_what_it_printed(world):
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("exit 3")
+        await Agent("helper").session(ws).say("exit 3")
 
     world.agent("helper", harness=f"{__name__}:BreaksOff")
     item = await world.run_one(pipeline)
@@ -188,7 +190,7 @@ async def test_an_agent_that_killed_its_own_program_hears_that_it_was_killed(wor
 
     @step
     async def pipeline(ws):
-        return await Agent("helper").chat(ws).say(f"{work}; kill -KILL $$")
+        return await Agent("helper").session(ws).say(f"{work}; kill -KILL $$")
 
     world.agent("helper", harness=f"{__name__}:BreaksOff")
     item = await world.run_one(pipeline)

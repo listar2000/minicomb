@@ -17,7 +17,7 @@ from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page, problem_lines
 from minicomb.cli.text import needed_in_all
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.parts import Did, Part, Parts, Turn
+from minicomb.engine.parts import Did, Part, Parts, Reply
 from minicomb.engine.record import open_record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.harbor import solve
@@ -35,7 +35,7 @@ def parts_of(world: World) -> list[Part]:
 
 
 def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
-    return [(turn.agent, [(each.kind, each.text) for each in turn.did]) for turn in part.turns]
+    return [(reply.agent, [(each.kind, each.text) for each in reply.did]) for reply in part.replies]
 
 
 def told(part: Part) -> tuple[Any, ...]:
@@ -46,7 +46,7 @@ def plain(lines: list[Text]) -> str:
     return "\n".join(line.plain for line in lines)
 
 
-async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_none_of_them(world):
+async def test_every_reply_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_none_of_them(world):
     quality = Rubric(LLM("judge"), {"clear": "It is clear.", "true": "It is true."}, points=5, minimum_each=4)
 
     @step
@@ -65,9 +65,9 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
         await verify(ws, [is_long])
         await solve(ws, Agent("solver"), times=2)
 
-    def writer(turn):
-        turn.write("page.md", "Rain." if turn.number == 1 else "Rain falls from the clouds.")
-        return f"Reply {turn.number}"
+    def writer(reply):
+        reply.write("page.md", "Rain." if reply.number == 1 else "Rain falls from the clouds.")
+        return f"Reply {reply.number}"
 
     quote = ("page.md", "Rain")
     verdicts = [{"clear": score(n, quote, why=f"Fog {n}."), "true": score(5, quote, why="Yes.")} for n in (2, 4)]
@@ -91,7 +91,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
         (5, "pipeline", "", "0/0", True, ""),
         (6, "pipeline", "solver", "0/0", None, ""),
     ]
-    assert [turn.agent for turn in parts[2].turns] == ["writer", "judge"]
+    assert [reply.agent for reply in parts[2].replies] == ["writer", "judge"]
     assert sum(part.tokens for part in parts) == item.tokens
     assert sum(part.cost_usd for part in parts) == pytest.approx(item.cost_usd)
 
@@ -138,7 +138,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     assert sorted((part.passed, part.problems) for part in parts[:2]) == [(False, ("there is no page",)), (True, ())]
     assert [did(part) for part in parts[2:5]] == [[("editor", [("text", said)])] for said in ("RAIN", "WIND", "SNOW")]
     assert len({part.tokens for part in parts[2:5]}) == 1, "each has only its own"
-    assert [part.turns[0].trials for part in parts[5:]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
+    assert [part.replies[0].trials for part in parts[5:]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
     assert all(part.ended_at for part in parts)
 
 
@@ -150,12 +150,12 @@ async def test_judges_that_work_at_once_keep_apart_also_two_of_one_name(world):
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[(rubric("clear"), rubric("true"))])
 
-    async def judge(turn):
-        criterion = "clear" if "It is clear." in turn.message else "true"
+    async def judge(reply):
+        criterion = "clear" if "It is clear." in reply.message else "true"
         await asyncio.sleep(0.01 if criterion == "clear" else 0)
         return {criterion: score(1, ("page.md", "Rain"))}
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     world.agent("judge", judge)
     await world.run_one(pipeline)
 
@@ -183,10 +183,10 @@ async def test_a_part_that_failed_says_so_and_why(world):
                 await attempt()
         await LLM("editor").ask("And now?")
 
-    def writer(turn):
-        if len(world.turns("writer")) == 1:
+    def writer(reply):
+        if len(world.replies("writer")) == 1:
             raise OSError("no such disk")
-        turn.write("page.md", "Rain falls from the clouds.")
+        reply.write("page.md", "Rain falls from the clouds.")
 
     world.limits = {"retries": 0}
     world.llm("editor", [TransientError("the service is down"), "On rain"])
@@ -214,14 +214,14 @@ async def test_a_part_that_failed_says_so_and_why(world):
     assert "It was rejected: too shy" in plain(part_page(ItemState("item"), parts[2], 0, 100))
 
 
-async def test_a_turn_that_is_retried_stays_one_turn_and_tells_the_errors(world):
+async def test_a_reply_that_is_retried_stays_one_reply_and_tells_the_errors(world):
     @step
     async def pipeline(ws):
-        await Agent("writer").chat(ws).say("Write page.md.")
+        await Agent("writer").session(ws).say("Write page.md.")
         await Agent("writer").work(ws, "Write page.md.")
 
-    def writer(turn):
-        if len(world.turns("writer")) in (1, 3):
+    def writer(reply):
+        if len(world.replies("writer")) in (1, 3):
             raise TransientError("the line is busy")
         return "Done."
 
@@ -237,19 +237,19 @@ async def test_a_turn_that_is_retried_stays_one_turn_and_tells_the_errors(world)
         assert text == [("text", "Done.")]
 
 
-async def test_a_turn_that_ran_out_of_time_says_so(world):
+async def test_a_reply_that_ran_out_of_time_says_so(world):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.")
 
-    async def writer(turn):
-        if turn.number == 1:
+    async def writer(reply):
+        if reply.number == 1:
             await asyncio.Event().wait()
 
-    world.agent("writer", writer, turn_timeout_s=0.1)
+    world.agent("writer", writer, reply_timeout_s=0.1)
     await world.run_one(pipeline)
 
-    assert parts_of(world)[0].turns[0].error == "The turn took longer than 0.1 seconds, so it was stopped."
+    assert parts_of(world)[0].replies[0].error == "The reply took longer than 0.1 seconds, so it was stopped."
 
 
 async def test_what_a_check_does_itself_is_not_the_end_of_the_attempt(world):
@@ -264,12 +264,12 @@ async def test_what_a_check_does_itself_is_not_the_end_of_the_attempt(world):
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[both], attempts=1)
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
-    world.agent("helper", lambda turn: "Fine.")
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
+    world.agent("helper", lambda reply: "Fine.")
     await world.run_one(pipeline)
 
     (part,) = parts_of(world)
-    assert [turn.agent for turn in part.turns] == ["writer", "helper"]
+    assert [reply.agent for reply in part.replies] == ["writer", "helper"]
     assert part.problems == ("page.md is too short", "it has no title")
 
 
@@ -278,7 +278,7 @@ async def test_the_page_of_an_item_says_where_the_files_are_that_the_checks_turn
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
 
-    world.agent("writer", lambda turn: turn.write("page.md", f"Rain {turn.number}."))
+    world.agent("writer", lambda reply: reply.write("page.md", f"Rain {reply.number}."))
     await world.run_one(pipeline)
 
     assert main(["show", str(world.out), "item"]) == 0
@@ -298,7 +298,7 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
         await verify(ws, [quality])
         await solve(ws, Agent("solver"), times=1)
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     world.agent("solver")
     world.llm("judge", [{"clear": score(5, ("page.md", "Rain"))}] * 2)
     world.trials(lambda trial: 1)
@@ -334,7 +334,7 @@ async def test_the_last_attempt_is_named_only_for_a_loop_that_was_turned_down(wo
         await Agent("writer").work(ws, "Write page.md.")
         raise Reject("too shy")
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     await world.run_one(pipeline)
 
     assert main(["show", str(world.out), "item"]) == 0
@@ -346,7 +346,7 @@ async def test_an_attempt_names_only_the_sessions_of_its_own_run(world, capsys):
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     await world.run_one(pipeline, {"topic.md": "rain"})
     await world.run_one(pipeline, {"topic.md": "fog"}, again=("rejected",))
 
@@ -386,7 +386,7 @@ def events_of(*happened: tuple[Any, ...]) -> list[Event]:
 RUN = ("run_started", {"pipeline": "pipe", "items": ["a"], "only": []})
 ATTEMPT = {"attempts": 3, "agent": "writer"}
 BEGUN = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 1, **ATTEMPT})]
-TURN = ("turn_started", {"agent": "writer", "model": "some/model"})
+TURN = ("reply_started", {"agent": "writer", "model": "some/model"})
 
 
 @pytest.mark.parametrize("died", [False, True])
@@ -453,13 +453,13 @@ def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, sho
 
 
 def test_the_page_of_an_item_that_runs_keeps_what_the_agent_before_did_while_there_is_room():
-    turns = [TURN, ("tool", {"text": "bash: ls"}), ("text", {"text": "It is done."})]
-    turns += [
-        ("turn_ended", {"agent": "writer", "error": None}),
-        ("turn_started", {"agent": "judge", "model": "some/model"}),
+    replies = [TURN, ("tool", {"text": "bash: ls"}), ("text", {"text": "It is done."})]
+    replies += [
+        ("reply_ended", {"agent": "writer", "error": None}),
+        ("reply_started", {"agent": "judge", "model": "some/model"}),
         ("tool", {"text": "read: a.md"}),
     ]
-    events = events_of(RUN, *BEGUN, *turns)
+    events = events_of(RUN, *BEGUN, *replies)
     item, parts = fold(events).items["a"], Parts("a", events).parts
 
     def told(height: int) -> list[str]:
@@ -491,7 +491,7 @@ async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it_unless_
         await measure(ws)
         await verify(ws, [is_long, is_long])
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     await world.run_one(pipeline)
     await world.run_one(pipeline)
     disk_is_full = False
@@ -523,25 +523,25 @@ def test_columns_that_leave_no_room_make_no_empty_lines():
 
 
 def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
-    noop = Turn("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
-    writer = Turn("writer", 0, "some/model", ended_at=1, tokens=2000, cost_usd=0.01)
-    part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, turns=[writer, noop], passed=True)
+    noop = Reply("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
+    writer = Reply("writer", 0, "some/model", ended_at=1, tokens=2000, cost_usd=0.01)
+    part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, replies=[writer, noop], passed=True)
     item = ItemState("a", "done")
     assert re.search(r"✓ 1   writer   1/3 +0:02   passed$", plain(item_page(item, [part], 2, 80)), re.M)
     lines = plain(part_page(item, part, 2, 80)).splitlines()
     assert "writer   some/model   0:01   $0.010   2.0k tokens" in lines
     assert "noop_fails   0:01" in lines, "it uses no model"
 
-    solve = Part(1, 1, "pipe", 0, 2, agent="solver", turns=[dataclasses.replace(noop, agent="solver")])
+    solve = Part(1, 1, "pipe", 0, 2, agent="solver", replies=[dataclasses.replace(noop, agent="solver")])
     assert "0 of 1 trial passed" in plain(item_page(item, [solve], 2, 80))
 
 
 @pytest.mark.parametrize("verdict", ['{"clear": {"points": 5}}', '```json\n{"clear": {"points": 5}}\n```\n'])
 def test_the_verdict_of_a_judge_is_told_once(verdict):
-    judge = Turn("judge", 0, "some/model", ended_at=1, did=[Did("tool", "read: a.md", 0), Did("text", verdict, 1)])
+    judge = Reply("judge", 0, "some/model", ended_at=1, did=[Did("tool", "read: a.md", 0), Did("text", verdict, 1)])
     result = {"name": "rubric", "passed": True, "problems": [], "scores": {"clear": 5}, "out_of": 5}
     part = Part(
-        1, 1, "pipe", 0, 1, agent="writer", attempt=1, attempts=3, turns=[judge], passed=True, results=(result,)
+        1, 1, "pipe", 0, 1, agent="writer", attempt=1, attempts=3, replies=[judge], passed=True, results=(result,)
     )
     page = plain(part_page(ItemState("a", "done"), part, 1, 80))
     assert "read: a.md" in page
@@ -606,7 +606,7 @@ async def test_the_files_that_a_loop_makes_are_a_check_like_any_other(world, cap
     def _is_short(ws):
         return "It is long."
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     await world.run_one(pipeline)
     assert main(["show", str(world.out), "item", "1"]) == 0
     assert "✓ writes   ✗ _is_short" in capsys.readouterr().out
@@ -622,7 +622,7 @@ async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(
     def has_much_to_say(ws):
         return [f"{n}: {'It says too little about the otter. ' * 30}" for n in range(3)]
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     await world.run_one(pipeline)
 
     def lines() -> int:

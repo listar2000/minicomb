@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from minicomb.engine import layers
 from minicomb.errors import SaveGone
-from minicomb.protocols import SandboxSpec, TurnEvent
+from minicomb.protocols import ReplyEvent, SandboxSpec
 from tests.support import fakes
 
 SAVED = ("data", "commits", "safe.json")
@@ -33,7 +33,7 @@ def is_ready() -> bool:
         return False
     if os.geteuid():
         raise RuntimeError("MINICOMB_THROWAWAY=1 needs root")
-    # Tests take a machine away right after a turn, and here a save holds nothing up.
+    # Tests take a machine away right after a reply, and here a save holds nothing up.
     layers.QUIET_S = layers.SAVE_PAUSE = 0
     with Path("/run/minicomb-tests").open("w") as lock:  # Several runs of pytest may begin at once.
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -94,7 +94,7 @@ class OneFolder(fakes.FakeSandbox):
         raise NotImplementedError("its provider has `mounts`")
 
     def _cut_off(self, command: asyncio.subprocess.Process) -> None:
-        """End only this command, because the turns of others run here too."""
+        """End only this command, because the replies of others run here too."""
         fakes.kill(command)
 
 
@@ -130,12 +130,12 @@ class WorldMachines(ThisMachine):
 
 
 class Harness(fakes.FakeHarness):
-    """The script of an agent edits the files in the box of the turn. A box shows them only to its own processes, so
+    """The script of an agent edits the files in the box of the reply. A box shows them only to its own processes, so
     the way there leads through one of those."""
 
     run = f"readlink /proc/self/ns/mnt\n{fakes.FakeHarness.run}"
 
-    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         files, model, *folders = [await anext(output) for _ in range(5)]
         process = next(path.parents[1] for path in Path("/proc").glob("[0-9]*/ns/mnt") if _leads_to(path, files))
         view = re.search(r"/views/(\w+)", (process / "mountinfo").read_text())
@@ -156,7 +156,7 @@ class Harness(fakes.FakeHarness):
                 yield event
         except OSError:
             if any(sandbox.stopped for sandbox in self._world.sandboxes):  # And with it the files of the box.
-                async for _ in output:  # What happens now, the command of the turn says.
+                async for _ in output:  # What happens now, the command of the reply says.
                     pass
             raise
 

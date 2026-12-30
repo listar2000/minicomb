@@ -37,9 +37,9 @@ async def test_a_menu_is_improved_until_it_is_good_or_the_rounds_run_out(world):
         await ws.write_json("scores.json", dict(report.results[0].scores))
         return report.passed
 
-    def cook(turn):
-        version = int(turn.read("menu.md").split()[-1]) + 1 if turn.exists("menu.md") else 1
-        turn.write("menu.md", f"{json.loads(turn.read('dishes.json'))[0]}, version {version}")
+    def cook(reply):
+        version = int(reply.read("menu.md").split()[-1]) + 1 if reply.exists("menu.md") else 1
+        reply.write("menu.md", f"{json.loads(reply.read('dishes.json'))[0]}, version {version}")
 
     def taster(request):
         dish, version = re.search(r"(soup|porridge), version (\d)", request.messages[-1].text).groups()
@@ -57,7 +57,7 @@ async def test_a_menu_is_improved_until_it_is_good_or_the_rounds_run_out(world):
     assert json.loads(soup.files["scores.json"]) == {"tempting": 4, "honest": 4}
     assert json.loads(porridge.files["scores.json"]) == {"tempting": 2, "honest": 4}
     assert len(world.requests("taster")) == 3 + 4
-    messages = [turn.message for turn in world.turns("cook")]
+    messages = [reply.message for reply in world.replies("cook")]
     assert sum("Version 1 is bland." in message for message in messages) == 2
 
 
@@ -75,14 +75,14 @@ async def test_a_museum_tour_interrupted_in_one_room_goes_on_from_that_room(worl
     def curator(request):
         return re.sub(r".* the (\w+) room.*", r"the \1 vase", request.messages[-1].text)
 
-    def guide(turn):
-        so_far = turn.read("tour.md") if turn.exists("tour.md") else ""
-        turn.write("tour.md", so_far + re.search(r"Add (.+) to tour\.md", turn.message)[1] + "\n")
+    def guide(reply):
+        so_far = reply.read("tour.md") if reply.exists("tour.md") else ""
+        reply.write("tour.md", so_far + re.search(r"Add (.+) to tour\.md", reply.message)[1] + "\n")
 
     world.llm("curator", curator)
     world.agent("guide", guide)
     rooms = {"museum": {"rooms.json": ["blue", "green", "red", "white"]}}
-    await world.interrupt(tour, rooms, agent="guide", turn=3)
+    await world.interrupt(tour, rooms, agent="guide", reply=3)
     assert "museum" not in world.outcomes(), "it has not ended"
     assert len(world.requests("curator")) == 3
     items = await world.run(tour, rooms)
@@ -91,7 +91,7 @@ async def test_a_museum_tour_interrupted_in_one_room_goes_on_from_that_room(worl
     assert museum.value == 4, museum.reason
     assert museum.files["tour.md"] == "the blue vase\nthe green vase\nthe red vase\nthe white vase\n"
     assert len(world.requests("curator")) == 4, "the third answer was saved"
-    assert len(world.turns("guide")) == 5, "only the interrupted turn is repeated"
+    assert len(world.replies("guide")) == 5, "only the interrupted reply is repeated"
     assert world.open_sandboxes == 0
 
 
@@ -112,14 +112,14 @@ async def test_an_invitation_that_fits_its_card_is_copied_for_each_guest(world):
         await ws.write_json("cards/index.json", {"guests": len(guests)})
 
     drafts = ["We would be so very glad to see you.", "Come to tea."]
-    world.agent("writer", lambda turn: turn.write("card.md", drafts[turn.number - 1]))
+    world.agent("writer", lambda reply: reply.write("card.md", drafts[reply.number - 1]))
     item = await world.run_one(invitations, {"card.json": {"words": 5}, "guests.json": ["ada", "ben"]})
 
     assert item.status == "done", item.reason
     index = item.files.pop("cards/index.json")
     assert json.loads(index) == {"guests": 2}
     assert item.files == {"cards/ada.md": "Come to tea.", "cards/ben.md": "Come to tea."}, "it delivers what it writes"
-    assert "card.md has 9 words and room for 5" in world.turns("writer")[1].message
+    assert "card.md has 9 words and room for 5" in world.replies("writer")[1].message
 
 
 async def test_the_logs_of_trials_can_be_read_by_another_agent(world):
@@ -129,9 +129,9 @@ async def test_the_logs_of_trials_can_be_read_by_another_agent(world):
         await Agent("writer").work(ws, "Sum up the trials in summary.md.", reading={"trials": trials.logs})
         return {"valid": trials.valid, "pass_rate": trials.pass_rate}
 
-    def writer(turn):
-        logs = sorted(turn.reading.glob("trials/*/reward.txt"))
-        turn.write("summary.md", ", ".join(f"{log.parent.name}: {log.read_text()}" for log in logs))
+    def writer(reply):
+        logs = sorted(reply.reading.glob("trials/*/reward.txt"))
+        reply.write("summary.md", ", ".join(f"{log.parent.name}: {log.read_text()}" for log in logs))
 
     world.agent("solver")
     world.trials([1, None, 0])
@@ -169,9 +169,9 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
             return list(rejection.problems)
         return "complete"
 
-    def translator(turn):
-        turn.write("fr/label.md", "Le castor" if turn.number == 1 else "# Le castor")
-        turn.write("de/label.md", "Der Biber wohnt am Fluss")
+    def translator(reply):
+        reply.write("fr/label.md", "Le castor" if reply.number == 1 else "# Le castor")
+        reply.write("de/label.md", "Der Biber wohnt am Fluss")
 
     world.agent("translator", translator)
     items = await world.run(labels, {"french": {"languages.json": ["fr"]}, "both": {"languages.json": ["fr", "de"]}})
@@ -179,7 +179,7 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
     assert items["french"].value == "complete", items["french"].reason
     assert items["both"].value == ["de: label.md has no title", "de: label.md is too long for the wall"]
     assert items["both"].files == {"languages.json": '["fr", "de"]', "fr/label.md": "# Le castor"}
-    again = [turn.message for turn in world.turns("translator") if turn.number == 2]
+    again = [reply.message for reply in world.replies("translator") if reply.number == 2]
     assert len(again) == 2
     assert all("fr: label.md has no title" in message for message in again)
 
@@ -203,23 +203,23 @@ async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipelin
         work = await Agent("designer").work(ws, "Write pages/ for the zoo.", writes="pages/", until=[renders])
         return work.attempts
 
-    def designer(turn):
-        if turn.number == 1:
-            turn.write("hours.txt", "always")
-            turn.write("pages/hours.html", "Open 9 to 5.")
-            turn.write(
+    def designer(reply):
+        if reply.number == 1:
+            reply.write("hours.txt", "always")
+            reply.write("pages/hours.html", "Open 9 to 5.")
+            reply.write(
                 "pages/render.sh", 'cd "$(dirname "$0")" && mkdir out && cat title.html hours.html > out/index.html'
             )
         else:
-            if turn.read("hours.txt") == "9 to 5" and "title.html" in turn.read("logs/render.log"):
-                turn.write("pages/title.html", "The zoo. ")
+            if reply.read("hours.txt") == "9 to 5" and "title.html" in reply.read("logs/render.log"):
+                reply.write("pages/title.html", "The zoo. ")
 
     world.agent("designer", designer)
     item = await world.run_one(website, {"hours.txt": "9 to 5", "pages/Dockerfile": "FROM web\nCOPY . /pages\n"})
 
     assert item.value == 2, item.reason
     assert (item.files["site/index.html"], item.files["hours.txt"]) == ("The zoo. Open 9 to 5.", "9 to 5")
-    second = world.turns("designer")[1].message
+    second = world.replies("designer")[1].message
     assert "hours.txt" in second and "read logs/render.log" in second, "it hears what was put back, and what is wrong"
     assert world.open_sandboxes == 0
 
@@ -242,10 +242,10 @@ async def test_four_sketches_are_drawn_at_once_and_only_the_best_is_kept(world):
 
     all_drawing = asyncio.Barrier(4)
 
-    async def artist(turn):
+    async def artist(reply):
         await asyncio.wait_for(all_drawing.wait(), 5)
-        turn.write("otter.svg", f"Otter {turn.chat}")
-        turn.write("scrap.txt", "A first try.")
+        reply.write("otter.svg", f"Otter {reply.session}")
+        reply.write("scrap.txt", "A first try.")
 
     def critic(request):
         otter = re.search(r"Otter \d", request.messages[-1].text)[0]
@@ -270,14 +270,14 @@ async def test_the_first_pipeline_of_the_guide_works(world, monkeypatch):
     monkeypatch.setitem(sys.modules, file.stem, example)
     spec.loader.exec_module(example)
 
-    def author(turn):
-        turn.write("question.md", turn.read("topic.md"))
+    def author(reply):
+        reply.write("question.md", reply.read("topic.md"))
 
-    def reader(turn):
-        assert sorted(read_files(turn.folder)) == ["question.md", "text.md"], "neither finds the other's answer"
-        number = re.search(r"answers/(\d)\.txt", turn.message)[1]
-        is_clear = turn.read("question.md") == "How many herons?"
-        turn.write(f"answers/{number}.txt", "12" if is_clear or number == "1" else "13")
+    def reader(reply):
+        assert sorted(read_files(reply.folder)) == ["question.md", "text.md"], "neither finds the other's answer"
+        number = re.search(r"answers/(\d)\.txt", reply.message)[1]
+        is_clear = reply.read("question.md") == "How many herons?"
+        reply.write(f"answers/{number}.txt", "12" if is_clear or number == "1" else "13")
 
     world.agent("author", author)
     world.agent("reader", reader)

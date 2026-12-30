@@ -106,7 +106,7 @@ def test_pytest_itself_is_in_a_box():
     assert os.readlink("/proc/self/ns/pid") != os.environ[box.OUTSIDE]
 
 
-def test_a_run_that_dies_when_a_turn_ends_leaves_nothing_and_ends_nothing_else(tmp_path, outside):
+def test_a_run_that_dies_when_a_reply_ends_leaves_nothing_and_ends_nothing_else(tmp_path, outside):
     code = f"""if True:
         import asyncio, os, signal
         from pathlib import Path

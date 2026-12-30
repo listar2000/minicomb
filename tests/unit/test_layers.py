@@ -104,7 +104,7 @@ async def test_a_view_does_not_notice_that_others_open_and_close(view):
     assert [opened, (await view.exec(look)).stdout] == [before, before]
 
 
-async def test_a_command_that_comes_after_its_turn_does_nothing(view):
+async def test_a_command_that_comes_after_its_reply_does_nothing(view):
     machine = await view.history.views.running()
     late = {"view": view.id, "box": 1, "cwd": "/workspace", "env": {}, "timeout_s": None}
     await view.commit(new_id())
@@ -115,7 +115,7 @@ async def test_a_command_that_comes_after_its_turn_does_nothing(view):
         await machine.run("touch late\0", None, **late)
     at = (await view.commit(new_id())).commit
     for do, given in ("commit", {"id": new_id(), "keys": []}), ("move", {"to": at}):
-        with pytest.raises(MinicombError, match="its turn has ended"):
+        with pytest.raises(MinicombError, match="its reply has ended"):
             await machine.ask(do, view=view.id, box=1, **given)
 
 
@@ -177,7 +177,7 @@ async def test_a_file_may_hold_what_a_link_leads_to(view, tmp_path):
 
 
 async def test_what_stays_beside_a_commit_can_change_without_changing_a_commit(view, tmp_path):
-    """C1. The commit has a file `d` that the view does not see, so the `d/x` of the turn stays beside it (W4)."""
+    """C1. The commit has a file `d` that the view does not see, so the `d/x` of the reply stays beside it (W4)."""
     at = await change(view.history, (await view.commit(new_id())).commit, Write("d", b"1"))
     other = await view.history.open(at, ViewSpec(sees=(), writes=("d/*", "z")))
     await other.exec("mkdir d; echo 1 > d/x; cp d/x z")
@@ -185,8 +185,8 @@ async def test_what_stays_beside_a_commit_can_change_without_changing_a_commit(v
     assert (await other.exec("echo 2 >> d/x; cat z")).stdout == "1\n"
 
 
-async def test_a_build_notices_a_file_that_the_turn_changed_and_changed_back(view):
-    """W8. The turn left `a` newer than what it built, and the next one finds it older."""
+async def test_a_build_notices_a_file_that_the_reply_changed_and_changed_back(view):
+    """W8. The reply left `a` newer than what it built, and the next one finds it older."""
     await view.exec("echo 1 > a")
     await view.commit(new_id())
     await view.exec("echo 2 > a; cp a /tmp/built; sleep 0.05; echo 1 > a")
@@ -322,7 +322,7 @@ for do in ("open_view", "run", "commit", "take", "move", "close"):
 
 @pytest.mark.timeout(600)
 async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
-    """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the turns after it."""
+    """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the replies after it."""
     for name, content in {"d/a": "1", "d/b": "1", "gone/x": "1", "gone/y": "1", "keep": "1", "e/f": "1"}.items():
         (tmp_path / "given" / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "given" / name).write_text(content)
@@ -334,8 +334,8 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         helper.write(KILLED_AT)
 
     async def work(killed: int, step: int) -> tuple[list[Any], bool]:
-        """Four turns, of which nothing runs in one. The operation number `killed` is killed at a step. Say what came of
-        it, and if there was one."""
+        """Four replies, of which nothing runs in one. The operation number `killed` is killed at a step. Say what came
+        of it, and if there was one."""
         seen, number, asked = [], itertools.count(), []
 
         def doing(do: str, key: str) -> None:
@@ -431,7 +431,7 @@ except RuntimeError:
     assert (await view.exec("echo lives")).stdout == "lives\n"
 
 
-async def test_a_folder_that_an_earlier_turn_left_moves_file_by_file(view):
+async def test_a_folder_that_an_earlier_reply_left_moves_file_by_file(view):
     """OverlayFS could note that it was renamed, but nobody here would read that. So it refuses, and `mv` copies."""
     await view.exec("mkdir d; echo 1 > d/a; echo 1 > d/b")
     before = (await view.commit(new_id())).commit
@@ -444,7 +444,7 @@ async def test_a_folder_that_an_earlier_turn_left_moves_file_by_file(view):
         assert (await (await view.history.open(at, ViewSpec())).exec("grep -r . | sort")).stdout == seen
 
 
-async def test_a_second_name_of_a_file_is_another_file_after_the_turn(view):
+async def test_a_second_name_of_a_file_is_another_file_after_the_reply(view):
     """W6. For OverlayFS, both came from the same file, and `cp` would refuse to copy one to the other."""
     await view.exec("echo 1 > a")
     reader = await view.history.open((await view.commit(new_id())).commit, ViewSpec(writes=("a",)))
@@ -559,7 +559,7 @@ async def test_a_folder_to_read_may_have_any_name(view, tmp_path):
     assert (await other.exec("ls /reading; cat /reading/*/a")).stdout == f"{name}\n1"
 
 
-async def test_a_turn_may_leave_folders_deeper_than_a_path_can_say(view):
+async def test_a_reply_may_leave_folders_deeper_than_a_path_can_say(view):
     """W1. A program that calls itself makes them quickly. What is in them is not kept."""
     deep = "import os\nfor _ in range(1500): os.mkdir('deep'); os.chdir('deep')\nopen('a', 'w').close()"
     await view.exec(f'echo 1 > a; python3 -c "{deep}"')
@@ -895,7 +895,7 @@ async def test_an_older_save_that_cannot_be_deleted_holds_up_no_newer_one(tmp_pa
 
 
 async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
-    """F2 and F7. A turn that ends then gets another save, and what was made here stays here until one has it."""
+    """F2 and F7. A reply that ends then gets another save, and what was made here stays here until one has it."""
     start = Starts(tmp_path)
     history = start()
     first = await history.begin(None, new_id())
@@ -908,14 +908,14 @@ async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
         await may_end.wait()
         return saved
 
-    async def turn() -> str:
+    async def reply() -> str:
         await view.exec("echo >> a")
         return (await view.commit(new_id())).commit
 
     monkeypatch.setattr(this_machine.OneFolder, "save", slow)
-    turns = [await turn()]
+    replies = [await reply()]
     may_end = await saves.get()
-    turns.append(await turn())
+    replies.append(await reply())
     may_end.set()
     may_end = await saves.get()
     here = await change(history, first, Write("b", b"2"))
@@ -923,7 +923,7 @@ async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
     may_end.set()
     await history.close()
     history = start()
-    assert await history.has([*turns, here]) == [True] * 3
+    assert await history.has([*replies, here]) == [True] * 3
     assert await history.read(here, "b") == b"2"
     await history.close()
 
@@ -934,13 +934,13 @@ async def test_nothing_counts_that_was_being_written_when_a_save_began(tmp_path)
     history = start()
     view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
     await view.exec("echo 1 > a")
-    turn = (await view.commit(new_id())).commit
+    reply = (await view.commit(new_id())).commit
     await history.close()
     (tmp_path / "machines/saves" / start.saves[-1][0] / "data" / name_of(hashlib.sha256(b"2\n").hexdigest())).touch()
-    view = await (history := start()).open(turn, ViewSpec(writes=None))
+    view = await (history := start()).open(reply, ViewSpec(writes=None))
     await view.exec("echo 2 > a")
-    turn = (await view.commit(new_id())).commit
-    assert (await (await history.open(turn, ViewSpec())).exec("cat a")).stdout == "2\n"
+    reply = (await view.commit(new_id())).commit
+    assert (await (await history.open(reply, ViewSpec())).exec("cat a")).stdout == "2\n"
     await history.close()
 
 
@@ -954,11 +954,11 @@ async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
     async def pipeline(ws):
         await minicomb.Agent("logger").work(ws, "Make notes.", writes="notes/")
 
-    def logger(turn):
+    def logger(reply):
         for number in range(1000):
-            turn.write(f"notes/{number}.md", "Herons wade.")
-        if len(world.turns("logger")) == 1:
-            with (turn.folder / "run.log").open("wb", buffering=0) as log:
+            reply.write(f"notes/{number}.md", "Herons wade.")
+        if len(world.replies("logger")) == 1:
+            with (reply.folder / "run.log").open("wb", buffering=0) as log:
                 for size in 1 << 20, 1 << 12, 1:  # A large write can fail while there is still room for a small one.
                     with contextlib.suppress(OSError):
                         while True:
