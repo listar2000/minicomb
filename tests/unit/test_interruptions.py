@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import hashlib
 import itertools
 import json
 import os
@@ -20,6 +19,7 @@ from minicomb.engine.call import current_call
 from minicomb.engine.context import save_turn, saved_call
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
+from minicomb.engine.store import Store
 from minicomb.harbor import solve
 from tests.support import fakes, this_machine
 from tests.support.machine import history_for
@@ -217,18 +217,25 @@ def last_save(world):
 
 
 def note_what_is_there(world):
-    """Write into `work.log` how many turns of each call never have to be paid for again."""
-    history, save = world.out / "items/item/history", last_save(world)
-    if world.history == "layers":
-        saves, held = [save / "safe.json"] if save else [], {path.name for path in history.glob("[!.]*")}
-    else:
-        home = world.folder / "saves" / f"home-{hashlib.sha256(str(history).encode()).hexdigest()}"
-        saves, held = [home, *([save] if save else [])], set()
-    held |= {commit for path in saves if path.exists() for commit in json.loads(path.read_text())}
-    there = {}
+    """Write into `work.log` how many turns of each call never have to be paid for again: those whose commit has all its
+    contents, in the record or in the last save."""
+    folder = world.out / "items/item/history"
+    commits = {path.stem: json.loads(path.read_text()) for path in folder.glob("commits/*.json")}
+    save = last_save(world)
+    held = json.loads((save / "safe.json" if save.is_dir() else save).read_text()) if save and save.exists() else ()
+
+    def contents(commit):
+        return {file[1] for file in commits[commit]["changed"].values() if file and file[3] is None}
+
+    in_save = {hash for commit in held if commit in commits for hash in contents(commit)}
+
+    def is_there(commit):
+        here = commit in commits and all(Store(folder).place(it).exists() for it in contents(commit) - in_save)
+        return here and (not (parent := commits[commit]["parent"]) or is_there(parent))
+
+    there, whole = {}, {commit for commit in commits if is_there(commit)}
     for call in Record(world.out).saved_calls("item"):
-        left = call if world.history == "copies" else call.left_with(held)
-        if left:
+        if left := call.left_with(whole):
             there[call.place] = len(left.turns) or 1
     with (world.folder / "work.log").open("a") as lines:
         lines.write(f"there {json.dumps(there)}\n")

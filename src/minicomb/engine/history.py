@@ -1,7 +1,7 @@
-"""The history of an item, as the engine uses it. docs/dev/history.md has the rules that hold for it.
+"""What the history of an item is given, and what it needs of the place where its views are. docs/dev/history.md has the
+rules, and `home.py` the history.
 
-There are two implementations. `copies` keeps every commit as a plain folder on this computer, and gives each view a
-sandbox of its own. `layers` keeps the history in one sandbox, in which all views of the item are.
+There are two kinds of views. With `copies`, each has a sandbox of its own, and with `layers`, all of them are in one.
 """
 
 from __future__ import annotations

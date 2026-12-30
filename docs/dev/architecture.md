@@ -46,14 +46,14 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/harness.py` | Runs an agent's turns, in the same way for every harness. |
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
-| `engine/history.py` | What the engine needs of the [history of an item](history.md). |
+| `engine/history.py` | The words of the [history of an item](history.md): a change, a view, and what a kind of views has to do. |
+| `engine/home.py` | The history of an item, as far as it happens on this computer: reading, changing and landing. |
+| `engine/store.py` | Commits as tables, and each content once. This computer has such a store, and the machine another one. |
 | `engine/line.py` | A line of commits, on which a step, a loop or a check works, and what lands from it. |
-| `engine/commits.py` | What is known of the commits of an item, for all its lines. |
 | `engine/item.py` | The life of one item: its history, starting again after a lost machine, and what comes to the record at the end. |
-| `engine/copies.py` | A history on this computer, with a sandbox for each view. |
-| `engine/layers.py` | A history on one machine, with all views of the item. |
+| `engine/copies.py` | Views that have a sandbox each. |
+| `engine/layers.py` | Views that are all on one machine, and its saves. |
 | `engine/on_machine.py` | The part of `layers` that runs on the machine. |
-| `engine/plain.py` | Commits as plain folders on this computer. |
 | `engine/trees.py` | The files of a commit as a table: following links, what lands, and what a view shows. |
 | `engine/waiting.py` | Waiting for threads, and for work that a cancellation may not cut in two. |
 | `engine/parts.py` | What an item did, one part after the other, from its events. |
@@ -94,8 +94,8 @@ These keep the parts replaceable. The reviewer checks them.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
 - **`cli/display.py` and the four pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
-- **Only `copies.py` and `layers.py` know where the files are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
-- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which `engine/plain.py` reads and writes.
+- **Only `copies.py` and `layers.py` know where the views are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
+- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.
 - **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole turn. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
