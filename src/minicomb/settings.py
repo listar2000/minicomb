@@ -15,21 +15,22 @@ from types import NoneType, UnionType
 from typing import Any, get_args, get_type_hints
 
 from minicomb.errors import SettingsError, instead, misspelling_of
+from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
 
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
 
-_NAMED = ("agent", "llm", "endpoint", "sandbox")
+_NAMED = ("agent", "llm", "provider", "sandbox")
 """The tables that hold one table for each name."""
 
 _TABLES = ("run", "pipeline", *_NAMED, "trials")
 
 _BUILT_IN = {
-    "endpoint": {"openai": "minicomb.plugins.endpoint:OpenAIEndpoint"},
     "harness": {
         "claude-code": "minicomb.plugins.harnesses.claude_code:ClaudeCodeHarness",
         "pi": "minicomb.plugins.harnesses.pi:PiHarness",
     },
+    "provider": dict.fromkeys(("vercel", "bedrock", "proxy"), "minicomb.plugins.endpoint:OpenAIEndpoint"),
     "sandbox": {
         "docker": "minicomb.plugins.sandboxes.docker:DockerProvider",
         "modal": "minicomb.plugins.sandboxes.modal:ModalProvider",
@@ -81,15 +82,6 @@ class RunSettings:
 
 
 @dataclass(frozen=True)
-class EndpointSettings:
-    name: str = DEFAULT
-    use: str = "openai"
-    url: str = ""
-    key_env: str | None = None
-    options: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
 class SandboxSettings:
     name: str = DEFAULT
     use: str = "docker"
@@ -109,7 +101,9 @@ class AgentSettings:
     name: str = DEFAULT
     harness: str = "pi"
     model: str = ""
-    endpoint: str = DEFAULT
+    """The ID that its provider uses."""
+    provider: str = ""
+    """The alias that the settings have in front of the model."""
     sandbox: str = DEFAULT
     turn_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer turn is stopped, and the checks run on the files as they are then."""
@@ -118,9 +112,6 @@ class AgentSettings:
     pass_env: Sequence[str] = ()
     """The environment variables that its sandbox gets, such as the key of a service. Neither `default` nor a solver can
     have any."""
-    provider: str = ""
-    """What the harness's program calls the service that has the model, such as `amazon-bedrock` in Pi. Without it, the
-    program uses the address of the endpoint."""
     env: Mapping[str, str] = field(default_factory=dict)
     """Variables for its sandbox that are no secret, such as a region."""
 
@@ -129,7 +120,7 @@ class AgentSettings:
 class LLMSettings:
     name: str = DEFAULT
     model: str = ""
-    endpoint: str = DEFAULT
+    provider: str = ""
     options: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -146,21 +137,25 @@ class Settings:
     run: RunSettings = RunSettings()
     agents: Mapping[str, AgentSettings] = field(default_factory=dict)
     llms: Mapping[str, LLMSettings] = field(default_factory=dict)
-    endpoints: Mapping[str, EndpointSettings] = field(default_factory=dict)
+    providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
+    """Those that an agent or an LLM uses."""
     sandboxes: Mapping[str, SandboxSettings] = field(default_factory=dict)
     trials: TrialSettings = TrialSettings()
     pipeline: Mapping[str, Any] = field(default_factory=dict)
     """Keyword arguments for the pipeline."""
 
     def agent(self, name: str) -> AgentSettings:
-        """The settings of `name`, or of `default` under that name. Raise `SettingsError` when neither exists."""
-        return _look_up("agent", name, self.agents)
+        """The settings of `name`, or of `default` under that name. Raise `SettingsError` when neither exists, or when
+        it has no model."""
+        return _with_model("agent", _look_up("agent", name, self.agents))
 
     def llm(self, name: str) -> LLMSettings:
-        return _look_up("llm", name, self.llms)
+        return _with_model("llm", _look_up("llm", name, self.llms))
 
-    def endpoint(self, name: str) -> EndpointSettings:
-        return _look_up("endpoint", name, self.endpoints)
+    def provider(self, alias: str) -> ProviderSettings:
+        if alias not in self.providers:
+            raise SettingsError(f'the settings have no provider "{alias}"; {instead(alias, self.providers)}')
+        return self.providers[alias]
 
     def sandbox(self, name: str) -> SandboxSettings:
         """As `agent`, but Docker with its defaults when the settings have no sandbox table at all."""
@@ -168,7 +163,9 @@ class Settings:
 
 
 def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None) -> Settings:
-    """Read `minicomb.toml`. `path` None gives the defaults.
+    """Read `minicomb.toml`, and find the providers that it uses. `path` None gives the defaults.
+
+    A provider is one of the file's own, or else one that this machine has registered, or else a built-in one.
 
     `overrides` maps a dotted key, such as `agent.writer.model`, to a value, read as TOML when it parses and as a
     string otherwise. A name that has no table yet starts with a copy of `default`'s, with its overrides. An
@@ -176,16 +173,18 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     file's folder.
 
     An unknown key, a wrong type, a number outside its field's limit, a sandbox with both `image` and `build`, a
-    `pass_env` in `agent.default`, or bad TOML raises `SettingsError` naming the key and the file, or `--set` for an
-    override.
+    `pass_env` in `agent.default`, a provider that does not exist, or bad TOML raises `SettingsError` naming the key and
+    the file, or `--set` for an override.
     """
     overrides = overrides or {}
     tables = _read_file(path) if path else {}
+    registered, file = _registered()
     folder = (path.parent if path else Path()).absolute()  # A step may change the current folder later.
-    settings = _to_settings(tables, str(path), folder)
+    source = str(path) if path else "--set"
+    settings = _to_settings(tables, source, folder)
     # `default` goes first, because a name without a table starts with a copy of it.
     for key in sorted(overrides, key=lambda key: key.split(".")[1:2] != [DEFAULT]):
-        _override(tables, key, overrides[key])
+        _override(tables, key, overrides[key], registered)
         # An image and a build replace each other, unless both are overridden, which is a mistake.
         match key.split("."):
             case ["sandbox", name, "image"] if f"sandbox.{name}.build" not in overrides:
@@ -194,7 +193,17 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
                 tables["sandbox"][name].pop("image", None)
         # What came before was fine, so a mistake found here is in this override.
         settings = _to_settings(tables, "--set", folder)
-    return settings
+    # Only now, because an override can choose another provider than one that this machine does not have.
+    known = {alias: (each, file) for alias, each in _to_providers({"provider": registered}, file).items()}
+    known |= {alias: (each, source) for alias, each in settings.providers.items()}
+    return replace(settings, providers=_used_providers(settings, known))
+
+
+def registered_providers() -> dict[str, ProviderSettings]:
+    """The providers that every run on this machine can use, by their alias: the built-in ones, and those in the file of
+    this machine. Raise `SettingsError` for a mistake in that file."""
+    tables, file = _registered()
+    return {alias: _completed(each, file) for alias, each in _to_providers({"provider": tables}, file).items()}
 
 
 def misspelt(path: Path, overrides: Iterable[str]) -> list[tuple[str, str]]:
@@ -203,14 +212,19 @@ def misspelt(path: Path, overrides: Iterable[str]) -> list[tuple[str, str]]:
     tables = _read_file(path) if path.exists() else {}
     found = []
     for kind, name in dict.fromkeys(tuple(key.split(".")[:2]) for key in overrides if key.count(".") > 1):
-        known = {*tables.get(kind, {}), DEFAULT}
+        known = {*tables.get(kind, {}), *(_registered()[0] if kind == "provider" else [DEFAULT])}
         if kind in _NAMED and name not in known and (meant := misspelling_of(name, known)):
             found.append((f"{kind}.{name}", f"{kind}.{meant}"))
     return found
 
 
+def built_in(kind: str) -> Collection[str]:
+    """The names of minicomb's own plug-ins. `kind` is `harness`, `provider`, `sandbox` or `trials`."""
+    return _BUILT_IN[kind].keys()
+
+
 def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
-    """Make the plug-in that `use` names. `kind` is `endpoint`, `harness`, `sandbox` or `trials`.
+    """Make the plug-in that `use` names. `kind` is `harness`, `provider`, `sandbox` or `trials`.
 
     Raise `SettingsError` when the name is unknown, listing the built-in names, when the options do not fit, or when the
     plug-in cannot be imported or made. The error never shows the option `key`.
@@ -237,9 +251,7 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
         raise SettingsError(f'{kind} "{use}": {problem}') from (None if key else error)
 
 
-def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)](
-    kind: str, name: str, tables: Mapping[str, T]
-) -> T:
+def _look_up[T: (AgentSettings, LLMSettings, SandboxSettings)](kind: str, name: str, tables: Mapping[str, T]) -> T:
     if name in tables:
         return tables[name]
     if DEFAULT in tables:
@@ -247,6 +259,12 @@ def _look_up[T: (AgentSettings, LLMSettings, EndpointSettings, SandboxSettings)]
     if name == DEFAULT:
         raise SettingsError(f"the settings have no [{kind}.{DEFAULT}]")
     raise SettingsError(f"the settings have no [{kind}.{name}] and no [{kind}.{DEFAULT}]; add one of them")
+
+
+def _with_model[T: (AgentSettings, LLMSettings)](kind: str, table: T) -> T:
+    if not table.model:
+        raise SettingsError(f'{kind}.{table.name} has no model; add one, such as model = "{BUILT_IN[0]}:company/model"')
+    return table
 
 
 def _read_file(path: Path) -> dict[str, Any]:
@@ -259,12 +277,58 @@ def _read_file(path: Path) -> dict[str, Any]:
         raise SettingsError(f"{path}: this is not valid TOML: {error}") from error
 
 
-def _override(tables: dict[str, Any], key: str, value: str) -> None:
+def _registered() -> tuple[dict[str, Any], str]:
+    """The table of each provider that this machine has, checked, and the file that they are from."""
+    file = home() / "providers.toml"
+    tables = _read_file(file) if file.exists() else {}
+    for key, table in tables.items():
+        if key != "provider":
+            raise SettingsError(
+                f'{file}: this file has only providers, such as [provider.{BUILT_IN[0]}]; "{key}" belongs in the '
+                "minicomb.toml of a run"
+            )
+        _check_type(table, (dict,), f"{file}: {key}")
+    _to_providers(tables, str(file))
+    return {**{alias: {} for alias in BUILT_IN}, **tables.get("provider", {})}, str(file)
+
+
+def _used_providers(
+    settings: Settings, known: Mapping[str, tuple[ProviderSettings, str]]
+) -> dict[str, ProviderSettings]:
+    """Those that an agent or an LLM uses, `completed`. `known` has each provider with the file that it is from."""
+    used = {}
+    for kind, tables in (("agent", settings.agents), ("llm", settings.llms)):
+        for name, table in tables.items():
+            if table.provider and table.provider not in known:
+                raise SettingsError(f"{kind}.{name}.model: {_unknown_provider(table.provider, known)}")
+            if table.provider:
+                used[table.provider] = _completed(*known[table.provider])
+    return used
+
+
+def _completed(provider: ProviderSettings, source: str) -> ProviderSettings:
+    try:
+        return provider.completed()
+    except SettingsError as error:
+        raise SettingsError(f"{source}: {error}") from None
+
+
+def _unknown_provider(alias: str, known: Collection[str]) -> str:
+    if meant := misspelling_of(alias, known):
+        return f'there is no provider "{alias}"; did you mean "{meant}"?'
+    return (
+        f'there is no provider "{alias}" here, only {", ".join(known)}. If it is a service at an address, add it to '
+        f"this machine:\n\n  minicomb providers add {alias} --url URL"
+    )
+
+
+def _override(tables: dict[str, Any], key: str, value: str, registered: Mapping[str, Any]) -> None:
     """Put `value` at the dotted `key`. A part that is not a table becomes one."""
     *parents, last = key.split(".")
     if len(parents) > 1 and parents[0] in _NAMED:
         named = tables.setdefault(parents[0], {})
-        named.setdefault(parents[1], deepcopy(named.get(DEFAULT, {})))
+        before = registered.get(parents[1], {}) if parents[0] == "provider" else named.get(DEFAULT, {})
+        named.setdefault(parents[1], deepcopy(before))
     table = tables
     for part in parents:
         if not isinstance(table.get(part), dict):
@@ -291,28 +355,14 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
     def one[T](kind: type[T], key: str) -> T:
         return kind(**_fields(kind, tables.get(key, {}), f"{source}: {key}", folder))
 
-    def each[T](kind: type[T], key: str) -> dict[str, T]:
-        made = {}
-        for name, table in tables.get(key, {}).items():
-            where = f"{source}: {key}.{name}"
-            if not isinstance(table, dict):
-                raise SettingsError(f"{where}: expected a table such as [{key}.{DEFAULT}], for one {key}")
-            made[name] = kind(**{"name": name, **_fields(kind, table, where, folder)})
-        return made
-
-    sandboxes = each(SandboxSettings, "sandbox")
+    sandboxes = _each(SandboxSettings, tables, "sandbox", source, folder)
     for name, table in tables.get("sandbox", {}).items():
         if "build" in table:
             if "image" in table:
                 raise SettingsError(f"{source}: sandbox.{name}: it has both image and build; choose one")
             sandboxes[name] = replace(sandboxes[name], image=None)
-    endpoints = each(EndpointSettings, "endpoint")
-    for name, endpoint in endpoints.items():
-        # Other errors show this name. A key pasted here by mistake is caught only if it has a character that a name
-        # cannot have, such as a hyphen.
-        if endpoint.key_env is not None and not endpoint.key_env.isidentifier():
-            raise SettingsError(f"{source}: endpoint.{name}.key_env: expected the name of an environment variable")
-    agents = each(AgentSettings, "agent")
+    agents = _each(AgentSettings, tables, "agent", source, folder)
+    llms = _each(LLMSettings, tables, "llm", source, folder)
     for name, agent in agents.items():
         _check_variables(agent.pass_env, f"{source}: agent.{name}.pass_env")
         _check_variables(agent.env, f"{source}: agent.{name}.env")
@@ -329,13 +379,48 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         raise SettingsError(f"{source}: trials.options.env: name the variables in pass_env in [trials] instead")
     return Settings(
         run=one(RunSettings, "run"),
-        agents=agents,
-        llms=each(LLMSettings, "llm"),
-        endpoints=endpoints,
+        agents={name: _with_alias(agent, f"{source}: agent.{name}") for name, agent in agents.items()},
+        llms={name: _with_alias(llm, f"{source}: llm.{name}") for name, llm in llms.items()},
+        providers=_to_providers(tables, source),
         sandboxes=sandboxes,
         trials=trials,
         pipeline=tables.get("pipeline", {}),
     )
+
+
+def _each[T](kind: type[T], tables: Mapping[str, Any], key: str, source: str, folder: Path) -> dict[str, T]:
+    made = {}
+    for name, table in tables.get(key, {}).items():
+        where = f"{source}: {key}.{name}"
+        if not isinstance(table, dict):
+            such_as = BUILT_IN[0] if key == "provider" else DEFAULT
+            raise SettingsError(f"{where}: expected a table such as [{key}.{such_as}], for one {key}")
+        made[name] = kind(**{"name": name, **_fields(kind, table, where, folder)})
+    return made
+
+
+def _to_providers(tables: Mapping[str, Any], source: str) -> dict[str, ProviderSettings]:
+    """The providers in `tables`, before they are `completed`."""
+    providers = _each(ProviderSettings, tables, "provider", source, Path())
+    for alias, provider in providers.items():
+        if not is_alias(alias):
+            raise SettingsError(f"{source}: provider: an alias has only letters, digits, - and _")
+        # Other errors show this name. A key pasted here by mistake is caught only if it has a character that a name
+        # cannot have, such as a hyphen.
+        if provider.key_env is not None and not provider.key_env.isidentifier():
+            raise SettingsError(f"{source}: provider.{alias}.key_env: expected the name of an environment variable")
+    return providers
+
+
+def _with_alias[T: (AgentSettings, LLMSettings)](table: T, where: str) -> T:
+    """`table` with its `model` split into the alias of the provider and the model's ID. The ID can have a colon too."""
+    alias, _, model = table.model.partition(":")
+    if table.model and not (model and is_alias(alias)):
+        raise SettingsError(
+            f"{where}.model: it does not say which provider has the model; put its alias in front, such as "
+            f'"{BUILT_IN[0]}:company/model"'
+        )
+    return replace(table, provider=alias, model=model)
 
 
 def _check_variables(names: Collection[Any], where: str) -> None:
@@ -348,8 +433,14 @@ def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> d
     limits = {each.name: each.metadata for each in fields(kind)}  # ty: ignore[invalid-argument-type]
     types = get_type_hints(kind)
     types.pop("name", None)  # It is in the table's header, so it is not a key.
+    in_model = types.pop("provider", None)
     arguments = {}
     for key, value in table.items():
+        if key == "provider" and in_model:
+            raise SettingsError(
+                f'{where}: no such key "provider"; its alias goes in front of the model, such as '
+                f'model = "{BUILT_IN[0]}:company/model"'
+            )
         if key not in types:
             raise SettingsError(f'{where}: no such key "{key}"; {instead(key, types)}')
         wanted = get_args(types[key]) if isinstance(types[key], UnionType) else (types[key],)

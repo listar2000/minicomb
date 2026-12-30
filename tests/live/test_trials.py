@@ -54,7 +54,9 @@ async def test_a_solver_without_a_network_reaches_its_model(tmp_path):
     # Harbor installs this agent in the sandbox, so its requests come from there.
     solver = AgentSettings("solver", harness="mini-swe-agent", model=GATEWAY.model)
 
-    [trial] = await runner.run(task, solver, OpenAIEndpoint(GATEWAY.url, GATEWAY.key), times=1, out=tmp_path / "out")
+    [trial] = await runner.run(
+        task, solver, OpenAIEndpoint(GATEWAY.provider.url, GATEWAY.key), times=1, out=tmp_path / "out"
+    )
 
     assert trial.passed, trial.error
     assert trial.usage and trial.usage.output_tokens

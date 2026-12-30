@@ -2,10 +2,6 @@
 at_once = 2
 attempts = 5
 
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [sandbox.default]
 use = "sail"
 build = "workbench"
@@ -13,13 +9,12 @@ cpus = 2
 memory_mb = 4096
 
 [agent.default]  # the author of everything: requests, database, functions, verifiers, solutions, repairs
-provider = "vercel-ai-gateway"
-model = "openai/gpt-6.2-sol"
+model = "vercel:openai/gpt-6.2-sol"
 options = { defaultThinkingLevel = "medium" }
 
 [agent.solver]  # only tries the finished tasks
 harness = "pi"
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 turn_timeout_s = 900
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 

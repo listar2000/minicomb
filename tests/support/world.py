@@ -37,9 +37,9 @@ from minicomb.engine.events import RunState
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.step import Step
 from minicomb.protocols import CompletionRequest
+from minicomb.providers import ProviderSettings
 from minicomb.settings import (
     AgentSettings,
-    EndpointSettings,
     LLMSettings,
     RunSettings,
     SandboxSettings,
@@ -50,7 +50,7 @@ from tests.support import fakes
 from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
 
 KEY_ENV = "MINICOMB_TEST_KEY"
-"""The variable that holds the fake endpoint's key. The `world` fixture sets it to `KEY`."""
+"""The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
 KEY = "sk-fake-0123456789abcdef"
 
 type Files = Mapping[str, Any]
@@ -108,13 +108,13 @@ class World:
         """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
         `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
-        table = {"harness": "tests.support.fakes:FakeHarness", "model": f"{name}/1", **settings}
+        table = {"harness": "tests.support.fakes:FakeHarness", "model": f"{name}/1", "provider": "fake", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
 
     def llm(self, name: str, script: Script, **settings: Any) -> None:
         """Say what an LLM replies. Requests carry only a model, so `<name>/` has to stay in front of it."""
         self._scripts[name] = script
-        self._llms[name] = LLMSettings(name=name, **{"model": f"{name}/1", **settings})
+        self._llms[name] = LLMSettings(name=name, **{"model": f"{name}/1", "provider": "fake", **settings})
 
     def trials(self, script: Script) -> None:
         """Say which reward each trial gets."""
@@ -123,11 +123,18 @@ class World:
     @property
     def settings(self) -> Settings:
         fake = "tests.support.fakes:Fake"
+        providers = [
+            ProviderSettings(alias, use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)
+            for alias in ("fake", "elsewhere")
+        ]
         return Settings(
             run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
-            agents={"default": AgentSettings(harness=f"{fake}Harness", model="default/1"), **self._agents},
+            agents={
+                "default": AgentSettings(harness=f"{fake}Harness", model="default/1", provider="fake"),
+                **self._agents,
+            },
             llms=self._llms,
-            endpoints={"default": EndpointSettings(use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)},
+            providers={provider.name: provider for provider in providers},
             sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
             trials=TrialSettings(use=f"{fake}TrialRunner"),
             pipeline=self.arguments,

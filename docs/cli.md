@@ -14,9 +14,9 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
-| `--dry` | Load the pipeline and the settings, see that there are items, that no key is missing and that the settings of each endpoint and sandbox make sense, print them, and start nothing. With `--out`, it also says which items would run in that record. Some things show only when an item needs them: a harness that does not exist, that there is no `[sandbox.default]` beside other sandboxes, the extra `harbor`, a wrong key, a mistake in an endpoint plug-in of your own, or a file that is not there. |
+| `--dry` | Load the pipeline and the settings, see that there are items and that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them, and start nothing. With `--out`, it also says which items would run in that record. |
 
-Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake: a name in the settings that is much like one in the pipeline, or an agent, LLM, endpoint or sandbox that the settings do not have. It knows the agents and LLMs whose names are written in the pipeline's own file. The run starts anyway.
+Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake: a name in the settings that is much like one in the pipeline, or an agent, LLM or sandbox that the settings do not have. It knows the agents and LLMs whose names are written in the pipeline's own file. The run starts anyway.
 
 Running the same command again resumes the run. It says first how many items run and how many stay as they are, and which results `--redo` takes away:
 
@@ -46,6 +46,20 @@ If the process of the run died before it could end the record, `watch` and `show
 ## `minicomb show RECORD [ITEM [ATTEMPT] | --graph] [--json]`
 
 Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-graph), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). It also works while the run goes on. With `--json`, it prints the same [as JSON](#as-json). The exit code is 0, or 2 if there is no such record, item or attempt.
+
+## `minicomb providers [add NAME]`
+
+Shows the [providers](providers/README.md) that every run on this machine can use, and where their keys are, as a run in the current folder would find them.
+
+With `add NAME`, it registers a provider under that name. It asks for the key and does not show it. In a script, write the key to its standard input. A provider that is already there gets another key, and nothing else changes.
+
+| Option | What it does |
+| --- | --- |
+| `--url URL` | The address of an OpenAI-compatible API. A [proxy](providers/proxy.md) needs one. |
+| `--region REGION` | The AWS region, for `bedrock`. |
+| `--use KIND` | `vercel`, `bedrock` or `proxy`, when the name does not say it, such as for a second account. |
+
+The exit code is 0, or 2 for a mistake. Then nothing is written.
 
 ## The page of a run
 

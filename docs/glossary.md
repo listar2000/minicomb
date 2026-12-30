@@ -38,7 +38,7 @@ Said of an [item](#item) whose pipeline returned. Checks pass, items are done.
 
 ## Endpoint
 
-A service that answers completion requests, such as Vercel AI Gateway or Amazon Bedrock ([endpoints](endpoints/README.md)).
+The [plug-in](#plug-in) that sends an LLM's requests to a [provider](#provider) ([write your own](providers/custom.md)).
 
 ## Event
 
@@ -82,7 +82,7 @@ A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [chec
 
 ## Model
 
-An AI model, by the ID its [endpoint](#endpoint) uses.
+An AI model, by the ID that its [provider](#provider) has for it. The settings write both, as `vercel:openai/gpt-6.3-astra`.
 
 ## Part
 
@@ -111,6 +111,10 @@ One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wron
 ## Protocol
 
 A Python `Protocol` class that a [plug-in](#plug-in) implements. The public classes and functions of `minicomb` are its **interface**.
+
+## Provider
+
+A service that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock or a proxy, under the name that the [settings](#settings) give it ([providers](providers/README.md)). **Not** a [sandbox provider](#sandbox-provider).
 
 ## Quiet
 
@@ -174,7 +178,7 @@ Everything in a [chat](#chat) with an [agent](#agent), also its reasoning, its c
 
 ## Settings
 
-`minicomb.toml`, and the `--set` options that override it ([settings](settings.md)).
+`minicomb.toml`, the [providers](#provider) that the machine has registered, and the `--set` options ([settings](settings.md)). [One order](settings.md#what-overrides-what) says which counts.
 
 ## Shortfall
 

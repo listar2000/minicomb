@@ -1,10 +1,6 @@
 [run]
 at_once = 2
 
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [sandbox.default]
 use = "sail"
 build = "image"  # what the author works in is also what the finished task runs in
@@ -13,31 +9,26 @@ memory_mb = 4096
 
 # Whoever creates: the author, and the writer of the description. To try another author, change both models.
 [agent.default]
-provider = "vercel-ai-gateway"
-model = "openai/gpt-6.2-sol"
+model = "vercel:openai/gpt-6.2-sol"
 
 [llm.default]
-model = "openai/gpt-6.2-sol"
+model = "vercel:openai/gpt-6.2-sol"
 
 # Whoever measures has a table of its own, so that another author changes nothing else.
 [llm.seed_judge]
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 
 [agent.judge]  # of the gate; in the report, it is of the author's family
-provider = "vercel-ai-gateway"
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 
 [agent.filter]  # of another family, as in the report
-provider = "vercel-ai-gateway"
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 
 [agent.attacker]
-provider = "vercel-ai-gateway"
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 
 [agent.goal_judge]
-provider = "vercel-ai-gateway"
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 
 [pipeline.grader]  # grades inside the finished task, so each solver needs its key
 model = "google/gemini-4-neon"
@@ -46,7 +37,7 @@ key_env = "AI_GATEWAY_API_KEY"
 
 [agent.solver]
 harness = "pi"  # Harbor's, not minicomb's
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 turn_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 

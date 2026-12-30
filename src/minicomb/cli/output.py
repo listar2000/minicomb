@@ -115,7 +115,7 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
         ("agent", settings.agents, ("harness", "model")),
         ("llm", settings.llms, ("model",)),
         ("sandbox", settings.sandboxes, ("use",)),
-        ("endpoint", settings.endpoints, ("use",)),
+        ("provider", settings.providers, ("use",)),
     ):
         for key, table in named.items():
             tables[f"{kind}.{key}"] = _given(table, always=always)
@@ -138,8 +138,10 @@ def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
     pairs = []
     for part in dataclasses.fields(table):
         value = getattr(table, part.name)
+        if part.name == "model" and table.provider:
+            value = f"{table.provider}:{value}"
         default = part.default_factory() if callable(part.default_factory) else part.default
-        if part.name in always or (value != default and part.name != "name"):
+        if part.name in always or (value != default and part.name not in ("name", "provider")):
             pairs += _pairs(part.name, value)
     return pairs
 

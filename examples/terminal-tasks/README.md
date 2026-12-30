@@ -19,7 +19,7 @@ The three requests are for the same machine and the same tests, and each gives f
 | Investigator | Finds out why the solver failed | `google/gemini-4-neon` | `[agent.investigator]` |
 | Solver | Tries the task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vendor/model`. The solver decides which tasks are too easy.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy.
 
 ## What else you can change
 

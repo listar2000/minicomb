@@ -86,7 +86,7 @@ async def test_retries_around_retries_do_not_multiply(world):
         raise TransientError("the service is busy")
 
     async def ask(name):
-        await plugin("endpoint").complete(CompletionRequest(f"{name}/1", [Message("user", "Hello.")]))
+        await plugin("provider", "fake").complete(CompletionRequest(f"{name}/1", [Message("user", "Hello.")]))
 
     @step
     async def pipeline(ws):
@@ -476,9 +476,10 @@ def test_a_function_with_some_arguments_set_is_refused_with_what_would_work(name
         check(wren)
 
 
-def test_a_solver_may_be_an_agent_that_only_harbor_knows():
+async def test_a_solver_may_be_an_agent_that_only_harbor_knows():
     @step
     async def pipeline(ws):
         pass
 
-    assert check_run(pipeline, None, Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")})).items
+    settings = Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")})
+    assert (await check_run(pipeline, None, settings)).items

@@ -157,8 +157,8 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     assert await calls_with() == (8, 3)
     world.llm("clerk", clerk, model="clerk/2")
     assert await calls_with() == (8, 4)
-    world.agent("writer", writer, **table, turn_timeout_s=60, endpoint="elsewhere", sandbox="elsewhere")
-    world.llm("clerk", clerk, model="clerk/2", endpoint="elsewhere")
+    world.agent("writer", writer, **table, turn_timeout_s=60, provider="elsewhere", sandbox="elsewhere")
+    world.llm("clerk", clerk, model="clerk/2", provider="elsewhere")
     world.limits["retries"] = 5
     assert await calls_with() == (8, 4), "no call depends on where a model runs, or on the settings of the run"
     assert await calls_with(topic="Snow") == (9, 5)

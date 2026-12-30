@@ -19,7 +19,7 @@ Up to the cleaner, an agent may repair its work. After that, a task that fails i
 | Attacker | Looks in the solver's sandbox for the removed code | `deepseek/deepseek-v4.1-flash-1214` | `[agent.attacker]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vendor/model`. The solver decides which tasks are too easy or too hard.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy or too hard.
 
 ## What else you can change
 

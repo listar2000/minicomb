@@ -220,11 +220,11 @@ class Harness(Protocol):
     variables:
 
     - `MODEL`, the ID of the model
-    - `MODEL_PROVIDER`, the agent's `provider`, which is the program's own name for a service that it knows, or nothing
-    - `MODEL_URL`, the endpoint's address, for a program that got no provider
-    - `MODEL_KEY`, the endpoint's key, or nothing when it has none
-    - `MODEL_KEY_NAME`, the variable that the settings took the key from, or nothing. A program that knows the provider
-      looks for the key in the variable of that name.
+    - `MODEL_PROVIDER`, the service that has the model: `vercel` or `bedrock`, which a program may know by itself, or
+      nothing for any other, which has only an address
+    - `MODEL_REGION`, the region of `bedrock`, or nothing
+    - `MODEL_URL`, the address of the service
+    - `MODEL_KEY`, its key, or nothing when it has none
     - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
     - `MEMORY`, a folder that is empty before the first turn and stays until the end of the chat
 
@@ -296,9 +296,9 @@ class TrialRunner(Protocol):
     ) -> Sequence[Trial]:
         """Run `times` trials at once and return one `Trial` for each, with their folders under `out`.
 
-        `solver` is the agent that tries the task, and `endpoint` the service it uses. docs/settings.md says what each
-        of its settings means here. Both are None to run the task's own `solution/solve.sh`. `tests/` is for grading,
-        so a solver must not find it.
+        `solver` is the agent that tries the task, and `endpoint` the service that has its model. docs/settings.md says
+        what each of its settings means here. Both are None to run the task's own `solution/solve.sh`. `tests/` is for
+        grading, so a solver must not find it.
 
         Call `on_ended` with the number of trials that have ended, each time it changes, so that a person sees how far
         they are. A runner that does not know the number need not call it.

@@ -23,7 +23,6 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
     tables: dict[str, Mapping[str, Any]] = {
         "agent": settings.agents,
         "llm": settings.llms,
-        "endpoint": settings.endpoints,
         "sandbox": settings.sandboxes,
     }
     source = Path(inspect.getsourcefile(inspect.unwrap(pipeline)) or "")
@@ -35,15 +34,13 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
                 found.append(f'the settings have {kind} "{name}", but {source.name} has "{meant}"')
 
     missing: dict[str, None] = {}
-    for kind, name in needed:  # It grows, because an agent needs an endpoint too.
+    for kind, name in needed:  # It grows, because an agent needs a sandbox too.
         table = tables[kind].get(name) or tables[kind].get(DEFAULT)
         if table is None:
             missing[f"[{kind}.{name}]"] = None
-        elif kind in ("agent", "llm"):
-            needed.append(("endpoint", table.endpoint))
-            # Without a table of its own, `default` may be missing: a solver has that value too, and uses none.
-            if kind == "agent" and table.sandbox != DEFAULT:
-                needed.append(("sandbox", table.sandbox))
+        # Without a table of its own, `default` may be missing: a solver has that value too, and uses none.
+        elif kind == "agent" and table.sandbox != DEFAULT:
+            needed.append(("sandbox", table.sandbox))
     if missing:
         where = "" if file.exists() else f"; there is no {file} here"
         found.append(f"{source.name} uses {', '.join(missing)}, which the settings do not have{where}")

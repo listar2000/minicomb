@@ -23,7 +23,7 @@ One attacker knows the rubric and tries to get the points without the work. Anot
 | Grader | Grades inside the finished task | `google/gemini-4-neon` | `[pipeline.grader]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vendor/model`.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vercel:vendor/model`.
 
 ## What else you can change
 

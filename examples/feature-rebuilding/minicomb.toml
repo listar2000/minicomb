@@ -2,10 +2,6 @@
 at_once = 3
 attempts = 5
 
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [sandbox.default]
 use = "sail"
 build = "base"
@@ -13,24 +9,22 @@ cpus = 2
 memory_mb = 4096
 
 [agent.default]  # everyone who creates: designer, tester, reviewer and cleaner
-provider = "vercel-ai-gateway"
-model = "openai/gpt-6.2-sol"
+model = "vercel:openai/gpt-6.2-sol"
 options = { defaultThinkingLevel = "medium" }
 
 [agent.judge]  # confirms a leak, and audits the trials
-provider = "vercel-ai-gateway"
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 options = { defaultThinkingLevel = "medium" }
 
 [agent.solver]  # an agent of Harbor, which tries the finished task
 harness = "pi"
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 turn_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [agent.attacker]  # the same, but it looks for a leak
 harness = "pi"
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 turn_timeout_s = 1800
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 

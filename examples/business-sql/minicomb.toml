@@ -1,21 +1,17 @@
 [run]
 at_once = 3
 
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [llm.default]  # the author, who writes everything
-model = "openai/gpt-6.2-sol"
+model = "vercel:openai/gpt-6.2-sol"
 options = { reasoning = { effort = "medium" } }
 
 [llm.judge]
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 options = { reasoning = { effort = "medium" } }
 
 [agent.solver]
 harness = "pi"
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 turn_timeout_s = 900
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 

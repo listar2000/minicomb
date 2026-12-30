@@ -9,6 +9,7 @@ from minicomb import Agent, MinicombError, open_sandbox, step
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.protocols import TurnEvent
+from minicomb.providers import ProviderSettings
 from tests.support.world import KEY, KEY_ENV
 
 
@@ -53,22 +54,24 @@ class Tells(Program):
     """It replies with what it learns about the service that has the model."""
 
     run = """
-        printf '{"kind": "reply", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_KEY_NAME, $BIRDS_REGION"
+        printf '{"kind": "reply", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_REGION, $BIRDS_REGION"
     """
 
 
-async def test_a_program_that_knows_the_service_learns_its_name_and_where_the_key_belongs(world):
+async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it(world):
     @step
     async def pipeline(ws):
         async with open_sandbox() as sandbox:
             elsewhere = (await sandbox.exec('echo "[$BIRDS_REGION]"')).stdout.strip()
         return [await Agent(name).chat(ws).say("Look.") for name in ("knows", "asks")] + [elsewhere]
 
-    world.agent("knows", harness=f"{__name__}:Tells", provider="birds", env={"BIRDS_REGION": "north"})
+    world.agent("knows", harness=f"{__name__}:Tells", provider="aws", env={"BIRDS_REGION": "north"})
     world.agent("asks", harness=f"{__name__}:Tells")
-    item = await world.run_one(pipeline)
+    aws = ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env=KEY_ENV).completed()
+    settings = replace(world.settings, providers={**world.settings.providers, "aws": aws})
+    await run_pipeline(pipeline, None, world.out, settings)
 
-    assert item.value == [f"birds, {KEY_ENV}, north", f", {KEY_ENV}, ", "[]"]
+    assert open_record(world.out).item("item").value == ["bedrock, eu-west-1, north", ", , ", "[]"]
 
 
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
@@ -98,7 +101,7 @@ async def test_without_a_network_an_agent_needs_a_model_that_https_reaches(world
     world.agent("helper", harness=f"{__name__}:Repeats")
     settings = replace(
         world.settings,
-        endpoints={"default": replace(world.settings.endpoints["default"], url=url)},
+        providers={"fake": replace(world.settings.provider("fake"), url=url)},
         sandboxes={"default": replace(world.settings.sandboxes["default"], network=False)},
     )
     await run_pipeline(pipeline, None, world.out, settings)

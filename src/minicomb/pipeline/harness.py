@@ -11,6 +11,7 @@ from typing import Any
 
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, Sandbox, TurnEvent
+from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
 STOP_LIMIT_S = 10
@@ -44,19 +45,19 @@ class HarnessChat:
     """One conversation of an agent. Each turn is one run of the harness's program."""
 
     def __init__(
-        self, harness: Harness, sandbox: Sandbox, agent: AgentSettings, endpoint: Endpoint, *, key_name: str = ""
+        self, harness: Harness, sandbox: Sandbox, agent: AgentSettings, provider: ProviderSettings, endpoint: Endpoint
     ) -> None:
-        """`key_name` is the variable that the settings took the endpoint's key from."""
+        """`endpoint` is what was made from the `provider` of the agent."""
         self._harness = harness
         self._sandbox = sandbox
         self._name = agent.harness
         self._key = endpoint.key
         self._variables = {
             "MODEL": agent.model,
-            "MODEL_PROVIDER": agent.provider,
+            "MODEL_PROVIDER": provider.service,
+            "MODEL_REGION": provider.region,
             "MODEL_URL": endpoint.url,
             "MODEL_KEY": endpoint.key or "",
-            "MODEL_KEY_NAME": key_name,
             "MODEL_OPTIONS": json.dumps(dict(agent.options)),
         }
         self._remembered = 0

@@ -1,8 +1,7 @@
 """The `claude-code` harness: Claude Code, in a fixed version.
 
-Claude Code makes the calls to the model. With `provider = "bedrock"`, it calls Amazon Bedrock. Without a provider, the
-endpoint has to answer Anthropic's Messages API at the same address, as Vercel AI Gateway, OpenRouter and Anthropic do.
-The image needs glibc.
+Claude Code makes the calls to the model. It knows Amazon Bedrock by itself. Any other provider has to answer
+Anthropic's Messages API at its address, as Vercel AI Gateway, OpenRouter and Anthropic do. The image needs glibc.
 """
 
 from __future__ import annotations
@@ -12,7 +11,10 @@ import shlex
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
+from minicomb.errors import SettingsError
 from minicomb.protocols import TurnEvent, Usage
+from minicomb.providers import ProviderSettings
+from minicomb.settings import AgentSettings
 
 VERSION = "2.1.355"
 
@@ -46,9 +48,8 @@ cp -L ~/.local/bin/claude /usr/local/bin/claude
 """
 
     run = f"""\
-if [[ $MODEL_PROVIDER ]]; then
-    export "CLAUDE_CODE_USE_${{MODEL_PROVIDER^^}}=1" || exit
-    [[ -z $MODEL_KEY_NAME ]] || export "$MODEL_KEY_NAME=$MODEL_KEY"
+if [[ $MODEL_PROVIDER == bedrock ]]; then
+    export CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=$MODEL_REGION AWS_BEARER_TOKEN_BEDROCK=$MODEL_KEY
 else
     url=${{MODEL_URL%/}}
     export ANTHROPIC_BASE_URL=${{url%/v1}}  # It adds `/v1` itself.
@@ -80,6 +81,15 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
 """
 
     session = "projects/*/*.jsonl"
+
+    def check(self, agent: AgentSettings, provider: ProviderSettings) -> None:
+        """Claude Code ignores a setting that it does not know. It has too many to list them here, so this finds only
+        the one that is left when an agent changes its harness."""
+        if "defaultThinkingLevel" in agent.options:
+            raise SettingsError('Claude Code has no setting "defaultThinkingLevel"; its own is effortLevel')
+        # On Bedrock it uses an API that other models do not have. An ARN does not say which model it is.
+        if provider.service == "bedrock" and not agent.model.startswith("arn:") and "anthropic" not in agent.model:
+            raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
         error = None
