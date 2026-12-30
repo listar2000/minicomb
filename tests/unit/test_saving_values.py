@@ -281,3 +281,16 @@ def test_a_function_that_has_no_name_in_a_module_cannot_come_back():
 def test_a_record_cannot_make_an_object_of_any_class():
     with pytest.raises(LookupError, match="Marked"):
         decode({"$object": f"{__name__}:Marked", "shape": None, "attributes": {}}, no_files)
+
+
+def test_a_function_may_call_itself_or_use_a_name_that_comes_later():
+    def outer():
+        def count(number):
+            return count(number - 1) if number else later
+
+        encoded = encode(count, None)
+        later = 0
+        return encoded, count(2), encode(count, None), later
+
+    before, _, after, _ = outer()
+    assert (before["holds"], after["holds"]) == ({}, {"later": 0})

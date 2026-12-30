@@ -7,6 +7,7 @@ import importlib
 import inspect
 import operator
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from types import FunctionType
@@ -29,7 +30,7 @@ def encode(value: Any, save: Callable[[Version], Any]) -> Any:
     - checks, which means anything with a `judge` method, by their attributes. One whose class is not minicomb's own
       also counts as changed when the source of its class changes, or of one that this inherits from;
     - functions, by module, name and source, and by their defaults and what they take from the function around them. Of
-      the function of a check, only the source counts, because it may take anything.
+      the function that `@check` got, only the source counts, because it may take anything.
 
     Raise `TypeError` for anything else, and for what `decode` would give back as something else, such as an enum. The
     error says where in the value it is.
@@ -74,7 +75,7 @@ def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
             )
         encoded = {
             name: _encode_function(item, f"{place}.{name}")
-            if type(item) is FunctionType and _is_check(kind)
+            if type(item) is FunctionType and _is_check(kind) and _is_ours(kind)
             else _encode(item, save, f"{place}.{name}")
             for name, item in attributes.items()
         }
@@ -100,12 +101,13 @@ def _encode_function(function: FunctionType, place: str) -> dict[str, str]:
 
 def _held_by(function: FunctionType) -> dict[str, Any]:
     """The defaults of a function, and what it takes from the function around it, by name."""
-    defaults = {
-        name: parameter.default
-        for name, parameter in inspect.signature(function, follow_wrapped=False).parameters.items()
-        if parameter.default is not parameter.empty
-    }
-    return {**defaults, **inspect.getclosurevars(function).nonlocals}
+    parameters = inspect.signature(function, follow_wrapped=False).parameters.values()
+    held = {each.name: each.default for each in parameters if each.default is not each.empty}
+    for name, cell in zip(function.__code__.co_freevars, function.__closure__ or (), strict=True):
+        with suppress(ValueError):  # The function around it has not set this yet.
+            if cell.cell_contents is not function:  # One that calls itself holds itself.
+                held[name] = cell.cell_contents
+    return held
 
 
 def decode(encoded: Any, load: Callable[[Any], Version]) -> Any:
@@ -231,8 +233,16 @@ def _comes_back(kind: Any) -> bool:
 def _shape(kind: type) -> list[str] | None:
     """What must stay the same about a class for a saved object to fit it."""
     if _is_check(kind) and not _is_ours(kind):
-        return [source_of(base) for base in kind.__mro__ if base is not object and not _is_ours(base)]
+        return [source_of(kind), *(_source_or_name(base) for base in kind.__mro__[1:])]
     return sorted(field.name for field in fields(kind)) if is_dataclass(kind) else None
+
+
+def _source_or_name(kind: type) -> str:
+    """Python's own classes, such as `Protocol`, and one that `type` made have no source to read."""
+    try:
+        return _name_of(kind) if _is_ours(kind) else source_of(kind)
+    except (OSError, TypeError):
+        return _name_of(kind)
 
 
 def _is_ours(kind: type) -> bool:
