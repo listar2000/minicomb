@@ -47,10 +47,10 @@ class Names:
 
 @dataclass(frozen=True)
 class Committed:
-    """What became of one turn."""
+    """What became of one turn, or of a line that landed."""
 
     commit: CommitId
-    """The one that the view stood at before, if the turn changed nothing that is kept."""
+    """The one from before, if nothing changed that is kept."""
     changed: Names = Names()
     put_back: Names = Names()
     left_out: Names = Names()
@@ -185,10 +185,22 @@ class History(Protocol):
         none."""
         ...
 
-    async def land(self, onto: CommitId, base: CommitId, end: CommitId, id: CommitId) -> CommitId:
-        """Make the commit `id`: what changed from `base` to `end`, on top of `onto`. If `onto` is `base`, it is
-        `end` itself, and if nothing changed, `onto`. Raise `WorkspaceBusy`, naming the files, when one of them is
-        different in `onto` than in both `base` and `end`."""
+    async def land(
+        self,
+        onto: CommitId,
+        base: CommitId,
+        end: CommitId,
+        id: CommitId,
+        *,
+        only: Patterns = None,
+        folder: str = ".",
+    ) -> Committed:
+        """Make the commit `id`: what changed from `base` to `end` and is covered by `only`, on top of `onto`. The
+        patterns are relative to `folder`. `changed` names what landed, and `left_out` what `only` does not cover.
+
+        If `onto` is `base` and all of it lands, the commit is `end` itself, and if nothing lands, it is `onto`. Raise
+        `WorkspaceBusy`, naming the files, when one that has to land is different in `onto` than in both `base` and
+        `end`."""
         ...
 
     async def open(self, at: CommitId, spec: ViewSpec) -> View:

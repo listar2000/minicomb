@@ -57,9 +57,9 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 
 ## Who may write what
 
-- **A1.** An agent, a command and a step may write what their `writes` covers. None means all that the workspace they were given may write: everything, or what the step around them writes.
-- **A2.** A pattern in `writes` that goes beyond the step around it is refused before anything starts.
-- **A3.** When the pipeline's own code changes a file that its step does not write, that is a mistake in the pipeline, and it raises at once.
+- **A1.** An agent, a command and a step may write what their `writes` covers. None means everything in the workspace that they were given.
+- **A2.** From a step, only what its `writes` covers lands. The rest is its scratch: calls inside the step may use it, and it ends with the step. If a file of the outer line was changed or removed that way, the run says so.
+- **A3.** When the pipeline's own code changes or removes a file that was there when its step began, and that the step does not write, that is a mistake in the pipeline, and it raises at once.
 - **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept.
 - **A5.** Without `writes`, an agent and a step may write everything, and a check, a judge and `ws.run` nothing.
 - **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A pattern with `*` may match nothing. For a command and a check, nothing has to exist.
@@ -70,7 +70,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **C1.** A commit never changes, and any commit of an item can be opened again while the item runs, also those of calls that were rejected.
 - **C2.** An ID is random, and the program chooses it before the commit is made. The same ID never means two things, also not after a machine was lost.
 - **C3.** Two commits with the same names, contents, links and executable files have the same digest, however they came about.
-- **C4.** Landing puts exactly the files that differ between the base of a line and its end on top of the outer line. All other files stay as others left them, also those in the same folder.
+- **C4.** Landing puts exactly the files that differ between the base of a line and its end, and that may land (A2), on top of the outer line. All other files stay as others left them, also those in the same folder.
 - **C5.** If one of these files is different in the outer line than in both the base and the end, landing raises and changes nothing.
 - **C6.** Reading where a line stands, changing or landing on it, and moving its end are one operation. On one line, these happen one after the other.
 - **C7.** A call starts from where the line stands when it begins to run. So calls started in one `gather` or `TaskGroup` start from the same commit.
