@@ -18,7 +18,7 @@ import pytest
 import pytest_asyncio
 
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write
-from minicomb.engine.trees import CommitId, new_id
+from minicomb.engine.trees import CommitId, Committed, Names, new_id
 from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
@@ -238,6 +238,19 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     await view.close()
 
 
+async def test_a_turn_in_which_nothing_ran_changes_nothing(shared, tmp_path):
+    """W7 and W8: also when the view has moved to a commit with a file where an earlier turn left one (W4)."""
+    at = await commit_of(shared, {"d": "1"}, tmp_path)
+    to = await shared.change(at, Remove(("d",)), Write("d/x", b"2"))
+    view = await shared.history.open(at, ViewSpec(sees=(), writes=("d/*",)))
+    await view.exec("mkdir d; echo mine > d/x; echo built > made")
+    assert (await view.commit(new_id())).left_out.first == ("d/x", "made")
+    await view.move(to)
+    assert await view.commit(new_id()) == Committed(to, left_out=Names(1, ("made",)))
+    assert (await view.exec("[ d/x -nt made ] && cat d/x")).stdout == "2"
+    await view.close()
+
+
 async def test_a_view_cannot_be_of_a_folder_with_a_key_in_its_name(shared, tmp_path):
     """W9 and S8: else every file that a turn makes there would have such a name in the commit."""
     at = await commit_of(shared, {}, tmp_path)
@@ -449,6 +462,16 @@ async def test_what_comes_from_this_computer(shared, tmp_path):
         await shared.change(at, Bring(tmp_path / "named", "d"))
     with pytest.raises(FileProblem, match=r"^k-\[secret\]/a cannot be kept"):
         await shared.history.begin(tmp_path / "named", new_id())
+
+
+async def test_a_file_that_is_there_is_never_written_to(shared, tmp_path):
+    """C1. On a Mac, `a` and `A` are one name, and the file that is there may be the content of a commit."""
+    at = await commit_of(shared, {"A": "2"}, tmp_path)
+    (there := tmp_path / "to" / "A").parent.mkdir()
+    there.write_text("1")
+    with pytest.raises(FileProblem, match="for the name of another file too"):
+        await shared.history.fetch(at, None, there.parent)
+    assert there.read_text() == "1"
 
 
 async def test_a_folder_of_this_computer_may_be_a_link_to_one(shared, tmp_path):

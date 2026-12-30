@@ -25,6 +25,7 @@ from minicomb.cli.text import offered
 from minicomb.engine.events import Event
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
+from minicomb.errors import MinicombError
 from tests.support.world import add_event
 
 
@@ -796,3 +797,13 @@ def test_output_that_cannot_show_our_marks_gets_question_marks(monkeypatch):
     print_all("✓ heron")
     sys.stdout.seek(0)
     assert sys.stdout.read() == "? heron\n"
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), MinicombError()])
+def test_an_error_without_a_text_is_named(error, monkeypatch, capsys):
+    def fail(_):
+        raise error
+
+    monkeypatch.setattr("minicomb.cli.commands.open_record", fail)
+    assert main(["show", "june"]) == 2
+    assert capsys.readouterr().err == f"error: {type(error).__name__}\n"

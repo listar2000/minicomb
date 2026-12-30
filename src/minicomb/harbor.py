@@ -11,7 +11,6 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from importlib.metadata import distributions
-from inspect import signature
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -25,6 +24,7 @@ from minicomb.engine.context import (
     retrying,
     saved_call,
 )
+from minicomb.engine.preflight import not_for_a_solver
 from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.folders import copy_folder, new_folder
 from minicomb.patterns import checked
@@ -78,15 +78,8 @@ async def solve(
     if not isinstance(solver, Agent | None):
         raise TypeError(f'a solver has to be an agent, as in `Agent("solver")`, and not {solver!r}')
     name = solver.name if solver else "solution"
-    if solver and agent_settings(solver.name).pass_env:
-        raise SettingsError(
-            f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; name what Harbor "
-            "needs in `pass_env` in [trials]"
-        )
-    if solver and agent_settings(solver.name).env:
-        raise SettingsError(
-            f"agent.{solver.name}: a solver cannot have `env`, because Harbor makes its sandbox; leave it out"
-        )
+    if solver and (problem := not_for_a_solver(agent_settings(solver.name))):
+        raise SettingsError(f"agent.{solver.name}: {problem}")
     files = version_of(task)
 
     async def body(*_: object) -> tuple[Sequence[Trial], Version]:
@@ -138,23 +131,19 @@ async def _run_trials(
         before = len(trials)
 
         def on_ended(ended: int) -> None:
-            emit("trials_ended", ended=before + ended, trials=before + count)
+            if times > 1:  # A single trial has no progress to show.
+                emit("trials_ended", ended=before + ended, trials=before + count)
 
-        # A single trial has no progress to show, and a trial runner may be older than this argument.
-        followed = times > 1 and "on_ended" in signature(runner.run).parameters
         spent = [Usage()]  # Trials may have run before an error or a cancellation, and then nobody knows the cost.
         try:
             async with kept_folder("harbor", name) as out:
                 emit("trials_started", folder=f"harbor/{out.name}")
-                if followed:
-                    on_ended(0)
-                    ran = await runner.run(copy, settings, endpoint, times=count, out=out, on_ended=on_ended)
-                else:
-                    ran = await runner.run(copy, settings, endpoint, times=count, out=out)
+                on_ended(0)
+                ran = await runner.run(copy, settings, endpoint, times=count, out=out, on_ended=on_ended)
             spent = [trial.usage or Usage() for trial in ran]
             return ran
         finally:
-            if followed:
+            if times > 1:
                 emit("trials_ended", ended=0, trials=0)
             if settings:  # The task's own solution uses no model.
                 for usage in spent:

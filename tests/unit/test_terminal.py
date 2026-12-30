@@ -18,7 +18,7 @@ from rich.text import Text
 from minicomb import LLM, TransientError, step
 from minicomb.cli.display import _draw, display
 from minicomb.cli.item_page import live_item_page
-from minicomb.cli.run_page import final_page, live_page, render, to_follow
+from minicomb.cli.run_page import final_page, live_page, to_follow
 from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState, fold
 from minicomb.engine.kept import Kept, Machine, Save
@@ -203,7 +203,7 @@ def test_nothing_an_agent_writes_can_change_the_terminal():
     ]
     screen = console(80)
 
-    screen.print(render(run_of(*items), now=0))
+    screen.print(*live_page(run_of(*items), 0, 80, 40), sep="\n")
     screen.print(*final_page(run_of(*items), {}, 0, 80, 40), sep="\n")
 
     shown = screen.file.getvalue()
@@ -217,7 +217,7 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     writing = running("a", agent="writer", text="I see.\n→ bash: cd /work && set -e; ls\n", problems=(clear, short))
     checking = running("b", checking=True, text="Done.")
 
-    header, *rows = plain(live_page(run_of(writing, checking), 0, 100))[:5]
+    header, *rows = plain(live_page(run_of(writing, checking), 0, 100, 24))[:5]
 
     assert header.split() == ["item", "status", "time", "cost"]
     assert rows[0].endswith("writer in draft, attempt 1/3   1 problem: clear 2/5"), "short has the points it needs"
@@ -229,7 +229,7 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
 def test_an_item_says_that_a_sandbox_starts_while_it_has_nothing_else_to_show():
     def says(**fields: Any) -> tuple[str, str]:
         item = running("a", agent="writer", **fields)
-        return live_page(run_of(item), 0, 100)[2].plain, live_item_page(item, [], 0, 100, 24)[1].plain
+        return live_page(run_of(item), 0, 100, 24)[2].plain, live_item_page(item, [], 0, 100, 24)[1].plain
 
     where = "  writer in draft, attempt 1/3"
     assert says() == ("    a sandbox starts", f"{where}   a sandbox starts")
@@ -244,7 +244,7 @@ def test_an_item_seems_to_write_only_while_someone_has_a_turn():
         run = Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []})
         events = [run, Event("item_started", 0, "a"), Event("step_started", 0, "a", "pipe")]
         events += [Event(kind, 0, "a", "pipe", *data_and_call) for kind, *data_and_call in happened]
-        return "\n".join(plain(live_page(fold(events), 0, 80)))
+        return "\n".join(plain(live_page(fold(events), 0, 80, 24)))
 
     def turn(agent: str) -> list[tuple[Any, dict[str, Any]]]:
         return [("turn_started", {"agent": agent}), ("text", {"text": '{"clear": 5}'})]
@@ -269,14 +269,14 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
 
     def costs(*items: ItemState) -> list[str]:
         """One for each item, and the run's."""
-        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80))))
+        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80, 24))))
 
     assert costs(known, partly, unknown) == ["$0.25", "$0.050+", "$ ?", "$0.30+"]
     assert costs(unknown) == ["$ ?", "$ ?"]
     assert costs(large) == ["$1,234.50+", "$1,234.50+"]
     assert costs(small) == ["$0.004", "$0.004"], "what is cheap does not look free"
     assert costs(known, estimated, partly) == ["$0.25", "≈$0.50", "$0.050+", "≈$0.80+"]
-    rows = [plain(live_page(run_of(item), 66, 80))[1] for item in (known, unknown, small, estimated)]
+    rows = [plain(live_page(run_of(item), 66, 80, 24))[1] for item in (known, unknown, small, estimated)]
     assert len({row.index("draft") for row in rows}) == 1, "nothing moves when what is known changes"
 
 
@@ -456,7 +456,7 @@ def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
 def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
     again = running("a", trials=4, trials_ended=2, retry=1, retrying="Modal is down")
     for item in (running("a", trials=4, trials_ended=2), again):
-        assert any("2 of 4 trials ended" in line for line in plain(live_page(run_of(item), 0, 80)))
+        assert any("2 of 4 trials ended" in line for line in plain(live_page(run_of(item), 0, 80, 24)))
 
     retry = {"retry": 1, "retries": 2, "wait_s": 5, "error": "Modal is down"}
     with display() as show:

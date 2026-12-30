@@ -21,7 +21,7 @@ from typing import Any, NoReturn, Protocol
 from minicomb.engine import trees
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, Views, ViewSpec, Write
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.store import Store
+from minicomb.engine.store import Store, copy_file
 from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
@@ -91,26 +91,30 @@ class Home:
         self, files: Tree, to: Path, *, is_read_only: bool, place: Callable[[File], Path] | None = None
     ) -> None:
         """Put these files into the folder `to`, which is new or empty. `is_read_only` says that nobody writes to them
-        there, so they need not be copies. Their contents are at `place`, or here."""
+        there, so they need not be copies. Their contents are at `place`, or here. Raise `FileProblem` when this
+        computer takes two of their names for one, as a Mac does with `a` and `A`."""
         to.mkdir(exist_ok=True)
-        for folder in sorted(trees.folders_of(files)):
-            os.mkdir(f"{to}/{folder}")
-        for name in sorted(files):  # One folder after the other is three times as fast.
-            file, new = files[name], f"{to}/{name}"
-            if file.link is not None:
-                os.symlink(file.link, new)
-                continue
-            kept, mode = (place or self.place)(file), 0o755 if file.executable else 0o644
-            status = kept.stat()
-            if is_read_only and (stat.S_IMODE(status.st_mode), status.st_mtime_ns) == (mode, file.time):
-                try:
-                    os.link(kept, new)
+        try:
+            for folder in sorted(trees.folders_of(files)):
+                os.mkdir(f"{to}/{folder}")
+            for name in sorted(files):  # One folder after the other is three times as fast.
+                file, new = files[name], f"{to}/{name}"
+                if file.link is not None:
+                    os.symlink(file.link, new)
                     continue
-                except OSError:  # Some disks have no hard links, and the others have a limit for each file.
-                    pass
-            shutil.copyfile(kept, new)
-            os.chmod(new, mode)
-            os.utime(new, ns=(file.time, file.time))
+                kept, mode = (place or self.place)(file), 0o755 if file.executable else 0o644
+                status = kept.stat()
+                if is_read_only and (stat.S_IMODE(status.st_mode), status.st_mtime_ns) == (mode, file.time):
+                    try:
+                        os.link(kept, new)
+                        continue
+                    except OSError:  # Some disks have no hard links, and the others have a limit for each file.
+                        pass
+                copy_file(kept, new)
+                os.chmod(new, mode)
+                os.utime(new, ns=(file.time, file.time))
+        except FileExistsError as error:
+            raise FileProblem(f"this computer takes {error.filename} for the name of another file too") from None
 
     # What may be lost
 

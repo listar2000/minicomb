@@ -38,7 +38,7 @@ Every harness is installed and runs in a sandbox, with any [sandbox provider](..
 
 The agents of an item share one sandbox, but each works in a [view](../glossary.md#view) of its own, as if it were alone. It finds neither the files nor the processes, ports, variables and temporary files of another. With Docker, each agent has a sandbox of its own.
 
-The harnesses of all agents in your settings are installed before the first item starts. The sandbox provider keeps the result for the next run. Each version of minicomb installs a fixed version of the program.
+The harnesses of all agents in your settings are installed when the first sandbox starts. The sandbox provider keeps the result for the next run. Each version of minicomb installs a fixed version of the program.
 
 The image needs bash and glibc, and either `curl` or `apt-get`. The usual images of Debian, Ubuntu and Python have that. Alpine has no glibc.
 

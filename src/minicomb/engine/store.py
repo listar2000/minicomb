@@ -138,7 +138,7 @@ class Store:
                 pass
         if not os.path.exists(kept):
             new = self.folder / "work" / new_id()
-            _copy(path, new)
+            copy_file(path, new)
             new.replace(kept)
 
     def take_in(
@@ -156,7 +156,7 @@ class Store:
             return File(name, *link_to(secrets.clean(os.readlink(path))), time=status.st_mtime_ns)
         new = self.folder / "work" / new_id()
         if is_in_use:
-            _copy(path, new)
+            copy_file(path, new)
             path = new
         size, hash = os.stat(path).st_size, hashlib.sha256()
         if not secrets.are_in(hash.update(piece) or piece for piece in pieces_of(path)):
@@ -185,9 +185,9 @@ def name_of(hash: str) -> str:
     return base64.urlsafe_b64encode(bytes.fromhex(hash)[:16]).decode()[:22]
 
 
-def _copy(source: str | Path, to: Path) -> None:
-    """Copy a file with its time. Long stretches of zeros take no space in the copy."""
-    with open(source, "rb") as old, to.open("xb") as new:
+def copy_file(source: str | Path, to: str | Path) -> None:
+    """Copy a file with its time, but never over one that is there. Long stretches of zeros take no space."""
+    with open(source, "rb") as old, open(to, "xb") as new:
         while piece := old.read(1 << 20):
             if piece.count(0) == len(piece):
                 new.seek(len(piece), os.SEEK_CUR)

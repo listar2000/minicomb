@@ -30,6 +30,7 @@ from minicomb.engine.context import (
     retrying,
     save_turn,
     saved_call,
+    secrets,
     settings,
     variables_for,
 )
@@ -389,7 +390,7 @@ class _OpenAgent:
         if self._chat is None:
             provider = settings().provider(mine.provider)
             harness, endpoint = plugin("harness", mine.harness), plugin("provider", mine.provider)
-            self._chat = HarnessChat(harness, view, mine, provider, endpoint)
+            self._chat = HarnessChat(harness, view, mine, provider, endpoint, secrets())
         try:
             with shown.counting():
                 reply = _Reply(await self._chat.turn(message, limit_s=mine.turn_timeout_s, on_event=shown.add))

@@ -26,8 +26,9 @@ from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.prices import price_of
+from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Committed
-from minicomb.errors import MinicombError, Reject, TransientError
+from minicomb.errors import MinicombError, Reject, TransientError, told_by
 from minicomb.patterns import Patterns
 from minicomb.protocols import (
     Completion,
@@ -60,6 +61,11 @@ def variables_for(agent: AgentSettings) -> dict[str, str]:
     """The variables of the agent's own sandbox: those in `env`, and those that `pass_env` names."""
     passed = current_call().run.plugins.passed
     return {**agent.env, **{name: passed[name] for name in agent.pass_env}}
+
+
+def secrets() -> Secrets:
+    """All keys of the run."""
+    return current_call().run.record.secrets
 
 
 def check_works(agent: AgentSettings, url: str) -> None:
@@ -263,8 +269,7 @@ def ended_by(error: BaseException) -> tuple[str, str | None]:
     """The outcome and the error for the event about what `error` ended."""
     if isinstance(error, asyncio.CancelledError):
         return "stopped", None
-    told = str(error) if isinstance(error, MinicombError) else f"{type(error).__name__}: {error}"
-    return "rejected" if isinstance(error, Reject) else "failed", told
+    return "rejected" if isinstance(error, Reject) else "failed", told_by(error)
 
 
 async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
@@ -306,7 +311,7 @@ async def _retry[T](call: Call, operation: Callable[[], Awaitable[T]]) -> T:
                 if retry == limits.retries or _was_given_up(error, handled):
                     _given_up.add(error)
                     raise
-                told = str(error)
+                told = told_by(error)
             retry += 1
             wait_s = limits.retry_wait_s * 2 ** (retry - 1)
             call.emit("retry_started", {"retry": retry, "retries": limits.retries, "wait_s": wait_s, "error": told})

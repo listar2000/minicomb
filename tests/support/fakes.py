@@ -368,7 +368,14 @@ class FakeTrialRunner:
         self._world = current
 
     async def run(
-        self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, *, times: int, out: Path
+        self,
+        task: Path,
+        solver: AgentSettings | None,
+        endpoint: Endpoint | None,
+        *,
+        times: int,
+        out: Path,
+        on_ended: Callable[[int], None] | None = None,
     ) -> Sequence[Trial]:
         return await asyncio.gather(*(self._trial(task, solver, endpoint, out) for _ in range(times)))
 
