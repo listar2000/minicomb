@@ -111,12 +111,16 @@ class FakeSandbox:
 
     In a command, an absolute path is read from that root when its first folder exists there, so
     `bash /site/build.sh` works. Inside a script file it is not, so scripts in tests use relative paths.
+
+    It ends only processes that it started and that still run.
     """
 
     def __init__(self, spec: SandboxSpec, root: Path) -> None:
+        self.id = root.name
         self.spec = spec
         self.stopped = False
         self._root = root
+        self._running: set[asyncio.subprocess.Process] = set()
 
     async def exec(
         self,
@@ -145,6 +149,7 @@ class FakeSandbox:
             start_new_session=True,
         )
         assert process.stdin and process.stdout and process.stderr
+        self._running.add(process)
         output = asyncio.gather(_collect(process.stdout, on_output), _collect(process.stderr, None))
         try:
             process.stdin.write((stdin or "").encode())
@@ -153,11 +158,11 @@ class FakeSandbox:
         except TimeoutError:
             exit_code = 124
         finally:
-            if process.returncode is None:
-                # Not only its process group, because a command may put what it starts into another one.
-                subprocess.run(["pkill", "-KILL", "--session", str(process.pid)], check=False)
+            _kill(process)
+            self._running.discard(process)
         stdout, stderr = await output
         await process.wait()
+        self._check_running()
         return ExecResult(exit_code, stdout, stderr)
 
     async def upload(self, source: Path, target: str) -> None:
@@ -171,16 +176,32 @@ class FakeSandbox:
             raise FileProblem(f"the sandbox has no folder {source}")
         _mirror(folder, target)
 
+    async def save(self, folder: str, keep_s: float) -> str:
+        raise NotImplementedError("its provider says that it cannot save")
+
     async def stop(self) -> None:
         self.stopped = True
         shutil.rmtree(self._root, ignore_errors=True)
+
+    def lose(self) -> None:
+        """End it without a warning, as a platform may."""
+        self.stopped = True
+        for process in self._running:
+            _kill(process)
 
     def _local(self, path: str) -> Path:
         return self._root / path.lstrip("/")
 
     def _check_running(self) -> None:
         if self.stopped:
-            raise TransientError("this sandbox was stopped")
+            raise TransientError("this sandbox has ended")
+
+
+def _kill(process: asyncio.subprocess.Process) -> None:
+    """Kill a command that still runs. Of one that has ended, somebody else's process may have the ID by now."""
+    if process.returncode is None:
+        # Not only its process group, because a command may put what it starts into another one.
+        subprocess.run(["pkill", "-KILL", "--session", str(process.pid)], check=False)
 
 
 async def _collect(stream: asyncio.StreamReader, on_output: Callable[[str], None] | None) -> str:
@@ -205,6 +226,9 @@ class FakeSandboxProvider:
     From a Dockerfile it follows only the `COPY` lines, and one that copies a missing folder does not build.
     """
 
+    mounts = False
+    saves = False
+
     def __init__(self, **options: Any) -> None:
         self._world = current
 
@@ -223,6 +247,14 @@ class FakeSandboxProvider:
         sandbox = FakeSandbox(spec, root)
         self._world.sandboxes.append(sandbox)
         return sandbox
+
+    async def stop(self, id: str) -> None:
+        for sandbox in self._world.sandboxes:
+            if sandbox.id == id:
+                await sandbox.stop()
+
+    async def forget(self, saved: str) -> None:
+        """There are no saves."""
 
 
 class FakeHarness:
