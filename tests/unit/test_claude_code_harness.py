@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from minicomb import MinicombError, SettingsError
+from minicomb.engine.secrets import Secrets
 from minicomb.pipeline.harness import HarnessChat
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
@@ -141,9 +142,9 @@ class Started:
         agent = AgentSettings("writer", model="some/model", options={"effortLevel": "high"})
         provider = (provider or ProviderSettings("birds", url=url)).completed()
         endpoint = OpenAIEndpoint(provider.url, "sk-fake-123")
-        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint)
+        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint, Secrets([]))
         with pytest.raises(MinicombError, match="exit code 3, It broke"):
-            await chat.turn(message, on_event=lambda event: None)
+            await chat.turn(message, limit_s=60, on_event=lambda event: None)
 
     def environment(self) -> dict[str, str]:
         return dict(line.split("=", 1) for line in self.read("environment").splitlines() if "=" in line)

@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import Agent, TransientError, harbor, step, verify
+from minicomb import LLM, Agent, TransientError, harbor, step, verify
 from minicomb.engine.record import open_record
 from minicomb.harbor import solution_fails, solve
 from minicomb.protocols import Trial, Usage
@@ -42,11 +42,12 @@ async def problems_in(world: World, tasks, check) -> list[list[str]]:
         ({"task.toml": "[agent]\ntimeout = 60\n"}, "agent.timeout"),
         ({"task.toml": '[agent]\ntimeout_sec = "a minute"\n[verifier]\ntimeout_sec = "two"\n'}, "verifier.timeout_sec"),
         ({"task.toml": '[task]\nname = "wading-bird"\n'}, "org/name"),
+        ({"task.toml": f"x = {'[' * 5000}{']' * 5000}"}, "does not parse"),
         ({"tests/.harborignore": "*.sh\n"}, "tests/test.sh"),
         ({"task.toml": '[environment]\nos = "windows"\n'}, "tests/test.bat"),
         ({"instruction.md": "\n"}, "instruction.md"),
     ],
-    ids=["unknown key", "wrong types", "bad name", "ignored tests", "other system", "empty instruction"],
+    ids=["unknown key", "wrong types", "bad name", "too deep", "ignored tests", "other system", "empty instruction"],
 )
 async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     pytest.importorskip("harbor")
@@ -59,14 +60,17 @@ async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     assert bad == again, "`patience` has to see that a problem repeats"
 
 
-async def test_valid_finds_a_link_that_leads_out_of_the_task(world):
+async def test_valid_finds_a_link_that_leads_out_of_the_task(world, tmp_path):
+    write_files(tmp_path, TASK)
+    (tmp_path / "environment" / "birds").symlink_to("/workspace/birds")
+    (tmp_path / "tests" / "answer.txt").symlink_to("../solution/heron.txt")
+
     @step
     async def pipeline(ws):
-        (ws.path / "environment" / "birds").symlink_to("/workspace/birds")
-        (ws.path / "tests" / "answer.txt").symlink_to("../solution/heron.txt")
-        return list((await verify(ws, [harbor.valid])).problems)
+        await ws.copy(tmp_path, "task")
+        return list((await verify(ws, [harbor.valid.at("task")])).problems)
 
-    item = await world.run_one(pipeline, TASK)
+    item = await world.run_one(pipeline)
 
     [problem] = item.value
     assert "environment/birds" in problem
@@ -107,6 +111,18 @@ async def test_a_problem_shows_how_long_output_ends_and_not_a_file_that_a_link_l
     assert "a private note" not in problem
 
 
+@pytest.mark.parametrize("solver", ["solver", LLM("solver")])
+async def test_a_solver_that_is_no_agent_is_refused_with_what_to_write(world, solver):
+    @step
+    async def pipeline(ws):
+        await solve(ws, solver, times=1)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "failed"
+    assert 'as in `Agent("solver")`, and not' in item.reason
+
+
 async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
     def trial(run):
         if run.number == 3:
@@ -127,7 +143,7 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=3, allow_fewer=True)
-        return trials.logs.read("summary.md").split("\n## ")
+        return (await trials.logs.read("summary.md")).split("\n## ")
 
     summary, failed, passed, invalid = (await world.run_one(pipeline, TASK)).value
 
@@ -167,8 +183,8 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     assert len(world.trial_runs) == 3
 
 
-def lock(folder):
-    for path in folder.glob("*/*"):
+def lock(logs):
+    for path in logs.iterdir():  # The folder of each `solve`, which is what a saved one is reused from.
         path.chmod(0)
 
 
@@ -176,7 +192,7 @@ def lock(folder):
     "lose",
     [shutil.rmtree, pytest.param(lock, marks=pytest.mark.skipif(os.geteuid() == 0, reason="root may read every file"))],
 )
-async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_without_it(world, lose):
+async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(world, lose):
     world.agent("solver")
     world.trials([1.0])
     told = []
@@ -184,20 +200,19 @@ async def test_a_saved_solve_uses_the_only_copy_of_its_trials_and_runs_again_wit
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=1)
-        told.append(trials.logs.read("trial-1/reward.txt"))
-        # A change of the private copy does not reach the record.
-        trials.logs.write("trial-1/reward.txt", "changed")
+        told.append(await trials.logs.read("trial-1/reward.txt"))
         assert len(told) == 3, "the first two runs stop here"
 
     await world.run_one(pipeline, TASK)
-    kept = [path.relative_to(world.out).as_posix() for path in world.out.rglob("reward.txt")]
+    kept = {path.relative_to(world.out).as_posix(): path.stat().st_ino for path in world.out.rglob("reward.txt")}
     world.out = world.out.rename(world.out.with_name("moved"))
     await world.run_one(pipeline, TASK)
 
-    assert kept == ["harbor/item-solver-1/fake-1/reward.txt"]
+    assert kept.keys() == {"harbor/item-solver-1/fake-1/reward.txt", "logs/item-solver-1/trial-1/reward.txt"}
+    assert len({*kept.values()}) == 1, "two names of one file"
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    lose(world.out / "harbor")
+    lose(world.out / "logs")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 

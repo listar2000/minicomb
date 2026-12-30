@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import Any
 
-from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.text import Text
 
 from minicomb.cli.text import (
@@ -56,31 +55,16 @@ _STATUS = max(map(len, MARKS))
 ENDED: tuple[Status, ...] = ("done", "rejected", "failed")
 
 
-def render(state: RunState, *, now: float) -> RenderableType:
-    """The page of a run that goes on, for any console."""
-    return _Drawing(state, now)
-
-
-@dataclass(frozen=True)
-class _Drawing:
-    state: RunState
-    now: float
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        yield from live_page(self.state, self.now, options.max_width)
-
-
-def live_page(state: RunState, now: float, width: int, height: int | None = None) -> list[Text]:
-    """The page while the run goes on. With a `height`, items that are done have a row too while there is room for all,
-    and a running item gets as many lines as fit. If one for each is still too much, a line says how many are left
-    out."""
+def live_page(state: RunState, now: float, width: int, height: int) -> list[Text]:
+    """The page while the run goes on. Items that are done have a row too while there is room for all, and one that runs
+    gets as many lines as fit. If one for each is still too much, a line says how many are left out."""
     items = sorted(state.items.values(), key=lambda item: item.ended_at or 0)
     running = [item for item in state.items.values() if item.status == "running"]
     ended = _alike([item for item in items if item.status in ("rejected", "failed")])
-    done = [item for item in items if item.status == "done"] if height is not None else []
+    done = [item for item in items if item.status == "done"]
     below = totals(state, now, width)
 
-    if height is None or len(running) + len(ended) < height:
+    if len(running) + len(ended) < height:
         grids = [_grid([*running, *done], ended, now, width, running=lines) for lines in (3, 2)]
         for before in (done, []):
             for grid in grids:
@@ -88,10 +72,9 @@ def live_page(state: RunState, now: float, width: int, height: int | None = None
                 page += [[line for item in running for line in _running(grid, item, now)]]
                 page += [_spaced([_ended(grid, group, now) for group in ended])]
                 lines = _with_names(grid, page, below)
-                if height is None or len(lines) <= height:
+                if len(lines) <= height:
                     return lines
 
-    assert height is not None  # Without one, all of it fits.
     grid = _grid([*running, *done], ended, now, width, running=1)
     rows = 2 if grid.room < ROOM else 1
     room = height - len(below) - 3  # The names of the columns, and an empty line after each list.
@@ -342,7 +325,14 @@ def doing(item: ItemState) -> Text:
     if item.checking:
         return Text("the checks are running", "dim")
     nothing = "no output yet" if item.agent else "the pipeline's own code runs"
-    return Text(last_said(item.text) or nothing, "dim")
+    return Text(last_said(item.text) or starts_a_sandbox(item) or nothing, "dim")
+
+
+def starts_a_sandbox(item: ItemState) -> str:
+    """What a running item waits for that has nothing to show yet. The first time, the image may have to be built."""
+    if item.text or item.checking or not item.attempt or item.kept.machines:
+        return ""
+    return "a sandbox starts from the last save" if item.kept.save else "a sandbox starts"
 
 
 def retry_or_trials(item: ItemState) -> str:
@@ -441,10 +431,14 @@ def goes_on(state: RunState) -> list[Text]:
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
     says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
     if counts:
-        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
+        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}"
+        until = ", also after a change of the pipeline, until you name a step to make again, with --redo STEP."
+        says += until if not count and "done" in kept else "."
     lines = [Text(says)]
-    if state.plan.replaced:
-        lines.append(Text(f"Done before, and without results until done again: {_some(state.plan.replaced)}."))
+    if replaced := state.plan.replaced:
+        lines.append(Text(f"Done before, and without results until done again: {_some(replaced)}."))
+        steps = sorted(set().union(*(state.items[id].kept.not_saved() for id in replaced)))
+        lines.append(Text(f"Made again, and then what depends on it or was changed since: {_some(steps)}."))
     if changed := state.plan.changed:
         which = "The folder of {} has" if len(changed) == 1 else "The folders of {} have"
         lines.append(Text(f"{which.format(_some(changed))} changed since then."))
@@ -461,12 +455,8 @@ def asked_for(state: RunState) -> Sequence[str]:
 
 
 def no_more(state: RunState) -> str:
-    """Why no more items start, if a provider is to blame."""
-    if not (down := state.provider_down):
-        return ""
-    start, gives = ("started", "gave") if state.ended_at else ("start", "gives")
-    provider, model, error = (clean(down[name]) for name in ("provider", "model", "error"))
-    return f"No more items {start}, because {provider} {gives} no answers from {model}: {error}"
+    start = "started" if state.ended_at else "start"
+    return f"No more items {start}, because several in a row failed like this: {clean(state.no_more or '')}"
 
 
 def totals(state: RunState, now: float, width: int) -> list[Text]:
@@ -476,6 +466,10 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
     title += [Text(items if ended == len(state.items) else f"{ended} of {items} ended")]
     spent = state.spent
     title += [Text(duration(state.seconds(now))), Text(cost(spent)), Text(f"{tokens(spent.tokens)} tokens", "dim")]
+    if lost := sum(item.machines_lost for item in state.items.values()):
+        title.append(Text(f"{many(lost, 'machine')} lost", "yellow"))
+    if unsaved := sum(bool(item.unsaved) for item in state.items.values()):
+        title.append(Text(f"{many(unsaved, 'item')} not saved", "yellow"))
     if spent.some_cost_estimated:
         title.append(Text("≈ by public prices", "dim"))
     if state.without_price:
@@ -490,7 +484,7 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
     width = max(width - 2, 1)
     line = [bar({status: by_status[status] for status in ENDED}, len(state.items), min(width, READABLE))]
     lines = [*flow(title, width), *flow(counts(by_status, running, now), width)]
-    if state.provider_down and not state.ended_at:  # Afterwards, it stands with what to do next.
+    if state.no_more and not state.ended_at:  # Afterwards, it stands with what to do next.
         lines += [Text(part, "yellow") for part in first_lines(no_more(state), min(width, READABLE), 3)]
     return [*(line if width < ENDLESS - 2 else []), *lines]
 

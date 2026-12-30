@@ -36,7 +36,7 @@ minicomb run pipeline.py:make_task items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 6 minutes and about $0.60.
+A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 4 minutes and about $0.55.
 
 ## Source
 
@@ -44,6 +44,6 @@ NVIDIA's [text-to-SQL recipe](https://docs.nvidia.com/nemo/datadesigner/latest/d
 
 ## Good to know
 
-- **Most tasks are easy.** The solver passed all 20 tries on the five tasks of our main run. On one made with the default models it passed 1 of 4, because it also counted the rows of an archive table.
+- **Most tasks are easy.** The solver passed all 20 tries on the five tasks of our main run. With the default models we made two tasks from one blueprint. On the first it passed 1 of 4 tries, because it also counted the rows of an archive table, and on the second all 4.
 - **Not every blueprint becomes a task.** Five of our eight did, and NVIDIA kept 32%. The judge is not steady, so a second run may keep others.
 - **Our main run had other models:** Claude Opus 5.6 as the author and GPT-6.2 Sol as the judge. [The notes](NOTES.md#what-one-run-made) have its results.

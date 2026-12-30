@@ -54,7 +54,7 @@ $chunks
 
 ## What to write
 
-Write `$file`, and no other file:
+Write `$file`:
 
 ```json
 {

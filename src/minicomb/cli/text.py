@@ -42,6 +42,25 @@ def many(count: int, thing: str) -> str:
     return f"{count} {thing}{'' if count == 1 else 's'}"
 
 
+def listed(names: Mapping[str, Any], most: int = 5) -> str:
+    """The names of files in an event `committed`, or the first of them and how many more there are."""
+    first = names["first"][:most]
+    more = names["count"] - len(first)
+    return ", ".join(map(clean, first)) + (f" and {more} more" if more else "")
+
+
+def who(agent: str, call: str | None) -> str:
+    """An agent, with the number of its loop in a step that has several."""
+    _, number, n = (call or "").partition("#")
+    return f"{clean(agent)}{number}{n}"
+
+
+def inner_step(step: str) -> str:
+    """A step without the pipeline's own, which is around all of them."""
+    outer, _, inner = step.partition("/")
+    return inner or outer
+
+
 def duration(seconds: float) -> str:
     minutes, seconds = divmod(max(int(seconds), 0), 60)
     hours, minutes = divmod(minutes, 60)
@@ -136,9 +155,10 @@ def without_setting_up(tool: str) -> str:
 
 
 def name_of(problem: str) -> str:
-    """What a problem is called in a list of several: its criterion, or if no rubric found it, all of it."""
+    """What a problem is called in a list of several: its criterion, or if no rubric found it, its first line."""
     short = Shortfall.read(problem)
-    return clean(_title(short) if short else problem)
+    first, _, more = problem.strip().partition("\n")
+    return clean(_title(short) if short else f"{first} …" if more else first)
 
 
 def finding(problem: str) -> tuple[str, str]:
@@ -235,13 +255,18 @@ def flow(parts: Sequence[Text], width: int) -> list[Text]:
     return lines
 
 
-def in_columns(*rows: Sequence[str | Text], width: int, right: Collection[int] = ()) -> list[Text]:
-    """Rows of cells that line up, and an empty line for a row without cells. The columns in `right` line up there.
+def in_columns(*rows: Sequence[str | Text] | Text, width: int, right: Collection[int] = ()) -> list[Text]:
+    """Rows of cells that line up, an empty line for a row without cells, and a line of its own for a row that is one
+    text. The columns in `right` line up there.
 
     The last cell of a row is wrapped beside the others, or below them when they leave it too little room.
     """
-    table = [[Text(cell) if isinstance(cell, str) else cell for cell in row] for row in rows]
-    widths = [max(cell.cell_len for cell in column) for column in zip(*filter(None, table), strict=True)]
+    table = [
+        row if isinstance(row, Text) else [Text(cell) if isinstance(cell, str) else cell for cell in row]
+        for row in rows
+    ]
+    in_cells = [row for row in table if row and not isinstance(row, Text)]
+    widths = [max(cell.cell_len for cell in column) for column in zip(*in_cells, strict=True)]
     indent = sum(widths[:-1]) + 3 * len(widths[:-1])
     below = width - indent < min(widths[-1], 24)
     if below:
@@ -249,6 +274,9 @@ def in_columns(*rows: Sequence[str | Text], width: int, right: Collection[int] =
 
     lines = []
     for row in table:
+        if isinstance(row, Text):
+            lines.append(row)
+            continue
         cells = [pad(cell, size, right=n in right) for n, (cell, size) in enumerate(zip(row, widths, strict=False))]
         start = Text("   ").join([*cells[:-1], Text()])
         last = cells[-1] if cells else Text()

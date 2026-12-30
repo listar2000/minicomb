@@ -26,7 +26,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 - **Inputs.** An input is one `thread.json` with a question and its answers, and two are here. [The notes](NOTES.md#where-the-threads-come-from) say how to get 2,979 more from a public dump of the site.
 - **Tries for each request.** `--set pipeline.tries=8`.
 - **Rounds.** With `--set pipeline.rounds=1`, a task that is always solved is dropped at once.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. Our last run was on Modal. We have not tried Docker here.
 
 ## Run it
 
@@ -38,7 +38,7 @@ minicomb run pipeline.py:terminal_task items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. Beside it are all three requests, and how often each was solved. `month-old-mail` took 38 minutes and about $3.80 until it was rejected.
+A finished task is in `runs/first/results/<item>/task/`. Beside it are all three requests, and how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, because its first task was too easy and got a harder version.
 
 ## Source
 
@@ -46,7 +46,7 @@ Terminal-Gym, section 4.1.3 of [the report on MiniMax-M2](https://arxiv.org/abs/
 
 ## Good to know
 
-- **It keeps few tasks, but they can be hard.** With Claude Opus 5.6 as the author, one of four questions became a task, and the solver passed 1 of 4 tries. With the default models, `month-old-mail` was rejected for an unfair test. [The notes](NOTES.md#what-our-runs-made) have more.
+- **It keeps few tasks, but they can be hard.** With Claude Opus 5.6 as the author, one of four questions became a task, and the solver passed 1 of 4 tries. With the default models, `month-old-mail` was rejected once for an unfair test. The second time it became a task, and the solver passed 3 of 4 tries. [The notes](NOTES.md#what-our-runs-made) have more.
 - **Few questions fit.** Many need a network, an account or a second machine, which a container does not have.
 - **Do not collect posts from the site itself.** Its rules forbid that. [The notes](NOTES.md#where-the-threads-come-from) say which public dump we use.
 - **A finished task is under [CC BY-SA](items/LICENSE.md),** like the posts, and has to name their authors. Its `SOURCE.md` does.

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -14,7 +15,7 @@ import pytest
 from minicomb import Agent, MinicombError, TransientError, step
 from minicomb.engine.runner import load_pipeline
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
-from minicomb.settings import load_plugin, load_settings
+from minicomb.settings import AgentSettings, RunSettings, SandboxSettings, load_plugin, load_settings
 from tests.support.world import score
 
 ROOT = Path(__file__).parents[2]
@@ -60,6 +61,15 @@ def test_the_page_of_examples_lists_them_all():
     page = (ROOT / "examples/README.md").read_text()
     examples = [file.parent.name for file in (ROOT / "examples").glob("*/pipeline.py")]
     assert [name for name in examples if f"({name}/README.md)" not in page] == []
+
+
+def test_the_guide_to_the_settings_shows_the_built_in_values(tmp_path):
+    [tables] = re.findall(r"^```toml\n(\[run\].+?)^```", (DOCS / "settings.md").read_text(), re.MULTILINE | re.DOTALL)
+    (tmp_path / "minicomb.toml").write_text(tables)
+    settings = load_settings(tmp_path / "minicomb.toml")
+    assert replace(settings.run, item_timeout_s=None) == RunSettings()
+    assert settings.sandbox("default") == SandboxSettings()
+    assert replace(settings.agent("default"), provider="", model="") == AgentSettings()
 
 
 @pytest.fixture

@@ -24,6 +24,10 @@ function tell(event: object) {
     writeSync(3, `${JSON.stringify(event)}\n`);
 }
 
+// Pi knows a lost connection, but not a reply that a service in between ended in the middle of a line.
+const may_pass = (message: AssistantMessage) =>
+    isRetryableAssistantError(message) || !!message.errorMessage?.includes("malformed server-sent event");
+
 export default function (pi: ExtensionAPI) {
     // Pi cuts off the white space around its input, so `pi.py` puts a character before and after the message.
     pi.on("input", ({ text }) => ({ action: "transform", text: text.slice(1, -1) }));
@@ -45,14 +49,14 @@ export default function (pi: ExtensionAPI) {
     pi.on("tool_execution_start", tell);
     pi.on("message_end", ({ type, message }, context) => {
         if (message.role !== "assistant") return;
-        tell({ type, message, has_price: has_price(context), may_pass: isRetryableAssistantError(message) });
+        tell({ type, message, has_price: has_price(context), may_pass: may_pass(message) });
     });
     pi.on("session_compact", ({ type, compactionEntry }, context) => {
         tell({ type, usage: compactionEntry.usage, has_price: has_price(context) });
     });
     pi.on("session_compact_failed", ({ type, errorMessage }) => {
         const message = { stopReason: "error", errorMessage } as AssistantMessage;
-        tell({ type, errorMessage, may_pass: isRetryableAssistantError(message) });
+        tell({ type, errorMessage, may_pass: may_pass(message) });
     });
     pi.on("agent_settled", tell);
 

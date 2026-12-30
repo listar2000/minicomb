@@ -52,16 +52,34 @@ async def test_a_command_that_takes_too_long_is_killed_and_gives_124(sandbox):
     assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
 
 
-async def test_a_timeout_also_holds_for_a_process_that_hides(sandbox):
-    # `sudo` replaces the environment, and a server may take a session of its own. A provider may look there.
-    started = time.monotonic()
-    late = "bash -c 'sleep 8; touch /tmp/late'"
-    for command in (f"env -i {late} & sleep 60", f"setsid {late} & sleep 60", "exec env -i sleep 60"):
-        result = await sandbox.exec(f"echo early; {command}", timeout_s=2)
-        assert (result.exit_code, result.stdout) == (124, "early\n")
-    assert time.monotonic() - started < 25
+@pytest.mark.parametrize("how", ["timeout", "cancel"])
+async def test_whatever_a_command_started_is_gone_when_it_was_cut_off(sandbox, how):
+    # In the background, in a session of its own, with another environment, as `sudo` gives it, and with all of these.
+    late = "bash -c 'while sleep 0.1; do echo >> /tmp/late; done'"
+    hidden = f"(env -i setsid nohup {late} > /dev/null 2>&1 < /dev/null &)"
+    command = f"{late} & (setsid {late} &); {hidden}; sleep 0.5; echo started; exec env -i {late}"
+    if how == "timeout":
+        cut_off = await sandbox.exec(command, timeout_s=4)
+        assert (cut_off.exit_code, cut_off.stdout) == (124, "started\n")
+    else:
+        started = asyncio.Event()
+        running = asyncio.create_task(sandbox.exec(command, on_output=lambda _: started.set()))
+        await asyncio.wait_for(started.wait(), 30)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    first, second = (await sandbox.exec("wc -l < /tmp/late; sleep 1; wc -l < /tmp/late")).stdout.split()
+    assert int(first) > 0
+    assert first == second, "something still writes"
 
-    assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "a process went on after the timeout"
+
+async def test_commands_that_ended_leave_no_control_groups_behind(sandbox):
+    count = "find /sys/fs/cgroup -type d | wc -l"
+    before = (await sandbox.exec(count)).stdout
+    for _ in range(5):
+        await sandbox.exec("true")
+    await asyncio.sleep(1)
+    assert (await sandbox.exec(count)).stdout == before
 
 
 async def test_a_process_left_in_the_background_does_not_hold_up_the_call(sandbox):
@@ -88,6 +106,26 @@ async def test_output_arrives_while_the_command_runs(sandbox):
     result = await running
     assert result.exit_code == 0
     assert "".join(pieces) == result.stdout == "first\nsecond\n"
+
+
+async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider, sandbox):
+    if not provider.saves:
+        pytest.skip("it does not save")
+    pieces: list[str] = []
+    running = asyncio.create_task(
+        sandbox.exec("for _ in {1..100}; do seq 1 30000; sleep 0.1; done", on_output=pieces.append)
+    )
+    while not pieces:
+        await asyncio.sleep(0.1)
+    for _ in range(5):
+        await provider.forget(await sandbox.save("/tmp", keep_s=600))
+    assert not running.done()
+
+    whole = "".join(f"{n}\n" for n in range(1, 30_001)) * 100
+    result = await running
+    assert result.exit_code == 0
+    assert result.stdout == whole
+    assert "".join(pieces) == whole
 
 
 def listing(folder: Path) -> dict[str, tuple[str, object]]:
@@ -185,7 +223,9 @@ ssl.create_default_context().wrap_socket(socket.create_connection((host, 443), 1
 @pytest.mark.parametrize("network", [True, False])
 async def test_one_host_can_be_reached_also_without_a_network(provider, network):
     try:
-        sandbox = await provider.create(SandboxSpec(image=IMAGE, network=network, reachable="pypi.org", lifetime_s=300))
+        sandbox = await provider.create(
+            SandboxSpec(image=IMAGE, network=network, reachable=("pypi.org",), lifetime_s=300)
+        )
     except SettingsError as error:
         assert not network
         pytest.skip(f"this provider cannot do that: {error}")

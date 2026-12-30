@@ -84,29 +84,6 @@ class OpenAIEndpoint:
                 said = " ".join(str(error).split())  # The command line prints an indented line as a command.
                 raise SettingsError(f"{doubts[llm.model]}\nIt says: {said}") from error
 
-    async def outage(self, model: str, options: Mapping[str, Any], *, from_sandbox: bool) -> str | None:
-        """What the service says if it refuses everyone who asks `model`, for example because a plan is used up. None if
-        the model answers, or if what is wrong may be about this one request.
-
-        Raise `TransientError` when it may just be a bad moment. With `from_sandbox`, the question is whether the model
-        answers someone in a sandbox. That one may reach an address that this machine does not, so then a connection
-        that fails here proves nothing.
-        """
-        try:
-            async with asyncio.timeout(STALL_S):
-                await self._word(model, options)
-        except TimeoutError as error:
-            raise TransientError(f"{self.url} gave no answer within {STALL_S} seconds") from error
-        except _Closed as error:
-            return str(error)
-        except TransientError as error:
-            if from_sandbox and isinstance(error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
-                return None
-            raise
-        except MinicombError:
-            return None
-        return None
-
     async def _word(self, model: str, options: Mapping[str, Any]) -> None:
         await self.complete(CompletionRequest(model, (Message("user", "Say only: yes"),), options=options))
 
@@ -174,15 +151,10 @@ class OpenAIEndpoint:
             what += f", come back in {timedelta(seconds=round(wait_s))}"
         told = f"{self.url}: {what}: {reason[:REASON_LENGTH]}"
         if wait_s and wait_s > LONG_WAIT_S:
-            return _Closed(told)
+            return MinicombError(told)
         if wait_s is not None or status in (408, 409, 429) or status >= 500:
             return TransientError(told)
-        return (_Closed if status in (401, 402, 403) else MinicombError)(told)
-
-
-class _Closed(MinicombError):
-    """The service refuses more than this one request: the key is not good, no money or plan is left, or it says to come
-    back much later."""
+        return MinicombError(told)
 
 
 @dataclass

@@ -1,12 +1,16 @@
 """Small pipelines that use several parts of minicomb at once. They prove that the parts fit together."""
 
 import asyncio
+import importlib.util
 import json
 import re
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from minicomb import LLM, Agent, Reject, Rubric, check, open_sandbox, step, unchanged, verify
+from minicomb import LLM, Agent, Reject, Rubric, check, open_sandbox, step, verify
 from minicomb.harbor import solve
-from tests.support.world import score
+from tests.support.world import on_fakes, read_files, score
 
 
 async def test_a_menu_is_improved_until_it_is_good_or_the_rounds_run_out(world):
@@ -16,21 +20,21 @@ async def test_a_menu_is_improved_until_it_is_good_or_the_rounds_run_out(world):
         points=5,
         minimum_each=3,
         minimum_total=8,
-        reading=["menu.md", "dishes.json"],
+        sees=["menu.md", "dishes.json"],
     )
 
-    @step(needs="dishes.json", makes=["menu.md", "scores.json"])
+    @step(writes=["menu.md", "scores.json"])
     async def menu(ws, rounds=3):
         cook = Agent("cook")
-        await cook.work(ws, "Write menu.md.", makes="menu.md")
+        await cook.work(ws, "Write menu.md.", writes="menu.md")
         for _ in range(rounds):
             report = await verify(ws, [tempting])
             if report.passed:
                 break
-            await cook.work(ws, "Improve menu.md:\n" + "\n".join(report.problems))
+            await cook.work(ws, "Improve menu.md:\n" + "\n".join(report.problems), writes="menu.md")
         else:
             report = await verify(ws, [tempting])
-        ws.write_json("scores.json", dict(report.results[0].scores))
+        await ws.write_json("scores.json", dict(report.results[0].scores))
         return report.passed
 
     def cook(turn):
@@ -62,11 +66,11 @@ async def test_a_museum_tour_interrupted_in_one_room_goes_on_from_that_room(worl
     async def highlight(ws, room):
         return await LLM("curator").ask(f"What should nobody miss in the {room} room?")
 
-    @step(needs="rooms.json", makes="tour.md")
+    @step(writes="tour.md")
     async def tour(ws):
-        for room in ws.json("rooms.json"):
+        for room in await ws.json("rooms.json"):
             await Agent("guide").work(ws, f"Add {await highlight(ws, room)} to tour.md.")
-        return len(ws.read("tour.md").splitlines())
+        return len((await ws.read("tour.md")).splitlines())
 
     def curator(request):
         return re.sub(r".* the (\w+) room.*", r"the \1 vase", request.messages[-1].text)
@@ -98,27 +102,28 @@ async def test_an_invitation_that_fits_its_card_is_copied_for_each_guest(world):
         if words > maximum:
             yield f"card.md has {words} words and room for {maximum}"
 
-    @step(needs=["card.json", "guests.json"], makes=["cards/", "cards/index.json"])
+    @step(writes=["cards/", "cards/index.json"])
     async def invitations(ws):
-        maximum = ws.json("card.json")["words"]
+        maximum = (await ws.json("card.json"))["words"]
         await Agent("writer").work(ws, "Write an invitation in card.md.", until=[fits.bind(maximum=maximum)])
-        guests = ws.json("guests.json")
+        guests = await ws.json("guests.json")
         for guest in guests:
-            ws.copy("card.md", f"cards/{guest}.md")
-        ws.write_json("cards/index.json", {"guests": len(guests)})
+            await ws.copy("card.md", f"cards/{guest}.md")
+        await ws.write_json("cards/index.json", {"guests": len(guests)})
 
     drafts = ["We would be so very glad to see you.", "Come to tea."]
     world.agent("writer", lambda turn: turn.write("card.md", drafts[turn.number - 1]))
     item = await world.run_one(invitations, {"card.json": {"words": 5}, "guests.json": ["ada", "ben"]})
 
     assert item.status == "done", item.reason
-    assert (item.files["cards/ada.md"], item.files["cards/ben.md"]) == ("Come to tea.", "Come to tea.")
-    assert json.loads(item.files["cards/index.json"]) == {"guests": 2}
+    index = item.files.pop("cards/index.json")
+    assert json.loads(index) == {"guests": 2}
+    assert item.files == {"cards/ada.md": "Come to tea.", "cards/ben.md": "Come to tea."}, "it delivers what it writes"
     assert "card.md has 9 words and room for 5" in world.turns("writer")[1].message
 
 
 async def test_the_logs_of_trials_can_be_read_by_another_agent(world):
-    @step(needs="puzzle/", makes="summary.md")
+    @step(writes="summary.md")
     async def measure(ws):
         trials = await solve(ws.at("puzzle"), Agent("solver"), times=2, replacements=1)
         await Agent("writer").work(ws, "Sum up the trials in summary.md.", reading={"trials": trials.logs})
@@ -150,17 +155,17 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
 
     @check
     async def every_language(ws):
-        for language in ws.json("languages.json"):
+        for language in await ws.json("languages.json"):
             report = await verify(ws, [(has_title.at(language), short.at(language))])
             for problem in report.problems:
                 yield problem
 
-    @step(needs="languages.json")
+    @step
     async def labels(ws):
         try:
             await Agent("translator").work(ws, "Write each label.md.", until=[every_language], attempts=2)
         except Reject as rejection:
-            ws.adopt(rejection.workspace, "fr/")
+            await ws.copy("fr", of=rejection.version)
             return list(rejection.problems)
         return "complete"
 
@@ -179,21 +184,24 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
     assert all("fr: label.md has no title" in message for message in again)
 
 
+@on_fakes
 async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipeline(world):
-    @check(keeps=["logs/", "site/"])
+    @check(writes=["logs/", "site/"])
     async def renders(ws):
         async with open_sandbox(build=ws.at("pages")) as sandbox:
             result = await sandbox.exec("bash /pages/render.sh", timeout_s=20)
             if result.exit_code == 0:
-                await sandbox.download("/pages/out", ws.path / "site")
-        ws.write("logs/render.log", result.stdout + result.stderr)
+                with TemporaryDirectory() as folder:
+                    await sandbox.download("/pages/out", Path(folder, "site"))
+                    await ws.copy(Path(folder, "site"))
+        await ws.write("logs/render.log", result.stdout + result.stderr)
         if result.exit_code:
             yield "pages/render.sh failed; read logs/render.log"
 
-    @step(needs="hours.txt", makes="site/index.html")
+    @step(writes=["site/index.html", "hours.txt"])
     async def website(ws):
-        until = [(unchanged(ws, "hours.txt"), renders)]
-        return (await Agent("designer").work(ws, "Write pages/ for the zoo.", until=until)).attempts
+        work = await Agent("designer").work(ws, "Write pages/ for the zoo.", writes="pages/", until=[renders])
+        return work.attempts
 
     def designer(turn):
         if turn.number == 1:
@@ -203,8 +211,7 @@ async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipelin
                 "pages/render.sh", 'cd "$(dirname "$0")" && mkdir out && cat title.html hours.html > out/index.html'
             )
         else:
-            turn.write("hours.txt", "9 to 5")
-            if "title.html" in turn.read("logs/render.log"):
+            if turn.read("hours.txt") == "9 to 5" and "title.html" in turn.read("logs/render.log"):
                 turn.write("pages/title.html", "The zoo. ")
 
     world.agent("designer", designer)
@@ -213,14 +220,14 @@ async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipelin
     assert item.value == 2, item.reason
     assert (item.files["site/index.html"], item.files["hours.txt"]) == ("The zoo. Open 9 to 5.", "9 to 5")
     second = world.turns("designer")[1].message
-    assert "hours.txt" in second and "read logs/render.log" in second, "both entries of the group report"
+    assert "hours.txt" in second and "read logs/render.log" in second, "it hears what was put back, and what is wrong"
     assert world.open_sandboxes == 0
 
 
-async def test_four_sketches_are_drawn_at_once_and_only_the_best_is_adopted(world):
+async def test_four_sketches_are_drawn_at_once_and_only_the_best_is_kept(world):
     lifelike = Rubric(LLM("critic"), {"lifelike": "You can tell that it is an otter."}, points=4)
 
-    @step(makes="otter.svg")
+    @step(writes="otter.svg")
     async def sketch(ws):
         await Agent("artist").work(ws, "Draw an otter in otter.svg.")
 
@@ -230,7 +237,7 @@ async def test_four_sketches_are_drawn_at_once_and_only_the_best_is_adopted(worl
         await asyncio.gather(*(sketch(fork) for fork in sketches))
         reports = await asyncio.gather(*(verify(fork, [lifelike]) for fork in sketches))
         points = [report.results[0].scores["lifelike"] for report in reports]
-        ws.adopt(sketches[points.index(max(points))], "otter.svg")
+        await ws.copy("otter.svg", of=sketches[points.index(max(points))])
         return sorted(points)
 
     all_drawing = asyncio.Barrier(4)
@@ -252,3 +259,36 @@ async def test_four_sketches_are_drawn_at_once_and_only_the_best_is_adopted(worl
 
     assert item.value == [0, 1, 2, 4], item.reason
     assert item.files == {"topic.md": "Otters", "otter.svg": "Otter 3"}
+
+
+async def test_the_first_pipeline_of_the_guide_works(world, monkeypatch):
+    guide = (Path(__file__).parents[2] / "docs/pipelines.md").read_text()
+    file = world.folder / "guide_example.py"
+    file.write_text(re.search(r"```python\n(.+?)```", guide, re.DOTALL)[1])
+    spec = importlib.util.spec_from_file_location(file.stem, file)
+    example = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, file.stem, example)
+    spec.loader.exec_module(example)
+
+    def author(turn):
+        turn.write("question.md", turn.read("topic.md"))
+
+    def reader(turn):
+        assert sorted(read_files(turn.folder)) == ["question.md", "text.md"], "neither finds the other's answer"
+        number = re.search(r"answers/(\d)\.txt", turn.message)[1]
+        is_clear = turn.read("question.md") == "How many herons?"
+        turn.write(f"answers/{number}.txt", "12" if is_clear or number == "1" else "13")
+
+    world.agent("author", author)
+    world.agent("reader", reader)
+    text = {"text.md": "There are 12 herons and 13 owls."}
+    items = await world.run(
+        example.quiz,
+        {"clear": {**text, "topic.md": "How many herons?"}, "vague": {**text, "topic.md": "How many?"}},
+    )
+
+    clear, vague = items["clear"], items["vague"]
+    assert clear.status == "done", clear.reason
+    assert clear.files == {"question.md": "How many herons?", "answers/1.txt": "12", "answers/2.txt": "12"}
+    assert vague.status == "rejected", vague.reason
+    assert "'12'" in vague.problems[0] and "'13'" in vague.problems[0]

@@ -65,53 +65,6 @@ def test_steps_that_write_at_once_do_not_mix_their_text():
     assert item.text == "A river runs by. It is cold."
 
 
-def test_an_item_shows_the_attempt_and_the_retry_of_a_step_that_still_runs():
-    state = fold(
-        [
-            *started("a"),
-            event("step_started", "a", "pipe"),
-            event("step_started", "a", "pipe/draft"),
-            event("step_started", "a", "pipe/draft#2"),
-            event("attempt_started", "a", "pipe/draft", attempt=1, attempts=3, agent="writer"),
-            event("attempt_started", "a", "pipe/draft#2", attempt=2, attempts=3, agent="writer"),
-            event("retry_started", "a", "pipe/draft", retry=1, retries=3, wait_s=5, error="rate limited"),
-            event("retry_started", "a", "pipe/draft#2", retry=2, retries=3, wait_s=5, error="overloaded"),
-        ]
-    )
-    item = state.items["a"]
-    assert (item.attempt, item.retrying, item.retry) == (2, "overloaded", 2)
-
-    state.apply(event("retry_started", "a", "pipe/draft", retry=2, retries=3, wait_s=5, error="rate limited"))
-    assert (item.retrying, item.retry) == ("rate limited", 2), "the retry that started last"
-
-    state.apply(event("retry_ended", "a", "pipe/draft"))
-    assert (item.retrying, item.retry) == ("overloaded", 2), "the other step still waits"
-    state.apply(event("retry_started", "a", "pipe/draft", retry=1, retries=3, wait_s=5, error="rate limited"))
-
-    state.apply(event("step_ended", "a", "pipe/draft#2", outcome="done"))
-    assert item.attempt == 1
-
-    state.apply(event("step_ended", "a", "pipe/draft", outcome="failed"))
-    assert (item.retrying, item.retry) == (None, 0), "its step gave up without a `retry_ended`"
-    assert (item.attempt, item.attempts) == (0, 0), "the outer step has had no loop yet"
-
-
-def test_an_attempt_belongs_to_the_step_whose_loop_it_is():
-    state = fold(
-        [
-            *started("a"),
-            event("step_started", "a", "pipe"),
-            event("attempt_started", "a", "pipe", attempt=3, attempts=3, agent="writer"),
-            event("step_started", "a", "pipe/photos"),
-        ]
-    )
-    item = state.items["a"]
-    assert (item.attempt, item.attempts) == (0, 0), "the inner step has had no loop yet"
-
-    state.apply(event("attempt_started", "a", "pipe", attempt=1, attempts=2, agent="reviewer"))
-    assert (item.attempt, item.attempts) == (1, 2), "a loop runs beside the inner step"
-
-
 def test_problems_go_when_their_step_ends():
     state = fold(
         [
@@ -126,50 +79,14 @@ def test_problems_go_when_their_step_ends():
     assert state.items["a"].problems == (), "the pipeline caught the rejection, and the next agent has another task"
 
 
-def test_an_item_that_was_rejected_keeps_the_problems_it_was_rejected_for():
-    draft = [event("step_started", "a", "pipe"), event("step_started", "a", "pipe/draft")]
-    found = event("checks_ended", "a", "pipe/draft", passed=False, problems=["the title is missing"])
-    ends = [event("step_ended", "a", step, outcome="rejected") for step in ("pipe/draft", "pipe")]
-    rejected = event("item_ended", "a", status="rejected", reason="draft left problems")
+def test_an_item_that_was_rejected_has_the_problems_that_it_was_rejected_for():
+    found = event("checks_ended", "a", "pipe", passed=False, problems=["the title is missing"])
+    ended = event("item_ended", "a", status="rejected", reason="too thin", problems=["it has no photo"])
+    state = fold([*started("a"), event("step_started", "a", "pipe"), found, ended])
+    assert state.items["a"].problems == ("it has no photo",)
 
-    assert fold([*started("a"), *draft, found, *ends, rejected]).items["a"].problems == ("the title is missing",)
-
-    photos = [event("step_started", "a", "pipe/photos"), event("step_ended", "a", "pipe/photos", outcome="done")]
-    state = fold([*started("a"), *draft, found, ends[0], *photos, ends[1], rejected])
-    assert state.items["a"].problems == (), "the pipeline went on, and rejected it for something else"
-
-
-def test_an_item_shows_who_works_on_it():
-    attempt = {"attempt": 1, "attempts": 2, "agent": "writer"}
-    state = fold([*started("a"), event("step_started", "a", "pipe")])
-    item = state.items["a"]
-
-    seen = []
-    for change in [
-        event("attempt_started", "a", "pipe", **attempt),
-        event("turn_started", "a", "pipe", agent="writer"),
-        event("turn_ended", "a", "pipe", agent="writer"),
-        event("checks_started", "a", "pipe"),
-        event("turn_started", "a", "pipe", turn=2, agent="judge"),
-        event("turn_started", "a", "pipe", turn=3, agent="reader"),
-        event("turn_ended", "a", "pipe", turn=2, agent="judge"),
-        event("turn_ended", "a", "pipe", turn=3, agent="reader"),
-        event("checks_ended", "a", "pipe", passed=True, problems=[]),
-    ]:
-        state.apply(change)
-        seen.append((item.agent, item.checking, item.attempt))
-
-    assert seen == [
-        ("writer", False, 1),
-        ("writer", False, 1),
-        ("writer", False, 1),
-        ("", True, 1),
-        ("judge", False, 1),
-        ("reader", False, 1),
-        ("reader", False, 1),
-        ("", True, 1),
-        ("", False, 0),
-    ]
+    state.apply(event("item_started", "a"))
+    assert state.items["a"].problems == ()
 
 
 def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
@@ -206,30 +123,6 @@ def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
         for each in events:
             state.apply(each)
         assert (item.agent, item.attempt, item.text, item.retrying, item.trials_ended) == shown
-
-
-def test_where_an_item_is_and_what_it_shows_are_the_same_loop():
-    def of(whose: str, kind: str, **data: Any) -> Event:
-        return event(kind, "a", "pipe", call=f"{whose}.work", turn=len(whose), **data)
-
-    def starts(agent: str, attempt: int) -> list[Event]:
-        loop = of(agent, "attempt_started", attempt=attempt, attempts=3, agent=agent)
-        return [loop, of(agent, "turn_started", agent=agent), of(agent, "text", text="I see it.")]
-
-    def is_checked(agent: str) -> list[Event]:
-        return [of(agent, "turn_ended", agent=agent), of(agent, "checks_started")]
-
-    cut_off = {"retry": 1, "retries": 3, "wait_s": 5, "error": "cut off"}
-    both = [*started("a"), event("step_started", "a", "pipe"), *starts("heron", 2), *starts("owl", 1)]
-    for events, place in [
-        ([], Place("pipe", "owl", 1, 3)),
-        ([of("heron", "retry_started", **cut_off)], Place("pipe", "heron", 2, 3)),
-        ([*is_checked("owl"), *is_checked("heron")], Place("pipe", "", 2, 3, checking=True)),
-        ([*is_checked("heron"), *is_checked("owl")], Place("pipe", "", 1, 3, checking=True)),
-        ([*is_checked("heron"), event("retry_started", "a", "pipe", **cut_off)], Place("pipe")),
-    ]:
-        item = fold([*both, *events]).items["a"]
-        assert item.place == Place("pipe", item.agent, item.attempt, item.attempts, item.checking) == place
 
 
 async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
@@ -310,20 +203,6 @@ def test_an_item_shows_the_trials_that_still_run():
     assert shown == [(0, 2), (2, 2), (0, 0), (1, 3), (0, 0)]
 
 
-def test_the_text_of_a_turn_that_is_retried_is_not_shown_twice():
-    state = fold(
-        [
-            *started("a"),
-            event("turn_started", "a", "pipe", agent="writer"),
-            event("text", "a", "pipe", text="The heron "),
-            event("retry_started", "a", "pipe", retry=1, retries=3, wait_s=5, error="cut off"),
-            event("retry_ended", "a", "pipe"),
-            event("text", "a", "pipe", text="The heron stands still."),
-        ]
-    )
-    assert state.items["a"].text == "The heron stands still."
-
-
 def test_a_tool_is_a_line_of_its_own_in_the_text():
     state = fold(
         [
@@ -378,6 +257,12 @@ def ends(step: str, outcome: str, agent: str = "writer") -> Event:
 CHECKS = [ends("pipe", "done"), event("checks_started", "a", "pipe")]
 PASSED = event("checks_ended", "a", "pipe", passed=True, problems=[])
 FAILED = event("checks_ended", "a", "pipe", passed=False, problems=["Too short."])
+INNER = event("step_started", "a", "pipe/one")
+TWO = [
+    event("attempt_started", "a", "pipe", call=f"{agent}.work", attempt=number, attempts=3, agent=agent)
+    for agent, number in (("heron", 2), ("owl", 1))
+]
+HERON, OWL = (event("checks_started", "a", "pipe", call=f"{agent}.work") for agent in ("heron", "owl"))
 
 
 @pytest.mark.parametrize(
@@ -393,7 +278,11 @@ FAILED = event("checks_ended", "a", "pipe", passed=False, problems=["Too short."
         ([event("solve_started", "a", "pipe", agent="s"), event("solve_ended", "a", "pipe", agent="s")], Place("pipe")),
         ([event("turn_started", "a", "pipe", agent="namer")], Place("pipe", "namer")),
         ([event("turn_started", "a", "pipe", agent="namer"), ends("pipe", "failed", "namer")], Place("pipe")),
-        ([event("step_started", "a", "pipe/one"), *attempt("pipe/one")], Place("pipe/one", "writer", 2, 3)),
+        ([*TWO, OWL, HERON], Place("pipe", "", 2, 3, checking=True)),
+        ([*TWO, HERON, OWL], Place("pipe", "", 1, 3, checking=True)),
+        ([INNER, *attempt("pipe/one")], Place("pipe/one", "writer", 2, 3)),
+        ([attempt("pipe")[0], INNER], Place("pipe/one")),
+        ([INNER, attempt("pipe")[0]], Place("pipe", "writer", 2, 3)),
         (
             [
                 *[event("step_started", "a", step) for step in ("pipe/one", "pipe/two")],
@@ -437,11 +326,22 @@ def test_items_that_were_cut_off_wait_to_run_again():
     assert died.count("running") == 0, "no process works on b any more"
 
 
-def test_an_item_that_runs_again_still_says_what_its_last_checks_found():
+def test_an_item_that_runs_again_still_says_what_its_last_checks_found_and_that_it_lost_a_machine():
     found = {"name": "is_long", "passed": True, "problems": []}
     checked = event("checks_ended", "a", "pipe", passed=True, problems=[], results=[found])
     again = event("run_started", pipeline="pipe", items=["a"], only=[])
-    assert fold([*started("a"), checked, again]).items["a"].checks == (found,), "a loop that is reused checks nothing"
+    item = fold([*started("a"), checked, event("machine_lost", "a", error="gone"), again]).items["a"]
+    assert item.checks == (found,), "a loop that is reused checks nothing"
+    assert item.machines_lost == 1
+
+
+def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():
+    failed = event("save_failed", "a", error="refused")
+    save = {"save": "s", "settings": "", "use": "some", "options": {}, "until": 1.0, "seconds": 1.0}
+    assert fold([*started("a"), failed]).items["a"].unsaved == "refused"
+    assert fold([*started("a"), failed, event("run_ended")]).items["a"].unsaved == "refused", "after Ctrl-C"
+    assert not fold([*started("a"), failed, event("machine_saved", "a", **save)]).items["a"].unsaved
+    assert not fold([*started("a"), failed, event("item_started", "a")]).items["a"].unsaved
 
 
 def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():

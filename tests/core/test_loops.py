@@ -36,19 +36,19 @@ async def test_problems_go_back_to_the_agent_in_the_same_chat(world):
 async def test_everything_an_agent_does_to_the_folder_reaches_the_workspace(world):
     @check
     def runs(ws):
-        if not (ws.path / "tool.sh").stat().st_mode & 0o100:
-            yield "tool.sh is not executable"
+        if ws.run("./tool.sh").exit_code:
+            yield "tool.sh cannot be run"
 
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Tidy up.", until=[runs])
-        return ws.files()
+        return await ws.files()
 
     def writer(turn):
         assert turn.read("deep/old.md") == "Old."
         (turn.folder / "deep/old.md").unlink()
         (turn.folder / "data.bin").write_bytes(b"\x00\xff")
-        turn.write("tool.sh", "true")
+        turn.write("tool.sh", "#!/bin/sh\ntrue")
         (turn.folder / "tool.sh").chmod(0o755)
 
     world.agent("writer", writer)
@@ -57,7 +57,7 @@ async def test_everything_an_agent_does_to_the_folder_reaches_the_workspace(worl
     assert item.value == ["data.bin", "kept.md", "tool.sh"], item.reason
 
 
-async def test_a_file_the_agent_did_not_make_is_a_problem_found_before_any_check(world):
+async def test_a_file_the_agent_did_not_write_is_a_problem_found_before_any_check(world):
     judged = []
 
     @check
@@ -66,7 +66,7 @@ async def test_a_file_the_agent_did_not_make_is_a_problem_found_before_any_check
 
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write.", makes=["draft.md", "charts/"], until=[good])
+        await Agent("writer").work(ws, "Write.", writes=["draft.md", "charts/"], until=[good])
 
     def writer(turn):
         turn.write("draft.md", "Draft.")
@@ -92,8 +92,8 @@ async def test_the_last_attempt_is_rejected_with_its_problems_and_its_files(worl
     async def pipeline(ws):
         with pytest.raises(Reject) as rejection:
             await Agent("writer").work(ws, "Write.", until=[short])
-        assert rejection.value.workspace.read("draft.md") == "Draft 2"
-        assert ws.files() == ["input.md"], "a rejected loop leaves the workspace as it was"
+        assert await rejection.value.version.read("draft.md") == "Draft 2"
+        assert await ws.files() == ["input.md"], "a rejected loop leaves the workspace as it was"
         await Agent("writer").work(ws, "Write.", until=[short], attempts=1)
 
     def writer(turn):
@@ -106,6 +106,8 @@ async def test_the_last_attempt_is_rejected_with_its_problems_and_its_files(worl
 
     assert item.status == "rejected", item.reason
     assert item.problems == ["Draft 1 is too long"]
+    assert item.files == {"input.md": "Input."}
+    assert item.last_attempt == {"draft.md": "Draft 1"}, "a person can look at it"
     assert [(turn.chat, turn.number) for turn in world.turns("writer")] == [(1, 1), (1, 2), (2, 1)]
 
 
@@ -152,22 +154,21 @@ async def test_reading_is_beside_the_workspace_and_nothing_written_there_is_kept
     @step
     async def pipeline(ws):
         logs = ws.fork()
-        logs.write("one.log", "Line 3 is wrong.")
-        await Agent("writer").work(ws, "Write.", reading={"logs": logs, "guide": tmp_path / "guide"})
-        return logs.files()
+        await logs.write("one.log", "Line 3 is wrong.")
+        reading = {"logs": logs, "before": logs.version, "guide": tmp_path / "guide"}
+        await Agent("writer").work(ws, "Write.", reading=reading)
+        return [await logs.files(), await ws.files()]
 
     def writer(turn):
-        turn.write(
-            "draft.md", (turn.reading / "logs/one.log").read_text() + (turn.reading / "guide/style.md").read_text()
-        )
+        turn.write("draft.md", "".join(path.read_text() for path in sorted(turn.reading.glob("*/*"))))
         (turn.reading / "logs/mine.log").write_text("Mine.")
         (turn.reading / "guide/style.md").write_text("Be long.")
 
     world.agent("writer", writer)
     item = await world.run_one(pipeline)
 
-    assert item.value == ["one.log"], item.reason
-    assert item.files == {"draft.md": "Line 3 is wrong.Be brief."}
+    assert item.value == [["one.log"], ["draft.md"]], item.reason
+    assert item.files == {"draft.md": "Line 3 is wrong.Be brief.Line 3 is wrong."}
     assert (tmp_path / "guide/style.md").read_text() == "Be brief."
 
 
@@ -207,7 +208,7 @@ async def test_a_turn_that_takes_too_long_is_stopped_and_what_it_left_is_checked
     async def pipeline(ws):
         work = await Agent("writer").work(ws, "Write draft.md.", until=[finished])
         with pytest.raises(MinicombError):  # Outside a loop there is no check to tell whether it did enough.
-            await Agent("writer").chat(ws.fork()).say("Go on.")
+            await Agent("sleeper").chat(ws).say("Go on.")
         return work.attempts
 
     async def writer(turn):
@@ -216,12 +217,13 @@ async def test_a_turn_that_takes_too_long_is_stopped_and_what_it_left_is_checked
             await asyncio.Event().wait()
         turn.write("draft.md", turn.read("draft.md") + "The end.")
 
-    world.agent("writer", writer, turn_timeout_s=0.2)
+    world.agent("writer", writer, turn_timeout_s=2)  # The second turn has to end in time, also on a busy computer.
+    world.agent("sleeper", lambda turn: asyncio.Event().wait(), turn_timeout_s=0.2)
     item = await world.run_one(pipeline)
 
     assert item.value == 2, item.reason
     assert item.files == {"draft.md": "It rained. The end."}
-    first, second, _ = world.turns("writer")
+    first, second = world.turns("writer")
     assert second.chat == first.chat
     assert "draft.md has no end" in second.message
 

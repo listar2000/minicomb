@@ -5,7 +5,7 @@ attempts = 5
 [sandbox.default]
 use = "sail"
 image = "python:3.12"
-cpus = 1
+cpus = 2  # of the machine that all agents of an item share: up to three collect evidence at once
 memory_mb = 2048
 
 [agent.default]  # the author: it explores, writes the questions, finds the bridge and collects the evidence

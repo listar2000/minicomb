@@ -49,7 +49,16 @@ On 29 December 2026 we ran four items on Sail. GLM 5.4 was the author, GPT-6.2 S
 
 The run was made before the last repairs of the grader and the checks. We applied both to the first three tasks: all pass, and the solver gets the same rewards.
 
-With the default models we ran only Getty Realty, once. The second company was Victory Capital, because one amount is in the reports of both. It took 8 minutes and about $2.30, with our estimate for solver and sandboxes. The solver passed all 4 tries.
+With the default models, GPT-6.2 Sol as the author and Gemini 4 Neon as the verifier, we ran only Getty Realty, four times. It led to three different companies, because one amount is in the reports of both, and the solver passed all 4 tries. The costs have our estimate for the solver.
+
+| Date | Second company | Answer | Time | Cost |
+| --- | --- | --- | --- | --- |
+| 2026-12-29 | Victory Capital | Singapore | 8 min | $2.30 |
+| 2026-12-30 | Redwood Trust | Englewood, CO 80112 | 8 min | $0.85 |
+| 2026-12-30 | Essential Properties | Jersey City | 9 min | $1.42 |
+| 2026-12-30 | Victory Capital | Singapore | 12 min | $2.10 |
+
+Most of the difference is the verifier: it was asked 64 and 52 times in the first and the last run, and 15 and 21 times in the others. Every draft passed at the first try.
 
 With Claude Opus 5.6 as the author, the provider refused the step that collects further evidence. The default author did it.
 

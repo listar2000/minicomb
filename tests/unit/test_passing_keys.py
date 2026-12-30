@@ -7,11 +7,10 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
-from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import solve
-from minicomb.protocols import Trial
+from minicomb.protocols import Trial, TurnEvent
 from minicomb.settings import TrialSettings
 from tests.support.fakes import FakeHarness
 from tests.support.world import KEY, score, write_files
@@ -26,7 +25,16 @@ def token(monkeypatch):
     monkeypatch.setenv(NAME, TOKEN)
 
 
-async def test_a_key_is_only_in_the_sandbox_of_the_agent_that_it_is_passed_to(world):
+class LookingHarness(FakeHarness):
+    """Its agents have in `seen.txt` what the variable is for them."""
+
+    run = f"{LOOK} > seen.txt\n{FakeHarness.run}"
+
+
+LOOKS = f"{__name__}:LookingHarness"
+
+
+async def test_only_the_agent_that_a_key_is_passed_to_has_it(world):
     seen = {}
 
     async def look(who, sandbox):
@@ -44,8 +52,11 @@ async def test_a_key_is_only_in_the_sandbox_of_the_agent_that_it_is_passed_to(wo
         async with open_sandbox() as sandbox:
             await look("step", sandbox)
 
-    world.agent("deployer", lambda turn: look("deployer", world.sandboxes[-1]), pass_env=[NAME])
-    world.agent("reviewer", lambda turn: look("reviewer", world.sandboxes[-1]))
+    def agent(turn):
+        seen[turn.agent] = turn.read("seen.txt").strip()
+
+    world.agent("deployer", agent, harness=LOOKS, pass_env=[NAME])
+    world.agent("reviewer", agent, harness=LOOKS)
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
@@ -64,20 +75,43 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
         await Agent("deployer").chat(ws).say(f"Deploy it with {TOKEN}.")
         await Agent("deployer").work(ws, "Deploy it again.", until=[deployed], attempts=1)
 
-    async def deployer(turn):
-        ran = await world.sandboxes[-1].exec(f"{LOOK} | tee {NAME}.txt", cwd="/workspace")
-        return f"I used {ran.stdout}"
-
-    world.agent("deployer", deployer, pass_env=[NAME])
+    world.agent("deployer", lambda turn: f"I used {turn.read('seen.txt')}", harness=LOOKS, pass_env=[NAME])
     item = await world.run_one(pipeline, on_event=shown.append)
 
     assert item.status == "rejected", item.reason
-    assert item.files == {}
+    assert item.files == {"seen.txt": "[secret]\n"}
     written = {path: path.read_text() for path in world.out.rglob("*") if path.is_file()}
     assert [path for path, text in written.items() if TOKEN in text] == []
-    assert "[secret]\n" in [text for path, text in written.items() if path.name == f"{NAME}.txt"]
     assert TOKEN not in str(shown)
     assert "I used [secret]" in "".join(event.data["text"] for event in shown if event.kind == "text")
+
+
+class FailingHarness(FakeHarness):
+    """Its program explains at length why it fails, so that the key lies where the text is cut."""
+
+    run = f"""
+        long=$(printf '%0990d' 0)
+        [[ $MODEL != told/* ]] || {{ echo "{{\\"fail\\": \\"$long${NAME}\\"}}"; exit; }}
+        echo "${NAME}$long" >&2
+        exit 3
+    """
+
+    async def read(self, output):
+        async for line in output:
+            yield TurnEvent("failed", json.loads(line)["fail"])
+
+
+@pytest.mark.parametrize("agent", ["told", "broken"])
+async def test_no_part_of_a_key_is_left_where_an_error_is_cut(world, agent):
+    @step
+    async def pipeline(ws):
+        await Agent(agent).chat(ws).say("Deploy it.")
+
+    world.agent(agent, harness=f"{__name__}:FailingHarness", pass_env=[NAME])
+    item = await world.run_one(pipeline)
+
+    assert "0" * 900 in item.reason
+    assert TOKEN[:4] not in item.reason and TOKEN[-4:] not in item.reason
 
 
 def as_json(text):
@@ -114,9 +148,9 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     item = await world.run_one(pipeline, {"page.md": "It rains."})
 
     assert item.status == "done", item.reason
-    (call,) = open_record(world.out).item("item").calls
-    assert [path.name for path in call.sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
-    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in call.sessions]
+    sessions = sorted(world.out.glob("items/item/calls/*/sessions/*"))
+    assert [path.name for path in sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
+    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in sessions]
     hidden, none = "[secret]", "none"
     assert deployer == [{"model": "deployer/1", "printed": [hidden, *as_json(hidden)], hidden: None}] * 2
     assert judge == [{"model": "judge/1", "printed": [none, *as_json(none)], none: None}]
@@ -147,10 +181,7 @@ async def test_a_variable_that_changes_during_the_run_does_not_reach_the_agent(w
         monkeypatch.setenv(NAME, "tok-9876543210-fedcba")
         await Agent("deployer").work(ws, "Deploy it.")
 
-    async def deployer(turn):
-        seen.append((await world.sandboxes[-1].exec(LOOK)).stdout.strip())
-
-    world.agent("deployer", deployer, pass_env=[NAME])
+    world.agent("deployer", lambda turn: seen.append(turn.read("seen.txt").strip()), harness=LOOKS, pass_env=[NAME])
     await world.run_one(pipeline)
 
     assert seen == [TOKEN], "the record would not know the new value, so it could not replace it"
@@ -196,7 +227,7 @@ class TellingTrials:
     def __init__(self, *, env):
         self._env = env
 
-    async def run(self, task, solver, endpoint, *, times, out):
+    async def run(self, task, solver, endpoint, *, times, out, on_ended):
         told = f"{self._env[NAME]} and {endpoint.key}"
         write_files(out, {"trial/agent.log": told})
         if (task / "broken").exists():
@@ -211,7 +242,7 @@ async def solve_with_keys(world, file: str):
 
     @step
     async def pipeline(ws):
-        ws.write(file, "")
+        await ws.write(file, "")
         await solve(ws, Agent("solver"), times=1, allow_fewer=True)
 
     world.agent("solver")
@@ -246,8 +277,8 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     async def pipeline(ws):
         monkeypatch.setenv(NAME, later)  # The record would not know this one.
         trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
-        ws.write("told.txt", trials.trials[0].error)
-        return trials.logs.read("trial-1/agent.log")
+        await ws.write("told.txt", trials.trials[0].error)
+        return await trials.logs.read("trial-1/agent.log")
 
     world.agent("solver")
     settings = replace(world.settings, trials=TrialSettings(f"{__name__}:TellingTrials", pass_env=[NAME]))

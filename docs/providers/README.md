@@ -81,25 +81,17 @@ On a server or in CI, `vercel` and `bedrock` need only their key in the environm
 
 ## When a provider stops answering
 
-A plan can be used up in the middle of a run, a key can be withdrawn, or a service can be down for longer than the [retries](../settings.md) take. Each further item would then only fail in the same way.
-
-So when an item fails while a model is at work, minicomb asks the same model for one word, with the usual retries. If it gets it, the run goes on. If the service refuses that too, or stays silent, no more items start. Those that run go on as far as they can, and then the run ends with what the provider said:
+A plan can be used up in the middle of a run, a key can be withdrawn, or a service can be down for longer than the [retries](../settings.md) take. Each further item would then only fail in the same way. So after three items in a row that failed for the same reason, no more start. Those that run go on as far as they can, and then the run ends with that reason:
 
 ```text
-No more items started, because proxy gave no answers from gpt-6.3-astra: https://plans.example.com/v1: HTTP 429, come
-back in 1:57:32: The usage limit has been reached
+No more items started, because several in a row failed like this: https://plans.example.com/v1: HTTP 429, come back in
+1:57:32: The usage limit has been reached (trips.py:31, in draft)
 380 items are left.
 ```
 
-The same command goes on with them later, and tries again what failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
+The same command goes on later: first with the items that are left, and then with those that failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
 
-The run also goes on in these cases, because the provider may be fine:
-
-- The model answered somebody else in the run meanwhile. Then it is only slow or busy.
-- An agent or a solver failed, and minicomb cannot connect to the service from your machine. Their sandbox may reach an address that your machine does not.
-- It is a [provider of your own](custom.md). Minicomb does not ask it.
-
-What the one word costs is next to nothing, and is not counted.
+Minicomb looks only at the reason, so a mistake in your pipeline that fails every item also ends the run early.
 
 ## What it costs
 

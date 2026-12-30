@@ -36,7 +36,7 @@ minicomb run pipeline.py:find_task seeds/ --out runs/first
 minicomb show runs/first
 ```
 
-The result is in `runs/first/results/leader-lease/`. Start with its `README.md`. Our last run took about 6 minutes and $0.09.
+The result is in `runs/first/results/leader-lease/`. Start with its `README.md`. Our last runs took 5 to 6 minutes and less than $0.10.
 
 ## Source
 

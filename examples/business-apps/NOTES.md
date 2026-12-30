@@ -35,20 +35,23 @@ The source's code has no licence, so nothing is copied from it, except for the h
 
 ## What our runs made
 
-All runs were on 2026-12-29, with DeepSeek V4.1 Flash as the solver. The last two had the pipeline as it is here. The first number in each pair is the source's own result for the same app.
+The first three runs were on 2026-12-29 and the last three on 2026-12-30, with DeepSeek V4.1 Flash as the solver. All but the first had the steps as they are here. The first number in each pair is the source's own result for the same app.
 
-**The third run** had the default author, GPT-6.2 Sol, and made only `contracts`. All ten tasks were proven at the first try, and the solver passed all 20 trials.
+**The last four runs** had the default author, GPT-6.2 Sol, and made only `contracts`, with ten tasks each time. The fourth had a machine with 4 processors, and the fifth one with 8. We ended that machine on purpose after 17 minutes, and the run went on with a new one. Its time and cost include this: $0.45 was paid twice. We did the same in the sixth run, which made all ten tasks at once.
 
 **The second run** had Claude Opus 5.6 as the author. It made both apps of `items/` in 51 minutes, two at a time.
 
 | App | Author | Tables | Records | Functions | Lines of code | Time | Author's cost |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `contracts` | GPT-6.2 Sol | 10 / 15 | 70 / 6,240 | 27 / 22 | 1,364 / 1,127 | 34 min | $2.83 |
+| `contracts`, third run | GPT-6.2 Sol | 10 / 15 | 70 / 6,240 | 27 / 22 | 1,364 / 1,127 | 34 min | $2.83 |
+| `contracts`, fourth run | GPT-6.2 Sol | 10 / 17 | 70 / 15,887 | 27 / 22 | 1,364 / 868 | 33 min | $2.97 |
+| `contracts`, fifth run | GPT-6.2 Sol | 10 / 17 | 70 / 6,214 | 27 / 19 | 1,364 / 692 | 26 min | $2.71 |
+| `contracts`, sixth run | GPT-6.2 Sol | 10 / 11 | 70 / 10,168 | 27 / 17 | 1,364 / 697 | 23 min | $3.50 |
 | `contracts` | Claude Opus 5.6 | 10 / 15 | 70 / 7,816 | 27 / 20 | 1,364 / 1,571 | 42 min | $11.80 |
 | `insurance-claims` | Claude Opus 5.6 | 14 / 15 | 87 / 8,610 | 20 / 21 | 1,483 / 1,109 | 51 min | $12.80 |
 
-- **All 30 tasks were proven at the first try,** as were the 40 of the first run. So the repair and the dropping of a request have only been tried with scripted agents.
-- **The tasks are still easy.** The solver passed all 54 trials on 27 tasks. Six trials on three others could not start, because a package that Harbor installs could not be downloaded for some minutes. (The 36% and 63% that strong models complete in the paper are with one call at each step, and 20 steps.)
+- **Of these 60 tasks, 58 were proven at the first try,** as were the 40 of the first run. In the fifth run, a verifier looked for a file that a finished task does not have, and refused the right solution. In the sixth, a wrong solution passed. The author repaired each in its one try. No request had to be dropped, so that has only been tried with scripted agents.
+- **The tasks are still easy.** The solver passed all 94 trials on 47 tasks. Six trials on three others could not start, because a package that Harbor installs could not be downloaded for some minutes. (The 36% and 63% that strong models complete in the paper are with one call at each step, and 20 steps.)
 
 **The first run** had an earlier version and Claude Opus 5.6 as the author, and made four apps in 91 minutes for $44.74. The other two were `freight` and `pharmacy`, `logistics_management_4` and `healthcare_pharmacy_management_1` in the data set.
 

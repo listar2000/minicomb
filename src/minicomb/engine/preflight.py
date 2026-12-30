@@ -11,14 +11,14 @@ may expect that the run has started, and it can raise `SettingsError` when it is
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from minicomb.engine.plugins import Plugins, spec_of
 from minicomb.errors import SettingsError
 from minicomb.providers import ProviderSettings
-from minicomb.settings import AgentSettings, LLMSettings, TrialSettings, built_in
+from minicomb.settings import DEFAULT, AgentSettings, LLMSettings, TrialSettings, built_in
 
 
 async def check_settings(plugins: Plugins) -> None:
@@ -26,8 +26,11 @@ async def check_settings(plugins: Plugins) -> None:
     settings = plugins.settings
     if settings.trials != TrialSettings() and not _is_own(settings.trials.use):
         plugins.get("trials", "")
+    for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
+        _check_provider(name, plugins)
     for agent in settings.agents.values():
         if agent.model:
+            _check_sandbox(agent, plugins)
             _check_agent_or_solver(agent, plugins)
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
@@ -60,9 +63,47 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
                 f"and not at {provider.url}"
             )
         if not _is_own(sandbox.use):
-            _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=address.hostname))
+            hosts = (address.hostname,) if address.hostname else ()
+            _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=hosts))
     except SettingsError as error:
         raise SettingsError(f"agent.{agent.name}: {error}") from None
+
+
+def not_for_a_solver(agent: AgentSettings) -> str:
+    """What is wrong when the agent is a solver and has settings for its own sandbox, or an empty text."""
+    given = [name for name in ("env", "pass_env", "privileged") if getattr(agent, name)]
+    if not given:
+        return ""
+    keys = "; name the keys that Harbor needs in `pass_env` in [trials]" if "pass_env" in given else ""
+    return f"a solver cannot have `{'` or `'.join(given)}`, because Harbor makes its sandbox{keys}"
+
+
+def _check_provider(name: str, plugins: Plugins) -> None:
+    """Raise `SettingsError` when a sandbox provider of someone's own lacks something that every one needs."""
+    provider = plugins.get("sandbox", name)
+    if absent := [each for each in ("mounts", "saves", "create", "stop", "forget") if not hasattr(provider, each)]:
+        use = plugins.settings.sandbox(name).use
+        raise SettingsError(
+            f"sandbox.{name}: {use} has no `{absent[0]}`; docs/sandboxes/custom.md says what a provider needs"
+        )
+
+
+def _check_sandbox(agent: AgentSettings, plugins: Plugins) -> None:
+    """Raise `SettingsError` when an agent wants another sandbox than its item can give it."""
+    own, items = plugins.settings.sandbox(agent.sandbox), plugins.settings.sandbox(DEFAULT)
+    shares = plugins.get("sandbox", DEFAULT).mounts
+    if agent.privileged and not shares:
+        raise SettingsError(
+            f"agent.{agent.name}: `privileged` works only where an item has a machine of its own, as with `modal` and "
+            f"`sail`, and not with `{items.use}`"
+        )
+    counts = {each.name for each in fields(own)} - {"name"} if shares else {"use", "options"}
+    if different := [name for name in sorted(counts) if getattr(own, name) != getattr(items, name)]:
+        why = f"with `{items.use}`, all agents of an item share one machine" if shares else "an item has one provider"
+        raise SettingsError(
+            f"agent.{agent.name}: sandbox.{agent.sandbox} has another `{'` and `'.join(different)}` than "
+            f"sandbox.{DEFAULT}, but {why}; make them the same"
+        )
 
 
 def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
@@ -82,8 +123,8 @@ def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
 
 
 def _why_no_solver(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> str:
-    if agent.env or agent.pass_env:
-        return "it cannot have `env` or `pass_env`, because Harbor makes its sandbox"
+    if problem := not_for_a_solver(agent):
+        return problem
     if not _is_own(plugins.settings.trials.use):
         try:
             _ask(plugins.get("trials", ""), agent, provider)

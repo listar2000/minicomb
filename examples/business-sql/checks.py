@@ -5,7 +5,7 @@ import sqlite3
 
 from grade import fetch, loaded, run, same
 
-from minicomb import Workspace, check
+from minicomb import check
 
 HEADERS = (
     "-- Core Tables",
@@ -33,10 +33,10 @@ def parts(script: str) -> list[str]:
     return [part.strip() for part in re.split("|".join(f"^{header} *$" for header in HEADERS), script, flags=re.M)[1:]]
 
 
-def second_script(ws: Workspace) -> str:
-    """The second copy of the database: the tables of the first, with other rows."""
-    core, distractors, *_ = parts(ws.read("database.sql"))
-    return "\n\n".join([core, distractors, ws.json("second_copy.json")["inserts"]])
+def second_script(first: str, draft: dict) -> str:
+    """The second copy of the database: the tables of the first, with the rows of `second_copy.json`."""
+    core, distractors, *_ = parts(first)
+    return "\n\n".join([core, distractors, draft["inserts"]])
 
 
 def by_name(script: str) -> str:
@@ -61,12 +61,12 @@ def run_backwards(script: str, query: str) -> list[tuple]:
         return fetch(db, query)[1]
 
 
-def in_order(ws: Workspace) -> bool:
-    return bool(ws.json("deliverable.json")["order"].strip())
+def in_order(told: dict) -> bool:
+    return bool(told["order"].strip())
 
 
 @check
-def database_keeps_the_rules(ws: Workspace):
+def database_keeps_the_rules(ws):
     script = ws.read("database.sql")
     if re.findall(r"^--.*?(?= *$)", script, flags=re.M) != list(HEADERS):
         yield f"database.sql needs these four comments, in this order and no others: {', '.join(HEADERS)}"
@@ -112,7 +112,7 @@ def _tables(ddl: str) -> list[str]:
 
 
 @check
-def query_runs(ws: Workspace):
+def query_runs(ws):
     query, database = ws.read("query.sql"), ws.read("database.sql")
     read = set()
     try:
@@ -136,12 +136,12 @@ def query_runs(ws: Workspace):
 
 
 @check
-def deliverable_fits(ws: Workspace):
+def deliverable_fits(ws):
     query, database, told = ws.read("query.sql"), ws.read("database.sql"), ws.json("deliverable.json")
     names, rows = run(database, query)
     if [column["name"] for column in told["columns"]] != names:
         yield f"`columns` has to name the columns of the query in its order, which are {', '.join(names)}"
-    if in_order(ws) and not same(rows, run_backwards(database, query), in_order=True):
+    if in_order(told) and not same(rows, run_backwards(database, query), in_order=True):
         yield "`order` is not empty, but the query leaves equals in any order; leave it empty"
     texts = " ".join([told["order"], *told["settled"], *(column["holds"] for column in told["columns"])])
     # A name such as `orders` is also a word, but one with an underscore can only come from the database.
@@ -153,10 +153,10 @@ def deliverable_fits(ws: Workspace):
 
 
 @check
-def second_copy_tells_right_from_wrong(ws: Workspace):
-    query, first, ordered = ws.read("query.sql"), ws.read("database.sql"), in_order(ws)
+def second_copy_tells_right_from_wrong(ws):
+    query, first, draft = ws.read("query.sql"), ws.read("database.sql"), ws.json("second_copy.json")
+    second, ordered = second_script(first, draft), in_order(ws.json("deliverable.json"))
     core, distractors, *_ = parts(first)
-    second, draft = second_script(ws), ws.json("second_copy.json")
     if problems := list(_faults("`inserts`", core, distractors, draft["inserts"], most=40)):
         yield from problems
         return

@@ -107,9 +107,11 @@ async def test_each_check_sends_back_what_it_is_there_to_refuse_and_the_finished
         turn.write("hop-2/bridge.json", json.dumps(BRIDGE | {"clue": clues[turn.number - 1]}))
 
     def collector(turn):
-        file = turn.message.split("Write `")[1].split("`")[0]
-        found = {"hop-1/also-2.json": ["0001-25-3_0"], "hop-1/also-3.json": ["0001-25-1_3", "invented"]}
-        turn.write(file, json.dumps([{"chunk_id": i, "reasoning": "The same."} for i in found.get(file, [])]))
+        hop = max(turn.folder.glob("hop-*"))
+        assert not (hop / "also.json").exists(), "the last round's verdicts are about other clues"
+        original = turn.message.split("---- Chunk ID: ")[1].split()[0]
+        found = {"0001-25-1_1": ["0001-25-3_0"], "0001-25-1_2": ["0001-25-1_3", "invented"]}
+        turn.write("also.json", json.dumps([{"chunk_id": i, "reasoning": "Same."} for i in found.get(original, [])]))
 
     def verifier(request):
         """It quotes the chunk's own words, but finds no ships and invents quotes for `0001-25-1_3`. The stores that

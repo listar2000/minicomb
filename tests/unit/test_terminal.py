@@ -8,6 +8,7 @@ import re
 import sys
 import time
 import unicodedata
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -16,10 +17,13 @@ from rich.text import Text
 
 from minicomb import LLM, TransientError, step
 from minicomb.cli.display import _draw, display
-from minicomb.cli.run_page import final_page, live_page, render, to_follow
+from minicomb.cli.item_page import live_item_page
+from minicomb.cli.run_page import final_page, live_page, to_follow
 from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState, fold
+from minicomb.engine.kept import Kept, Machine, Save
 from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.trees import File, committed, kinds_of
 
 
 def console(width: int = 100, height: int = 24, *, terminal: bool = False) -> Console:
@@ -56,11 +60,11 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
 
 def test_why_no_more_items_start_takes_little_room_and_is_whole_afterwards():
     state = run_of(running("heron"), ItemState("otter", "failed", reason="No."), ItemState("newt"))
-    state.provider_down = {"provider": "proxy", "model": "heron-2", "error": "HTTP 429: " + "It is used up. " * 90}
+    state.no_more = "HTTP 429: " + "It is used up. " * 90
 
     lines = plain(live_page(state, 9, 80, 24))
 
-    assert lines[-3].startswith("No more items start, because proxy gives no answers from heron-2: HTTP 429: It")
+    assert lines[-3].startswith("No more items start, because several in a row failed like this: HTTP")
     assert lines[-1].endswith("…")
     assert len(lines) <= 24
 
@@ -199,7 +203,7 @@ def test_nothing_an_agent_writes_can_change_the_terminal():
     ]
     screen = console(80)
 
-    screen.print(render(run_of(*items), now=0))
+    screen.print(*live_page(run_of(*items), 0, 80, 40), sep="\n")
     screen.print(*final_page(run_of(*items), {}, 0, 80, 40), sep="\n")
 
     shown = screen.file.getvalue()
@@ -213,7 +217,7 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     writing = running("a", agent="writer", text="I see.\n→ bash: cd /work && set -e; ls\n", problems=(clear, short))
     checking = running("b", checking=True, text="Done.")
 
-    header, *rows = plain(live_page(run_of(writing, checking), 0, 100))[:5]
+    header, *rows = plain(live_page(run_of(writing, checking), 0, 100, 24))[:5]
 
     assert header.split() == ["item", "status", "time", "cost"]
     assert rows[0].endswith("writer in draft, attempt 1/3   1 problem: clear 2/5"), "short has the points it needs"
@@ -222,12 +226,25 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     assert rows[3] == "    the checks are running"
 
 
+def test_an_item_says_that_a_sandbox_starts_while_it_has_nothing_else_to_show():
+    def says(**fields: Any) -> tuple[str, str]:
+        item = running("a", agent="writer", **fields)
+        return live_page(run_of(item), 0, 100, 24)[2].plain, live_item_page(item, [], 0, 100, 24)[1].plain
+
+    where = "  writer in draft, attempt 1/3"
+    assert says() == ("    a sandbox starts", f"{where}   a sandbox starts")
+    docker = Machine("docker", {})
+    assert says(kept=Kept(save=Save("s1", "", docker, 1)))[0] == "    a sandbox starts from the last save"
+    assert says(kept=Kept(machines={"m1": docker}))[0] == "    no output yet"
+    assert says(text="I see.") == ("    I see.", where), "that of another agent starts"
+
+
 def test_an_item_seems_to_write_only_while_someone_has_a_turn():
     def page(*happened: tuple[Any, ...]) -> str:
         run = Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []})
         events = [run, Event("item_started", 0, "a"), Event("step_started", 0, "a", "pipe")]
         events += [Event(kind, 0, "a", "pipe", *data_and_call) for kind, *data_and_call in happened]
-        return "\n".join(plain(live_page(fold(events), 0, 80)))
+        return "\n".join(plain(live_page(fold(events), 0, 80, 24)))
 
     def turn(agent: str) -> list[tuple[Any, dict[str, Any]]]:
         return [("turn_started", {"agent": agent}), ("text", {"text": '{"clear": 5}'})]
@@ -252,14 +269,14 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
 
     def costs(*items: ItemState) -> list[str]:
         """One for each item, and the run's."""
-        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80))))
+        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80, 24))))
 
     assert costs(known, partly, unknown) == ["$0.25", "$0.050+", "$ ?", "$0.30+"]
     assert costs(unknown) == ["$ ?", "$ ?"]
     assert costs(large) == ["$1,234.50+", "$1,234.50+"]
     assert costs(small) == ["$0.004", "$0.004"], "what is cheap does not look free"
     assert costs(known, estimated, partly) == ["$0.25", "≈$0.50", "$0.050+", "≈$0.80+"]
-    rows = [plain(live_page(run_of(item), 66, 80))[1] for item in (known, unknown, small, estimated)]
+    rows = [plain(live_page(run_of(item), 66, 80, 24))[1] for item in (known, unknown, small, estimated)]
     assert len({row.index("draft") for row in rows}) == 1, "nothing moves when what is known changes"
 
 
@@ -387,8 +404,9 @@ def test_what_a_resumed_run_does_stays_above_the_drawing():
     with _draw(screen, [Event("run_started", 0, data=started), ended, Event("run_ended", 3)]) as show:
         show(Event("run_started", 9, data={**started, "items": [], "changed": ["a\x1b[2J"]}))
 
-    said = "There is nothing left to run. 1 done stays as it is.\nThe folder of a has changed since then.\n"
-    assert screen.file.getvalue().startswith(said)
+    says = "There is nothing left to run. 1 done stays as it is, also after a change of the pipeline, until you name a "
+    says += "step to make again, with --redo STEP."
+    assert screen.file.getvalue().startswith(f"{says}\nThe folder of a has changed since then.\n")
 
 
 def test_a_cost_that_is_not_exact_is_told_in_words():
@@ -397,8 +415,8 @@ def test_a_cost_that_is_not_exact_is_told_in_words():
         state.without_price = without_price
         return " ".join(plain(final_page(state, {"a": None}, 0, 100))[-3:])
 
-    assert "$0.50+" in (page := last_lines([], some_cost_unknown=True))
-    assert "a part of the cost was not reported" in page
+    assert "$0.50+" in (page := last_lines([], some_cost_unknown=True, machines_lost=1))
+    assert "1 machine lost   a part of the cost was not reported" in page
     page = last_lines(["some/bird"], some_cost_unknown=True, some_cost_estimated=True)
     assert "≈$0.50+" in page and "≈ by public prices" in page and "no public price for some/bird" in page
 
@@ -439,7 +457,7 @@ def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
 def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
     again = running("a", trials=4, trials_ended=2, retry=1, retrying="Modal is down")
     for item in (running("a", trials=4, trials_ended=2), again):
-        assert any("2 of 4 trials ended" in line for line in plain(live_page(run_of(item), 0, 80)))
+        assert any("2 of 4 trials ended" in line for line in plain(live_page(run_of(item), 0, 80, 24)))
 
     retry = {"retry": 1, "retries": 2, "wait_s": 5, "error": "Modal is down"}
     with display() as show:
@@ -456,6 +474,7 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
 
     assert [line.split("running")[1].strip() for line in lines] == [
         "",
+        "solver",
         "solver  0 of 2 trials ended",
         "solver  1 of 2 trials ended",
         "solver  retry 1: Modal is down",
@@ -490,11 +509,9 @@ async def test_a_log_names_the_llm_that_is_retried_when_several_are_asked_at_onc
     assert [line.split("running")[1].strip() for line in lines] == ["weak  retry 1: the line is busy"]
 
 
-def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long(capsys, monkeypatch):
+@pytest.fixture
+def says(capsys, monkeypatch) -> Callable[..., bool]:
     monkeypatch.setattr("minicomb.cli.display._LOOK_S", 0.001)
-    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
-    step = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
-    step += [Event("tool", 100, "a", "pipe", {"text": "bash: make"})]
 
     def says(at: float, *lines: str) -> bool:
         """Whether just these lines come once the clock has reached `at` and stays there."""
@@ -507,6 +524,29 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         time.sleep(0.03)
         said += capsys.readouterr().out.splitlines()
         return said == [*lines]
+
+    return says
+
+
+def test_a_log_says_once_that_a_sandbox_takes_long_to_start(says, capsys):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []})
+    with display() as show:
+        attempt = {"attempt": 1, "attempts": 3, "agent": "writer"}
+        for event in (run, Event("item_started", 100, "a"), Event("attempt_started", 100, "a", "pipe", data=attempt)):
+            show(event)
+        capsys.readouterr()
+        assert says(109)
+        assert says(111, "   0:11  a  running   writer, attempt 1/3  a sandbox starts")
+        assert says(399)
+        assert says(401, "   5:01  a  running   writer, attempt 1/3  quiet for 5:01  a sandbox starts")
+        show(Event("machine_runs", 402, "a", data={"id": "m1", "use": "docker", "options": {}}))
+        assert says(500)
+
+
+def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long(says, capsys):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
+    step = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
+    step += [Event("tool", 100, "a", "pipe", {"text": "bash: make"})]
 
     assert says(100)
     with display() as show:
@@ -527,6 +567,24 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         show(Event("item_started", 1004, "b"))
         capsys.readouterr()
         assert says(1005), "nobody asked for the other item"
+
+
+def test_a_log_names_a_step_when_something_happens_in_it_or_nothing_for_a_while(says, capsys, monkeypatch):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []})
+    begin = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
+    draft = [Event(kind, 101, "a", "pipe/draft", {"name": "writer.work"}) for kind in ("step_started", "call_reused")]
+    photos = Event("step_started", 102, "a", "pipe/photos")
+    assert says(103)
+    with display() as show:
+        for event in (run, *begin, photos):
+            show(event)
+        assert says(103, "   0:00  a  running", "   0:03  a  running   photos")
+
+    monkeypatch.setattr("minicomb.cli.display._LOOK_S", 60)
+    with display() as show:
+        for event in (run, *begin, *draft, Event("step_ended", 101, "a", "pipe/draft"), photos):
+            show(event)
+    assert capsys.readouterr().out == "   0:00  a  running\n", "the draft is only found again"
 
 
 def test_a_log_begins_with_what_runs_already(capsys):
@@ -572,3 +630,24 @@ def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_us
     assert told("a") == tools
     assert told("a", earlier=8) == tools[1:], "who works already is known"
     assert told(None) == []
+
+
+def test_where_there_is_no_terminal_following_an_item_tells_each_new_version(capsys):
+    def made(at: float, id: str, parent: str | None, before: dict, after: dict, **more) -> Event:
+        now = committed(id * 32, kinds_of({*after}, before, after), parent=parent and parent * 32)
+        return Event("committed", at, "a", data=dataclasses.asdict(now), **more)
+
+    page, longer = File("page.md", 5, "a"), File("page.md", 9, "b")
+    begun = [
+        Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}),
+        Event("item_started", 100, "a"),
+        made(100, "1", None, {}, {"page.md": page}),
+        Event("step_started", 100, "a", "pipe"),
+        Event("turn_started", 101, "a", "pipe", {"agent": "writer", "model": "some/model"}, turn=1),
+    ]
+    wrote = made(103, "2", "1", {"page.md": page}, {"page.md": longer, "map.svg": page}, step="pipe", turn=1)
+    with display(begun, item="a") as show:
+        for event in (wrote, wrote):
+            show(event)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "version" in line]
+    assert lines == ["   0:03  a  running   new version 2222222   writer   + map.svg  ~ page.md"]

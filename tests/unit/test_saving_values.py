@@ -12,15 +12,16 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from minicomb import LLM, Agent, Workspace
-from minicomb.engine.codec import decode, encode, fingerprint
+from minicomb import LLM, Agent, Version, Workspace
+from minicomb.engine.codec import decode, encode
+from minicomb.workspace import kept_version
 
 
 @dataclass(frozen=True)
 class Sighting:
     bird: str
     where: Path
-    photos: Workspace | None = None
+    photos: Version | None = None
     tags: Any = ()
     times_made: int = 0
 
@@ -83,18 +84,18 @@ endless.append(endless)
 
 
 def saved(value):
-    """`value` after it was written to a file and read back, with the workspaces that were kept."""
+    """`value` after it was written to a file and read back, with the versions that were kept."""
     kept = {}
 
-    def save(ws):
-        kept[f"files-{len(kept)}"] = ws
-        return f"files-{len(kept) - 1}"
+    def save(version):
+        kept[f"commit-{len(kept)}"] = version
+        return {"commit": f"commit-{len(kept) - 1}"}
 
-    return decode(json.loads(json.dumps(encode(value, save))), kept.__getitem__)
+    return decode(json.loads(json.dumps(encode(value, save))), lambda told: kept[told["commit"]])
 
 
-def no_files(ws):
-    raise AssertionError("there is no workspace in this value")
+def no_files(version):
+    raise AssertionError("there is no version in this value")
 
 
 @pytest.mark.parametrize(
@@ -115,7 +116,7 @@ def test_a_value_comes_back_as_it_was(value):
 
 
 def test_objects_come_back_with_their_fields_and_without_init(tmp_path):
-    photos = Workspace(tmp_path)
+    photos = kept_version(tmp_path)
     sighting = Sighting("wren", Path("garden"), photos, tags=("small", {"brown": 1}))
     assert sighting.letters == 4, "what can be computed again is not in the way"
 
@@ -173,6 +174,7 @@ class Season(Sighting, Enum):
         (Shorter, "type"),
         (Shorter(1).judge, "method"),
         (endless, "contains itself"),
+        ([Workspace(None)], r"value\[0\], because a workspace can still change"),
         ([eval("lambda bird: bird")], r"value\[0\], because its source"),
     ],
 )
@@ -281,27 +283,14 @@ def test_a_record_cannot_make_an_object_of_any_class():
         decode({"$object": f"{__name__}:Marked", "shape": None, "attributes": {}}, no_files)
 
 
-def test_a_fingerprint_shows_every_change_that_matters(tmp_path):
-    ws = Workspace(tmp_path)
-    ws.write("count.sh", "ls | wc -l")
-    ws.write("birds/wren.md", "Wren.")
-    (tmp_path / "best.md").symlink_to("birds/wren.md")
-    (tmp_path / "gone.md").symlink_to("nowhere")
-    before = fingerprint(ws)
-    assert fingerprint(ws.fork()) == before
+def test_a_function_may_call_itself_or_use_a_name_that_comes_later():
+    def outer():
+        def count(number):
+            return count(number - 1) if number else later
 
-    def replace_link(name, target):
-        (tmp_path / name).unlink()
-        (tmp_path / name).symlink_to(target)
+        encoded = encode(count, None)
+        later = 0
+        return encoded, count(2), encode(count, None), later
 
-    for name, change in {
-        "count.sh": lambda: (tmp_path / "count.sh").chmod(0o755),
-        "birds/wren.md": lambda: ws.write("birds/wren.md", "Robin."),
-        "gone.md": lambda: replace_link("gone.md", "somewhere"),
-        "best.md": lambda: ws.copy("birds/wren.md", "best.md"),
-        "new.md": lambda: ws.write("new.md", ""),
-    }.items():
-        change()
-        after = fingerprint(ws)
-        assert {name for name in before | after if before.get(name) != after.get(name)} == {name}
-        before = after
+    before, _, after, _ = outer()
+    assert (before["holds"], after["holds"]) == ({}, {"later": 0})

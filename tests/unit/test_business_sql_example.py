@@ -128,6 +128,7 @@ async def test_business_sql_makes_a_task_and_has_its_own_drafts_corrected(world,
     assert item.status == "done", (item.reason, item.problems)
     assert item.value == {"request": REQUEST, "solver": "1 of 4"}
     assert [run.solver for run in world.trial_runs].count(None) == 3  # The right, the wrong and the missing query.
+    assert not world.sandboxes, "only the trials need one"
     instruction = item.files["task/instruction.md"]
     assert REQUEST in instruction and "2. `taken`: dollars" in instruction and "- Only the best three" in instruction
     tables = re.findall(r"(?m)^(?:-- .*|CREATE TABLE \w+)", item.files["task/environment/database.sql"])

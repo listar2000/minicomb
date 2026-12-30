@@ -6,18 +6,33 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from minicomb.engine.kept import Kept, Machine
+
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "run_started",  # pipeline: str, only: list[str] that `--only` named, and items and changed: see `Plan`
-    "item_started",
+    "run_started",  # pipeline: str, only, again and redo: list[str], as given, and items and changed: see `Plan`
+    "item_started",  # it comes again when the item starts again after `machine_lost`
+    "machine_runs",  # id: str, of a sandbox, use: str and options, of its provider
+    "machine_stopped",  # id: str
+    "machine_saved",  # save: str, settings: str, a hash of those of its machine, use: str and options, of its provider,
+    # until: float, when it expires, and seconds: float, how long it took; what the machine had to do may have waited
+    "save_failed",  # error: str; the save before is still there, and the next commit or the end of the item tries again
+    "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
+    "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and turns
+    # that need them, so they are made again
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
-    "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
+    "call_saved",  # the fields of `kept.SavedCall`, in place of the one with the same folder
+    "committed",  # the fields of `history.Committed`, where changed, added, deleted, put_back and left_out each have a
+    # count: int and the first: list[str] of the names. An item begins with one that has no parent. Then there is one
+    # for what became of the files in a turn, a command, a check or a step, and one for each commit of the pipeline's
+    # own code. When a line lands, it may be a commit that an earlier event has named.
     "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
-    "turn_started",  # agent: str, the agent or LLM, model: str
+    "turn_started",  # agent: str, the agent or LLM, model: str, and message: str, what a chat was told after its first
+    # reply, such as why a judge has to answer again. It is empty in a loop, where that is what its checks found.
     "turn_ended",  # agent: str, outcome and error: see below
     "text",  # text: str
     "tool",  # text: str
@@ -31,8 +46,9 @@ type EventKind = Literal[
     "retry_ended",
     "usage",  # agent and model: str, whose turn or trials it was, input_tokens, output_tokens, cache_read_tokens and
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
-    "item_ended",  # status: Status, reason: str | None
-    "provider_down",  # provider, model and error: str; the provider answers nobody, so no more items start
+    "item_ended",  # status: Status, reason: str | None, problems: list[str], value, as `readable` gives it, and input:
+    # str | None, a hash of the folder that it started from
+    "no_more_items",  # error: str, why several items in a row failed, so no more start
     "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
     "run_ended",
 ]
@@ -142,19 +158,27 @@ class ItemState(Spent):
     waits_for_trials: bool = False
     """Whether a `solve` with several trials runs, also when something beside it is shown."""
     problems: tuple[str, ...] = ()
-    """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
+    """What the last checks found, in a step that still runs. For an item that was rejected, the problems of its
+    `Reject`."""
     checks: tuple[Mapping[str, Any], ...] = ()
     """What each of the last checks found, over all runs, as `Report.as_json` gives it."""
     attempts_used: int = 0
     """In all loops, over all runs."""
     reason: str | None = None
     """Why the item was rejected or failed."""
+    ended: Mapping[str, Any] = field(default_factory=dict)
+    """What `item_ended` said, unless it runs again since then."""
+    kept: Kept = field(default_factory=Kept)
     reused: int = 0
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
     earlier_s: float = 0
     """How long it ran in the earlier runs of the record."""
+    machines_lost: int = 0
+    """How often it started again because its machine had ended, over all runs."""
+    unsaved: str = ""
+    """Why the last save of its machine failed."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     agent: str = ""
@@ -181,26 +205,32 @@ class ItemState(Spent):
     """What goes on in each call: the agent of a loop until its checks start, whether checks run, and the attempt."""
     _problems: dict[str | None, tuple[str, ...]] = field(default_factory=dict, repr=False)
     """What the last checks found in each running step. The item shows the last entry."""
-    _rejected_for: tuple[str, ...] = field(default=(), repr=False)
-    """The problems of the last step that was rejected, until something else starts."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
         call = event.step, event.call
         turn = *call, event.turn
+        self.kept.apply(event.kind, event.step, data)
         match event.kind:
             case "item_started":
                 self.status = "running"
-                self.started_at = event.at
+                self.started_at = self.started_at or event.at
+                self.steps.clear()  # What went on before its machine was lost.
+                self._problems.clear()
+                self._forget()
+                self.unsaved = ""
+            case "machine_saved":
+                self.unsaved = ""
+            case "save_failed":
+                self.unsaved = data["error"]
+            case "machine_lost":
+                self.machines_lost += 1
             case "step_started":
                 self.steps.append(event.step or "")
                 self._attempts[event.step, None] = 0, 0
-                self._rejected_for = ()
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
-                problems = self._problems.pop(event.step, ())
-                if data.get("outcome") == "rejected":
-                    self._rejected_for = self._rejected_for or problems
+                self._problems.pop(event.step, None)
                 self._forget(event.step)
             case "call_reused":
                 self.reused += 1
@@ -208,7 +238,6 @@ class ItemState(Spent):
                 self.attempts_used += 1
                 _set_last(self._attempts, call, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, call, data["agent"])
-                self._rejected_for = ()
             case "turn_started" | "solve_started":
                 _set_last(self._texts, turn, "")
                 _set_last(self._turns, turn, data["agent"])
@@ -246,16 +275,15 @@ class ItemState(Spent):
             case "item_ended":
                 self.status = data["status"]
                 self.reason = data["reason"]
+                self.ended = data
                 self.ended_at = event.at
                 self.steps.clear()
-                self._problems.clear()
+                self._problems = {None: tuple(data.get("problems", ()))}
                 self._forget()
             case _:
                 return
         self.last_at = event.at
         self.problems = next(reversed(self._problems.values()), ())
-        if self.status == "rejected":
-            self.problems = self._rejected_for
         steps = [(step, None) for step in self.steps]
         busy = self._retries or self._turns or self._trials or self._checks or self._attempts or steps
         shown = next(reversed(busy), (None, None))
@@ -304,9 +332,8 @@ class RunState:
     """That of the last run."""
     started_at: float | None = None
     ended_at: float | None = None
-    provider_down: Mapping[str, str] | None = None
-    """The `provider` that answered nobody any more, the `model` that was asked, and the `error`. No more items of the
-    last run started after that."""
+    no_more: str | None = None
+    """Why the last items failed, if no more items of the last run started after that."""
     models: dict[str, list[str]] = field(default_factory=dict)
     """The agents, LLMs and solvers that worked with each model, over all runs."""
     without_price: list[str] = field(default_factory=list)
@@ -345,11 +372,14 @@ class RunState:
                 self.plan = Plan(event.data["items"], event.data.get("changed", []), replaced)
                 self.started_at = event.at
                 self.ended_at = None
-                self.provider_down = None
+                self.no_more = None
                 self._stopped_at = {}
+                again, redo = event.data.get("again", ()), event.data.get("redo", ())
+                for item in filter(None, map(self.items.get, event.data["items"])):
+                    item.kept.restart(item.status == "rejected" and "rejected" in again, redo)
                 self._set_waiting([*self._running(), *event.data["items"]], self._last_at)
-            case "provider_down":
-                self.provider_down = event.data
+            case "no_more_items":
+                self.no_more = event.data["error"]
             case "run_stopping":
                 self._stopped_at = {id: self.items[id].place for id in self._running()}
             case "run_ended":
@@ -370,6 +400,11 @@ class RunState:
                         self.without_price.append(model)
         self._last_at = event.at
 
+    @property
+    def machines(self) -> dict[str, dict[str, Machine]]:
+        """The sandboxes of each item that nobody has stopped."""
+        return {id: item.kept.machines for id, item in self.items.items() if item.kept.machines}
+
     def _running(self) -> list[str]:
         return [id for id, item in self.items.items() if item.status == "running"]
 
@@ -381,6 +416,9 @@ class RunState:
                 earlier_s=old.seconds(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
+                machines_lost=old.machines_lost,
+                unsaved=old.unsaved,
+                kept=old.kept,
             )
             self.items[id].add(old)
 

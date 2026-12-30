@@ -27,10 +27,6 @@ env:
   # The `<` keeps an unfilled `<name>` from counting.
   APPROVAL: "^Core suite change approved by: *[^[:space:]<]"
 
-# On a pull request, HEAD is the branch merged into main. On a push to main, it is the new commit. Either way, its first
-# parent, HEAD^1, is main without the change, so comparing the two shows what the change does, even when main has moved on
-# since the branch began. The push needs this too: two changes that pass alone can break a test together.
-
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -58,11 +54,13 @@ jobs:
       # The extras let ty see the types of the packages that built-in plug-ins import.
       - run: uv sync --locked --all-extras
       - run: uv run pre-commit run --all-files --show-diff-on-failure
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Unit tests
         run: |
           mkdir -p tests/unit
           # Pytest exits with 5 when there are no tests.
-          uv run pytest tests/unit || [ $? -eq 5 ]
+          uv run pytest -n auto tests/unit || [ $? -eq 5 ]
       - name: Package
         run: |
           uv build
@@ -75,20 +73,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --locked
-      - name: Progress
-        env:
-          # The text of a pull request becomes the message of its commit on main, with the approval line in it.
-          BODY: ${{ github.event.pull_request.body || github.event.head_commit.message }}
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run pytest -n auto tests/core
+
+  # On a machine with root, an item's history uses mounts, namespaces and iptables. The other jobs do not reach that. The
+  # machine of a job is thrown away, so the tests may do this to it. Without root or crun they fail, and are not skipped.
+  layers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-suffix: extras
+      - run: uv sync --locked --all-extras
+      - name: Install crun, as minicomb does on a machine
         run: |
-          options=(--markdown --against HEAD^1)
-          if grep -qE "$APPROVAL" <<< "$BODY"; then options+=(--approved); fi
-          uv run python scripts/progress.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
+          /usr/local/lib/minicomb/crun --version
+      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n auto -k layers tests/core tests/unit
 
   core-suite:
     if: github.event_name == 'pull_request'

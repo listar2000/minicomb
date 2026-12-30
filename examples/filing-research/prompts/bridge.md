@@ -41,7 +41,7 @@ Say as of when the connection holds, or take one that the latest filing still su
 $tried
 ## What to write
 
-Write `$file`, and no other file:
+Write `$file`:
 
 ```json
 {

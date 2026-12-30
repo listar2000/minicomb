@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -174,7 +175,7 @@ def good_work(
 
 
 async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeline, item, monkeypatch):
-    world.limits["attempts"] = 4
+    world.limits["attempts"] = 5
     checks = sys.modules["checks"]
     search = checks.SEARCH
     scripts, trial = good_work(world, starts=(1,))  # The first tests that run also pass without the feature.
@@ -194,8 +195,10 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     def tester(turn):
         scripts["tester"](turn)
         if turn.number == 1:
+            (turn.folder / "tests/run.sh").unlink()
+        if turn.number == 2:
             turn.write("tests/coverage.json", json.dumps({name: ["R1", "R9"] for name in COVERAGE}))
-        if turn.number == 3:
+        if turn.number == 4:
             turn.write("tests/run.sh", "\n".join(COVERAGE) + "|refuses a share of 101")
 
     def reviewer(turn):
@@ -216,10 +219,9 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
             only_one = [{"trial": "trial-1", "right": True, "why": "Yes."}]
             turn.write("audit.json", json.dumps({"test_faults": [], "trials": only_one}))
 
-    dates, attacks = set(), []
+    attacks = []
 
     def trials(run):
-        dates.update(path.stat().st_mtime for path in (run.task / "environment").rglob("*") if path.is_file())
         if run.solver == "attacker":
             attacks.append((run.task / "instruction.md").read_text())
             if len(attacks) < 3:  # The first stops without a report, and the second gets no reward.
@@ -242,10 +244,11 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     assert "never mentions the entry point 'discount'" in told("designer")[0]
     assert "has to say requirement R3" in told("designer")[0]
     assert "No module named 'discount'" in told("designer")[1]
-    assert "'R9'" in told("tester")[0] and "no test covers R3" in told("tester")[0]
-    assert "The starting code has to get the reward 0" in told("tester")[1]
-    assert "for 'refuses a share of 101: x' with the starting code" in told("tester")[2]
-    assert "neither PASS nor FAIL for 'refuses 101' with the starting code" in told("tester")[2]
+    assert "tests/run.sh" in told("tester")[0]
+    assert "'R9'" in told("tester")[1] and "no test covers R3" in told("tester")[1]
+    assert "The starting code has to get the reward 0" in told("tester")[2]
+    assert "for 'refuses a share of 101: x' with the starting code" in told("tester")[3]
+    assert "neither PASS nor FAIL for 'refuses 101' with the starting code" in told("tester")[3]
     assert "put this line back as it was" in told("reviewer")[0]
     assert "has to say requirement R2" in told("reviewer")[1]
     assert "Not in coverage.json: ['adds two prices']" in told("reviewer")[2]
@@ -261,12 +264,40 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     assert task["instruction.md"].startswith(f"{STATEMENT}\n\n{SHOWN}\n\nThe code is in")
     assert not any("test_discount" in name for name in task), "the project's own tests tell too much"
     assert "A share below 0" not in "".join(task.values()), "a solver would read what the statement leaves open"
-    assert len(dates) == 1, "a later date shows which files the designer has edited"
     failed = json.loads(done.files["measured.json"])["failed_tests"]
     assert sorted(len(tests) for tests in failed.values()) == [0, 0, 0, 0, 1, 1, 1, 2]
     question = told("judge")[-1]
     assert question.count("\n- refuses 101\n") == 1, "four trials failed this test"
     assert "takes off nothing" not in question, "only one trial failed this test"
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "reason"),
+    [
+        ({"sha256": "0" * 64}, "rejected", "does not have the SHA-256 that source.json says"),
+        ({"archive": "file:///nowhere.tar.gz"}, "failed", "/nowhere.tar.gz did not arrive"),
+    ],
+)
+async def test_another_archive_is_refused_and_one_that_did_not_arrive_is_a_failure(
+    world, pipeline, item, change, status, reason
+):
+    good_work(world)
+    item["source.json"] |= change
+
+    ended = await world.run_one(pipeline.rebuild_feature, item)
+
+    assert ended.status == status
+    assert reason in ended.reason
+    assert not world.turns("designer")
+
+
+def test_no_date_shows_which_files_the_designer_has_edited(tmp_path):
+    write_files(tmp_path, {"old.py": "", "lib/new.py": ""})
+    os.utime(tmp_path / "old.py", (0, 0))
+    [command] = re.findall("^RUN (find /app .+)$", (EXAMPLE / "template/Dockerfile").read_text(), re.MULTILINE)
+    subprocess.run(["bash", "-c", command.replace("/app", str(tmp_path))], check=True)
+
+    assert len({path.stat().st_mtime for path in tmp_path.rglob("*")}) == 1
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ def ends_as_agreed(ws):
 
 complete = Rubric(LLM("editor"), {"complete": "plan.md mentions every stop in trip.json."})
 
-@step(needs="trip.json", makes="plan.md")
+@step(writes="plan.md")
 async def day_plan(ws):
     work = await Agent("writer").work(
         ws, "Write plan.md: two plain sentences on a day at the stops in trip.json.", until=[ends_as_agreed, complete]
@@ -59,16 +59,15 @@ model = "{service.provider.name}:{service.model}"
 
     assert main(command) == 0, capsys.readouterr().out
     record = open_record(Path("june"))
-    item = record.item("bonn")
-    assert "river" in item.workspace.read("plan.md").lower()
-    assert item.value["attempts"] >= 2
-    spent = record.state()
-    assert spent.tokens > 0
-    assert spent.cost_usd > 0, "Pi knows the prices"
-    assert spent.some_cost_unknown != service.says_cost, "the editor is no agent, so only the service can tell"
+    assert "river" in Path("june/results/bonn/plan.md").read_text().lower()
+    state = record.state()
+    assert state.items["bonn"].ended["value"]["attempts"] >= 2
+    assert state.tokens > 0
+    assert state.cost_usd > 0, "Pi knows the prices"
+    assert state.spent.some_cost_estimated != service.says_cost, "the editor is no agent, so only the service can tell"
 
     assert main(command) == 0
-    assert open_record(Path("june")).state().tokens == spent.tokens, "nothing is done again"
+    assert open_record(Path("june")).state().tokens == state.tokens, "nothing is done again"
 
     main(["show", "june", "bonn"])
     assert "attempts" in capsys.readouterr().out

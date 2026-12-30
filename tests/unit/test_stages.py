@@ -52,13 +52,13 @@ async def test_an_agent_in_a_step_is_a_stage_and_work_that_goes_back_to_it_is_co
         await prepare(ws)
         for _ in range(3):
             await draft(ws)
-            if "good" in (await LLM("critic").ask(ws.read("page.md"))).lower():
+            if "good" in (await LLM("critic").ask(await ws.read("page.md"))).lower():
                 return
         raise Reject("three rounds were not enough")
 
     @step
     async def prepare(ws):
-        ws.write("page.md", "Rain.")
+        await ws.write("page.md", "Rain.")
 
     @step
     async def draft(ws):
@@ -119,12 +119,13 @@ async def test_stages_at_the_same_time_stand_in_one_column(world):
     await world.run_one(pipeline)
 
     _, stages = read(world)
-    scout, painter, writer, checks = (("", name) for name in ("scout", "painter", "writer", ""))
+    scout, painter, writer, checks = (("", name) for name in ("scout", "painter", "writer", "checks"))
     assert columns(stages) == {scout: 0, painter: 1, writer: 1, checks: 2}
     assert stages[scout].then == {painter: 1, writer: 1}
     assert stages[painter].then == stages[writer].then == {checks: 1}
     assert not any(stage.back for stage in stages.values())
-    assert 0.05 <= stages[writer].median_s(0) < 0.09, "what runs at once takes its time once"
+    took = [part.ended_at - part.started_at for part in stages[writer].parts["item"]]
+    assert max(took) <= stages[writer].median_s(0) < sum(took), "what runs at once takes its time once"
     rows = draw(world).splitlines()
     assert next(row for row in rows if "scout" in row).count("│") > 2
     assert sum("painter" in row and "writer" in row for row in rows) == 0, "one above the other"
@@ -245,7 +246,7 @@ async def test_stages_stand_in_the_order_in_which_most_items_come_to_them(world)
     @step
     async def pipeline(ws):
         await LLM("planner").ask("What?")
-        for name in ws.read("then.txt").split():
+        for name in (await ws.read("then.txt")).split():
             await LLM(name).ask("And now?")
         await LLM("printer").ask("Print it.")
 
@@ -431,19 +432,28 @@ async def test_an_item_can_be_cut_off_at_several_stages(world):
 
 
 async def test_a_run_that_goes_on_with_an_item_did_not_send_it_back(world):
-    """It asks the LLM again, and finds the loop again that it saved."""
+    """It asks the LLM again, and finds the loop again that it saved. Where the code broke in the first run is no stage
+    any more."""
+    disk_is_full = True
 
     @step
     async def pipeline(ws):
+        if disk_is_full:
+            raise OSError("no space left")
         await LLM("scout").ask("Where?")
         await Agent("writer").work(ws, "Write.")
         await Agent("painter").work(ws, "Paint.")
+        await verify(ws, [])
 
     world.llm("scout", lambda _: "Here.")
     for agent in ("writer", "painter"):
         world.agent(agent, lambda turn: "Done.")
+    await world.run(pipeline, {"heron": {}})
+    assert {name: stage.items for name, stage in read(world)[1].items()} == {("", ""): {"heron": "failed"}}
+
+    disk_is_full = False
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
-    scout, writer, painter = ("", "scout"), ("", "writer"), ("", "painter")
+    scout, writer, painter, checks = (("", name) for name in ("scout", "writer", "painter", "checks"))
 
     _, stages = read(world)
     assert stages[painter].items == {"heron": "waiting"}
@@ -452,9 +462,9 @@ async def test_a_run_that_goes_on_with_an_item_did_not_send_it_back(world):
     await world.run(pipeline, {"heron": {}})
 
     _, stages = read(world)
-    assert columns(stages) == {scout: 0, writer: 1, painter: 2}
-    assert [len(stage.parts["heron"]) for stage in stages.values()] == [2, 1, 2]
-    assert [stage.then for stage in stages.values()] == [{writer: 1}, {painter: 1}, {}]
+    assert columns(stages) == {scout: 0, writer: 1, painter: 2, checks: 3}
+    assert [len(stage.parts["heron"]) for stage in stages.values()] == [2, 1, 2, 1]
+    assert [stage.then for stage in stages.values()] == [{writer: 1}, {painter: 1}, {checks: 1}, {}]
     assert not any(stage.back for stage in stages.values())
 
 
@@ -568,12 +578,8 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
 
     assert main(["show", out, "--json"]) == 0
     stage = json.loads(capsys.readouterr().out)["stages"][5]
-    assert (stage["step"], stage["agent"], stage["items"][1]) == (
-        None,
-        "agent5",
-        {"id": "item-1", "status": "done"},
-    )
-    assert stage["back"] == [{"step": None, "agent": "agent2", "times": 2}]
+    assert (stage["step"], stage["agent"], stage["items"]["item-1"]) == ("", "agent5", "done")
+    assert stage["back"] == [{"step": "", "agent": "agent2", "times": 2}]
 
     lines = (world.out / "events.jsonl").read_text().splitlines(keepends=True)
     (world.out / "events.jsonl").write_text("".join(lines[:9]))  # As if the process had died.

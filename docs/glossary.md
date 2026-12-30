@@ -24,6 +24,10 @@ Code that judges a [workspace](#workspace) and yields each [problem](#problem) i
 
 [Checks](#check) in one tuple, which run at the same time.
 
+## Commit
+
+What a [version](#version) is called inside minicomb. **Not** a commit in Git.
+
 ## Core suite
 
 The tests in `tests/core`, which hold the behaviour that makes minicomb minicomb ([testing](dev/testing.md)).
@@ -46,7 +50,7 @@ Something that happened in a [run](#run), as one line in the [record](#record).
 
 ## Evidence
 
-Files a [check](#check) writes for the agent to read, such as a build log.
+What a [check](#check) `writes` for the agent to read, such as a build log ([checks](pipelines.md#checks)).
 
 ## Failed
 
@@ -54,11 +58,15 @@ Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting
 
 ## Fork
 
-A separate copy of a [workspace](#workspace) that a pipeline makes with `fork`, for example to try something several times. `adopt` takes files back from one.
+A [workspace](#workspace) of its own that a pipeline makes with `fork`, for example to try something several times ([forks](pipelines.md#versions-and-forks)).
 
 ## Harness
 
 The program that lets a [model](#model) work in a [sandbox](#sandbox), such as Claude Code ([harnesses](harnesses/README.md)). It is installed and runs in that sandbox.
+
+## History
+
+All [commits](#commit) of an [item](#item) ([history](dev/history.md)).
 
 ## Item
 
@@ -67,6 +75,14 @@ One unit of input: a folder, copied to become a [workspace](#workspace). Its fol
 ## Judge
 
 The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric). **Not** a [reviewer](#reviewer), which reviews pull requests.
+
+## Land
+
+How what a finished call `writes` becomes part of the [workspace](#workspace) that it was given.
+
+## Line
+
+The [commits](#commit) of one call, which [land](#land) together when it has finished.
 
 ## Live test
 
@@ -80,6 +96,10 @@ A [model](#model) called without a sandbox, written `LLM("name")`. It reads and 
 
 A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [checks](#check) pass ([loops](pipelines.md#loops)). **Not** a Python `for` around steps, which makes [rounds](#round).
 
+## Machine
+
+The one [sandbox](#sandbox) that an [item](#item) has at Modal or Sail, with its [history](#history) and a [view](#view) for each agent. With Docker, each view is a sandbox, and the history is in the [record](#record).
+
 ## Model
 
 An AI model, by the ID that its [provider](#provider) has for it. The settings write both, as `vercel:openai/gpt-6.3-astra`.
@@ -90,7 +110,7 @@ What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attemp
 
 ## Pattern
 
-A file name, a folder name ending in `/`, or a glob, that names files in a [workspace](#workspace).
+A name, or one with `*`, that says which files a call `sees` or `writes` ([workspaces](pipelines.md#workspaces)).
 
 ## Pipeline
 
@@ -99,10 +119,6 @@ The [step](#step) that a [run](#run) calls for each [item](#item).
 ## Plug-in
 
 A class that connects minicomb to something outside it: a [harness](#harness), [sandbox provider](#sandbox-provider), [endpoint](#endpoint) or [trial runner](#trial-runner) ([plug-ins](plugins.md)).
-
-## Private copy
-
-The copy of the [workspace](#workspace) that a [step](#step), a [loop](#loop) or a [check](#check) works on. A step's or loop's copy replaces the workspace only if the call finishes.
 
 ## Problem
 
@@ -134,7 +150,7 @@ The results of a list of [checks](#check), from `verify`.
 
 ## Results
 
-The files that the [pipeline](#pipeline) makes, for each [item](#item) that is done, in one folder of the [record](#record).
+The files that the [pipeline](#pipeline) `writes`, for each [item](#item) that is done, in one folder of the [record](#record).
 
 ## Retry
 
@@ -162,15 +178,23 @@ What the [events](#event) so far add up to: each item's status, steps, attempt a
 
 ## Sandbox
 
-An isolated machine where commands run.
+An isolated computer where commands run ([sandboxes](sandboxes/README.md)).
 
 ## Sandbox provider
 
 The [plug-in](#plug-in) for a platform that creates [sandboxes](#sandbox), such as Docker, Modal or Sail ([sandboxes](sandboxes/README.md)).
 
+## Save
+
+A copy of an item's [history](#history) that the [sandbox provider](#sandbox-provider) keeps, and from which a new [machine](#machine) can start. **Not** a [saved call](#saved-call).
+
 ## Saved call
 
 A finished call kept in the [record](#record). Resuming reuses it if nothing it depends on has changed ([resuming](record.md#resuming)).
+
+## Scratch
+
+Files of a [step](#step) that it does not `write`, and that end with it ([steps](pipelines.md#steps)).
 
 ## Session
 
@@ -227,6 +251,14 @@ One message to an [agent](#agent), and everything it does until it stops.
 ## Verdict
 
 A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes for each [criterion](#criterion).
+
+## Version
+
+A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb fetch` [brings its files here](record.md#every-version-of-the-files).
+
+## View
+
+A [version](#version) as one agent or command finds it: only what it `sees`, and all of it its own to change.
 
 ## Workspace
 

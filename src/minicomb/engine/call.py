@@ -1,4 +1,4 @@
-"""One running call: a step, loop, `verify`, `solve` or check. What it is a part of, saving it, and ending it."""
+"""One running call: a step, loop, `verify`, `solve`, command or check. What is around it, saving it, and ending it."""
 
 from __future__ import annotations
 
@@ -8,34 +8,39 @@ import json
 import shutil
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from itertools import count
-from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
-from minicomb.engine.codec import decode, encode, fingerprint
+from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
+from minicomb.engine.kept import SavedCall, Turn
+from minicomb.engine.line import (
+    branch,
+    check_own,
+    claiming,
+    commit_of,
+    commits,
+    digest,
+    end,
+    land,
+    land_commits,
+    version_at,
+)
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, Session, can_be_raised_again
+from minicomb.engine.record import ItemWriter, RecordWriter, Session
+from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError
+from minicomb.folders import new_folder, scratch
+from minicomb.patterns import Patterns
 from minicomb.protocols import Message
 from minicomb.settings import Settings
-from minicomb.workspace import Workspace, copies, new_folder
-
-
-@dataclass(frozen=True)
-class Start:
-    """Where a loop that has run before goes on."""
-
-    files: Workspace
-    """The files after its last turn. They belong to the record, so work on a fork."""
-    attempts: int
-    """The attempts it has used up. A loop that was rejected gets all of them again, so for it this is 0."""
-
+from minicomb.waiting import in_thread, to_the_end
+from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
 type Reuse = Literal["always", "until_again", "never"]
 """How long a finished call is reused: always, until `--again rejected` starts its item again, or never. One that is
@@ -50,14 +55,8 @@ class Run:
     plugins: Plugins
     record: RecordWriter
     on_event: Callable[[Event], None] | None
-    changing: set[Path] = field(default_factory=set)
-    """The workspaces that a call is changing now."""
-    stopping: bool = False
-    """Whether the items are being cancelled, so that none of them has ended."""
     turns: Iterator[int] = field(default_factory=lambda: count(1))
     """The numbers for `Event.turn`."""
-    answered: dict[tuple[str, str], float] = field(default_factory=dict)
-    """When each provider and model last answered, as far as minicomb can tell, by `time.monotonic`."""
 
     def publish(
         self,
@@ -72,6 +71,48 @@ class Run:
         event = self.record.add(Event(kind, time.time(), item, step, data, call, turn))
         if self.on_event:
             self.on_event(event)
+
+
+@dataclass(eq=False)
+class Life:
+    """What all calls of an item share, from one start of it to its end or until its machine is lost."""
+
+    item: ItemWriter
+    workspace: Workspace | None = None
+    """The one that the pipeline got."""
+    left: Workspace | Version | None = None
+    """Where the pipeline's own step works, or what it left. It has also what the step does not write."""
+    lost: bool = False
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    """Whether the machine is lost, and nothing goes on any more that can do without it."""
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+    """Whether the calls that still run are being cancelled."""
+    _apart: set[Call] = field(default_factory=set)
+    """The calls that can do without the machine."""
+
+    async def goes_on(self, call: Call) -> None:
+        """Return at once, unless the machine is lost. After that nothing new starts, so then this waits until the item
+        is cancelled."""
+        if self.lost and call not in self._apart:
+            await self.over.wait()
+            raise asyncio.CancelledError
+
+    def lose(self) -> None:
+        self.lost = True
+        self._look()
+
+    def let_finish(self, call: Call) -> None:
+        """Let a call that needs nothing on the machine finish, also when that is lost from now on."""
+        if not self.lost:
+            self._apart.add(call)
+
+    def has_finished(self, call: Call) -> None:
+        self._apart.discard(call)
+        self._look()
+
+    def _look(self) -> None:
+        if self.lost and not self._apart:
+            self.settled.set()
 
 
 @dataclass
@@ -89,7 +130,7 @@ class Call:
     """A call that is running, or an item, which is around all its calls."""
 
     run: Run
-    item: ItemWriter
+    life: Life
     name: str = ""
     place: str = ""
     """Where it is in the item, such as `field_guide/draft#2/writer.work`."""
@@ -101,41 +142,47 @@ class Call:
     is_step: bool = False
     saves_inner: bool = True
     """Whether the calls in it are saved. If not, they are a part of this one."""
-    own: tuple[Path, PurePosixPath] | None = None
-    """For a step on the item's own files: its private copy, and the folder of the item's workspace it stands for."""
+    given: Mapping[str, Any] = field(default_factory=dict)
+    """Its arguments by name, which may not change while it runs."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
-    made: Workspace | None = None
-    """The files that a step made. The workspace gets them after they are saved, so that nothing can fail any more."""
-    cleans: bool = True
-    """Whether saving may replace a key in the files themselves. Not when they are, or go to, a folder of the user's."""
+    turns: list[Turn] = field(default_factory=list)
+    """Those of a loop, also from earlier runs."""
     has_calls: bool = False
+    """Whether it made a call that keeps it from being saved as one. A command does not."""
     ended: bool = False
     names: Counter[str] = field(default_factory=Counter)
     uses: set[str] = field(default_factory=set)
     """The settings tables it depends on, such as `agent.writer`."""
+    steps: set[str] = field(default_factory=set)
+    """What `SavedCall.steps` says."""
     messages: list[Message] = field(default_factory=list)
     sessions: dict[object, Session] = field(default_factory=dict)
     """Each chat with an agent, as its harness keeps it."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    _versions_given: list[Version] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
     task: asyncio.Task[Any] | None = None
     tasks: WeakKeyDictionary[asyncio.Task[Any], int] = field(default_factory=WeakKeyDictionary)
     """The tasks that work inside this call, and how often each had been cancelled when it last joined. Its own task can
     be one of them."""
 
-    def open(self, name: str, *, is_step: bool = False) -> Call:
+    @property
+    def item(self) -> ItemWriter:
+        return self.life.item
+
+    def open(self, name: str, *, is_step: bool = False, is_command: bool = False) -> Call:
         """A new call inside this one."""
         self.check_running()
         self.join()
-        self.has_calls = True
+        self.has_calls = self.has_calls or not is_command
         self.names[name] += 1
         numbered = name if self.names[name] == 1 else f"{name}#{self.names[name]}"
         return Call(
             self.run,
-            self.item,
+            self.life,
             name,
             place=f"{self.place}/{numbered}" if self.place else numbered,
             step=self.step if not is_step else f"{self.step}/{numbered}" if self.step else numbered,
@@ -143,7 +190,6 @@ class Call:
             around=self,
             is_step=is_step,
             saves_inner=self.saves_inner and is_step,
-            cleans=self.cleans,
         )
 
     def check_running(self) -> None:
@@ -158,67 +204,135 @@ class Call:
 
     async def make[T](
         self,
-        ws: Workspace,
+        ws: Workspace | None,
         arguments: Mapping[str, Any],
-        body: Callable[[Start | None], Awaitable[T]],
+        body: Callable[[Any, Turn | None], Awaitable[T]],
+        *,
+        sees: Sequence[Patterns] = (),
+        writes: Sequence[Patterns] = (),
+        only: Patterns = None,
         reuse: Callable[[T], Reuse],
     ) -> T:
-        """Do the work of this call, or reuse a saved one, as `saved_call` says."""
-        mine = new_folder()
-        token = copies.set(mine)
-        result: Any = None
+        """Do the work of this call, or reuse a saved one, as `saved_call` says. What it changed lands only where `only`
+        covers it."""
+        await self.life.goes_on(self)
         try:
-            result = await self._make(ws, arguments, body, reuse)
-            return result
-        except Exception as error:
-            result = vars(error)  # Such as the workspace of a `Reject`.
-            raise
+            if ws:
+                assert self.life.workspace
+                check_own(ws, self.life.workspace)
+            with claiming(ws, *writes) if ws else nullcontext():
+                mine = await branch(ws, may_change=only) if ws else None
+                if self.around and self.around.around is None:
+                    self.life.left = mine
+                return await self._make(ws, mine, arguments, body, sees, only, reuse)
         finally:
-            copies.reset(token)
-            await in_thread(_delete_copies, mine, result)
+            self.life.has_finished(self)
 
-    async def _make(self, ws: Workspace, arguments: Any, body: Any, reuse: Callable[[Any], Reuse]) -> Any:
+    async def _make(self, ws: Any, mine: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any) -> Any:
         start = None
-        self.cleans = self.cleans and self.item.owns(ws)
         if self.around and self.around.saves_inner:
-            self.key = await in_thread(_key, self.name, ws, arguments)
+            self.key = await self._key(mine, arguments, sees)
             self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
         if self.saved and self.saved.outcome == "cut off":
-            start = Start(self.saved.files, self.saved.attempts or 0)
+            self.turns = [*self.saved.turns]
             self.uses |= self.saved.uses.keys()
+            self.steps |= {*self.saved.steps}
+            start = self.turns[-1]
+            await land_commits(mine, start.base, start.commit)
         elif self.saved:
             try:
-                result = await in_thread(self.saved.load)
+                result = self._load(self.saved)
             except LookupError:
                 pass  # Something in the result is gone, such as a class or a folder, so make the call again.
             else:
                 self.publish("call_reused", name=self.name)
+                if self.saved.end and self.life.left is mine:
+                    self.life.left = version_at(mine, self.saved.end, mine.folder)
                 if isinstance(result, Reject):
-                    raise result  # It left `ws` as it was.
-                await in_thread(ws.adopt, self.saved.files)
+                    raise result
+                if self.saved.base and self.saved.end:
+                    self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
+        before = self._given_now()
         try:
             async with self.running():
-                value = await body(start)
+                value = await body(mine, start)
         except Reject as rejection:
-            if self._is_whole() and can_be_raised_again(rejection):
-                attempts = 0 if rejection.workspace else None
-                await self.save("rejected", rejection.workspace or ws, rejection, attempts=attempts, until_again=True)
+            if self._is_whole():
+                self._check_given(before)
+                left = commits(mine) if mine and self.life.left is mine else None
+                if (saved := await self._save_rejection(rejection, left)) is not rejection:
+                    raise saved from rejection
             raise
+        finally:
+            if mine:
+                await end(mine)
         if self._is_whole() and (how_long := reuse(value)) != "never":
-            await self.save("done", self.made or ws, value, until_again=how_long == "until_again")
-        if self.made:
-            await in_thread(ws.adopt, self.made)
+            self._check_given(before)
+            changed = commits(mine) if mine else None
+            if await self._save("done", value, changed=changed, until_again=how_long == "until_again"):
+                value = self._as_saved(value)
+        if mine:
+            self.emit_commit(await land(mine, ws, only=only))
         return value
+
+    async def _key(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
+        """A hash of all that the result depends on, except for the settings."""
+        given = dict(arguments)
+        contents = {id(version): await digest(version, None) for version in versions_in(given)}
+        seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
+        encoded = encode(given, lambda version: contents[id(version)])
+        return _hash([self.name, mine and mine.folder, encoded, [seen[patterns] for patterns in sees if mine]])
+
+    def _load(self, saved: SavedCall) -> Any:
+        """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in
+        it is not in the code any more, or when a folder of the record is gone."""
+
+        def load(told: Mapping[str, str]) -> Version:
+            if "path" in told:
+                return kept_version(self.item.folder_at(told["path"])).at(told["folder"])
+            assert self.life.workspace
+            return version_at(self.life.workspace, told["commit"], told["folder"])
+
+        if saved.rejection:
+            return decode_rejection(saved.rejection, saved.result, load)
+        return decode(saved.result, load)
+
+    def _as_saved(self, value: Any) -> Any:
+        """A value or a `Reject` as a later run gets it, which is without keys, so that both do the same with it."""
+        assert self.saved
+        with suppress(LookupError):  # Then no later run reuses it.
+            return self._load(self.saved)
+        return value
+
+    def _given_now(self) -> dict[str, str]:
+        """`given` as text, to notice when it changes."""
+
+        def number(version: Version) -> int:
+            if version not in self._versions_given:
+                self._versions_given.append(version)
+            return self._versions_given.index(version)
+
+        return {name: json.dumps(encode(value, number), sort_keys=True) for name, value in self.given.items()}
+
+    def _check_given(self, before: Mapping[str, str]) -> None:
+        """Raise `MinicombError` when an argument changed during this call, which is about to be saved. A run that
+        reuses it would go on with the argument as it was."""
+        if changed := [name for name, now in self._given_now().items() if now != before[name]]:
+            raise MinicombError(
+                f"`{changed[0]}` changed while {self.name} ran, and a later run that reuses this call would not change "
+                "it; give the new value back instead"
+            )
 
     def check_value(self, value: Any) -> None:
         """Raise `TypeError` for a value that minicomb cannot save, or could not read back to reuse this call."""
-        encoded = encode(value, lambda _: "")
+        nothing: Any = None
+        encoded = encode(value, lambda _: nothing)
         json.dumps(encoded)  # Python refuses to write a number of more than 4300 digits.
         if self._is_whole():
             try:
-                decode(encoded, lambda _: Workspace(Path()))
+                decode(encoded, lambda _: nothing)
             except LookupError as error:
                 raise TypeError(
                     f"minicomb could not read this value back: {error}. Define it at the top of a module."
@@ -231,40 +345,88 @@ class Call:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
         return bool(self.key) and not (self.is_step and self.has_calls)
 
-    async def save(
+    async def save_turn(self, mine: Workspace, attempts: int, text: str) -> None:
+        """Save where a loop goes on if it is cut off after this."""
+        if self.key:
+            self.turns.append(Turn(*commits(mine), attempts, text))
+            await self._save("cut off")
+
+    async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
+        """Save it, and return what a later run gets."""
+        try:
+            if await self._save("rejected", rejection, changed=left, until_again=True):
+                return self._as_saved(rejection)
+        except TypeError:  # A class of the pipeline's own can hold something that minicomb cannot save.
+            pass
+        return rejection
+
+    async def _save(
         self,
         outcome: Literal["done", "rejected", "cut off"],
-        files: Workspace,
         result: Any = None,
         *,
-        attempts: int | None = None,
+        changed: tuple[CommitId, CommitId] | None = None,
         until_again: bool = False,
-    ) -> None:
-        """Save this call as it is now, in place of what the record had of it."""
+    ) -> bool:
+        """Save this call as it is now, in place of what the record had of it. Return whether a key was taken out of the
+        result."""
+        told: dict[int, dict[str, str]] = {}
+        for version in versions_in(vars(result) if isinstance(result, Reject) else result):
+            told[id(version)] = self._place_of(version)
+        rejection, problems = None, ()
+        if isinstance(result, Reject):
+            rejection, encoded = encode_rejection(result, lambda version: told[id(version)])
+            problems = result.problems
+        else:
+            encoded = encode(result, lambda version: told[id(version)])
+        base, end = changed if changed and changed[0] != changed[1] else (None, None)
+        folder = self.saved.folder if self.saved else self.item.new_call(self.name)
         call = SavedCall(
-            self.name, self.step or "", self.place, self.key, self._versions(self.uses), outcome, until_again, attempts
+            folder,
+            self.name,
+            self.step or "",
+            self.place,
+            self.key,
+            self._versions(self.uses),
+            outcome,
+            until_again,
+            base,
+            end,
+            [place["commit"] for place in told.values() if "commit" in place],
+            [*self.turns],
+            sorted(self.steps),
+            problems,
+            rejection,
+            encoded,
         )
-        before, chat = self.saved, () if outcome == "cut off" else self.messages
+        # The event first, because it is what a later run needs, and the chats are for people.
+        self.publish("call_saved", **{name: value for name, value in vars(call).items() if name != "step"})
+        self.saved = self.item.kept.calls[folder]
+        chat = () if outcome == "cut off" else self.messages
+        await in_thread(self.item.write_chats, folder, chat, [*self.sessions.values()])
+        return self.saved.result != encoded
 
-        def save() -> None:
-            mine = files if self.cleans else files.fork()
-            self.saved = self.item.save(call, mine, result, chat, [*self.sessions.values()], replaces=before)
-
-        try:
-            await in_thread(save)
-        finally:
-            if self.saved and self.saved is not before:  # Also when this was cancelled meanwhile.
-                self.publish("call_saved", folder=self.saved.folder.name)
+    def _place_of(self, version: Version) -> dict[str, str]:
+        """How the record names a version."""
+        if not isinstance(version.source, KeptFolder):
+            assert self.life.workspace
+            check_own(version, self.life.workspace)
+            return {"commit": commit_of(version), "folder": version.folder}
+        if path := self.item.path_of(version.source.path):
+            return {"path": path, "folder": version.folder}
+        raise TypeError(f"minicomb cannot save a version of {version.source.path}, which is not in the record")
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
-        """Make this the current call. At the end, stop everything that is left of it.
+        """Make this the current call. At the end, stop everything that is left of it, and delete the folders that it
+        made on this computer.
 
         An error that a `TaskGroup` wrapped comes out as it was, so that `except Reject` works around a step that uses
         one.
         """
         self.task = asyncio.current_task()
-        call, text = _current.set(self), _text.set(self._new_text())
+        folder = new_folder()
+        call, text, own = _current.set(self), _text.set(self._new_text()), scratch.set(folder)
         errors: list[Exception] = []
         try:
             yield
@@ -278,6 +440,8 @@ class Call:
             finally:
                 _current.reset(call)
                 _text.reset(text)
+                scratch.reset(own)
+                await in_thread(shutil.rmtree, folder, ignore_errors=True)
         if errors:
             raise errors[0]
 
@@ -302,6 +466,8 @@ class Call:
                         await self.closers.pop()()
                 except Exception as error:
                     errors.append(error)
+                except asyncio.CancelledError:  # Nobody cancels this task, so the machine of what was open is lost.
+                    pass
             else:
                 return errors
 
@@ -312,18 +478,13 @@ class Call:
             self._write_rest(text)
         if self.around and not self.around.saves_inner:
             self.around.uses |= self.uses
+            self.around.steps |= self.steps | ({self.name} if self.is_step else set())
             self.around.messages += self.messages
             self.around.sessions |= self.sessions
         return errors
 
-    def place_of(self, ws: Workspace) -> PurePosixPath | None:
-        """Which folder of the item's workspace `ws` stands for, or None for a fork."""
-        if self.own is None or not ws.path.is_relative_to(self.own[0]):
-            return None
-        return self.own[1] / ws.path.relative_to(self.own[0]).as_posix()
-
     def emit(self, kind: EventKind, data: Mapping[str, Any]) -> None:
-        text = _text.get()
+        text = _text.get() or self._new_text()
         if kind == "text":
             ready, text.waiting = self.run.record.secrets.clean_start(text.waiting + data["text"])
             if ready:
@@ -337,6 +498,11 @@ class Call:
         self.publish(kind, turn=text.turn, **data)
         if kind in ("turn_ended", "solve_ended"):
             _text.set(self._new_text())
+
+    def emit_commit(self, made: Committed) -> None:
+        """Say what became of the files, unless nothing did."""
+        if made.changed.count or made.put_back.count or made.left_out.count:
+            self.emit("committed", asdict(made))
 
     def publish(self, kind: EventKind, *, turn: int | None = None, **data: Any) -> None:
         self.run.publish(kind, self.item.id, self.step, call=self.outer, turn=turn, **data)
@@ -352,10 +518,16 @@ class Call:
 
 
 _current: ContextVar[Call | None] = ContextVar("minicomb_call", default=None)
-_text: ContextVar[_Text] = ContextVar("minicomb_text")
+_text: ContextVar[_Text | None] = ContextVar("minicomb_text", default=None)
 
 _CLOSE_LIMIT_S = 120
 """How long closing one thing may take. A sandbox provider that never answers would otherwise keep a run from ending."""
+
+
+def running_call() -> Call | None:
+    """The current call, if there is one and it has not ended."""
+    call = _current.get()
+    return None if call is None or call.ended else call
 
 
 def current_call() -> Call:
@@ -363,64 +535,6 @@ def current_call() -> Call:
     if call is None:
         raise MinicombError("this works only in a run; start one with `minicomb run`")
     return call
-
-
-async def in_thread[**P, T](work: Callable[P, T], *arguments: P.args, **named: P.kwargs) -> T:
-    """Do work on files in a thread, so that it does not hold up the event loop. A thread cannot be stopped, so a
-    cancellation comes through when the work is done."""
-    return await to_the_end(asyncio.to_thread(work, *arguments, **named))
-
-
-async def to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
-    """Await `work` to its end, however often this is cancelled meanwhile, and only then raise the cancellation.
-
-    Use it for what may not stay half done, such as swapping files or stopping a sandbox. The end of a call does not
-    stop `work` either, so give it a limit of its own if it could hang.
-    """
-    task = asyncio.create_task(work)  # No call knows this task, so none cancels it.
-    cancelled = None
-    while not task.done():
-        try:
-            await asyncio.wait([task])
-        except asyncio.CancelledError as error:
-            cancelled = error
-    if cancelled:
-        raise cancelled from task.exception()
-    return task.result()
-
-
-def workspaces_in(value: Any) -> list[Workspace]:
-    """The workspaces in an argument or a value. Raise `TypeError` when minicomb cannot save it."""
-    found: list[Workspace] = []
-
-    def note(ws: Workspace) -> str:
-        found.append(ws)
-        return ""
-
-    encode(value, note)
-    return found
-
-
-def _delete_copies(folder: Path, result: Any) -> None:
-    """Delete the copies of workspaces that a call made in `folder`, except those in its result."""
-    try:
-        needed = [ws.path for ws in workspaces_in(result)]
-    except TypeError:
-        return  # An error can hold anything.
-    for copy in folder.iterdir():
-        if not any(path.is_relative_to(copy) for path in needed):
-            shutil.rmtree(copy, ignore_errors=True)
-    if not needed:
-        shutil.rmtree(folder, ignore_errors=True)
-
-
-def hash_of(files: Workspace) -> str:
-    """It differs when anything in the files does that a saved call depends on."""
-    return _hash(fingerprint(files))
-
-
-def _key(name: str, ws: Workspace, arguments: Mapping[str, Any]) -> str:
-    return _hash([name, hash_of(ws), encode(dict(arguments), hash_of)])
 
 
 def _hash(value: Any) -> str:

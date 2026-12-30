@@ -71,7 +71,7 @@ async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it
     settings = replace(world.settings, providers={**world.settings.providers, "aws": aws})
     await run_pipeline(pipeline, None, world.out, settings)
 
-    assert open_record(world.out).item("item").value == ["bedrock, eu-west-1, north", ", , ", "[]"]
+    assert open_record(world.out).item("item").ended["value"] == ["bedrock, eu-west-1, north", ", , ", "[]"]
 
 
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
@@ -85,8 +85,8 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
     await world.run_one(pipeline)
 
     agents, other = (sandbox.spec for sandbox in world.sandboxes)
-    assert agents.setup.endswith("echo installed")
-    assert (agents.reachable, other.setup, other.reachable) == ("fake.invalid", "", None)
+    assert "echo installed" in agents.setup
+    assert (agents.reachable, other.setup, other.reachable) == (("fake.invalid",), "", ())
 
 
 @pytest.mark.parametrize(
@@ -127,9 +127,8 @@ class Remembers(Program):
                 fi
                 ;;
             wait | hang)
-                [[ $message == hang ]] || trap 'note interrupted; exit' INT
-                (trap '' INT; echo $BASHPID > ../stubborn; exec sleep 60) &
-                sleep 60 & wait
+                if [[ $message == hang ]]; then trap '' INT; else trap 'note interrupted; exit' INT; fi
+                sleep 60 &> /dev/null & wait
                 ;;
         esac
         echo '{"kind": "reply", "text": "Yes."}'
@@ -138,7 +137,9 @@ class Remembers(Program):
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, message, noted):
+async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, monkeypatch, message, noted):
+    monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
+
     @step
     async def pipeline(ws):
         chat = Agent("helper").chat(ws)
@@ -146,28 +147,24 @@ async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stop
         await chat.say("break")
         with pytest.raises(MinicombError, match="took longer"):
             await chat.say(message)
-        left = await world.sandboxes[0].exec("while kill -0 $(cat stubborn); do sleep 0.01; done", timeout_s=5)
         await chat.say("end")
-        return left.exit_code
 
-    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=0.5)
-    item = await world.run_one(pipeline)
+    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=2)
+    await world.run_one(pipeline)
 
-    assert item.value == 0, f"what a stopped turn started is killed: {item.reason}"
-    [call] = open_record(world.out).item("item").calls
-    [session] = call.sessions
+    [session] = world.out.glob("items/item/calls/*/sessions/*")
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
     assert notes == ["start", "break", *noted, "end"]
 
 
 class BreaksOff(Program):
-    """It ends without a word, as its message says."""
+    """It ends without a word, as its message says, and answers the next one with that message."""
 
     run = """
         message=$(cat)
         printf "%s$MODEL_KEY%0990d" 'bad key ' 0 >&2
         [[ -e ../broken ]] || { touch ../broken; eval "$message"; }
-        echo '{"kind": "reply", "text": "Yes."}'
+        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$message"
     """
 
 
@@ -185,10 +182,15 @@ async def test_a_program_that_breaks_off_is_an_error_that_tells_what_it_printed(
     assert not any(KEY[-length:] in item.reason for length in range(4, len(KEY)))
 
 
-async def test_a_program_that_was_killed_gets_its_turn_again(world):
+@pytest.mark.parametrize("work", ["touch page.md", "true"], ids=["with new files", "without"])
+async def test_an_agent_that_killed_its_own_program_hears_that_it_was_killed(world, work):
+    """`pkill node` is enough. If it heard of a service, or the same message again, it would do the same again."""
+
     @step
     async def pipeline(ws):
-        return await Agent("helper").chat(ws).say("kill -KILL $$")
+        return await Agent("helper").chat(ws).say(f"{work}; kill -KILL $$")
 
     world.agent("helper", harness=f"{__name__}:BreaksOff")
-    assert (await world.run_one(pipeline)).value == "Yes."
+    item = await world.run_one(pipeline)
+
+    assert "was killed" in item.value and "service" not in item.value

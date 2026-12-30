@@ -45,7 +45,7 @@ The question has one right answer. Say what is asked for so exactly that someone
 $tried
 ## What to write
 
-Write `$file`, and no other file:
+Write `$file`:
 
 ```json
 {

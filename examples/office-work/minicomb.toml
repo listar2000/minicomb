@@ -4,7 +4,7 @@ at_once = 2
 [sandbox.default]
 use = "sail"
 build = "image"  # what the author works in is also what the finished task runs in
-cpus = 2
+cpus = 2  # of the machine that all agents of an item share: up to three judges, or two attackers with LibreOffice
 memory_mb = 4096
 
 # Whoever creates: the author, and the writer of the description. To try another author, change both models.

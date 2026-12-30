@@ -1,8 +1,8 @@
 # Write the verifier of one request
 
-Somebody gets the request in `request.md` and does it with the app in `app/`, by calling its functions with the command `tool`. If the request asks for information, they write it to `/work/answer.json`. Write the program that decides whether the request was done. No person and no model looks at the result after it, so what it says is final.
+Somebody gets the request in `request.md` and does it with the app in `app/`, by calling its functions with the command `tool`. If the request asks for information, they write it to `/work/answer.json`. Today is the `today` in `about.json`. That file is not there when your program runs, so write the day into it. Write the program that decides whether the request was done. No person and no model looks at the result after it, so what it says is final.
 
-Write `tests/verify.py` with this function. Leave the other files as they are.
+Write `tests/verify.py` with this function.
 
 ```python
 def verify_task_completion(initial_db_path: str, final_db_path: str, final_answer: dict) -> dict:
@@ -19,4 +19,4 @@ def verify_task_completion(initial_db_path: str, final_db_path: str, final_answe
 - In an answer, it compares each field that the request names as what it means: a number also if it came as a text, such as `"1,250.00"`, a name without regard to capitals, a list in any order unless the request gives one. It looks past fields that nobody asked for.
 - What is right is worked out from the initial database where that is possible, and not typed in from your own notes.
 
-Try it out. `reload` puts a fresh app in `/srv/app`, with the database at the beginning in `/srv/app/initial.sqlite`. `tool list` and `tool call NAME '{"argument": "value"}'` use it and change `/srv/app/db.sqlite`. Then `python3 tests/grade.py /srv/app/initial.sqlite /srv/app/db.sqlite /work/answer.json` asks your verifier. Do the request rightly in two different ways, one of them with a note if the app has notes, and wrongly in several, and see that it tells them apart.
+Try it out. `reload` puts a fresh app in `/srv/app`, with the database at the beginning in `/srv/app/initial.sqlite`. There is none before that, so run it first. `tool list` and `tool call NAME '{"argument": "value"}'` use it and change `/srv/app/db.sqlite`. Then `python3 tests/grade.py /srv/app/initial.sqlite /srv/app/db.sqlite /work/answer.json` asks your verifier. Do the request rightly in two different ways, one of them with a note if the app has notes, and wrongly in several, and see that it tells them apart.

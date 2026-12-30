@@ -1,6 +1,6 @@
 # Fill the app's database
 
-`app/schema.sql` is the database of the app that `scenario.json` describes. Write its records to `app/data.sql`, with an `INSERT` statement for each record that names its columns. No table stays empty. You may write a script that prints these statements, in `/tmp`. Leave the other files as they are.
+`app/schema.sql` is the database of the app that `scenario.json` describes. Write its records to `app/data.sql`, with an `INSERT` statement for each record that names its columns. No table stays empty. You may write a script that prints these statements, in `/tmp`.
 
 Go through the requests in `requests.json` one by one. For each, work out what has to be there already so that it can be done from the start, and add it. Then add what makes it real work: records that fit all but one of the conditions, older versions, closed and cancelled ones.
 

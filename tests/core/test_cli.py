@@ -14,7 +14,10 @@ import pytest
 from minicomb import TransientError
 from minicomb.cli import main
 from minicomb.engine.record import open_record
-from tests.support.world import KEY, KEY_ENV, write_files
+from tests.support.world import KEY, KEY_ENV, read_files, write_files
+
+# What a command does and prints has nothing to do with where the history is.
+pytestmark = pytest.mark.parametrize("world", ["copies"], indirect=True)
 
 ROOT = Path(__file__).parents[2]
 OTHER_KEY_ENV = "MINICOMB_OTHER_TEST_KEY"
@@ -123,9 +126,9 @@ def wait_for_start(run: subprocess.Popen[str]) -> None:
 def test_run_does_each_item_with_the_pipelines_arguments_and_keeps_the_results():
     items("a", "b")
     pipe = pipeline("""
-@step(needs="name.txt", makes="page.md")
+@step(writes="page.md")
 async def pipe(ws, tone="plain", times=1):
-    ws.write("page.md", f"{tone} {ws.read('name.txt')}." * times)
+    await ws.write("page.md", f"{tone} {await ws.read('name.txt')}." * times)
     return {"times": times}
 """)
 
@@ -135,17 +138,18 @@ async def pipe(ws, tone="plain", times=1):
 
     assert code == 0
     record = open_record(Path("runs/june"))
-    assert [record.item(id).workspace.read("page.md") for id in ("a", "b")] == ["dry a.dry a.", "dry b.dry b."]
-    assert record.item("a").value == {"times": 2}
+    pages = [read_files(record.folders(id)["results"]) for id in ("a", "b")]
+    assert pages == [{"page.md": "dry a.dry a."}, {"page.md": "dry b.dry b."}]
+    assert record.item("a").ended["value"] == {"times": 2}
     assert not Path("items/a/page.md").exists(), "the items are never changed"
 
     alone = pipeline("""
 @step
 async def pipe(ws):
-    return ws.files()
+    return await ws.files()
 """)
     assert minicomb("run", alone, "--out", "runs/alone") == 0
-    assert open_record(Path("runs/alone")).item("item").value == []
+    assert open_record(Path("runs/alone")).item("item").ended["value"] == []
 
 
 def test_a_mistake_gives_exit_code_2_and_is_named_before_anything_starts(capsys):
@@ -187,7 +191,7 @@ def test_the_same_command_resumes_and_rejected_items_run_again_only_when_asked()
     pipe = pipeline("""
 @step
 async def pipe(ws):
-    name = ws.read("name.txt")
+    name = await ws.read("name.txt")
     note(name)
     if name == "bad" and not Path("fixed").exists():
         raise Reject("the topic is taken")
@@ -212,8 +216,8 @@ def test_only_runs_the_items_it_names():
     pipe = pipeline("""
 @step
 async def pipe(ws):
-    note(ws.read("name.txt"))
-    if ws.read("name.txt") == "b":
+    note(await ws.read("name.txt"))
+    if await ws.read("name.txt") == "b":
         raise Reject("the topic is taken")
 """)
     command = ("run", pipe, "items", "--out", "june")
@@ -287,7 +291,7 @@ def test_without_a_terminal_run_prints_a_plain_line_for_each_change(world, capsy
     pipe = pipeline("""
 @step
 async def draft(ws):
-    await Agent("writer").work(ws, "Write page.md.", makes="page.md")
+    await Agent("writer").work(ws, "Write page.md.", writes="page.md")
 
 @step
 async def pipe(ws):
@@ -382,7 +386,7 @@ def about_a_bird(ws):
 
 @step
 async def draft(ws):
-    ws.write("page.md", "Rain.")
+    await ws.write("page.md", "Rain.")
 
 @step
 async def pipe(ws):
@@ -434,6 +438,6 @@ async def pipe(ws):
 
     assert minicomb("run", pipe, "--out", "june", "--settings", "conf/minicomb.toml") == 0
 
-    assert open_record(Path("june")).item("item").value == ["Yes.", "No."]
+    assert open_record(Path("june")).item("item").ended["value"] == ["Yes.", "No."]
     given = {endpoint.key: endpoint.options for endpoint in world.endpoints}
     assert given == {"from-the-file": {}, "from-the-environment": {"region": "eu"}}

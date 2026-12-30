@@ -111,10 +111,10 @@ async def test_a_judge_that_cannot_be_trusted_fails_the_item(world):
     assert len(world.turns("writer")) == 1, "the files may be fine, so the writer hears nothing"
 
 
-async def test_an_agent_judge_reads_a_copy_that_it_cannot_change(world):
+async def test_an_agent_judge_finds_only_what_it_sees_and_changes_nothing(world):
     @step
     async def pipeline(ws):
-        rubric = Rubric(Agent("judge"), CRITERIA, reading="page.md", instruction="Judge as a farmer would.")
+        rubric = Rubric(Agent("judge"), CRITERIA, sees="page.md", instruction="Judge as a farmer would.")
         return (await verify(ws, [rubric])).passed
 
     def judge(turn):
@@ -134,10 +134,10 @@ async def test_an_agent_judge_reads_a_copy_that_it_cannot_change(world):
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
 
 
-async def test_an_llm_judge_gets_only_the_files_it_may_read_and_can_take(world):
+async def test_an_llm_judge_gets_only_the_files_it_sees_and_can_take(world):
     @step
     async def pipeline(ws):
-        rubric = Rubric(LLM("judge"), CRITERIA, reading=ws.json("reading.json"))
+        rubric = Rubric(LLM("judge"), CRITERIA, sees=await ws.json("sees.json"))
         return list((await verify(ws, [rubric.at("site")])).problems)
 
     world.llm("judge", lambda request: {"clear": score(1, QUOTE), "true": score(1, QUOTE)})
@@ -146,10 +146,10 @@ async def test_an_llm_judge_gets_only_the_files_it_may_read_and_can_take(world):
     items = await world.run(
         pipeline,
         {
-            "fits": {**files, "reading.json": ["page.md"]},
-            "large": {**files, "reading.json": ["page.md", "big.txt"]},
-            "image": {**files, "reading.json": ["page.md", "*.png"]},
-            "lacks": {**files, "reading.json": ["page.md", "summary.md"]},
+            "fits": {**files, "sees.json": ["page.md"]},
+            "large": {**files, "sees.json": ["page.md", "big.txt"]},
+            "image": {**files, "sees.json": ["page.md", "*.png"]},
+            "lacks": {**files, "sees.json": ["page.md", "summary.md"]},
         },
     )
 

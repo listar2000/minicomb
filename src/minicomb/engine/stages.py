@@ -13,10 +13,11 @@ from statistics import median
 from typing import NamedTuple
 
 from minicomb.engine.events import Event, ItemState, Spent, Status
-from minicomb.engine.history import History, Part
+from minicomb.engine.parts import Part, Parts
 
 type Name = tuple[str, str]
-"""A step, without the pipeline's own around it, and who works there. Either can be empty."""
+"""A step, without the pipeline's own around it, and who works there: an agent, or `checks` on their own. Either can be
+empty."""
 
 
 @dataclass
@@ -70,13 +71,13 @@ class Stages:
     """What each item of a run did, for reading the stages from it at any time."""
 
     def __init__(self, events: Iterable[Event] = ()) -> None:
-        self._histories: dict[str, History] = {}
+        self._histories: dict[str, Parts] = {}
         for event in events:
             self.apply(event)
 
     def apply(self, event: Event) -> None:
         if event.kind == "run_started":
-            self._histories |= {id: History(id) for id in event.data["items"] if id not in self._histories}
+            self._histories |= {id: Parts(id) for id in event.data["items"] if id not in self._histories}
         for id in [event.item] if event.item else self._histories:
             if id in self._histories:
                 self._histories[id].apply(event)
@@ -103,8 +104,13 @@ class Stages:
 
     def _ways(self) -> dict[str, list[Part]]:
         """The parts of each item, and a step that has just begun, unless an item before this one did more in it. That
-        is still to come then, and the step itself is no stage."""
-        ways = {id: history.parts for id, history in self._histories.items()}
+        is still to come then, and the step itself is no stage. Neither is one whose own code broke in an earlier run of
+        the item."""
+        ways = {
+            id: [part for part in parts if part.number or part.outcome == "done" or part.run == parts[-1].run]
+            for id, history in self._histories.items()
+            for parts in [history.parts]
+        }
         within = {f"{_name(part)[0]}{'/' if part.number else ''}" for way in ways.values() for part in way}
         for id, history in self._histories.items():
             for part in history.begun:
@@ -115,7 +121,8 @@ class Stages:
 
 def _name(part: Part) -> Name:
     # A step that an item runs again has a number behind its name. A loop can begin with its checks, without its agent.
-    return re.sub(r"#\d+", "", part.step.partition("/")[2]), part.agent or (part.call or "").rpartition(".work")[0]
+    agent = part.agent or (part.call or "").rpartition(".work")[0] or ("checks" if part.call else "")
+    return re.sub(r"#\d+", "", part.step.partition("/")[2]), agent
 
 
 def _in_order(ways: Iterable[Sequence[Part]]) -> list[Name]:
@@ -131,7 +138,7 @@ def _in_order(ways: Iterable[Sequence[Part]]) -> list[Name]:
     return order
 
 
-def _connect(stages: Mapping[Name, Stage], history: History, way: Sequence[Part]) -> None:
+def _connect(stages: Mapping[Name, Stage], history: Parts, way: Sequence[Part]) -> None:
     """Add how an item went from stage to stage. A run that goes on with it repeats the way up to there, so of all its
     runs the highest number counts."""
     order = {name: n for n, name in enumerate(stages)}

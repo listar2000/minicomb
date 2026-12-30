@@ -3,7 +3,8 @@
 import pytest
 
 from minicomb import LLM, Agent, Rubric, step, verify
-from tests.support.world import score
+from minicomb.cli import main
+from tests.support.world import score, write_files
 
 PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."}
 
@@ -12,7 +13,7 @@ PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."
     ("file", "text", "counts"),
     [
         ("page.md", " falls  from\tthe\n", True),
-        ("page.md", "fallsfrom the", False),
+        ("page.md", "fallsfrom the", True),
         ("page.md", "falls from The", False),
         ("page.md", "Rain ... clouds.", False),
         ("page.md", " \n", False),
@@ -22,13 +23,25 @@ PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."
 async def test_a_quote_may_differ_only_in_white_space_and_names_a_file_the_judge_got(world, file, text, counts):
     @step
     async def pipeline(ws):
-        await verify(ws, [Rubric(LLM("judge"), {"clear": "A child can follow it."}, reading="page.md")])
+        await verify(ws, [Rubric(LLM("judge"), {"clear": "A child can follow it."}, sees="page.md")])
 
     world.llm("judge", lambda request: {"clear": score(1, (file, text))})
     item = await world.run_one(pipeline, PAGE)
 
     assert item.status == ("done" if counts else "failed"), item.reason
     assert len(world.requests("judge")) == (1 if counts else 4)
+
+
+async def test_the_page_of_an_attempt_says_why_a_judge_had_to_answer_again(world, capsys):
+    @step
+    async def pipeline(ws):
+        await verify(ws, [Rubric(LLM("judge"), {"clear": "A child can follow it."}, sees="page.md")])
+
+    world.llm("judge", [{"clear": score(1, ("page.md", text))} for text in ("Snow falls", "Rain falls")])
+    assert (await world.run_one(pipeline, PAGE)).status == "done"
+
+    main(["show", str(world.out), "item", "1"])
+    assert 'clear: page.md does not say "Snow falls"' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -162,15 +175,19 @@ async def test_an_agent_judge_cannot_write_its_own_evidence(world):
 
 
 @pytest.mark.parametrize(
-    ("link", "target", "reading", "quoted"),
-    [("page.md", "drafts/two.md", "page.md", "page.md"), ("latest", "drafts", (), "latest/two.md")],
+    ("link", "target", "sees", "quoted"),
+    [("page.md", "drafts/two.md", ["page.md", "drafts/"], "page.md"), ("latest", "drafts", None, "latest/two.md")],
 )
-async def test_an_agent_judge_can_read_and_quote_what_a_link_leads_to(world, link, target, reading, quoted):
+async def test_an_agent_judge_can_read_and_quote_what_a_link_leads_to(world, tmp_path, link, target, sees, quoted):
+    (tmp_path / link).symlink_to(target)
+
     @step
     async def pipeline(ws):
-        ws.write("drafts/two.md", "Rain falls.")
-        (ws.path / link).symlink_to(target)
-        return (await verify(ws, [Rubric(Agent("judge"), {"clear": "A child can follow it."}, reading=reading)])).passed
+        await ws.write("drafts/two.md", "Rain falls.")
+        await ws.copy(tmp_path, "site")
+        await ws.copy("drafts", "site/drafts")
+        rubric = Rubric(Agent("judge"), {"clear": "A child can follow it."}, sees=sees)
+        return (await verify(ws, [rubric.at("site")])).passed
 
     world.agent("judge", lambda turn: {"clear": score(1, (quoted, turn.read(quoted)))})
     item = await world.run_one(pipeline)
@@ -180,7 +197,7 @@ async def test_an_agent_judge_can_read_and_quote_what_a_link_leads_to(world, lin
 
 
 async def test_at_moves_a_copy_of_the_rubric(world):
-    rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, reading="page.md")
+    rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, sees="page.md")
     group = (rubric, rubric.at("."), rubric.at("site").at("museum"))
 
     @step
@@ -194,12 +211,14 @@ async def test_at_moves_a_copy_of_the_rubric(world):
 
 
 async def test_a_folder_that_leads_out_of_the_workspace_is_a_problem_with_the_files(world):
-    (world.folder / "page.md").write_text("Outside.")
+    write_files(world.folder / "outside", {"page.md": "Outside."})
+    (world.folder / "links").mkdir()
+    (world.folder / "links/site").symlink_to(world.folder / "outside")
 
     @step
     async def pipeline(ws):
-        (ws.path / "site").symlink_to(world.folder)
-        rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, reading="page.md")
+        await ws.copy(world.folder / "links/site", "site")
+        rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, sees="page.md")
         return list((await verify(ws, [rubric.at("site")])).problems)
 
     item = await world.run_one(pipeline)
@@ -208,12 +227,12 @@ async def test_a_folder_that_leads_out_of_the_workspace_is_a_problem_with_the_fi
     assert problem.startswith("site: ")
 
 
-@pytest.mark.parametrize("makes", ["page.md", ()], ids=["with makes", "without"])
-async def test_a_loop_returns_what_the_judge_said_last(world, makes):
+@pytest.mark.parametrize("writes", ["page.md", None], ids=["with writes", "without"])
+async def test_a_loop_returns_what_the_judge_said_last(world, writes):
     @step
     async def pipeline(ws):
         rubric = Rubric(LLM("judge"), {"clear": "A child can follow it."}, points=5, minimum_total=3)
-        work = await Agent("writer").work(ws, "Improve page.md.", makes=makes, until=[rubric])
+        work = await Agent("writer").work(ws, "Improve page.md.", writes=writes, until=[rubric])
         return work.report.as_json()["results"][0]["reasons"]
 
     world.agent("writer", lambda turn: "Done.")
@@ -231,7 +250,7 @@ async def test_a_changed_rubric_is_judged_again_and_the_same_one_is_not(world):
         Rubric(judge, clear, instruction="Be brief."),
         Rubric(judge, clear, points=2),
         Rubric(judge, clear, minimum_each=0),
-        Rubric(judge, clear, reading="page.md"),
+        Rubric(judge, clear, sees="page.md"),
     ]
     asked = []
 
@@ -246,3 +265,15 @@ async def test_a_changed_rubric_is_judged_again_and_the_same_one_is_not(world):
         asked.append(len(world.requests("judge")))
 
     assert asked == [1, 1, 2, 3, 4, 5, 6]
+
+
+async def test_a_quote_from_a_path_out_of_what_the_judge_sees_goes_back(world):
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [Rubric(LLM("judge"), {"clear": "It is clear."}, sees="notes/")])).passed
+
+    right, wrong = (score(1, (file, "Herons wade.")) for file in ("notes/birds.md", "notes/../key.md"))
+    world.llm("judge", [{"clear": wrong}, {"clear": right}])
+    item = await world.run_one(pipeline, {"notes/birds.md": "Herons wade.", "key.md": "Herons wade."})
+
+    assert item.value is True, item.reason

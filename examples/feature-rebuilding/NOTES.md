@@ -36,9 +36,9 @@ Some rules in [`prompts/tests.md`](prompts/tests.md) and [`prompts/review.md`](p
 
 ## What our runs made
 
-All runs were on 2026-12-29, with DeepSeek V4.1 Flash as the solver and the attacker. The last two had the pipeline as it is here.
+All runs were on 2026-12-29, except for the last one with the default models, a day later. DeepSeek V4.1 Flash was the solver and the attacker. The two runs with the default models and the one with Claude Opus 5.6 below had the stages as they are here.
 
-**With the default models,** GPT-6.2 Sol as the author and Gemini 4 Neon as the judge, we ran only `regexp-tree`. It took 40 minutes and about $4.40, of which $2.65 for the judge. The sum has our estimate of $0.59 for the trials and the sandboxes. The task, rewriting modern regular expressions for old engines, went through the audit, and 2 of the 8 last trials passed. Then the look at failures threw it away, and we agree: the statement says that `dotAll` "replaces wildcard dots", and does not say that this needs the flag `s`. Six of the eight solvers read it literally.
+**With the default models,** GPT-6.2 Sol as the author and Gemini 4 Neon as the judge, we ran only `regexp-tree`, twice. The first run took 40 minutes and about $4.40, of which $2.65 for the judge. The sum has our estimate of $0.59 for the trials and the sandboxes. The task, rewriting modern regular expressions for old engines, went through the audit, and 2 of the 8 last trials passed. Then the look at failures threw it away, and we agree: the statement says that `dotAll` "replaces wildcard dots", and does not say that this needs the flag `s`. Six of the eight solvers read it literally. The second run, a day later, took 42 minutes and about $5.00, and finished a task: the flag `x`, which lets a pattern have spaces and comments. Again 2 of the 8 last trials passed. Most of the others take the spaces out before they read the pattern, so that `\1 0` becomes `\10`.
 
 **With Claude Opus 5.6 as the author and GPT-6.2 Sol as the judge,** we ran three items for about $18.10, with an estimate of $1.87 for the trials and the sandboxes. All three went as far as the audit, and it threw them away:
 
@@ -48,7 +48,7 @@ All runs were on 2026-12-29, with DeepSeek V4.1 Flash as the solver and the atta
 | `octodns` | `PTR` records for reverse zones, made from the other records | 4 of 4 | All four are wrong in a rare case, such as a wildcard and a name that share an address but not their time to live, and no test notices | 39 min | $4.63 |
 | `regexp-tree` | Named capturing groups | 3 of 4 | Five tests want one spelling of a regular expression where others mean the same | 53 min | $6.65 |
 
-The costs in the table are without the trials. So the pipeline runs from end to end, but **none of these four tasks was kept.** The judge is asked for any fault in ordinary use, and with a description of a page it finds one. The paper also drops such tasks, but fewer: its audit kept 8,173 of 11,930, and the last gate 5,545 of these (Figure 1). Whether our judge is too strict or our tests are worse is open. If you need more tasks, start with more inputs, or let the reviewer see what the judge found.
+The costs in the table are without the trials. So the pipeline runs from end to end, but **only one of these five tasks was kept,** the last one with the default models. The judge is asked for any fault in ordinary use, and with a description of a page it finds one. The paper also drops such tasks, but fewer: its audit kept 8,173 of 11,930, and the last gate 5,545 of these (Figure 1). Whether our judge is too strict or our tests are worse is open. If you need more tasks, start with more inputs, or let the reviewer see what the judge found.
 
 **Before that,** we ran the same three items twice with an earlier version, for about $33.75. It had a more lenient audit and no look at failures. It kept two of the five that ran to the end, `REPLACE` for `csvq` and named groups for `regexp-tree`, and **neither should be used as it is.** In 13 of the 15 trials that failed, the only thing wrong is a point that the statement does not settle:
 

@@ -12,17 +12,10 @@ It needs the extra `modal`, so write `minicomb[modal]` in the [install command](
 
 With `network = false`, an agent's sandbox still reaches the service of its model over HTTPS, and nothing else.
 
+Each turn, and each command of a check, leaves about four processes on the machine that have ended, because nothing at Modal collects them. They do nothing, and those of 1,000 turns take about 50 MB of memory. Only an item with more than 15,000 turns and commands would come to the limit of its machine, 65,536 processes.
+
 ## Docker inside a sandbox
 
-Docker works in each sandbox whose image has it, such as the packages `docker.io` and `docker-compose` of Debian 13 or newer. Nothing starts it by itself, so the agent runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
+Docker works in the sandbox that a check opens with [`open_sandbox`](../pipelines.md#running-commands), if its image has it, such as the packages `docker.io` and `docker-compose` of Debian 13 or newer. Nothing starts it by itself, so the check runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
 
-## Without a virtual machine
-
-As a virtual machine, a sandbox has its own Linux kernel, so programs behave as on any other machine. Modal also has [another runtime](https://modal.com/docs/guide/runtime-and-platform), gVisor, which imitates the kernel. Some programs fail there, Docker among them. If you need it anyway, for example to compare with earlier runs, choose it with an option:
-
-```toml
-[sandbox.default]
-use = "modal"
-image = "python:3.12"
-options = { runtime = "gvisor" }
-```
+An agent can start Docker in the same way if its table in the [settings](../settings.md) says `privileged = true`. All agents of an item share one machine, each in a container of its own, and this one then has all rights on that machine. So if it wanted to, it could read and change what the others do. Its containers end with each of its turns, and its images stay until the loop or chat ends. Each file of the workspace that it changes is written once more after the turn, because something that it leaves on the machine, such as a loop device, may go on writing to the first one.

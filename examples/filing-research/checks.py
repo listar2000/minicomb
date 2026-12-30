@@ -78,9 +78,7 @@ def gives_away(text: str, answer: str) -> bool:
 
 
 @check
-def clues_can_be_used(
-    ws: Workspace, file: str, tickers: list[str], kind: str, solved: tuple[str, ...] = (), bridge: str = ""
-):
+def clues_can_be_used(ws, file: str, tickers: list[str], kind: str, solved: tuple[str, ...] = (), bridge: str = ""):
     """`tickers` are the companies of all hops so far, and the clues are about the last. `solved` are earlier truths,
     and `bridge` is the chunk that led to this company."""
     task = ws.json(file)
@@ -105,7 +103,7 @@ def clues_can_be_used(
 
 
 @check
-def bridge_can_be_used(ws: Workspace, file: str, tickers: list[str], solved: tuple[str, ...]):
+def bridge_can_be_used(ws, file: str, tickers: list[str], solved: tuple[str, ...]):
     bridge = ws.json(file)
     company = corpus.company_of(bridge["chunk_id"])
     if company is None:
@@ -129,16 +127,16 @@ def _tells_too_much(where: str, text: str, tickers: list[str], answers: tuple[st
 
 
 @check
-def one_search_is_not_enough(ws: Workspace, file: str):
+def one_search_is_not_enough(ws, file: str):
     """The source asks its author for this in words. `file` holds clues and a question, or a bridge."""
     for found in found_at_once(ws.json(file), corpus.everyone()):
         yield f"{file}: {found}; say it with other words and without figures, or choose another fact"
 
 
-@check(keeps="*/quotes.json")
+@check(writes="*/quotes.json")
 async def quotes_are_found(ws: Workspace, file: str, verifier: LLM, before: str = ""):
     """Chroma's verification: each chunk supports a clue, and one states the truth. `before` is the bridge's clue."""
-    task = ws.json(file)
+    task = await ws.json(file)
     clues = f"{before} {task['clues']}".strip()
     found = await asyncio.gather(*(_verify(verifier, clues, task, item) for item in task["supporting_items"]))
     for item, quotes in zip(task["supporting_items"], found, strict=True):
@@ -146,7 +144,7 @@ async def quotes_are_found(ws: Workspace, file: str, verifier: LLM, before: str 
             yield f"{file}: chunk {item['chunk_id']} {quotes['fault']}. The verifier says: {quotes['reasoning']}"
     if not any(quotes["truth_quotes"] for quotes in found):
         yield f"{file}: the verifier did not find the truth {task['truth']!r} stated in any supporting chunk"
-    ws.write_json(f"{Path(file).parent}/quotes.json", found)
+    await ws.write_json(f"{Path(file).parent}/quotes.json", found)
 
 
 async def _verify(verifier: LLM, clues: str, task: dict, item: dict) -> dict:
@@ -155,17 +153,17 @@ async def _verify(verifier: LLM, clues: str, task: dict, item: dict) -> dict:
     return await quoted(verifier, message, clues, chunk)
 
 
-@check(keeps="*/bridge-quotes.json")
+@check(writes="*/bridge-quotes.json")
 async def bridge_quotes_are_found(ws: Workspace, file: str, verifier: LLM, earlier: str, truth_chunk: str):
     """The same for the bridge. `earlier` shows the clues, question and truth before it, and `truth_chunk` proves it."""
-    bridge = ws.json(file)
+    bridge = await ws.json(file)
     chunk = corpus.text_of(bridge["chunk_id"])
     message = ask("verify-bridge", earlier=earlier, truth_chunk=truth_chunk, chunk=chunk, **bridge)
     quotes = await quoted(verifier, message, bridge["clue"], chunk)
     if quotes["fault"]:
         yield f"{file}: chunk {bridge['chunk_id']} {quotes['fault']}. The verifier says: {quotes['reasoning']}"
     # Nothing in this chunk may count as proof of the answer to come, also if the verifier says so.
-    ws.write_json(f"{Path(file).parent}/bridge-quotes.json", quotes | {"truth_quotes": []})
+    await ws.write_json(f"{Path(file).parent}/bridge-quotes.json", quotes | {"truth_quotes": []})
 
 
 async def quoted(verifier: LLM, message: str, clues: str, chunk: str, needs_truth: bool = False) -> dict:

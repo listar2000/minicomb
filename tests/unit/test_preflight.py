@@ -50,6 +50,7 @@ def project(tmp_path, monkeypatch) -> None:
             "only with Claude models",
         ),
         (FAR + WRITER + "env = { A = 'b' }\n" + CLOSED, "docker cannot open a closed network for models.example"),
+        (FAR + WRITER + "privileged = true", "agent.writer: `privileged` works only .* and not with `docker`"),
         (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",
@@ -70,7 +71,14 @@ async def test_an_agent_that_cannot_work_with_its_other_settings_is_refused(text
         ),
         (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
         (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
-        (FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }', "For a solver: it cannot have `env` or `pass_env`"),
+        (
+            FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }',
+            "For a solver: a solver cannot have `env`, because",
+        ),
+        (
+            FAR + WRITER + 'harness = "codex"\nprivileged = true\n[sandbox.default]\nuse = "sail"',
+            "For a solver: a solver cannot have `privileged`, because",
+        ),
         ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],
 )
@@ -84,7 +92,7 @@ async def test_a_solver_may_have_a_sandbox_that_it_does_not_use(service):
     """As a copy of `agent.default` can."""
     pytest.importorskip("harbor")
     solver = '[agent.solver]\nharness = "terminus-2"\nmodel = "proxy:small"\nsandbox = "big"\n'
-    await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.big]\nmemory_mb = 8192')
+    await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192')
 
 
 async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_gives_it():

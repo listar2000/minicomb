@@ -10,4 +10,4 @@ Make sure that nothing in that image gives the removed implementation away. Comp
 
 Remove what you find: from `start/` if it is there, or at the end of `setup.sh` if it comes from an installation. If you delete or shorten a file in `start/`, add it to `left_out` in `feature.json`, unless the feature needs it to work. Keep everything that a finished implementation needs to be built, run and tested without a network, such as packages, shared fixtures and build scripts. Whatever `tests/run.sh` calls has to be there too.
 
-Change only `start/`, `setup.sh`, and `left_out` and `still_works` in `feature.json`. Do not add files to `start/`. If all is clean already, change nothing.
+In `feature.json`, change only `left_out` and `still_works`. Do not add files to `start/`. If all is clean already, change nothing.

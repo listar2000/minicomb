@@ -17,7 +17,7 @@ from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page, problem_lines
 from minicomb.cli.text import needed_in_all
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.history import Did, History, Part, Turn
+from minicomb.engine.parts import Did, Part, Parts, Turn
 from minicomb.engine.record import open_record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.harbor import solve
@@ -31,7 +31,7 @@ def is_long(ws):
 
 
 def parts_of(world: World) -> list[Part]:
-    return History("item", open_record(world.out).events()).parts
+    return Parts("item", open_record(world.out).events()).parts
 
 
 def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -51,7 +51,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
 
     @step
     async def prepare(ws):
-        ws.write("topic.md", "rain")
+        await ws.write("topic.md", "rain")
 
     @step
     async def draft(ws):
@@ -73,13 +73,13 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     verdicts = [{"clear": score(n, quote, why=f"Fog {n}."), "true": score(5, quote, why="Yes.")} for n in (2, 4)]
     world.agent("writer", writer)
     world.llm("judge", verdicts)
-    world.llm("editor", ["On rain"])
+    world.llm("editor", ['{\n  "title": "On rain"\n}'])
     world.agent("solver")
     world.trials(lambda trial: trial.number - 1)
     await world.run_one(pipeline)
 
     events = open_record(world.out).events()
-    parts = History("item", events).parts
+    parts = Parts("item", events).parts
     item = fold(events).items["item"]
 
     assert list(map(told, parts)) == [
@@ -99,6 +99,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     assert page[2].split() == ["step", "agent", "attempt", "time", "cost"]
     assert page[4].endswith("   page.md is too short; rubric not run")
     assert page[5].endswith("1 problem: clear 2/5")
+    assert page[7].endswith('{ "title": "On rain" }')
     assert page[8].split() == ["✓", "5", "pipeline", "checks", "0:00", "passed"]
     assert page[9].endswith("1 of 2 trials passed")
 
@@ -119,7 +120,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     @step
     async def pipeline(ws):
         page = ws.fork()
-        page.write("page.md", "Rain.")
+        await page.write("page.md", "Rain.")
         await asyncio.gather(verify(ws, [is_there]), verify(page, [is_there]))
         await asyncio.gather(*(LLM("editor").ask(title) for title in ("Rain", "Wind", "Snow")))
         await asyncio.gather(*(solve(fork, Agent("solver"), times=2) for fork in (ws.fork(), page)))
@@ -272,7 +273,7 @@ async def test_what_a_check_does_itself_is_not_the_end_of_the_attempt(world):
     assert part.problems == ("page.md is too short", "it has no title")
 
 
-async def test_the_pages_say_where_the_files_are_that_the_checks_turned_down(world, capsys):
+async def test_the_page_of_an_item_says_where_the_files_are_that_the_checks_turned_down(world, capsys):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
@@ -280,15 +281,9 @@ async def test_the_pages_say_where_the_files_are_that_the_checks_turned_down(wor
     world.agent("writer", lambda turn: turn.write("page.md", f"Rain {turn.number}."))
     await world.run_one(pipeline)
 
-    def show(*arguments: str) -> str:
-        assert main(["show", str(world.out), "item", *arguments]) == 0
-        return capsys.readouterr().out
-
-    folder = next(world.out.glob("items/item/calls/*.work/files"))
-    assert (folder / "page.md").read_text() == "Rain 2."
-    assert f"last attempt   {folder}/\n" in show()
-    assert f"{folder}/\n" in show("2")
-    assert f"{folder}/\n" not in show("1"), "the record has only those of the last attempt"
+    assert main(["show", str(world.out), "item"]) == 0
+    [folder] = re.findall("^last attempt +(.*)/\n", capsys.readouterr().out, re.MULTILINE)
+    assert (Path(folder) / "page.md").read_text() == "Rain 2."
 
     assert main(["show", str(world.out), "item", "3"]) == 2
     assert "item has no attempt 3; the last is 2" in capsys.readouterr().err
@@ -319,10 +314,10 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     assert [agents for agents in model.values()] == [["writer"], ["judge"], ["solver"]]
     assert re.search(f"writer   {next(iter(model))}   0:00", attempt)
     assert attempt.startswith("\n✓ item   passed   row 1   pipeline   attempt 1 of 3   0:00   $0.0")
-    assert kept.keys() >= {"files", "messages"}
+    assert kept.keys() == {"messages", "sessions"}
     assert "Write about rain." in kept["messages"].read_text()
 
-    assert show("2")[1].keys() == {"messages"}, "a `verify` changes no files"
+    assert show("2")[1].keys() == {"messages"}, "an LLM has no session"
     assert [path.is_dir() for name, path in show("3")[1].items() if name == "trials"] == [True]
 
     used = r"writer/1 \(writer\), judge/1 \(judge\), solver/1 \(solver\)\n"
@@ -331,51 +326,6 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     await world.run_one(pipeline)
     assert main(["show", str(world.out)]) == 0
     assert re.search(f"\nResumed [-0-9]+ [:0-9]+. All runs together used {used}", capsys.readouterr().out)
-
-
-async def test_the_files_of_an_attempt_are_never_those_of_another(world, capsys):
-    @step
-    async def pipeline(ws):
-        await verify(ws, [is_long])
-        await Agent("writer").work(ws, "Write page.md.", until=[is_long])
-
-    def writer(turn):
-        if turn.number == 2:
-            raise OSError("no such disk")
-        turn.write("page.md", "Rain.")
-
-    world.agent("writer", writer)
-    await world.run_one(pipeline, {"page.md": ""})
-
-    def show(number: str) -> str:
-        assert main(["show", str(world.out), "item", number]) == 0
-        return capsys.readouterr().out
-
-    assert "page.md is too short" in show("1"), "a `verify` has a page too, but no files"
-    assert re.search("files .*writer.work/files/\n", show("2"))
-    assert "writer.work/files" not in show("3")
-    assert "It failed: OSError: no such disk" in show("3")
-
-
-async def test_after_redo_an_earlier_attempt_does_not_show_what_a_later_one_left(world, capsys):
-    @step
-    async def draft(ws):
-        await Agent("writer").work(ws, "Write page.md.")
-
-    @step
-    async def pipeline(ws):
-        await draft(ws)
-
-    world.agent("writer", lambda turn: turn.write("page.md", f"Rain {len(world.turns('writer'))}."))
-    await world.run_one(pipeline)
-    await world.run_one(pipeline, redo=("draft",))
-
-    kept = []
-    for number in ("1", "2"):
-        assert main(["show", str(world.out), "item", number]) == 0
-        kept.append(re.findall("^(?:files|sessions) +(.*)\n", capsys.readouterr().out, re.MULTILINE))
-    assert [len(paths) for paths in kept] == [0, 2]
-    assert (Path(kept[1][0]) / "page.md").read_text() == "Rain 2."
 
 
 async def test_the_last_attempt_is_named_only_for_a_loop_that_was_turned_down(world, capsys):
@@ -389,20 +339,6 @@ async def test_the_last_attempt_is_named_only_for_a_loop_that_was_turned_down(wo
 
     assert main(["show", str(world.out), "item"]) == 0
     assert "last attempt" not in capsys.readouterr().out
-
-
-async def test_the_page_says_that_the_files_of_an_earlier_attempt_are_gone(world, capsys):
-    @step
-    async def pipeline(ws):
-        await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
-
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
-    await world.run_one(pipeline)
-
-    said = "The record has no files of this attempt, only of the last one whose turn ended."
-    for number, is_gone in (("1", True), ("2", False)):
-        assert main(["show", str(world.out), "item", number]) == 0
-        assert (said in capsys.readouterr().out) == is_gone
 
 
 async def test_an_attempt_names_only_the_sessions_of_its_own_run(world, capsys):
@@ -458,7 +394,7 @@ def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on(died)
     end = [] if died else [("step_ended", {"outcome": "failed"}), ("run_ended", {})]
     again = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 2, **ATTEMPT})]
     found = ("checks_ended", {"passed": True, "problems": [], "results": []})
-    parts = History("a", events_of(RUN, *BEGUN, *end, RUN, *again, found)).parts
+    parts = Parts("a", events_of(RUN, *BEGUN, *end, RUN, *again, found)).parts
 
     assert [(part.number, part.run, part.attempt, part.outcome) for part in parts] == [
         (1, 1, 1, "stopped"),
@@ -485,7 +421,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
     item = fold(events).items["a"]
 
     for width, height in ((40, 14), (100, 24), (200, 60)):
-        page = live_item_page(item, History("a", events).parts, 0, width, height)
+        page = live_item_page(item, Parts("a", events).parts, 0, width, height)
         assert len(page) <= height
         assert max(line.cell_len for line in page) <= width
         assert page[-1].plain == "  0:50   → bash: ls 49", "how long after its start"
@@ -494,7 +430,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
 
 def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
     events = events_of(RUN, *BEGUN, TURN)
-    item, parts = fold(events).items["a"], History("a", events).parts
+    item, parts = fold(events).items["a"], Parts("a", events).parts
     assert "quiet for" not in "\n".join(plain(live_item_page(item, parts, 200, 80, 24)).splitlines())
     assert "quiet for 16:35" in "\n".join(plain(live_item_page(item, parts, 1000, 80, 24)).splitlines())
     narrow = plain(live_item_page(item, parts, 1000, 24, 24)).splitlines()
@@ -512,7 +448,7 @@ def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
 )
 def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, shown):
     events = events_of(RUN, *BEGUN, TURN, ("text", {"text": text}))
-    page = live_item_page(fold(events).items["a"], History("a", events).parts, 0, 80, 24)
+    page = live_item_page(fold(events).items["a"], Parts("a", events).parts, 0, 80, 24)
     assert page[-1].plain.endswith(f"   {shown}")
 
 
@@ -524,7 +460,7 @@ def test_the_page_of_an_item_that_runs_keeps_what_the_agent_before_did_while_the
         ("tool", {"text": "read: a.md"}),
     ]
     events = events_of(RUN, *BEGUN, *turns)
-    item, parts = fold(events).items["a"], History("a", events).parts
+    item, parts = fold(events).items["a"], Parts("a", events).parts
 
     def told(height: int) -> list[str]:
         page = [line.plain for line in live_item_page(item, parts, 0, 80, height)]
@@ -566,15 +502,16 @@ async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it_unless_
 
 
 def test_what_was_found_stands_below_a_row_when_it_does_not_fit_beside_it():
-    parts = [Part(n, 1, "pipe", 0, 1, passed=False, problems=(text,)) for n, text in ((1, "a" * 50), (2, "short"))]
+    found = "a" * 50, "short\nlong"
+    parts = [Part(n, 1, "pipe", 0, 1, passed=False, problems=(text,)) for n, text in enumerate(found, 1)]
     item = ItemState("a", "rejected")
     beside = [
-        bool(re.search("  (a+|short)$", line)) for line in plain(item_page(item, parts, 0, 100)).splitlines()[3:5]
+        bool(re.search("  (a+|short …)$", line)) for line in plain(item_page(item, parts, 0, 100)).splitlines()[3:5]
     ]
     assert beside == [True, True]
     first, below, second = plain(item_page(item, parts, 0, 60)).splitlines()[3:6]
     assert (first.split()[-1], below) == ("0:01", "    " + "a" * 50)
-    assert second.endswith("   short")
+    assert second.endswith("   short …"), "the page of the attempt has the rest"
 
 
 def test_columns_that_leave_no_room_make_no_empty_lines():
@@ -663,7 +600,7 @@ def test_when_a_criterion_lacks_points_that_says_enough():
 async def test_the_files_that_a_loop_makes_are_a_check_like_any_other(world, capsys):
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, "Write page.md.", until=[_is_short], makes="page.md", attempts=1)
+        await Agent("writer").work(ws, "Write page.md.", until=[_is_short], writes="page.md", attempts=1)
 
     @check
     def _is_short(ws):
@@ -672,8 +609,8 @@ async def test_the_files_that_a_loop_makes_are_a_check_like_any_other(world, cap
     world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
     await world.run_one(pipeline)
     assert main(["show", str(world.out), "item", "1"]) == 0
-    assert "✓ made   ✗ _is_short" in capsys.readouterr().out
-    assert [result["name"] for result in parts_of(world)[0].results] == ["made", "_is_short"]
+    assert "✓ writes   ✗ _is_short" in capsys.readouterr().out
+    assert [result["name"] for result in parts_of(world)[0].results] == ["writes", "_is_short"]
 
 
 async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(world, capsys, monkeypatch):

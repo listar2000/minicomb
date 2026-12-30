@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: &paths
       - .github/workflows/docker.yml
+      - src/minicomb/archive.py
       - src/minicomb/errors.py
       - src/minicomb/pipeline/harness.py
       - src/minicomb/plugins/endpoint.py
@@ -16,6 +17,7 @@ on:
       - src/minicomb/protocols.py
       - src/minicomb/providers.py
       - src/minicomb/settings.py
+      - src/minicomb/waiting.py
       - tests/live/conftest.py
       - tests/live/needs.py
       - tests/live/scripted_model.py
@@ -55,4 +57,6 @@ jobs:
       - run: uv sync --locked
       # Without a running Docker, the tests would be skipped and the job would pass.
       - run: docker version
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest tests/live/test_sandbox.py tests/live/test_docker.py tests/live/test_harness.py -k docker -v

@@ -13,7 +13,7 @@ from tests.live.needs import CLOUDS, missing
 OWN = os.environ.get("MINICOMB_LIVE_SANDBOX")
 
 
-@pytest.fixture(params=["docker", *CLOUDS, *([OWN] if OWN else [])])
+@pytest.fixture(scope="session", params=["docker", *CLOUDS, *([OWN] if OWN else [])])
 def use(request: pytest.FixtureRequest) -> str:
     if request.param == "docker" and (
         not shutil.which("docker") or subprocess.run(["docker", "info"], capture_output=True).returncode

@@ -25,6 +25,8 @@ from minicomb.cli.text import offered
 from minicomb.engine.events import Event
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
+from minicomb.errors import MinicombError
+from tests.support.world import add_event
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +39,7 @@ def folder(tmp_path, monkeypatch) -> Path:
 
 def write(name: str, body: str) -> None:
     """Save a pipeline called `pipe` as `<name>.py`. All tests share one process, so each needs its own name."""
-    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import Reject, step\n"
+    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import Reject, check, step, verify\n"
     Path(f"{name}.py").write_text(f"{imports}\n@step\nasync def pipe(ws):\n    Path('started').touch()\n{body}")
 
 
@@ -144,7 +146,18 @@ def test_a_thread_that_hangs_is_named_and_ctrl_c_ends_it():
 def test_a_run_whose_output_nobody_reads_any_more_stops_and_fails_no_item():
     write(
         "talks",
-        "    for _ in range(500):\n        await tick(ws)\n\n@step\nasync def tick(ws): await asyncio.sleep(0.01)\n",
+        """
+    for _ in range(500):
+        await tick(ws)
+
+@step
+async def tick(ws):
+    await verify(ws, [slow])
+
+@check
+async def slow(ws):
+    await asyncio.sleep(0.01)
+""",
     )
     run = start("talks")
     assert run.stdout
@@ -161,10 +174,12 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     run = start("dies")
     run.kill()
     run.communicate()
+    add_event(Path("june"), "machine_runs", id="box-1", use="docker", options={})
 
     assert main(["watch", "june"]) == 1
     shown = capsys.readouterr().out
-    assert "died" in shown and "`lifetime_s`" in shown, "nobody stopped its sandboxes"
+    assert "died" in shown
+    assert "These sandboxes may still run: box-1 of item, at docker." in shown
     assert main(["show", "june", "item"]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
@@ -173,10 +188,10 @@ def test_watching_an_item_tells_only_of_it_and_ends_with_it(capsys):
     write(
         "watched",
         """
-    if ws.exists('sleeps'):
+    if await ws.exists('sleeps'):
         await asyncio.sleep(60)
     await tick(ws)
-    if ws.exists('shy'):
+    if await ws.exists('shy'):
         raise Reject('too shy')
 
 @step
@@ -191,7 +206,7 @@ async def tick(ws):
     try:
         assert main(["watch", "june", "newt"]) == 1, "it was rejected"
         told = capsys.readouterr().out
-        assert re.search(r"newt +running +tick", told)
+        assert re.search(r"newt +running", told)
         assert "too shy" in told
         assert "heron" not in told and "owl" not in told
         assert main(["watch", "june", "heron"]) == 0, "whatever the others do"
@@ -223,7 +238,7 @@ def test_watching_can_be_ended_and_says_how_to_go_on_with_it(capsys):
 
 
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
-    write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
+    write("dies_early", "    if await ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
     Path("items/newt/sleeps").touch()
@@ -246,7 +261,7 @@ def test_a_step_may_change_the_current_folder(capsys):
 
 
 def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
-    write("resumes", "    if ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
+    write("resumes", "    if await ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
         Path("items", id, "topic.md").write_text(id)
@@ -256,7 +271,8 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
     assert main(command) == 1, "newt is still rejected"
     first, _, resumed = capsys.readouterr().out.partition("\n")
-    assert first == "There is nothing left to run. 1 done and 1 rejected stay as they are."
+    left = "1 done and 1 rejected stay as they are, also after a change of the pipeline, until you name a step"
+    assert first == f"There is nothing left to run. {left} to make again, with --redo STEP."
     assert "✓ 1 done   ✗ 1 rejected" in resumed
     assert "too shy" in resumed, "it is why the exit code is 1"
     assert "0:00  heron" not in resumed, "that was in the first run"
@@ -265,7 +281,8 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
 
 def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
-    write("improves", "    if not ws.exists('good'):\n        raise Reject('too shy')\n")
+    does = "    await sing(ws, await look(ws))\n    if not await ws.exists('good'):\n        raise Reject('too shy')\n"
+    write("improves", f"{does}\n@step\nasync def look(ws): return 1\n\n@step\nasync def sing(ws, seen): pass\n")
     for id in ("heron", "newt", "owl"):
         Path("items", id).mkdir(parents=True)
     Path("items/heron/good").touch()
@@ -281,9 +298,11 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert f"\n{plan}\n\n" in said("--dry")
     assert "with 1 item. 1 rejected stays as it is." in said("--dry", "--only", "newt", "--only", "owl")
     assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
-    assert "There is nothing left to run. 1 done stays as it is.\n" in said("--dry", "--only", "heron")
-    replaced = "Done before, and without results until done again: heron.\n"
-    assert f"with 1 item.\n{replaced}" in said("--dry", "--only", "heron", "--redo", "pipe")
+    assert "There is nothing left to run. 1 done stays as it is, also" in said("--dry", "--only", "heron")
+    replaced = "Done before, and without results until done again: heron."
+    replaced += "\nMade again, and then what depends on it or was changed since"
+    assert f"with 1 item.\n{replaced}: look, pipe, sing.\n" in said("--dry", "--only", "heron", "--redo", "pipe")
+    assert f"{replaced}: look.\n" in said("--dry", "--only", "heron", "--redo", "look")
     assert list(open_record(Path("june")).state().items) == ["heron", "newt"], "--dry started nothing"
 
     resumed = said()
@@ -292,7 +311,7 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
 
 
 def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
-    write("tells", "    if ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
+    write("tells", "    if await ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
     for id, topic in (("heron", "rain"), ("newt", "fog"), ("owl", "wind")):
         Path("items", id).mkdir(parents=True)
         Path("items", id, "topic.md").write_text(topic)
@@ -305,7 +324,6 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
     said()
     assert "changed" not in said()
     whole = "minicomb run tells.py:pipe items --out june"
-    assert f"\nRun again what is done already:\n  {whole} --redo pipe --only owl\n" in said("--only", "owl", "--dry")
     rejected = said("--only", "newt")
     assert f"\nTry what was rejected again:\n  {whole} --only newt --again rejected\n" in rejected
     assert "--redo" not in rejected, "that would throw away what the item can go on with"
@@ -318,7 +336,7 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
         assert again in told, "owl has not"
     said()
     assert main(["show", "june", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["changed"] == ["heron"]
+    assert json.loads(capsys.readouterr().out)["plan"]["changed"] == ["heron"]
     assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
 
     Path("items/newt/topic.md").write_text("ice")
@@ -429,7 +447,7 @@ def test_a_command_that_is_wider_than_the_page_goes_on_in_lines_that_a_shell_joi
 
 
 def test_the_page_of_a_run_has_what_the_pipeline_returned(capsys):
-    write("sings", "    return ws.read('song') if ws.exists('song') else None\n")
+    write("sings", "    return await ws.read('song') if await ws.exists('song') else None\n")
     for id, song in {"heron": "kraak", "wren": "a long and loud trill " * 5}.items():
         Path("items", id).mkdir(parents=True)
         Path("items", id, "song").write_text(song)
@@ -461,18 +479,16 @@ def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
 @pytest.mark.parametrize(
     ("command", "advice"),
     [
-        (["rnu"], 'did you mean "run"?'),
-        (["run"], "minicomb run PIPELINE [ITEMS] --out RECORD"),
-        (["run", "a.py:pipe", "--ot", "june"], 'did you mean "--out"?'),
-        (["run", "a.py:pipe", "--model", "x"], "there is no option --model; there are --out, --settings, --set,"),
-        (["run", "a.py:pipe", "items", ""], "'' is one argument too many"),
-        (["run", "a.py:pipe", "--dry=1"], "--dry takes no value"),
+        (["rnu"], "Did you mean 'run'?"),
+        (["run"], "Missing argument 'PIPELINE'.\n\n  minicomb run --help"),
+        (["run", "a.py:pipe", "--ot", "june"], "Did you mean one of: '--out'"),
+        (["run", "a.py:pipe", "items", "more"], "unexpected extra argument (more)"),
+        (["run", "a.py:pipe", "--dry=1"], "'--dry' does not take a value"),
         (["run", "a.py:pipe"], "--out runs/june"),
         (["run", "a.py:pipe", "--out", "june", "--set", "run.attempts"], "--set run.attempts=5"),
-        (["run", "a.py:pipe", "--out", "june", "--at-once", "0"], "--at-once 0: expected a whole number, at least 1"),
-        (["run", "a.py:pipe", "--out", "june", "--again", "done"], "--redo STEP"),
-        (["list"], "there are run, watch, show"),
-        (["help", "list"], "there are run, watch, show"),
+        (["run", "a.py:pipe", "--out", "june", "--at-once", "0"], "0 is not in the range x>=1"),
+        (["run", "a.py:pipe", "--out", "june", "--again", "done"], "use --redo STEP"),
+        (["list"], "No such command 'list'"),
     ],
 )
 def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys, command, advice):
@@ -575,7 +591,8 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
     of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
     of_v0_1_0 = {name: value for name, value in of_v0_1_1.items() if name != "command"}
     Path("started").unlink()
-    for told, by in ((of_v0_1_0, "0.1.0"), (now | {"format": now["format"] + 1, "version": "7.8.9"}, "7.8.9")):
+    of_later = now | {"format": now["format"] + 1, "version": "7.8.9"}
+    for told, by in ((of_v0_1_0, "0.1.0"), (of_v0_1_1, "0.1.1"), (of_later, "7.8.9")):
         path.write_text(json.dumps(told))
         before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
         looks = [["show", "june"], ["show", "june", "heron", "--json"], ["watch", "june"]]
@@ -593,9 +610,6 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
     assert capsys.readouterr().err.endswith("No release has 7.8.9.dev0, so only the commit that wrote it can.\n")
 
     path.write_text(json.dumps(of_v0_1_1))
-    assert main(["show", "june"]) == 0, "it has the same format"
-
-    monkeypatch.setattr("minicomb.engine.record.FORMAT", now["format"] + 1)
     monkeypatch.setenv("FORCE_COLOR", "1")
     source = "git+https://github.com/listar2000/minicomb@v0.1.1"
     for width in ("70", "40"):  # The address alone is wider than the second.
@@ -614,17 +628,19 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     assert main(command) == 0
     before = capsys.readouterr().out
     pairs = re.findall(r"options\S+ = \S+", before)
+    assert "image" not in before, "there is no table for a sandbox"
     assert pairs == ['options.environment.type = "modal"', "options.environment.kwargs.idle_s = 60"]
     Path("minicomb.toml").unlink()
     again = [part for pair in pairs for part in ("--set", f"trials.{pair.replace(' ', '')}")]
     assert main([*command, *again]) == 0
     assert capsys.readouterr().out == before
 
-    Path("minicomb.toml").write_text('[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n')
+    kwargs = '[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n'
+    Path("minicomb.toml").write_text(f"{kwargs}[sandbox.default]\ncpus = 4\n")
     assert main(command) == 0
-    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in capsys.readouterr().out, (
-        "--set takes a dot for a table in a table"
-    )
+    said = capsys.readouterr().out
+    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in said, "--set takes a dot for a table in a table"
+    assert re.search(r'image = "python:3.12" +cpus = 4 +memory_mb = 4096', said), "what the run uses, set or not"
 
 
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
@@ -637,7 +653,8 @@ def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
         assert main(["run", "fits.py:pipe", "--dry", *options]) == 2
         return capsys.readouterr().err
 
-    assert error("citty=Oslo") == 'error: [pipeline]: pipe takes no "citty"; did you mean "city"?\n'
+    told = error("citty=Oslo")
+    assert '[pipeline]: pipe takes no "citty"; did you mean "city"?' in told and "--settings FILE" in told
     assert "[pipeline] does not fit pipe: missing a required argument: 'city'" in error("days=2")
     Path("fits_nothing.py").write_text("from minicomb import step\n\n@step\nasync def pipe():\n    pass\n")
     assert main(["run", "fits_nothing.py:pipe", "--dry"]) == 2
@@ -767,21 +784,11 @@ def test_a_finished_run_asks_no_service(capsys):
     assert noted == [True, False, False, True]
 
 
-def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys, monkeypatch):
-    assert main(["help"]) == 0
-    assert "/docs/pipelines.md" in capsys.readouterr().out
-    for command in ("run", "watch", "show"):
-        assert main(["help", command]) == 0
-        shown = capsys.readouterr().out
-        assert "Exit code: " in shown
+def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys):
+    for command in ("run", "watch"):
         assert main([command, "--help"]) == 0
-        assert capsys.readouterr().out == shown
-    monkeypatch.setenv("COLUMNS", "40")
-    monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    assert main(["help"]) == 0
-    texts = [line for line in capsys.readouterr().out.splitlines() if "minicomb" not in line]
-    assert max(map(len, texts)) <= 40, "only a command and a link may go on in the next line"
+        shown = capsys.readouterr().out
+        assert "The exit code is " in shown and "/docs/cli.md" in shown
     assert main(["--version"]) == 0
     assert re.fullmatch(r"minicomb \d+\.\d+\.\d+\S*\n", capsys.readouterr().out)
 
@@ -791,3 +798,13 @@ def test_output_that_cannot_show_our_marks_gets_question_marks(monkeypatch):
     print_all("✓ heron")
     sys.stdout.seek(0)
     assert sys.stdout.read() == "? heron\n"
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), MinicombError()])
+def test_an_error_without_a_text_is_named(error, monkeypatch, capsys):
+    def fail(_):
+        raise error
+
+    monkeypatch.setattr("minicomb.cli.commands.open_record", fail)
+    assert main(["show", "june"]) == 2
+    assert capsys.readouterr().err == f"error: {type(error).__name__}\n"
