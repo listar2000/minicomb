@@ -8,7 +8,7 @@ import operator
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from types import NoneType, UnionType
@@ -24,7 +24,7 @@ _VERSION = version("minicomb")
 SOURCE = "main" if ".dev" in _VERSION else f"v{_VERSION}"
 """The branch or the tag of this version in minicomb's repository."""
 
-_NAMED = ("agent", "llm", "provider", "sandbox")
+_NAMED = ("agent", "llm", "provider", "sandbox", "service")
 """The tables that hold one table for each name."""
 
 _TABLES = ("run", "pipeline", *_NAMED, "trials")
@@ -132,6 +132,14 @@ class LLMSettings:
 
 
 @dataclass(frozen=True)
+class ServiceSettings:
+    name: str = DEFAULT
+    options: Mapping[str, Any] = field(default_factory=dict)
+    pass_env: Sequence[str] = ()
+    """The environment variables that it finds in `self.env`, such as its key."""
+
+
+@dataclass(frozen=True)
 class TrialSettings:
     use: str = "harbor"
     options: Mapping[str, Any] = field(default_factory=dict)
@@ -147,9 +155,13 @@ class Settings:
     providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
     """Those that an agent or an LLM uses."""
     sandboxes: Mapping[str, SandboxSettings] = field(default_factory=dict)
+    services: Mapping[str, ServiceSettings] = field(default_factory=dict)
     trials: TrialSettings = TrialSettings()
     pipeline: Mapping[str, Any] = field(default_factory=dict)
     """Keyword arguments for the pipeline."""
+
+    def service(self, name: str) -> ServiceSettings:
+        return self.services.get(name, ServiceSettings(name))
 
     def agent(self, name: str) -> AgentSettings:
         """The settings of `name`, or of `default` under that name. Raise `SettingsError` when neither exists, or when
@@ -380,6 +392,11 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
                 f"{source}: agent.{name}.pass_env: keys go only to an agent that the settings name; give that agent a "
                 "table of its own, such as [agent.writer], with pass_env in it"
             )
+    services = _each(ServiceSettings, tables, "service", source, folder)
+    for name, service in services.items():
+        _check_variables(service.pass_env, f"{source}: service.{name}.pass_env")
+        if "env" in service.options:  # The record keeps the options as they are, and this could be a key.
+            raise SettingsError(f"{source}: service.{name}.options.env: name the variables in its pass_env instead")
     trials = one(TrialSettings, "trials")
     _check_variables(trials.pass_env, f"{source}: trials.pass_env")
     if "env" in trials.options:  # The record keeps the options as they are, and this could be a key.
@@ -390,6 +407,7 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         llms={name: _with_alias(llm, f"{source}: llm.{name}") for name, llm in llms.items()},
         providers=_to_providers(tables, source),
         sandboxes=sandboxes,
+        services=services,
         trials=trials,
         pipeline=tables.get("pipeline", {}),
     )
@@ -457,6 +475,17 @@ def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> d
                 raise SettingsError(f"{where}.{key}: must be {limit} {number}")
         arguments[key] = folder / value if Path in wanted else value
     return arguments
+
+
+def made_of(kind: Any, table: Mapping[str, Any], where: str) -> Any:
+    """`table` as an object of the dataclass `kind`, or as it is if `kind` is `dict[str, Any]`."""
+    if not is_dataclass(kind):
+        return dict(table)
+    given = _fields(kind, table, where, Path())
+    needed = [each.name for each in fields(kind) if each.default is MISSING and each.default_factory is MISSING]
+    if missing := [name for name in needed if name not in given]:
+        raise SettingsError(f"{where}: {missing[0]} is missing")
+    return kind(**given)
 
 
 def _check_type(value: Any, accepted: Collection[type], where: str) -> None:

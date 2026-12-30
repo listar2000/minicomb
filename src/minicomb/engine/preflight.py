@@ -15,7 +15,7 @@ from dataclasses import fields, replace
 from typing import Any
 from urllib.parse import urlsplit
 
-from minicomb.engine.plugins import Plugins, spec_of
+from minicomb.engine.plugins import Plugins, services, spec_of
 from minicomb.errors import SettingsError
 from minicomb.providers import ProviderSettings
 from minicomb.settings import DEFAULT, AgentSettings, LLMSettings, TrialSettings, built_in
@@ -26,6 +26,8 @@ async def check_settings(plugins: Plugins) -> None:
     settings = plugins.settings
     if settings.trials != TrialSettings() and not _is_own(settings.trials.use):
         plugins.get("trials", "")
+    for name in settings.services.keys() & services.keys():
+        plugins.get("service", name)
     for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
         _check_provider(name, plugins)
     for agent in settings.agents.values():

@@ -71,7 +71,7 @@ class SavedCall:
         """What can be reused of it if only the commits in `there` are left: all of it, or a loop that goes on after an
         earlier reply, or None."""
         replies = [reply for reply in self.replies if reply.base in there and reply.commit in there]
-        if self.outcome != "cut off" and self._needed() <= {*there}:
+        if (self.outcome != "cut off" or not self.replies) and self._needed() <= {*there}:
             return replace(self, replies=replies)
         return self.cut_off(replies) if replies else None
 

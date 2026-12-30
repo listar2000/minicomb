@@ -42,6 +42,10 @@ type EventKind = Literal[
     "trials_started",  # folder: str, in the record, where the trial runner writes
     "solve_ended",  # agent: str, passed: int, valid: int, trials: int
     "trials_ended",  # ended: int, so far, trials: int, in a `solve` that has several; both are 0 when none run any more
+    "service_started",  # agent: str, the name of the service, model: str, empty
+    "service_files",  # folder: str, in the record, where the service writes
+    "service_told",  # text: str, how it goes, in place of the last one
+    "service_ended",
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
     "retry_ended",
     "usage",  # agent and model: str, whose reply or trials it was, input_tokens, output_tokens, cache_read_tokens and
@@ -155,6 +159,10 @@ class ItemState(Spent):
     trials: int = 0
     trials_ended: int = 0
     """How many trials the `solve` that is shown has, and how many of them have ended. Otherwise both are 0."""
+    told: str = ""
+    """What the service that is shown says about how it goes."""
+    waits_outside: bool = False
+    """Whether a service works for it, also when something beside it is shown."""
     waits_for_trials: bool = False
     """Whether a `solve` with several trials runs, also when something beside it is shown."""
     problems: tuple[str, ...] = ()
@@ -199,6 +207,8 @@ class ItemState(Spent):
     _trials: dict[_Reply, tuple[int, int]] = field(default_factory=dict, repr=False)
     """What goes on in each reply, because several can at once, also in one step: whose it is, the text, the retry and
     the trials."""
+    _told: dict[_Reply, str] = field(default_factory=dict, repr=False)
+    """What each service told."""
     _loops: dict[_Call, str] = field(default_factory=dict, repr=False)
     _checks: dict[_Call, bool] = field(default_factory=dict, repr=False)
     _attempts: dict[_Call, tuple[int, int]] = field(default_factory=dict, repr=False)
@@ -238,10 +248,13 @@ class ItemState(Spent):
                 self.attempts_used += 1
                 _set_last(self._attempts, call, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, call, data["agent"])
-            case "reply_started" | "solve_started":
+            case "reply_started" | "solve_started" | "service_started":
+                if event.kind == "service_started":
+                    self._told[reply] = ""
                 _set_last(self._texts, reply, "")
                 _set_last(self._replies, reply, data["agent"])
-            case "reply_ended" | "solve_ended":
+            case "reply_ended" | "solve_ended" | "service_ended":
+                self._told.pop(reply, None)
                 self._replies.pop(reply, None)
                 if call not in self._loops:
                     self._texts.pop(reply, None)
@@ -258,6 +271,9 @@ class ItemState(Spent):
                 self.checks = tuple(data.get("results", ()))
                 _set_last(self._problems, event.step, tuple(data["problems"]))
                 self._forget(*call)  # Or the next attempt starts at once.
+            case "service_told":
+                self._told[reply] = data["text"]
+                _set_last(self._replies, reply, self._replies[reply])
             case "trials_ended":
                 self._trials.pop(reply, None)
                 if data["trials"]:
@@ -292,6 +308,8 @@ class ItemState(Spent):
         self.text = next((text for reply, text in self._texts.items() if reply[: len(shown)] == shown), "")
         self.retrying, self.retry = self._retries.get(shown, (None, 0))
         self.trials, self.trials_ended = self._trials.get(shown, (0, 0))
+        self.told = self._told.get(shown, "")
+        self.waits_outside = bool(self._told)
         self.waits_for_trials = bool(self._trials)
         self.checking = shown[:2] in self._checks and not self.agent
         self.place = Place(shown[0] or "", self.agent, self.attempt, self.attempts, self.checking)
@@ -307,6 +325,7 @@ class ItemState(Spent):
             self._texts,
             self._retries,
             self._trials,
+            self._told,
             self._loops,
             self._checks,
             self._attempts,

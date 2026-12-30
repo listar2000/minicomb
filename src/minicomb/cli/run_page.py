@@ -320,7 +320,7 @@ def _place(step: str, agent: str, attempt: int, attempts: int) -> str:
 
 def doing(item: ItemState) -> Text:
     """What happens in a running item just now."""
-    if item.retrying or item.trials:
+    if item.retrying or item.trials or item.told:
         return Text(retry_or_trials(item), _RETRY[1] if item.retrying else "dim")
     if item.checking:
         return Text("the checks are running", "dim")
@@ -339,13 +339,13 @@ def retry_or_trials(item: ItemState) -> str:
     """Both, when the trials themselves are a retry."""
     trials = f"{item.trials_ended} of {item.trials} trials ended" if item.trials else ""
     retry = f"retry {item.retry}: {clean(item.retrying)}" if item.retrying else ""
-    return "  ".join(part for part in (trials, retry) if part)
+    return "  ".join(part for part in (trials, clean(item.told), retry) if part)
 
 
 def quiet_s(item: ItemState, now: float) -> float:
     """How long nothing has happened in a running item, or 0 if that is not long yet."""
     seconds = now - (item.last_at or now)
-    return seconds if seconds >= _QUIET_S and not item.waits_for_trials else 0
+    return seconds if seconds >= _QUIET_S and not (item.waits_for_trials or item.waits_outside) else 0
 
 
 def quiet_for(item: ItemState, now: float) -> Text:

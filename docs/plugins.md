@@ -11,6 +11,8 @@ Minicomb reaches everything outside it through plug-ins, and you choose them in 
 
 A pipeline never names a plug-in, and the rest of minicomb works the same with each. What is special about one is on its own page.
 
+A [service](services.md) is something else: work outside the sandboxes that a pipeline calls by its name, because each service returns something of its own.
+
 ## Use your own
 
 A plug-in is a class with the attributes and methods of its protocol in [`protocols.py`](../src/minicomb/protocols.py), whose docstrings are the specification. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.

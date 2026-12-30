@@ -237,8 +237,9 @@ class Call:
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
             self.steps |= {*self.saved.steps}
-            start = self.replies[-1]
-            await land_commits(mine, start.base, start.commit)
+            if self.replies:
+                start = self.replies[-1]
+                await land_commits(mine, start.base, start.commit)
         elif self.saved:
             try:
                 result = self._load(self.saved)
@@ -350,6 +351,18 @@ class Call:
         if self.key:
             self.replies.append(SavedReply(*commits(mine), attempts, text))
             await self._save("cut off")
+
+    async def save_start(self, value: Any) -> None:
+        """Save what the same call needs to go on if it is cut off after this, or None if it has to start anew."""
+        if self.key:
+            await self._save("cut off", value)
+
+    def started(self) -> Any:
+        """What `save_start` saved last, also in an earlier run, or None."""
+        if self.saved and self.saved.outcome == "cut off" and not self.replies:
+            with suppress(LookupError):
+                return self._load(self.saved)
+        return None
 
     async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
         """Save it, and return what a later run gets."""
@@ -492,11 +505,11 @@ class Call:
             return
         if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
             self._write_rest(text)
-        if kind in ("reply_started", "solve_started"):
+        if kind in ("reply_started", "solve_started", "service_started"):
             text = self._new_text(next(self.run.replies))
             _text.set(text)
         self.publish(kind, reply=text.reply, **data)
-        if kind in ("reply_ended", "solve_ended"):
+        if kind in ("reply_ended", "solve_ended", "service_ended"):
             _text.set(self._new_text())
 
     def emit_commit(self, made: Committed) -> None:
@@ -544,6 +557,8 @@ def _hash(value: Any) -> str:
 def _version(settings: Settings, table: str) -> str | None:
     """A hash of what a saved call depends on in a table such as `agent.writer`, or None if there is none for it."""
     kind, _, name = table.partition(".")
+    if kind == "service":
+        return _hash(settings.service(name).options)
     try:
         used = settings.agent(name) if kind == "agent" else settings.llm(name)
     except SettingsError:
