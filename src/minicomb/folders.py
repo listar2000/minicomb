@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 import uuid
+from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import NamedTuple
@@ -54,12 +55,17 @@ def content_of(path: Path) -> Content:
         target = os.readlink(path)
         told = os.fsencode(target)
         return Content(len(told), hashlib.sha256(told).hexdigest(), link=target)
-    with path.open("rb") as file:
-        about = os.fstat(file.fileno())
-        hash = hashlib.sha256()
-        while piece := file.read(1 << 20):  # Python 3.9 has no `file_digest`.
-            hash.update(piece)
-        return Content(about.st_size, hash.hexdigest(), bool(about.st_mode & 0o100))
+    hash, about = hashlib.sha256(), path.stat()
+    for piece in pieces_of(path):  # Python 3.9 has no `file_digest`.
+        hash.update(piece)
+    return Content(about.st_size, hash.hexdigest(), bool(about.st_mode & 0o100))
+
+
+def pieces_of(path: str | Path) -> Iterator[bytes]:
+    """The content of a file, a part at a time, so that a large one does not have to fit in memory."""
+    with open(path, "rb") as file:
+        while piece := file.read(1 << 20):
+            yield piece
 
 
 def files_and_links(folder: Path) -> list[str]:

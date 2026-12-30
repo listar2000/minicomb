@@ -46,7 +46,7 @@ from typing import Any
 
 from minicomb.engine import trees
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.store import Store, from_json
+from minicomb.engine.store import Store, from_json, name_of
 from minicomb.engine.trees import File, Tree
 from minicomb.folders import content_of
 from minicomb.patterns import covers
@@ -345,7 +345,9 @@ def _changes(folder: str, shown: Collection[str]) -> tuple[set[str], list[str], 
             files.add(name)
         elif not (stat.S_ISCHR(status.st_mode) and status.st_rdev == 0):
             others.append(name)
-    gone = {name for name in shown if name in covering or any(way in covering for way in trees.around(name))}
+    gone = covering.intersection(shown)
+    if folders := covering & trees.folders_of(shown):
+        gone.update(name for name in shown if any(way in folders for way in trees.around(name)))
     return files, others, gone
 
 
@@ -576,7 +578,7 @@ def _show(folder: str, old: Tree, new: Tree) -> None:
             made = os.open(f"{folder}/{name}", os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
             os.ftruncate(made, file.size)
             os.setxattr(made, "trusted.overlay.metacopy", b"")
-            os.setxattr(made, "trusted.overlay.redirect", os.fsencode(f"/{MC.place(file.hash).name}"))
+            os.setxattr(made, "trusted.overlay.redirect", f"/{name_of(file.hash)}".encode())
             os.close(made)
         os.utime(f"{folder}/{name}", ns=(file.time, file.time), follow_symlinks=False)
 
