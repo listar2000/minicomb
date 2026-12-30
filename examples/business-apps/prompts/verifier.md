@@ -1,6 +1,6 @@
 # Write the verifier of one request
 
-Somebody gets the request in `request.md` and does it with the app in `app/`, by calling its functions with the command `tool`. If the request asks for information, they write it to `/work/answer.json`. Write the program that decides whether the request was done. No person and no model looks at the result after it, so what it says is final.
+Somebody gets the request in `request.md` and does it with the app in `app/`, by calling its functions with the command `tool`. If the request asks for information, they write it to `/work/answer.json`. Today is the `today` in `about.json`. Write the program that decides whether the request was done. No person and no model looks at the result after it, so what it says is final.
 
 Write `tests/verify.py` with this function.
 
