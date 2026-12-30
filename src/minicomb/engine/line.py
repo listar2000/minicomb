@@ -519,9 +519,9 @@ async def digest(files: Workspace | Version, patterns: Patterns = None) -> str:
 
 
 async def missing(ws: Workspace, patterns: Patterns, *, onto: Workspace | None = None) -> list[str]:
-    """The plain names among the patterns with which there is no file, and no folder with a file in it. A link counts if
-    what it leads to is there. With `onto`, that is where `ws` is about to land what the patterns cover, and the answer
-    is for afterwards (A6)."""
+    """The plain names among the patterns, as they are written there, with which there is no file, and no folder with a
+    file in it. A link counts if what it leads to is there. With `onto`, that is where `ws` is about to land what the
+    patterns cover, and the answer is for afterwards (A6)."""
     names = names_in(patterns)
     if not names:
         return []
@@ -537,7 +537,7 @@ async def missing(ws: Workspace, patterns: Patterns, *, onto: Workspace | None =
         except FileProblem:
             return False
 
-    return [name for name in names if not is_there(name)]
+    return [pattern for pattern in patterns or () if pattern.rstrip("/") in names and not is_there(pattern)]
 
 
 async def run_command(mine: Workspace, command: Command) -> Ran:
