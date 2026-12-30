@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from minicomb import Check, CheckResult, check, json_matches, step, verify
+from minicomb import Agent, Check, CheckResult, check, json_matches, step, verify
 from tests.support.world import World
 
 
@@ -140,19 +140,29 @@ async def test_a_file_with_not_a_number_is_not_json(world):
     assert not (await judged(world, json_matches("score.json", limits), {"score.json": '{"score": NaN}'})).passed
 
 
-async def test_a_check_inside_one_that_sees_less_is_an_error_and_not_a_problem(world):
-    @check(sees="page.md")
-    def fits_the_outline(ws):
-        ws.read("page.md")
+@check(sees="page.md")
+def fits_the_outline(ws):
+    ws.read("page.md")
 
+
+@pytest.mark.parametrize(
+    "look",
+    [
+        lambda ws: verify(ws, [fits_the_outline]),
+        lambda ws: Agent("editor").work(ws, "Compare them.", sees=["page.md", "outline.md"], writes=()),
+    ],
+    ids=["check", "agent"],
+)
+async def test_what_sees_more_than_the_check_around_it_is_an_error_and_not_a_problem(world, look):
     @check(sees="outline.md")
     async def good(ws):
-        await verify(ws, [fits_the_outline])
+        await look(ws)
 
     @step
     async def pipeline(ws):
         await verify(ws, [good])
 
+    world.agent("editor", [])
     item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
 
     assert item.status == "failed" and "`sees`" in item.reason
