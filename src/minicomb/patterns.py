@@ -27,6 +27,17 @@ def checked(patterns: str | Sequence[str] | None) -> Patterns:
     return tuple(_checked(pattern) for pattern in ([patterns] if isinstance(patterns, str) else patterns))
 
 
+def below(folder: str, patterns: Patterns) -> Patterns:
+    """The same patterns for whoever stands outside `folder`, which is a plain name or `.`."""
+    if folder == ".":
+        return patterns
+    if patterns is None:
+        return (f"{folder}/",)
+    # Patterns that only leave something out add everything first, and here that is what is in the folder.
+    adding = (f"{folder}/",) if patterns and all(pattern.startswith("!") for pattern in patterns) else ()
+    return (*adding, *(f"!{folder}/{p[1:]}" if p.startswith("!") else f"{folder}/{p}" for p in patterns))
+
+
 def covers(patterns: Patterns, name: str) -> bool:
     if patterns is None:
         return True
@@ -142,16 +153,28 @@ def _ways(pattern: str) -> tuple[tuple[str, ...], ...]:
 
 def _meet(one: Sequence[str], other: Sequence[str]) -> bool:
     """Whether some text fits both."""
-
-    @functools.lru_cache(None)
-    def meet(i: int, j: int) -> bool:
+    seen, todo = set(), [(0, 0)]
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
         if i == len(one) or j == len(other):
-            return all(token in (_ANY, _PART) for token in (*one[i:], *other[j:]))
+            if all(token in (_ANY, _PART) for token in (*one[i:], *other[j:])):
+                return True
+            continue
         a, b = one[i], other[j]
-        if a in (_ANY, _PART) or b in (_ANY, _PART):
-            skip_a = a in (_ANY, _PART) and (meet(i + 1, j) or ((a == _ANY or b != "/") and meet(i, j + 1)))
-            skip_b = b in (_ANY, _PART) and (meet(i, j + 1) or ((b == _ANY or a != "/") and meet(i + 1, j)))
-            return skip_a or skip_b
-        return a == b and meet(i + 1, j + 1)
-
-    return meet(0, 0)
+        if a not in (_ANY, _PART) and b not in (_ANY, _PART):
+            if a == b:
+                todo.append((i + 1, j + 1))
+            continue
+        # A token stands for nothing, or takes in what the other side has next.
+        if a in (_ANY, _PART):
+            todo.append((i + 1, j))
+        if b in (_ANY, _PART):
+            todo.append((i, j + 1))
+        if a == _ANY or (a == _PART and b != "/"):
+            todo.append((i, j + 1))
+        if b == _ANY or (b == _PART and a != "/"):
+            todo.append((i + 1, j))
+    return False

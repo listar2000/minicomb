@@ -52,7 +52,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **W5.** Links are kept as links, wherever they lead. Pipes, sockets and devices never get into a commit, and `left_out` names them.
 - **W6.** Of a file's mode, only whether its owner can execute it is kept. Its times are not kept. An empty folder may come and go, so nothing may depend on one.
 - **W7.** A turn that changed nothing makes no new commit.
-- **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, the commit's counts.
+- **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts.
 - **W9.** A key that minicomb knows never gets into a commit, on no way: neither in a content nor in a name or in what a link leads to. It is replaced, as it is in the record, and the next turn finds the replaced text.
 
 ## Who may write what
@@ -62,7 +62,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **A3.** When the pipeline's own code changes or removes a file that was there when its step began, and that the step does not write, that is a mistake in the pipeline, and it raises at once.
 - **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, reading anything else is a mistake in the pipeline, and it raises.
 - **A5.** Without `writes`, an agent and a step may write everything, and a check, a judge and `ws.run` nothing.
-- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A pattern with `*` may match nothing. For a command and a check, nothing has to exist.
+- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is there. A pattern with `*` may match nothing. For a command and a check, nothing has to exist.
 - **A7.** Each plain name in the `sees` of an agent has to exist when the call starts. In a rubric, a pattern that covers nothing is a problem, and the judge is not asked.
 
 ## Commits, lines and landing
@@ -74,7 +74,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **C5.** If one of these files is different in the outer line than in both the base and the end, or if it would be where another one needs a folder, landing raises and changes nothing.
 - **C6.** Reading where a line stands, changing or landing on it, and moving its end are one operation. On one line, these happen one after the other.
 - **C7.** A call starts from where the line stands when it begins to run. So calls started in one `gather` or `TaskGroup` start from the same commit.
-- **C8.** Calls that run at the same time on one line may not overlap in what they write, and for a loop this includes what its checks write. The second one raises `WorkspaceBusy` before it does anything. A call that writes nothing never disturbs another.
+- **C8.** Calls that run at the same time on one line may not overlap in what they write, and for a loop this includes what its checks write. The second one raises `WorkspaceBusy` before it does anything. A call that writes nothing never disturbs another. The checks of one group may overlap, and then C5 decides.
 - **C9.** What a loop's checks wrote lands with the loop.
 - **C10.** What the pipeline's own code writes may be collected, and becomes a commit before anybody else could notice that it is not one yet.
 
@@ -91,7 +91,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that was complete when it began, and no other.
 - **F2.** After each commit, a save starts in the background. There is one at a time. An older save is deleted only after the ID of the newer one is in the record.
 - **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed.
-- **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The call waits until the item's task is cancelled, and then it ends, also if it is one that is otherwise carried to its end. Trials and other work that is not on the machine may finish first, and is saved. After the loss, nothing else is saved or counts as the item's result.
+- **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed. Until then, a call on the machine waits. After the loss, nothing else is saved or counts as the item's result.
 - **F5.** An item fails if it was started three times, and at the last two starts had no more finished calls and turns to reuse than at the one before.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Until a save holds them, commits that were made on this computer stay in the record. While they go over to a machine, every other operation on the history waits.

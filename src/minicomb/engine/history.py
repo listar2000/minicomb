@@ -156,8 +156,8 @@ class History(Protocol):
     `read` and `Write` follow one too, and `Copy` and `Bring` take the link itself. A pattern follows none.
 
     Whatever breaks off on the way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the
-    turn may be sent again. On a machine that is lost, every call waits until its task is cancelled, except `close`,
-    which returns at once.
+    turn may be sent again. On a machine that is lost, every call waits until its task is cancelled or the history is
+    closed, and then raises `CancelledError`. `close` returns at once.
     """
 
     async def begin(self, files: Path | None, id: CommitId) -> CommitId:
@@ -205,7 +205,8 @@ class History(Protocol):
     ) -> Committed:
         """Make the commit `id`: what changed from `base` to `end` and is covered by `only`, on top of `onto`. The
         patterns and the names in the answer are relative to `folder`, and nothing outside it lands. `changed` names
-        what landed, and `left_out` what `only` does not cover.
+        what landed. What `only` does not cover is in `put_back` if `onto` has it in another version, and otherwise in
+        `left_out`.
 
         If `onto` is `base` and all of it lands, the commit is `end` itself, and if nothing lands, it is `onto`. Raise
         `WorkspaceBusy`, naming the files, when one that has to land is different in `onto` than in both `base` and
