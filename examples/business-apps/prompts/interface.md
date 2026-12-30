@@ -1,6 +1,6 @@
 # Design the app's functions
 
-`app/schema.sql` is the database of the app that `scenario.json` describes. Its users will ask for what is in `requests.json`, and somebody will do that by calling functions. Write the list of these functions to `interface.json`, in the format of `interface.schema.json`. Leave the other files as they are.
+`app/schema.sql` is the database of the app that `scenario.json` describes. Its users will ask for what is in `requests.json`, and somebody will do that by calling functions. Write the list of these functions to `interface.json`, in the format of `interface.schema.json`.
 
 - **As few as the requests need, each for one thing.** Prefer small functions that can be combined, such as finding, reading, creating and updating one kind of record. No function does a whole request, or answers a question that only one request asks.
 - **Nothing is missing.** Go through the requests part by part. For each thing that somebody is asked to do or to find out, there is a function that does it or shows it.

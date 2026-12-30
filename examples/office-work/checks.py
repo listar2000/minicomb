@@ -1,12 +1,12 @@
-"""What code can decide about a task before a judge reads it. With `unchanged` and the format of the rubric, these are
-the eight validators of the quality gate."""
+"""What code can decide about a task before a judge reads it. With the format of the rubric, and minicomb's own look
+for a part that is missing, these are the eight validators of the quality gate."""
 
 import json
 import re
 from itertools import pairwise
 from pathlib import PurePosixPath
 
-from minicomb import Workspace, check, open_sandbox
+from minicomb import check
 
 REQUEST = "task/instruction.md"
 REFERENCES = "task/environment/files/"
@@ -22,7 +22,7 @@ TELLTALE = re.compile(r"\b(rubrics?|grad(?:er|ed|ing)|golden|benchmark|criteri(?
 
 
 @check
-def two_to_five_references(ws: Workspace, seed: str):
+def two_to_five_references(ws, seed: str):
     names = ws.files(REFERENCES)
     if not 2 <= len(names) <= 5:
         yield f"{REFERENCES} has {len(names)} files. The seed and one to four more documents belong there."
@@ -35,7 +35,7 @@ def two_to_five_references(ws: Workspace, seed: str):
 
 
 @check
-def request_reads_like_one(ws: Workspace):
+def request_reads_like_one(ws):
     request = ws.read(REQUEST)
     if not 50 <= len(request.split()) <= 600:
         yield f"{REQUEST} has {len(request.split())} words; a manager's request has 50 to 600"
@@ -47,7 +47,7 @@ def request_reads_like_one(ws: Workspace):
 
 
 @check
-def rubric_is_weighted(ws: Workspace, facts: float):
+def rubric_is_weighted(ws, facts: float):
     """Code can look up at least the share `facts` of the points, and each file has at least half of an even share."""
     rubric = ws.json(RUBRIC)
     handed_in = [PurePosixPath(name).name for name in ws.files(GOLDEN)]
@@ -95,28 +95,24 @@ def rubric_is_weighted(ws: Workspace, facts: float):
         yield f"{RUBRIC}: criteria with a `check` have {by_code} of {total} points; they need at least {facts:.0%}"
 
 
-@check(keeps="text/")
-async def every_file_opens(ws: Workspace):
+@check(writes="text/")
+def every_file_opens(ws):
     """Leaves each document as text in `text/`, and beside them which facts code finds, for whoever reads next."""
     ws.remove("text/")
-    office = f"python3 /work/{READER}"
-    async with open_sandbox() as sandbox:
-        await sandbox.upload(ws.path, "/work")
-        for folder, into in ((REFERENCES, "references"), (GOLDEN, "deliverables")):
-            read = await sandbox.exec(f"{office} text /work/{folder} /work/text/{into}", timeout_s=600)
-            if read.exit_code:
-                yield f"A file in {folder} does not open: {read.stderr.strip()[-600:]}"
-            for error in read.stdout.splitlines():
-                yield f"{folder}{error}"
-            facts = await sandbox.exec(f"{office} facts /work/{RUBRIC} /work/{folder}", timeout_s=600)
-            if facts.exit_code:
-                yield f"The checks in {RUBRIC} do not run on {folder}: {facts.stderr.strip()[-600:]}"
-            await sandbox.exec(f"cat > /work/text/facts-{into}.json", stdin=facts.stdout)
-        await sandbox.download("/work/text", ws.path / "text")
+    for folder, into in ((REFERENCES, "references"), (GOLDEN, "deliverables")):
+        read = ws.run(f"python3 {READER} text {folder} text/{into}", writes="text/", timeout_s=600)
+        if read.exit_code:
+            yield f"A file in {folder} does not open: {read.stderr.strip()[-600:]}"
+        for error in read.stdout.splitlines():
+            yield f"{folder}{error}"
+        facts = ws.run(f"python3 {READER} facts {RUBRIC} {folder}", timeout_s=600)
+        if facts.exit_code:
+            yield f"The checks in {RUBRIC} do not run on {folder}: {facts.stderr.strip()[-600:]}"
+        ws.write(f"text/facts-{into}.json", facts.stdout)
 
 
 @check
-def facts_tell_good_from_bad(ws: Workspace):
+def facts_tell_good_from_bad(ws):
     """Code finds each fact in the golden deliverables, and few of them in the references, where they need no work."""
     criteria = {each["id"]: each for each in ws.json(RUBRIC)["criteria"] if "check" in each}
     golden, copied = ws.json("text/facts-deliverables.json"), ws.json("text/facts-references.json")
@@ -136,7 +132,7 @@ def facts_tell_good_from_bad(ws: Workspace):
 
 
 @check
-def nothing_is_given_away(ws: Workspace):
+def nothing_is_given_away(ws):
     request = ws.read(REQUEST)
     for each in ws.json(RUBRIC)["criteria"]:
         number = abs(each.get("check", {}).get("number", 0))  # A loss is often written without a sign.
