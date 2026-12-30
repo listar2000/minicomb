@@ -134,8 +134,9 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
 
     run_trials = FakeTrialRunner.run
     monkeypatch.setattr(FakeTrialRunner, "run", run_and_tell)
-    for agent in ("writer", "painter", "solver"):
+    for agent in ("writer", "painter"):
         world.agent(agent, looks(agent))
+    world.agent("solver")
     world.llm("editor", looks("editor"))
     world.trials(looks("trial", 1))
     command = Command(str(Path.cwd()), ("run", "guide.py:guide"))

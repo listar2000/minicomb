@@ -102,7 +102,7 @@ async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_g
     own = '[provider.proxy]\nuse = "tests.support.fakes:FakeEndpoint"\n'
     await check(f'{own}url = "http://localhost:9/v1"\n{WRITER}')
     pytest.importorskip("harbor")
-    for harness in "terminus-2", "codex":
+    for harness in "terminus-2", "codex", "harbor.agents.installed.pi:Pi":
         await check(f'{own}{WRITER}service = "harbor"\nharness = "{harness}"')
 
 

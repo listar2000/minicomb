@@ -49,6 +49,8 @@ async def check_settings(plugins: Plugins) -> None:
 def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when the agent cannot work with its harness, its sandbox and `provider`."""
     try:
+        if agent.service:
+            raise SettingsError(f'only {agent.service} can run it, because its table has `service = "{agent.service}"`')
         sandbox = plugins.settings.sandbox(agent.sandbox)
         if not _is_own(agent.harness):
             _ask(plugins.get("harness", agent.harness), agent, provider)

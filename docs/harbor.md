@@ -157,7 +157,7 @@ The steps of a solver appear when its trial has ended. To follow them earlier, a
 
 ## When a run is interrupted
 
-The trials that have ended are kept, and the same command runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you gave the solver's provider another address, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
+The trials that have ended are kept, and the same command runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you changed the address of the solver's provider, its key or one in `pass_env`, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
 
 When only minicomb was killed, its Harbor goes on. The next run waits for it, and uses what it made.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -93,7 +94,7 @@ class HarborRunner:
 
     def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
         """Harbor itself checks the options of its agents."""
-        if solver.harness not in (names := AgentFactory.registered_names()):
+        if ":" not in solver.harness and solver.harness not in (names := AgentFactory.registered_names()):
             raise SettingsError(f'Harbor has no agent "{solver.harness}"; {instead(solver.harness, names)}')
         # A plug-in of someone's own may give the address only later. Harbor takes none for a wrong one.
         reached = provider if provider.url else replace(provider, url="https://not.known.yet")
@@ -122,33 +123,18 @@ class HarborRunner:
         *,
         times: int,
         out: Path,
-        on_ended: Callable[[int], None] | None = None,
+        forget: Callable[[], None],
+        on_ended: Callable[[int], None] = lambda _: None,
     ) -> Sequence[Trial]:
-        """Run the trials, or go on with those that an earlier start of the same call left in `out`."""
-        out.mkdir(parents=True, exist_ok=True)
+        """Run the trials, or go on with those that an earlier start of the same call left in `out`. If they cannot be
+        used, `forget` has to remove `out` and all that came after it."""
         out = out.resolve()  # Harbor's own folder for the job, so that `harbor view` can show it.
-        await _let_end(out)
+        for log in out.parent.glob("*/harbor.log"):
+            await _let_end(log)
         # Harbor may write into the task, and to go on, it has to find it at the same place.
         copy = out.with_name(f"{out.name}-task")
-        await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
-        await in_thread(partial(shutil.copytree, task, copy, symlinks=True))
-        try:
-            return await self._run(copy, solver, endpoint, times, out, on_ended or (lambda _: None))
-        finally:
-            await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
-
-    async def _run(
-        self,
-        task: Path,
-        solver: AgentSettings | None,
-        endpoint: Endpoint | None,
-        times: int,
-        out: Path,
-        on_ended: Callable[[int], None],
-    ) -> Sequence[Trial]:
-        before = _job_before(out)
-        [agent] = before.get("agents") or [{}]
-        key_name = agent.get("model_api_key_name") or f"MINICOMB_KEY_{secrets.token_hex(8)}"
+        [before] = _job_before(out).get("agents") or [{}]
+        key_name = before.get("model_api_key_name") or f"MINICOMB_KEY_{secrets.token_hex(8)}"
         job = {
             "n_concurrent_trials": times,
             **self._job,
@@ -156,14 +142,37 @@ class HarborRunner:
             "job_name": out.name,
             "n_samples": times,
             "agents": [_agent(solver, endpoint, key_name, limited=_has_time_limit(task))],
-            "tasks": [{"path": str(task)}],
+            "tasks": [{"path": str(copy)}],
         }
         written = json.dumps(job, indent=2)
+        keys = json.dumps([endpoint and endpoint.key, sorted(self._env.items())])
         # Harbor goes on with all that the old job says. So with another address, that would get the key of the new one.
-        goes_on = before == json.loads(written)
-        if not goes_on:
-            await in_thread(partial(_empty, out))
-        (out / "job.json").write_text(written)
+        # And only the keys of now are replaced in what the trials leave.
+        goes_on = _job_before(out) == json.loads(written) and await in_thread(partial(_had_keys, out, keys))
+        if goes_on:
+            await in_thread(partial(_drop_half_results, out))
+        else:
+            await in_thread(forget)
+            out.mkdir(parents=True)
+            await in_thread(partial(_note_keys, out, keys))
+            (out / "job.json").write_text(written)
+        await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
+        await in_thread(partial(shutil.copytree, task, copy, symlinks=True))
+        try:
+            return await self._run(solver, endpoint, key_name, times, out, goes_on, on_ended)
+        finally:
+            await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
+
+    async def _run(
+        self,
+        solver: AgentSettings | None,
+        endpoint: Endpoint | None,
+        key_name: str,
+        times: int,
+        out: Path,
+        goes_on: bool,
+        on_ended: Callable[[int], None],
+    ) -> Sequence[Trial]:
         # Without a key, Harbor would look for one in variables such as OPENAI_API_KEY and send it to this endpoint.
         key = (endpoint.key if endpoint else None) or "no-key-needed"
         variables = {
@@ -180,7 +189,7 @@ class HarborRunner:
         if code < 0:
             raise TransientError(f"Harbor stopped with exit code {code}: {printed}")
         if code and goes_on:
-            await in_thread(shutil.rmtree, out)
+            (out / "keys").unlink()  # So the next try starts anew.
             raise TransientError(f"Harbor could not go on with the trials of an earlier start: {printed}")
         # Harbor makes this file when it has accepted everything but the task, and what a service needs installed.
         if code and (not (out / "job.log").exists() or "MissingExtraError" in printed):
@@ -256,19 +265,41 @@ def _job_before(out: Path) -> dict[str, Any]:
         return {}
 
 
-def _empty(folder: Path) -> None:
-    for left in folder.iterdir():
-        shutil.rmtree(left) if left.is_dir() and not left.is_symlink() else left.unlink()
+def _drop_half_results(out: Path) -> None:
+    """Harbor repeats a trial with half a result, but leaves that one there too."""
+    for result in out.glob("*/result.json"):
+        try:
+            json.loads(result.read_bytes())
+        except ValueError:
+            shutil.rmtree(result.parent)
 
 
-async def _let_end(out: Path) -> None:
-    """Wait for a Harbor that still works in `out`, because minicomb was killed and Harbor was not. It holds a lock on
-    its log for as long as it runs."""
-    with (out / "harbor.log").open("ab") as log:
+def _note_keys(out: Path, keys: str) -> None:
+    """Leave a trace of the keys that a job has. It can only be compared: a random salt and a slow hash."""
+    salt = secrets.token_bytes(16)
+    (out / "keys").write_text(f"{salt.hex()} {_hash(keys, salt)}")
+
+
+def _had_keys(out: Path, keys: str) -> bool:
+    try:
+        salt, noted = (out / "keys").read_text().split()
+        return secrets.compare_digest(noted, _hash(keys, bytes.fromhex(salt)))
+    except (OSError, ValueError):
+        return False
+
+
+def _hash(keys: str, salt: bytes) -> str:
+    return hashlib.scrypt(keys.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+
+
+async def _let_end(log: Path) -> None:
+    """Wait for a Harbor that still writes `log`, because minicomb was killed and Harbor was not. It holds a lock on
+    it for as long as it runs."""
+    with log.open("ab") as opened:
         async with asyncio.timeout(_LIMIT_S):
             while True:
                 try:
-                    return fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     await asyncio.sleep(_LOOK_AGAIN_S)
 

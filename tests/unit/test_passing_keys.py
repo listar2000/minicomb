@@ -231,7 +231,7 @@ class TellingTrials:
 
     def check(self, *_): ...
 
-    async def run(self, task, solver, endpoint, *, times, out, on_ended):
+    async def run(self, task, solver, endpoint, *, times, out, forget, on_ended):
         told = f"{self._env[NAME]} and {endpoint.key}"
         write_files(out, {"trial/agent.log": told})
         if (task / "broken").exists():

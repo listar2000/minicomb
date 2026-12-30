@@ -384,9 +384,10 @@ class FakeTrialRunner:
         *,
         times: int,
         out: Path,
+        forget: Callable[[], None],
         on_ended: Callable[[int], None] | None = None,
     ) -> Sequence[Trial]:
-        shutil.rmtree(out, ignore_errors=True)  # An interrupted start may have left some. This one repeats them.
+        forget()  # An interrupted start may have left some. This one repeats them.
         return await asyncio.gather(*(self._trial(task, solver, endpoint, out) for _ in range(times)))
 
     async def _trial(self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, out: Path) -> Trial:

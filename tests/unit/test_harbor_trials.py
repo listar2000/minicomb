@@ -3,8 +3,10 @@
 import asyncio
 import itertools
 import json
+import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
+from functools import partial
 from typing import Any
 
 import pytest
@@ -69,7 +71,17 @@ def run(tmp_path, monkeypatch):
         write_files(task, files)
         out = tmp_path / "out" / ("again" if again else str(next(numbers)))
         runner = HarborRunner(**options)
-        return list(await runner.run(task, SOLVER, endpoint, times=2, out=out, on_ended=on_ended))
+        return list(
+            await runner.run(
+                task,
+                SOLVER,
+                endpoint,
+                times=2,
+                out=out,
+                forget=partial(shutil.rmtree, out, ignore_errors=True),
+                on_ended=on_ended or (lambda _: None),
+            )
+        )
 
     return run
 
@@ -471,6 +483,28 @@ async def test_harbor_goes_on_with_the_trials_that_an_interruption_left(run, tmp
     (started, task, *first), (resumed, same, *second) = seen_in(tmp_path)
     assert (started, resumed, same) == ("run", "job", task)
     assert first == second == [True, "https://models.example/v1", KEY], "a new copy of the task each time"
+
+
+async def test_harbor_repeats_a_trial_whose_result_is_only_half_there(run, tmp_path):
+    with pytest.raises(TransientError):
+        await run(CUT_OFF, again=True)
+    (tmp_path / "out" / "again" / "task__0" / "result.json").write_text("{")
+    (tmp_path / "out" / "again" / "task__0").rename(tmp_path / "out" / "again" / "task__cut")
+
+    assert [trial.reward for trial in await run(result({"reward": 1}), again=True)] == [1, 1]
+
+
+async def test_with_another_key_no_trial_is_left_that_may_show_the_old_one(run, tmp_path, monkeypatch):
+    with pytest.raises(TransientError):
+        await run(CUT_OFF, again=True, env={"TOKEN": "one"})
+    noted = "".join(path.read_text() for path in (tmp_path / "out" / "again").rglob("*") if path.is_file())
+    assert KEY not in noted
+
+    another = OpenAIEndpoint(ENDPOINT.url, "sk-another-0123456789")
+    for reward, changed in (1, {"env": {"TOKEN": "two"}}), (0.25, {"env": {"TOKEN": "two"}, "endpoint": another}):
+        trials = await run(NOTE + result({"reward": reward}), again=True, **changed)
+        assert [trial.reward for trial in trials] == [reward, reward]
+    assert [command for command, *_ in seen_in(tmp_path)] == ["run"] * 3
 
 
 async def test_the_key_of_another_address_never_goes_to_the_old_one(run, tmp_path):

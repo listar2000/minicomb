@@ -131,7 +131,8 @@ class World:
         """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
         `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
-        settings = {"service": "harbor", **settings} if name in ("solver", "attacker") else settings
+        if name in ("solver", "attacker") and script is None:  # Harbor runs it, so it has no script here.
+            settings = {"service": "harbor", **settings}
         table = {"harness": "", "model": f"{name}/1", "provider": "fake", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
 

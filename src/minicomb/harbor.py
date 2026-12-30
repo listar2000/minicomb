@@ -133,16 +133,31 @@ class Harbor(Service[dict[str, Any]]):
         def on_ended(ended: int) -> None:
             job.tell(f"{len(before.trials) + ended} of {len(before.trials) + count} trials ended")
 
-        trials = await self._runner.run(job.folder, settings, endpoint, times=count, out=out, on_ended=on_ended)
+        trials = await self._runner.run(
+            job.folder,
+            settings,
+            endpoint,
+            times=count,
+            out=out,
+            forget=partial(_forget, job.out, first),
+            on_ended=on_ended,
+        )
         counted = out / "counted"  # The cost of a batch that ended before an interruption is in the record already.
-        if settings and not counted.exists():
-            job.spent(settings, *(trial.usage for trial in trials))
+        if settings:
+            job.spent(settings, *(() if counted.exists() else (trial.usage for trial in trials)))
             counted.touch()
         return [await _keep(trial, job.out, n) for n, trial in enumerate(trials, first)]
 
 
 solve = Harbor()
 """Have a solver try a Harbor task: `trials = await solve(ws.at("task"), solver, times=4)`. See `Harbor.run`."""
+
+
+def _forget(out: Path, first: int) -> None:
+    """Remove what an earlier start left of trial `first` and all after it: they were there only because of it."""
+    for left in (*out.glob("trial-*"), *out.glob("jobs/from-*")):
+        if int(left.name.split("-")[1]) >= first:
+            shutil.rmtree(left)
 
 
 async def _keep(trial: Trial, out: Path, number: int) -> Trial:

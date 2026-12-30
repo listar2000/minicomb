@@ -311,6 +311,69 @@ async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeyp
         assert not world.state.some_cost_unknown, "the task's own solution costs nothing"
 
 
+async def test_trials_that_were_counted_before_an_interruption_add_no_cost(world, monkeypatch):
+    class Finished(FakeTrialRunner):
+        """It has all its trials already when it is asked again."""
+
+        ran = ()
+
+        async def run(self, *args, **options):
+            self.ran = self.ran or await super().run(*args, **options)
+            return self.ran
+
+    broken = [TransientError("the disk is full")]
+
+    async def keep(*args):
+        if broken:
+            raise broken.pop()
+        return await kept(*args)
+
+    kept = harbor._keep
+    monkeypatch.setattr(harbor, "_keep", keep)
+    monkeypatch.setattr(harbor, "_runner_class", lambda: Finished)
+    let_trials_spend(monkeypatch, Usage(100, 10, 0.5), Usage(100, 10, 0.5))
+    world.agent("solver")
+    world.trials([1.0, 1.0])
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, Agent("solver"), times=2)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert item.status == "done", item.reason
+    assert (world.state.cost_usd, world.state.some_cost_unknown) == (1.0, False)
+
+
+async def test_trials_that_start_anew_leave_no_replacement_of_an_earlier_start(world):
+    world.agent("solver")
+    stopped = TransientError("the platform is full")
+    rewards = [1.0, None, None]
+    world.trials(lambda _: rewards.pop(0) if rewards else stopped)
+
+    @step
+    async def pipeline(ws):
+        ran = await solve(ws, Agent("solver"), times=2, replacements=2)
+        return sorted({path.split("/")[0] for path in await ran.logs.files("trial-*/**")})
+
+    assert (await world.run_one(pipeline, TASK)).status == "failed"
+    assert list(world.out.glob("services/harbor/*/trial-3"))
+    rewards += [1.0, 1.0]
+
+    item = await world.run_one(pipeline, TASK)
+    assert item.value == ["trial-1", "trial-2"], item.reason
+
+
+async def test_an_agent_of_a_service_does_not_work_in_a_sandbox_of_minicomb(world):
+    world.agent("writer", ["Done."], service="harbor")
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write it.")
+
+    assert "agent.writer: only harbor can run it" in (await world.run_one(pipeline, TASK)).reason
+
+
 @pytest.mark.parametrize("usage", [None, Usage(100, 10, None)], ids=["nothing known", "cost unknown"])
 async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete(world, monkeypatch, usage):
     let_trials_spend(monkeypatch, usage, Usage(100, 10, 0.5))
