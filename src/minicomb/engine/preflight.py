@@ -118,8 +118,10 @@ def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
         check_agent(agent, provider, plugins)
     except SettingsError as error:
         if problem := _why_no_solver(agent, provider, plugins):
-            is_known = agent.harness in built_in("harness")
-            raise SettingsError(str(error) if is_known else f"{error}. For a solver: {problem}") from None
+            if agent.harness in built_in("harness"):
+                raise
+            told = str(error).removeprefix(f"agent.{agent.name}: ")
+            raise SettingsError(f"agent.{agent.name}: {problem}. If it is no solver: {told}") from None
 
 
 def _why_no_solver(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> str:

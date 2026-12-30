@@ -72,7 +72,7 @@ STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
 
 NOT_FOUND = "exit code: 127"
-"""What BuildKit says when the image lacks the program of a command, such as bash. That stays so."""
+"""What BuildKit says when the image lacks a program, such as bash, or cannot run it. That stays so."""
 
 FAILED = re.compile(r"^#(\d+) ERROR: ", re.MULTILINE)
 """How BuildKit says in its log which step failed."""
@@ -132,9 +132,9 @@ class DockerProvider:
             asked = subprocess.run(["docker", "info", "--format", "{{.NCPU}}"], capture_output=True, text=True)
         except FileNotFoundError:
             raise SettingsError(NO_DOCKER) from None
-        if asked.returncode:
+        if not (cpus := int(asked.stdout.strip() or 0)):  # Docker 26 says 0 when nothing answers it.
             raise SettingsError(f"docker: {asked.stderr.strip()}")
-        return int(asked.stdout)
+        return cpus
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         _check_network(spec)

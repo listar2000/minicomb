@@ -65,7 +65,7 @@ curl -fsSL "https://github.com/earendil-works/pi/releases/download/v{VERSION}/pi
     tar -xz -C /opt
 if ! /opt/pi/pi --version; then
     echo "Pi does not run in this image. It needs glibc, which Alpine, for example, does not have." >&2
-    exit 1
+    exit 127  # As when there is no such program, so that nobody tries again.
 fi
 cat > /opt/pi/minicomb.ts << 'END'
 {Path(__file__).with_name("pi_extension.ts").read_text()}
