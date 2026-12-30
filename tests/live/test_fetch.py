@@ -96,7 +96,7 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         assert [version["made_by"] for version in versions] == ["input", "command", "turn", "turn"]
         pages = []
         for version in versions:
-            is_here = (record.path / "items" / id / "history" / version["id"]).exists()
+            is_here = (record.history(id) / version["id"]).exists()
             assert is_here != provider.mounts
             started, to = time.monotonic(), Path(f"{id}-{version['id'][:7]}")
             assert main(["fetch", "june", id, version["id"][:7], "--to", str(to)]) == 0

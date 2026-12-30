@@ -158,6 +158,10 @@ class Record:
         """Every version of an item's files, in the order they were made, also those of attempts that were rejected."""
         return Parts(id, self.events()).versions
 
+    def history(self, id: str) -> Path:
+        """The folder with those commits of an item that are on this computer, for `engine/plain.py`."""
+        return self.path / "items" / id / _HISTORY
+
     def save(self, id: str) -> Save | None:
         """The last save of an item's history, or None if it has none, as when its history lies in the record."""
         return _kept(self.path / "items" / id).save
@@ -337,7 +341,7 @@ class ItemWriter:
 
     def __init__(self, folder: Path, secrets: Secrets) -> None:
         self.id = folder.name
-        self.history = folder / "history"
+        self.history = folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
         self._folder = folder
         self._results = folder.parents[1] / "results" / self.id
@@ -605,7 +609,7 @@ def steps_in(path: str) -> set[str]:
 RESULTS, WORKSPACE, LAST_ATTEMPT, CALLS = "results", "workspace", "last-attempt", "calls"
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
-_CALL, _MACHINE = "call.json", "machine.json"
+_CALL, _MACHINE, _HISTORY = "call.json", "machine.json", "history"
 
 
 def _lock(file: BinaryIO, kind: int) -> bool:

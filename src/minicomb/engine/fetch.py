@@ -37,7 +37,7 @@ async def fetch(record: Record, id: str, version: str, to: Path) -> list[str]:
     commit = _find(record, id, version)
     if to.exists() and not (to.is_dir() and next(to.iterdir(), None) is None):
         raise SettingsError(f"{to} is not an empty folder; name another one")
-    kept, left = record.path / "items" / id / "history" / commit, set[str]()
+    kept, left = record.history(id) / commit, set[str]()
     if kept.is_dir():
         await in_thread(plain.fetch, kept, None, to)
     else:
