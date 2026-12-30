@@ -191,8 +191,7 @@ class _View:
     async def move(self, to: CommitId) -> None:
         async with self._lock:
             if self._has_begun:
-                await self._look()
-                self._files = {}  # Nobody knows what the turn did to them.
+                await self._end_turn(trees.new_id())  # Nobody asks for this commit, only for what lies beside it.
             await self._show(to)
 
     async def close(self) -> None:
@@ -257,8 +256,7 @@ class _View:
         except TimeoutError as error:
             raise TransientError(f"what a turn left running did not end within {_LIMIT_S} seconds") from error
 
-    async def _look(self) -> None:
-        """End all of the turn, and note when that was, and what it left that is no file, folder or link."""
+    async def _end_turn(self, id: CommitId) -> Committed:
         await self._home.reach(self._end_all)
         found = await self._home.reach(lambda: self._sandbox.exec(_LOOK, timeout_s=_LIMIT_S))
         if found.exit_code:
@@ -266,9 +264,6 @@ class _View:
         ended, names = found.stdout.split("\n", 1)
         self._ended = int(ended)
         self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(names).split(b"\0")[:-1]}
-
-    async def _end_turn(self, id: CommitId) -> Committed:
-        await self._look()
         if self._no_files:
             await self._home.reach(
                 lambda: self._sandbox.exec(f"{_NO_FILES} -delete", cwd=WORKSPACE, timeout_s=_LIMIT_S)
