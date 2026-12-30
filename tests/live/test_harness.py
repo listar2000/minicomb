@@ -19,7 +19,7 @@ from minicomb.engine.runner import run_pipeline
 from minicomb.errors import MinicombError, TransientError
 from minicomb.pipeline.harness import HarnessChat, setup_of
 from minicomb.plugins.endpoint import OpenAIEndpoint
-from minicomb.protocols import WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
+from minicomb.protocols import MEMORY, WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, SandboxSettings, Settings, load_plugin
 from tests.live import scripted_model
@@ -36,6 +36,8 @@ URL = f"http://127.0.0.1:{scripted_model.PORT}/v1"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
+CHAT = {"pi": "x-session-affinity", "claude-code": "x-claude-code-session-id"}
+"""The header in which each program says to which chat a request belongs. CLIProxyAPI knows both."""
 CONFIGURING = {
     "CLAUDE.md": "Mention the heron.",
     "AGENTS.md": "Mention the heron.",
@@ -73,8 +75,8 @@ class Scripted:
         self.events.clear()
         return await self.chat.turn(message, on_event=self.events.append)
 
-    async def requests(self) -> list[dict[str, Any]]:
-        printed = (await self.sandbox.exec("cat /model/requests.jsonl")).stdout
+    async def requests(self, part: str = "requests") -> list[dict[str, Any]]:
+        printed = (await self.sandbox.exec(f"cat /model/{part}.jsonl")).stdout
         return [json.loads(line) for line in printed.splitlines()]
 
 
@@ -151,6 +153,20 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
     assert [word for word in ("robin", "wren", "sleep 1000", "Two.", KEY) if word in session] == [
         *("robin", "sleep 1000", "Two.")
     ]
+
+
+async def test_a_proxy_can_tell_chats_apart_that_begin_in_the_same_way(agent):
+    if agent.name not in CHAT:
+        pytest.skip("nobody knows its header")
+    for chat in (agent, Scripted(agent.name, agent.sandbox)):
+        await chat.turn("Hello.", says("Hello."))
+        await chat.turn("How are you?", says("Fine."))
+        await agent.sandbox.exec(f"rm -rf {MEMORY}*")  # Each agent has a sandbox of its own, which costs time here.
+
+    one, still_one, two, still_two = [headers[CHAT[agent.name]] for headers in await agent.requests("headers")]
+    assert one == still_one
+    assert two == still_two
+    assert one != two
 
 
 async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent):
