@@ -207,9 +207,9 @@ async def test_a_build_still_notices_a_new_content_after_a_move_to_a_commit_that
 
 async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twice(view):
     """Because the helper was killed on the way, which is what `shows` tells the next one."""
-    history, (first, end) = view.history, (new_id(), new_id())
-    await history.change(await history.begin(None, new_id()), [Write("a", b"1")], first)
-    await history.change(first, [Write("a", b"2")], end)
+    history = view.history
+    first = await change(history, await history.begin(None, new_id()), Write("a", b"1"))
+    end = await change(history, first, Write("a", b"2"))
     other = await history.open(first, ViewSpec())
     await other.exec("cp a built")
     await other.commit(new_id())
@@ -222,9 +222,9 @@ async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twi
 
 
 async def test_what_gave_way_to_a_commit_does_not_come_back_after_a_turn_in_which_nothing_ran(view):
-    history, (first, theirs) = view.history, (new_id(), new_id())
-    await history.change(await history.begin(None, new_id()), [], first)
-    await history.change(first, [Write("a", b"theirs")], theirs)
+    """W8."""
+    history, first = view.history, (await view.commit(new_id())).commit
+    theirs = await change(history, first, Write("a", b"theirs"))
     other = await history.open(first, ViewSpec())
     await other.exec("echo mine > a")
     left_out = [(await other.commit(new_id())).left_out.first]
