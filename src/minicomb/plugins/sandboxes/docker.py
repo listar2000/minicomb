@@ -34,6 +34,9 @@ LIMIT_S = 120
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
 
+ANSWER_S = 30
+"""How long Docker may take to answer before a run starts, when nothing else would end the wait."""
+
 LOG_END = 4000
 """How many characters of a build log to show."""
 
@@ -71,8 +74,8 @@ NO_DOCKER = "there is no `docker` command; install Docker, or set `use` to anoth
 STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
 
-NOT_FOUND = "exit code: 127"
-"""What BuildKit says when the image lacks a program, such as bash, or cannot run it. That stays so."""
+NOT_FOUND = re.compile(r"(exit|non-zero) code: 127\b")
+"""What Docker's two builders say when the image lacks a program, such as bash, or cannot run it. That stays so."""
 
 FAILED = re.compile(r"^#(\d+) ERROR: ", re.MULTILINE)
 """How BuildKit says in its log which step failed."""
@@ -126,12 +129,15 @@ class DockerProvider:
 
     @cached_property
     def _cpus(self) -> int:
-        """Raise `SettingsError` when Docker does not answer. It is asked only once, before the run starts, because
-        later it may just be restarting."""
+        """Raise `SettingsError` when Docker does not answer. It is asked only once, because later it may just be
+        restarting."""
+        command = ["docker", "info", "--format", "{{.NCPU}}"]
         try:
-            asked = subprocess.run(["docker", "info", "--format", "{{.NCPU}}"], capture_output=True, text=True)
+            asked = subprocess.run(command, capture_output=True, text=True, timeout=ANSWER_S)
         except FileNotFoundError:
             raise SettingsError(NO_DOCKER) from None
+        except subprocess.TimeoutExpired:
+            raise SettingsError(f"docker does not answer within {ANSWER_S} seconds") from None
         if not (cpus := int(asked.stdout.strip() or 0)):  # Docker 26 says 0 when nothing answers it.
             raise SettingsError(f"docker: {asked.stderr.strip()}")
         return cpus
@@ -353,7 +359,7 @@ async def _set_up(image: str, script: str, name: str, *, limit_s: float) -> None
         )
         built = await _docker("build", "--tag", name, folder, limit_s=limit_s)
     if built.exit_code:
-        kind = MinicombError if NOT_FOUND in built.stderr else TransientError
+        kind = MinicombError if NOT_FOUND.search(_said(built)) else TransientError
         raise kind(f"the setup of the sandbox failed:\n{_end_of_log(built)}")
 
 

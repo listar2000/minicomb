@@ -12,7 +12,7 @@ It needs a running Docker and the `docker` command, and no account. On Linux, yo
 
 - A Dockerfile is built with a network, also for a sandbox that has none.
 - An agent needs `network = true`. It has to reach its model, and Docker cannot open a closed network for one host. A sandbox without an agent, such as that of a check, can do without a network.
-- The image of an agent needs glibc, and `curl` or `apt-get`. So Alpine is only for the sandbox of a check.
+- Alpine is only for the sandbox of a check, because it lacks [what an agent needs](../harnesses/README.md#where-it-runs).
 - Before each turn, the files that the agent sees are copied into its container, and after it back. For a folder with 5,000 files, both together take about 5 seconds, and 20 when six agents do it at once. For larger folders, use [Modal](modal.md) or [Sail](sail.md), which copy only what changed.
 - When a command takes too long, its container starts again. The files stay, but a server that an earlier command left running ends too.
 - What an agent's sandbox needs is installed on top of your image once, and stays in the cache of BuildKit, which builds Docker's images. If your Docker is the package `docker.io` of Debian or Ubuntu, add `docker-buildx`, or each sandbox installs everything again.

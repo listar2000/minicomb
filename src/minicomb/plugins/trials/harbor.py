@@ -48,6 +48,8 @@ _LOOK_AGAIN_S = 2
 _NO_COMPOSE = "unknown flag: --project-name"
 """What `docker compose` says without Compose."""
 _COMPOSE = "Harbor runs these trials with Docker Compose"
+_ANSWER_S = 30
+"""How long Compose may take to answer before a run starts, when nothing else would end the wait."""
 
 _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
@@ -171,9 +173,11 @@ class HarborRunner:
 def _check_compose() -> None:
     """Raise `SettingsError` when Docker or its Compose is missing or does not answer."""
     try:
-        asked = subprocess.run(["docker", "compose", "ls"], capture_output=True, text=True)
+        asked = subprocess.run(["docker", "compose", "ls"], capture_output=True, text=True, timeout=_ANSWER_S)
     except FileNotFoundError:
         raise SettingsError(f"{_COMPOSE}, and there is no `docker` command") from None
+    except subprocess.TimeoutExpired:
+        raise SettingsError(f"{_COMPOSE}, which does not answer within {_ANSWER_S} seconds") from None
     if asked.returncode:
         raise SettingsError(f"{_COMPOSE}, which does not work here: {asked.stderr.strip().partition('\n')[0]}")
 

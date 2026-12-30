@@ -93,9 +93,9 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 
 - **A table by itself:** a key that minicomb does not know, a wrong type, a number that cannot work, such as `at_once = 0`, or both `image` and `build`.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company.
-- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it may have another image, size or network. A table that only `open_sandbox` names may differ in everything.
+- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it may have another image, size or network, but Docker has to answer and to have as many CPUs. A table that only `open_sandbox` names may differ in everything.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. Minicomb looks for the model in the service's list. If that leaves a doubt, it asks the model for a word, with the LLM's `options`.
-- **Harbor:** `[trials]` has an option that Harbor does not know, or the extra `harbor` is missing.
+- **Harbor:** `[trials]` has an option that Harbor does not know, the extra `harbor` is missing, or an agent that only Harbor has needs Docker Compose and it does not work.
 
 A run is refused only when the mistake is certain. What is likely to be one is [a `note:`](cli.md#minicomb-run-pipeline-items---out-record), such as a model of an agent that its service does not list, because the harness may know it under another name. What minicomb cannot find out shows only when an item needs it, and the item fails with the reason: what your own plug-ins refuse, a wrong key for a service that shows its list to everybody, or a model on Amazon Bedrock, which has no list. Claude Code ignores an option that it does not know.
 
