@@ -4,59 +4,17 @@
 attempts = 5  # of each agent
 item_timeout_s = 28800
 
-[endpoint.default]
-url = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
-key_env = "AWS_BEARER_TOKEN_BEDROCK"
-
-[agent.default]  # the judge
-provider = "amazon-bedrock"
-model = "us.anthropic.claude-opus-5-5"  # or "us.moonshotai.kimi-k3.1", here and in the two tables below
-options = { defaultThinkingLevel = "high" }
-turn_timeout_s = 3600
-
-[agent.default.env]
-AWS_REGION = "us-east-1"
-
-[agent.preparer]  # builds the program and makes it run beside the emulator
-provider = "amazon-bedrock"
-model = "us.anthropic.claude-opus-5-5"
-options = { defaultThinkingLevel = "high" }
-sandbox = "preparer"
-turn_timeout_s = 3600
-
-[agent.preparer.env]
-AWS_REGION = "us-east-1"
-
-[agent.curator]  # writes the guides and the tests
-provider = "amazon-bedrock"
-model = "us.anthropic.claude-opus-5-5"
-options = { defaultThinkingLevel = "high" }
-sandbox = "curator"
-turn_timeout_s = 7200
-
-[agent.curator.env]
-AWS_REGION = "us-east-1"
-
 [sandbox.default]
 use = "docker"
-image = "python:3.12"
-cpus = 1
-memory_mb = 2048
+build = "workbench"  # an image with the emulator, so that the curator can try its tests
+cpus = 2  # for each agent with Docker, and for all agents of an item together at Sail
+memory_mb = 4096  # the same
 lifetime_s = 14400
 
-[sandbox.preparer]
-use = "docker"
-image = "python:3.12"
-cpus = 2
-memory_mb = 4096
-lifetime_s = 14400
-
-[sandbox.curator]
-use = "docker"
-build = "curator"  # an image with the emulator, so that the author can try its tests
-cpus = 2
-memory_mb = 4096
-lifetime_s = 14400
+[agent.default]  # makes the program run, writes the guides and the tests, and judges both
+model = "bedrock:us.anthropic.claude-opus-5-5"  # or "bedrock:us.moonshotai.kimi-k3.1"
+options = { defaultThinkingLevel = "high" }
+turn_timeout_s = 7200  # the curator tries its tests while its turn lasts
 
 [trials]
 use = "harbor"  # runs the trials in Docker on this machine

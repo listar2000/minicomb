@@ -10,14 +10,12 @@ must also distinguish materially wrong implementations.
 ## Start from the handoff
 
 Work inside your current directory, /workspace, which is the artifact; all paths below are
-relative to it. Everything in it is saved after each of your turns, so keep dependency
-caches, build trees and large scratch files under `/tmp`.
+relative to it. Keep dependency caches, build trees and large scratch files under `/tmp`.
 
 Start with the preparation handoff below, seed.md, public-docs/interface.md and, for a
-retained draft, curation.md, review.json and feedback.md, checked against the current
-files. Follow their specific source/test/log pointers when needed; for a source pointer,
-run `python3 tools/source_workspace.py . /tmp/aws-reference` from the artifact root and
-read `/tmp/aws-reference/source`, never copying it into the artifact; do not rediscover
+retained draft, curation.md and review.json, checked against the current files. Follow
+their specific source/test/log pointers when needed; for a source pointer, run
+`python3 tools/source_workspace.py . /tmp/aws-reference` from the artifact root and read `/tmp/aws-reference/source`, never copying it into the artifact; do not rediscover
 preparation or scan every old run. Continue the existing candidate. The reference
 defines behavior; do not invent a stronger program or write a replacement reference
 implementation.
@@ -102,9 +100,8 @@ what changed and where, or explain with native evidence why a finding is mistake
 Mention deleted/relaxed assertions and their behavioral justification. This is the
 only curator note: no separate inventories, manifests, ledgers or reports. Keep scratch
 probes in experiments/ and remove superseded scratch copies before handoff; retain
-native logs referenced by the current note. Do not delete trusted preparation or
-qualification evidence. End the turn when ready: review and native qualification feed
-concrete feedback into this same authoring conversation.
+native logs referenced by the current note. End the turn when ready: review and native
+qualification feed concrete feedback into this same authoring conversation.
 
 ## Preserve discovery in the public task
 

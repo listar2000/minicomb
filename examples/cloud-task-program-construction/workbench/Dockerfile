@@ -1,4 +1,4 @@
-# The author tries its tests in its own sandbox. So this image has what the image of a task's tests has, and the emulator.
+# The curator tries its tests in its own sandbox. So this image has what the image of a task's tests has, and the emulator.
 FROM floci/floci:2.2.0 AS floci
 FROM python:3.12-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git curl libssl3 iproute2 procps && rm -rf /var/lib/apt/lists/*
