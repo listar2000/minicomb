@@ -20,6 +20,8 @@ You get a pull request's number. The repository's files and the pull request are
 gh api "repos/{owner}/{repo}/pulls/N/reviews" -f event=COMMENT -f commit_id=SHA -F body=@FILE
 ```
 
+If you may not write to GitHub, hand the review to whoever started you, who posts it unchanged.
+
 CI reads its first line and sets the status `review`, so keep to the form there. Do not set the status yourself, do not change the branch, and do not merge.
 
 When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Post a new review for the new SHA.
@@ -32,6 +34,8 @@ When the pull request brings a branch of many reviewed pull requests to `main`, 
 **Review of <short SHA>: no blocking findings** (or: **2 blocking findings**)
 
 One or two sentences: what the change does, and whether it does it.
+
+Reviewed by <model>, which did not write this change.
 
 ### Blocking
 1. `src/minicomb/pipeline/agent.py:120`: what goes wrong, when, and how you know. A suggested fix.
