@@ -2,7 +2,8 @@
 
 A view shows a commit through OverlayFS, so it opens at once, however large the workspace is. `on_machine.py` does what
 has to be done there, one process for each question. The commits are on this computer too, so the machine gets one when
-a view needs it, and contents come here only when somebody reads them.
+a view needs it, and contents come here only when somebody reads them. What only the machine has would be lost with it,
+so its provider saves it in the background, and the next machine starts from the last save.
 """
 
 from __future__ import annotations
@@ -121,7 +122,7 @@ class Layers:
         """When another save may begin."""
         self._ending = asyncio.Event()
         self._commits: set[CommitId] = set()
-        """Those that the machine has, with all contents."""
+        """Those that the machine has with all contents, each with the one before it. A save is only told these."""
         self._uploads: list[str] = []
         """Those of `_give` that the machine may still have something of."""
         self._safe: Collection[CommitId] = ()
@@ -275,7 +276,6 @@ class Layers:
             except SaveGone:
                 if self.home.reads_only:
                     raise
-            self._saved = None
         return (await self._new_machine(spec, None))[0]
 
     def _files_of(self, commits: Collection[CommitId]) -> list[File]:

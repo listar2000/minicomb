@@ -624,10 +624,13 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     assert (await again.exec("cat b; tail -c 2 large")).stdout == "3\n33"
     await history.close()
     history = start()  # The last save is still that of the machine with the old ones.
-    await history.open(commits[4], ViewSpec())
+    view = await history.open(commits[4], ViewSpec())
     assert not history.views.machine.spec.saved
+    await view.exec("touch c")
+    await view.commit(new_id())
     await history.close()
     assert not start.running
+    assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1]]
 
 
 @pytest.mark.parametrize("asked", ["prepare", "contents"])
