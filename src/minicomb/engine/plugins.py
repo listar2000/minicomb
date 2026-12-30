@@ -66,7 +66,10 @@ class Plugins:
         """Whether its harness is one of minicomb. Otherwise, it is the name or the class of an agent of Harbor."""
         if ":" not in agent.harness:
             return agent.harness in built_in("harness")
-        harness = self.get("harness", agent.harness)
+        try:
+            harness = self.get("harness", agent.harness)
+        except SettingsError:  # Harbor gives its agents arguments. The same error comes when a chat needs this harness.
+            return False
         return all(isinstance(getattr(harness, name, None), str) for name in ("install", "run"))
 
 

@@ -77,6 +77,8 @@ async def solve(
     An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there
     are still fewer than `times` valid trials, raise `MinicombError`, or return what there is with `allow_fewer`.
     """
+    if not isinstance(solver, Agent | None):
+        raise TypeError(f'a solver has to be an agent, as in `Agent("solver")`, and not {solver!r}')
     name = solver.name if solver else "solution"
     if solver and agent_settings(solver.name).pass_env:
         raise SettingsError(
