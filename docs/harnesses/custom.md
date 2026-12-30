@@ -53,12 +53,12 @@ model = "vercel:your/model"
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. The image of the sandbox needs what your scripts use besides `bash` and `curl`, which is Python here.
 
-It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The session remembers only the messages, not what the agent did after them. And mini-swe-agent does not save what it did when it is interrupted.
+It leaves out what a harness needs in the long run. It assumes that the model can take 200,000 tokens. A failure never counts as one that may pass, so an overloaded service fails the item. The session remembers only the messages, not what the agent did after them, so an agent whose reply broke off has only the files to go on from. And mini-swe-agent does not save what it did when it is interrupted.
 
 ## What minicomb does for you
 
 - **The program.** It runs `install` once for each image and keeps the result, starts `run` for each reply, and stops it when the reply takes too long. When a reply ends, no process of it stays.
-- **The session.** It puts `$MEMORY` back when a reply fails, so that the session forgets that reply.
+- **The session.** It keeps `$MEMORY` until the session ends. When a reply breaks off, it sends the message again and says why, and that the agent should look at the files first. Your program has to go on with what the reply left in `$MEMORY`, such as a last line that is not whole.
 - **The files.** What the agent `sees` is in `/workspace`, and minicomb keeps what it `writes` after each reply. It runs the checks, and sends the problems as the next message. What the pipeline passes as `reading` is in `/reading`, and so is a very long list of problems, so let the agent read files outside its working folder.
 - **Other agents.** Several may work in one sandbox at once, but none finds anything of another. So your scripts may use any port or folder.
 - **The settings.** It hands `run` the agent's model and `options`, and the address and key of its provider. For a program that knows some services by itself, `$MODEL_PROVIDER` is `vercel` or `bedrock`, and `$MODEL_REGION` the region of `bedrock`.
@@ -85,7 +85,7 @@ They check that:
 
 - a reply reports each step and its tokens, and no cost that is wrong
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
-- the session forgets a reply that failed, but not one that was stopped
+- the session remembers a reply that failed or was stopped, as far as it got
 - a service that is down counts as a failure that may pass, after at most nine tries
 
 To your harness, the model is behind a [proxy](../providers/proxy.md). The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:

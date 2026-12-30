@@ -45,7 +45,7 @@ All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message
 - A [judge](#judge) begins a new session each time it scores, so it does not know what it said about an earlier version.
 - A pipeline that wants to go on in one session opens it with `agent.session`.
 - When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
-- An agent forgets a [reply](#reply) that a failure broke off. The files that it left stay, and it gets the message again.
+- An agent remembers a [reply](#reply) that a failure broke off, as far as it got. The files that it left stay, and it gets the message again.
 - A [loop](#loop) that was cut off, for example by a crash or Ctrl-C, goes on with the files, but in a new session.
 
 The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.

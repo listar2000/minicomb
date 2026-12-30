@@ -32,5 +32,5 @@ Raise `minicomb.TransientError` for a fault that may go away, and minicomb retri
 
 There are two exceptions, because minicomb can only repeat the whole:
 
-- A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb would repeat the whole reply, which is many requests. The files stay, but the agent forgets all that it learned in the reply.
+- A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb would start the program again and send the whole message once more.
 - A trial runner repeats a single trial that its platform spoiled. Minicomb would run all the trials again.

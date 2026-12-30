@@ -34,9 +34,8 @@ class ClaudeCodeHarness:
     away before the model does anything, and a workspace may come from anywhere. What the agent should know belongs in
     the pipeline's prompt.
 
-    Claude Code may send a request to the model up to three more times when it fails. Minicomb can only repeat a whole
-    reply, which is many requests, and the agent then forgets all that it learned in the reply. When a service stays
-    down, a request is sent 4 times in each try of a reply.
+    Claude Code may send a request to the model up to three more times when it fails. Minicomb can only start the
+    program again with the whole message. When a service stays down, a request is sent 4 times in each try of a reply.
 
     Tokens and cost are what Claude Code says about the reply, with its subagents. It works out the cost from its own
     list of prices. The cost is None for a model that is not in the list.

@@ -133,7 +133,7 @@ async def test_nothing_in_the_workspace_configures_the_program(agent):
     assert (await agent.sandbox.exec("ls /tmp/heron")).exit_code
 
 
-async def test_a_reply_that_failed_is_forgotten_and_one_that_was_stopped_is_not(agent):
+async def test_a_reply_that_failed_or_was_stopped_is_remembered(agent):
     await agent.reply("Remember the robin.", says("I do."))
     with pytest.raises(MinicombError, match="400") as refused:
         await agent.reply("Remember the wren.", runs("echo begun"), *[refuses(400)] * 5)
@@ -144,10 +144,10 @@ async def test_a_reply_that_failed_is_forgotten_and_one_that_was_stopped_is_not(
 
     await agent.reply("Which birds?", says("Two."))
     last = json.dumps((await agent.requests())[-1])
-    assert [bird for bird in ("robin", "wren", "finch") if bird in last] == ["robin", "finch"]
+    assert [bird for bird in ("robin", "wren", "finch") if bird in last] == ["robin", "wren", "finch"]
     session = json.dumps(await agent.session.entries())
-    assert [word for word in ("robin", "wren", "sleep 1000", "Two.", KEY) if word in session] == [
-        *("robin", "sleep 1000", "Two.")
+    assert [word for word in ("robin", "wren", "begun", "sleep 1000", "Two.", KEY) if word in session] == [
+        *("robin", "wren", "begun", "sleep 1000", "Two.")
     ]
 
 

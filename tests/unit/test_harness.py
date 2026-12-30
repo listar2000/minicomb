@@ -112,14 +112,14 @@ async def test_without_a_network_an_agent_needs_a_model_that_https_reaches(world
 
 
 class Remembers(Program):
-    """It keeps each message. One with "break" fails the first time, and "wait" and "hang" never end."""
+    """It keeps the last line of each message. "break" fails the first time, and "wait" and "hang" never end."""
 
     run = """
         note() { echo "{\\"note\\": \\"$1\\"}" >> "$MEMORY/log-1.jsonl"; }
-        message=$(cat)
+        message=$(tail -n 1)
         note "$message"
         case $message in
-            break*)
+            break)
                 if [[ ! -e ../broken ]]; then
                     touch ../broken
                     echo '{"kind": "failed", "text": "the service is busy", "may_pass": true}'
@@ -137,9 +137,7 @@ class Remembers(Program):
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_stopped(
-    world, monkeypatch, message, noted
-):
+async def test_a_session_remembers_a_reply_that_failed_and_one_that_was_stopped(world, monkeypatch, message, noted):
     monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
 
     @step
@@ -156,7 +154,7 @@ async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_
 
     [session] = world.out.glob("items/item/calls/*/sessions/*")
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
-    assert notes == ["start", "break", *noted, "end"]
+    assert notes == ["start", "break", "break", *noted, "end"]
 
 
 class BreaksOff(Program):

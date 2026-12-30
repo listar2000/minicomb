@@ -51,7 +51,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.
-- **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a reply or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole reply. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
+- **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a reply or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the reply would otherwise break off. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
 
 ## Where new code goes
 

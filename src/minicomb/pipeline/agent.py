@@ -48,13 +48,14 @@ from minicomb.waiting import to_the_end
 from minicomb.workspace import Version, Workspace, awaited, strict_json
 
 _BROKE_OFF = """\
-Your last reply broke off because a service failed, and you do not remember it. The files are as it left them, so look \
-at them first, and go on from there. It was the answer to this message:"""
+Your last reply broke off because {why}. Programs that you had started have ended. What you did last may be missing, \
+in the files or in what you remember, so look at the files first, and go on from there. This is the message that you \
+were working on:"""
 
+_FAILED = "a service failed"
 _KILLED = """\
-Your last reply broke off because the program that you run in was killed, and you do not remember that reply. One of \
-your commands did it, or they took all the memory. Stop only programs that you started, by their number. The files are \
-as you left them, so look at them first, and go on from there. That reply was the answer to this message:"""
+the program that you run in was killed. One of your commands did it, or they took all the memory. Stop only programs \
+that you started, by their number"""
 
 _PROBLEMS = f"{READING}/problems.md"
 """Where an agent finds the problems that are too long for a message."""
@@ -322,18 +323,18 @@ class _OpenAgent:
         When something breaks the reply off, the next try goes on with the files that it left."""
         mine = agent_settings(self.name)
         broken: list[Committed] = []
-        killed = False
+        why = ""
 
         async def answer() -> _Reply:
-            nonlocal killed
+            nonlocal why
             try:
                 told = await self._whole(message, schema, found, view)
-                if killed or any(done.changed.count for done in broken):
-                    in_vain = _in_vain(_after(broken), self._writes, self._not_kept)
-                    told = "\n\n".join(filter(None, [_KILLED if killed else _BROKE_OFF, told, in_vain]))
+                if why:
+                    in_vain = _in_vain(_after(broken), self._writes, self._not_kept) if broken else ""
+                    told = "\n\n".join(filter(None, [_BROKE_OFF.format(why=why), told, in_vain]))
                 return await self._try(told, view, mine, shown)
             except TransientError as error:
-                killed = killed or isinstance(error, ProgramKilled)
+                why = _KILLED if isinstance(error, ProgramKilled) else _FAILED
                 broken.append(await view.pause())
                 raise
 

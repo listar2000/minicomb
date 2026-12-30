@@ -273,9 +273,9 @@ class Harness(Protocol):
 
     They are not exported, so the program and the agent's commands see only what the script passes on.
 
-    The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. A reply that fails
-    is forgotten: minicomb puts the folder back as it was before. To stop a reply, minicomb interrupts the program as
-    Ctrl-C does. The program has ten seconds to save what it did, because the session remembers such a reply. Then
+    The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. The last reply may
+    have broken off at any point, so the program has to cope with what that left in the folder, such as half a line. To
+    stop a reply, minicomb interrupts the program as Ctrl-C does. The program has ten seconds to save what it did. Then
     everything that the reply started is killed.
     """
 
