@@ -586,8 +586,9 @@ async def test_of_a_mode_only_whether_it_is_executable_is_kept(shared, tmp_path)
     assert "".join(f"{stat.S_IMODE(path.stat().st_mode):o} {path.name}\n" for path in sorted(to.iterdir())) == modes
 
 
-BUILD = "if [ a -nt out ]; then cat a > out; fi; cat out"
-"""What `make` does: it compares times."""
+def build(out: str = "out") -> str:
+    """What `make` does: it compares times."""
+    return f"if [ a -nt {out} ]; then cat a > {out}; fi; cat {out}"
 
 
 @pytest.mark.parametrize("by", ["a turn", "a change"])
@@ -595,7 +596,7 @@ async def test_a_build_notices_that_an_older_content_is_back(shared, tmp_path, b
     """W6, also where equal contents are kept only once."""
     view = await shared.open(await commit_of(shared, {"a": "0"}, tmp_path / "given"), writes=None)
     for content in "12":
-        assert (await view.do(f"echo -n {content} > a; {BUILD}")).stdout == content
+        assert (await view.do(f"echo -n {content} > a; {build()}")).stdout == content
         await view.end_turn()
     if by == "a turn":
         await view.do("echo -n 1 > a")
@@ -603,8 +604,45 @@ async def test_a_build_notices_that_an_older_content_is_back(shared, tmp_path, b
     else:
         await view.move(await shared.change(view.commit, Write("a", b"1")))
     for each in (view, await shared.open(view.commit, writes=None)):
-        assert (await each.do(BUILD)).stdout == "1"
+        assert (await each.do(build())).stdout == "1"
         await each.close()
+
+
+@pytest.mark.parametrize("out", ["out", "/memory/out"])
+@pytest.mark.parametrize("by", ["another view", "being put back", "a move in the turn"])
+async def test_a_build_notices_what_its_view_did_not_write(shared, tmp_path, by, out):
+    """W8: what it built from another content stays in the view, and may be newer than what comes."""
+    at, make = await commit_of(shared, {"a": "0"}, tmp_path / "given"), f"mkdir -p /memory; {build(out)}"
+    other, view = await shared.open(at, writes=None), await shared.open(at)
+    await other.do("echo -n 1 > a")
+    end = await other.end_turn()
+    if by == "another view":
+        assert (await view.do(make)).stdout == "0"
+        await view.end_turn()
+        await view.move(end)
+        assert (await view.do(make)).stdout == "1"
+    else:
+        assert (await view.do(f"echo -n 5 > a; {make}")).stdout == "5"
+        await (view.end_turn() if by == "being put back" else view.view.move(at))
+        assert (await view.do(make)).stdout == "0"
+    await other.close()
+    await view.close()
+
+
+async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
+    """W8: so that nothing is built again without need, also when only its mode changed."""
+    at = await commit_of(shared, {"a": "0"}, tmp_path / "given")
+    other, view = await shared.open(at, writes=None), await shared.open(at)
+    await other.do("chmod +x a; echo 1 > b")
+    end = await other.end_turn()
+    looks = [(await view.do("stat -c %y a")).stdout]
+    for to in (at, end):
+        await view.view.commit(new_id())
+        await view.view.move(to)
+        looks.append((await view.do("stat -c %y a")).stdout)
+    assert len(set(looks)) == 1, looks
+    await other.close()
+    await view.close()
 
 
 @pytest.mark.parametrize("way", WAYS)
