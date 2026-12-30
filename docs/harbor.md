@@ -130,6 +130,8 @@ uvx harbor view runs/june/harbor
 
 It lists each time that Harbor ran, under the name of the item and of the solver or the check, such as `lisbon-solver-1`. There you see how many trials have ended, what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log.
 
+What [`trials.logs`](pipelines.md#harbor-tasks) shows is in the record too, under the same names in `logs/`. These are the files that Harbor wrote, so they take no space twice.
+
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 
 Keys in these files are replaced when Harbor has ended. If minicomb may not change one of them, such as a file that Docker left to root, the item fails and the error names the folder. After you stopped a run, after `item_timeout_s` or an error in another part of the item, and after minicomb itself was killed, a key may be left and nothing tells you. So look for keys then before you pass the record on.

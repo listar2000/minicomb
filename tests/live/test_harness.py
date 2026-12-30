@@ -14,10 +14,11 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
+from minicomb.engine.plugins import setup_of
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.errors import MinicombError, TransientError
-from minicomb.pipeline.harness import HarnessChat, setup_of
+from minicomb.pipeline.harness import HarnessChat
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import MEMORY, WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
 from minicomb.providers import ProviderSettings
