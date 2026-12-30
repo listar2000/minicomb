@@ -385,12 +385,16 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
         return seen, bool(asked) and not Path(f"{asked[0]}.none").exists()
 
     right, _ = await work(-1, 0)
-    for step in itertools.count(1):
-        seen, was_killed = await work(operation, step)
-        assert seen == right, f"step {step}"
-        if not was_killed:
-            break
-    assert step >= 6, "this tests nothing"
+
+    async def every_fourth(first: int) -> int:
+        """The first of these steps that the operation does not have."""
+        for step in itertools.count(first, 4):
+            seen, was_killed = await work(operation, step)
+            assert seen == right, f"step {step}"
+            if not was_killed:
+                return step
+
+    assert min(await asyncio.gather(*map(every_fourth, range(1, 5)))) >= 6, "this tests nothing"
     await history.close()
 
 
