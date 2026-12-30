@@ -3,7 +3,7 @@ one with what it needs. It is the same code, so it works with Python 3.9.
 
     commits/<id>.json    the parent of a commit, and the files in which it differs from it
     data/<name>          each content once, under a name that is made from its hash
-    work/                what is being made
+    work/                what is being made, already without keys
 
 Nothing in the first two ever changes, and each appears there whole. A commit can be there without its contents.
 """
@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import stat
+import threading
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -25,14 +26,15 @@ from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import CommitId, File, Tree, around, folders_of, new_id
 from minicomb.folders import content_of, files_and_links
 
-_MOST_LISTED = 200_000
-"""Of how many files the commits used last are kept in memory, all together. The last one is kept in any case."""
+_MOST_LISTED = 1_000_000
+"""Of how many files the trees used last stay in memory, for all stores together. That is about 450 MB."""
+_trees: dict[tuple[Path, CommitId], Tree] = {}
+_trees_lock = threading.Lock()
 
 
 class Store:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self._trees: dict[CommitId, Tree] = {}
 
     def prepare(self) -> None:
         """Make the folders, and remove what was cut off."""
@@ -64,11 +66,10 @@ class Store:
 
     def add(self, id: CommitId, commit: str) -> None:
         """Adding it twice is fine."""
-        new = self.folder / "work" / new_id()
-        new.write_text(commit)
-        with contextlib.suppress(FileExistsError):
-            os.link(new, self.folder / "commits" / f"{id}.json")
-        new.unlink()
+        if not self.has(id):
+            new = self.folder / "work" / new_id()
+            new.write_text(commit)
+            new.replace(self.folder / "commits" / f"{id}.json")
 
     def make(self, id: CommitId, parent: CommitId | None, changed: Mapping[str, File | None]) -> None:
         """Make the commit `id`, which differs from `parent` in these files. None means that the file is gone."""
@@ -89,20 +90,29 @@ class Store:
 
     def tree(self, id: CommitId | None) -> Tree:
         """All files of a commit."""
-        waiting, at = [], id
-        while at and at not in self._trees:
+        waiting, at, tree = [], id, None
+        while at and (tree := _trees.get((self.folder, at))) is None:
             at, changed = self.read(at)
             waiting.append(changed)
-        if not waiting:
-            return self._trees[at] if at else {}
-        files: dict[str, File | None] = dict(self._trees[at]) if at else {}
-        for changed in reversed(waiting):
-            files.update(changed)
-        assert id
-        self._trees[id] = tree = {name: file for name, file in files.items() if file}
-        while len(self._trees) > 1 and sum(map(len, [*self._trees.values()])) > _MOST_LISTED:
-            self._trees.pop(next(iter(self._trees)), None)
+        if waiting:
+            files: dict[str, File | None] = {**(tree or {})}
+            for changed in reversed(waiting):
+                files.update(changed)
+            tree = {name: file for name, file in files.items() if file}
+        if not id or tree is None:
+            return {}
+        with _trees_lock:
+            _trees.pop((self.folder, id), None)
+            _trees[self.folder, id] = tree  # The last one is the one used last.
+            while len(_trees) > 1 and sum(map(len, _trees.values())) > _MOST_LISTED:
+                del _trees[next(iter(_trees))]
         return tree
+
+    def close(self) -> None:
+        """Nobody reads its trees any more."""
+        with _trees_lock:
+            for key in [key for key in _trees if key[0] == self.folder]:
+                del _trees[key]
 
     # Contents
 
@@ -121,13 +131,16 @@ class Store:
         kept = self.place(hash)
         if kept.exists():
             return
-        if path.stat().st_nlink > 1:
-            new = self.folder / "work" / new_id()
-            _copy(path, new)
-            new.replace(kept)
-        else:
-            with contextlib.suppress(FileExistsError):  # Somebody else has just kept the same.
-                os.link(path, kept)
+        if path.stat().st_nlink == 1:
+            try:
+                return os.link(path, kept)
+            except FileExistsError:  # Somebody else has just kept the same.
+                return
+            except OSError:  # It is on another disk, or on one without hard links.
+                pass
+        new = self.folder / "work" / new_id()
+        _copy(path, new)
+        new.replace(kept)
 
     def take_in(self, folder: Path, secrets: Secrets, names: Iterable[str] | None = None) -> dict[str, File]:
         """The files and links with these names in a folder, or all of them, as a commit has them: without keys, and

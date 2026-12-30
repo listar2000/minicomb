@@ -115,7 +115,8 @@ class Views(Protocol):
     """Where the views of an item are. There are two kinds: `Copies` and `Layers`."""
 
     async def holds(self) -> Collection[CommitId]:
-        """The commits whose contents are where the views are. It starts the machine from its save, if there is one."""
+        """The commits whose contents are where the views are. It starts the machine from its save, if there is one.
+        Raise `SaveGone` if the provider does not have the save any more. From then on, there is none."""
         ...
 
     async def bring(self, files: Collection[File]) -> None:

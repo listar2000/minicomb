@@ -4,20 +4,22 @@ suite, which does it on real layers too. Here is what can be wrong with a save, 
 import asyncio
 import json
 import os
-import shutil
 import signal
 import time
+from functools import partial
+from pathlib import Path
 
 import pytest
 
 from minicomb import Agent, MinicombError, step
 from minicomb.cli import main
 from minicomb.engine.fetch import fetch
+from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import Record, open_record
 from minicomb.errors import SaveGone
 from tests.support import fakes, this_machine
-from tests.support.machine import history_for
+from tests.support.machine import FakeMachine, history_for
 from tests.support.world import read_files
 
 USE = "tests.support.fakes:FakeSandboxProvider"
@@ -32,15 +34,15 @@ async def one_page(ws):
 
 @pytest.fixture
 def record(world, monkeypatch, tmp_path) -> Record:
-    """Of a run whose item has its files at the provider only."""
+    """Of a run whose item has the contents of its files at the provider only."""
     monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.chdir(tmp_path)
     world.history = "machine"
     world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
     asyncio.run(world.run_one(one_page))
-    shutil.rmtree(world.out / "items/item/history")
-    note_save(open_record(world.out), id="saved-1", until=TOMORROW)
+    assert not [*(world.out / "items/item/history/data").iterdir()]
+    note_save(open_record(world.out), until=TOMORROW)
     return open_record(world.out)
 
 
@@ -51,22 +53,22 @@ def note_save(record: Record, **change: object) -> None:
     path.write_text(json.dumps(told))
 
 
+def file_of_save(record: Record) -> Path:
+    told = json.loads((record.path / "items/item/machine.json").read_text())
+    return fakes.current.folder / "saves" / told["save"]["id"]
+
+
 async def test_a_version_that_nobody_has_any_more_is_told_with_the_reason(record, monkeypatch, tmp_path):
-    async def has_nothing(self, commit, to):
-        return False
-
-    async def is_gone(self, commit, to):
-        raise SaveGone("no such image")
-
     version = record.versions("item")[-1].id
-    for fetches, save, problem in (
-        (has_nothing, {"until": TOMORROW}, f"the last save of item does not have version {version[:7]}"),
-        (is_gone, {"until": TOMORROW}, f"{USE} was to keep them until {DAY}, and does not have them any more"),
-        (has_nothing, {"until": 86_400 * 365.5}, f"{USE} kept them until 1971-01-01, so version {version[:7]} cannot"),
-        (has_nothing, {}, f"version {version[:7]} were lost with the machine of item, before its first save"),
+    save = file_of_save(record)
+    for commits, change, problem in (
+        ("[]", {"until": TOMORROW}, f"the last save of item does not have version {version[:7]}"),
+        (None, {"until": TOMORROW}, f"{USE} was to keep them until {DAY}, and does not have them any more"),
+        ("[]", {"until": 86_400 * 365.5}, f"{USE} kept them until 1971-01-01, so version {version[:7]} cannot"),
+        ("[]", {}, f"version {version[:7]} were lost with the machine of item, before its first save"),
     ):
-        monkeypatch.setattr(Layers, "fetch_from_save", fetches)
-        note_save(record, **save)
+        save.write_text(commits) if commits else save.unlink()
+        note_save(record, **change)
         with pytest.raises(MinicombError) as error:
             await fetch(record, "item", version, tmp_path / "files")
         assert problem in str(error.value)
@@ -74,17 +76,20 @@ async def test_a_version_that_nobody_has_any_more_is_told_with_the_reason(record
 
 
 async def test_a_save_that_a_run_replaces_at_that_moment_is_not_the_last_word(record, monkeypatch, tmp_path):
-    async def replaced(self, commit, to):
-        if self._saved == "saved-1":
-            note_save(record, id="saved-2")
-            raise SaveGone("no such image")
-        to.mkdir()
-        (to / "page.md").write_text(f"From {self._saved}.")
-        return True
+    save = file_of_save(record)
+    save.rename(save.with_name("newer"))
+    holds = FakeMachine.holds
 
-    monkeypatch.setattr(Layers, "fetch_from_save", replaced)
+    async def replaced(self):
+        try:
+            return await holds(self)
+        except SaveGone:
+            note_save(record, id="newer")
+            raise
+
+    monkeypatch.setattr(FakeMachine, "holds", replaced)
     await fetch(record, "item", record.versions("item")[-1].id, tmp_path / "files")
-    assert read_files(tmp_path / "files") == {"page.md": "From saved-2."}
+    assert read_files(tmp_path / "files") == {"page.md": "Rain."}
 
 
 class Slow:
@@ -112,6 +117,7 @@ def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
         return started[-1]
 
     monkeypatch.setattr(fakes.FakeSandboxProvider, "create", create)
+    monkeypatch.setattr("minicomb.engine.item.history_for", lambda _: partial(History, Layers))
     version = record.versions("item")[-1].id[:7]
     assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 1
     assert [sandbox.stops for sandbox in started] == [1]
@@ -119,11 +125,13 @@ def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
 
 
 def test_a_sandbox_that_cannot_be_stopped_is_named(record, monkeypatch, capsys):
-    async def leaves_one(self, commit, to):
-        self._on_machine("sb-7", True)
-        return True
+    holds = FakeMachine.holds
 
-    monkeypatch.setattr(Layers, "fetch_from_save", leaves_one)
+    async def leaves_one(self):
+        self.on_machine("sb-7", True)
+        return await holds(self)
+
+    monkeypatch.setattr(FakeMachine, "holds", leaves_one)
     version = record.versions("item")[-1].id[:7]
     assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 0
     told = capsys.readouterr()

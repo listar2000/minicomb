@@ -12,16 +12,18 @@ import shutil
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractContextManager, suppress
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 from minicomb.engine import trees
 from minicomb.engine.history import Reading, ViewSpec
-from minicomb.engine.home import Home
+from minicomb.engine.home import Home, aside
 from minicomb.engine.store import Store
-from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
+from minicomb.engine.trees import CommitId, Committed, File, Tree
 from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.folders import new_folder
 from minicomb.protocols import READING, WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
 
 
@@ -67,7 +69,7 @@ class Copies:
         view = _View(self, sandbox, at, spec)
         self._views.add(view)
         try:
-            await view.bring_reading()
+            await view.begin()
             if self.home.closed.is_set():
                 raise asyncio.CancelledError
         except BaseException:
@@ -100,10 +102,12 @@ _LIMIT_S = 60
 _NO_FILES = "find . ! -type f ! -type d ! -type l"
 """Finds pipes, sockets and devices, which a copy cannot have."""
 
-_LIST_NO_FILES = f"""\
+_LOOK = f"""\
+date +%s%N | grep -E '^[0-9]{{19}}$' || echo $(($(date +%s) + 1))000000000
 if [ -L {WORKSPACE} ] || [ ! -d {WORKSPACE} ]; then rm -rf {WORKSPACE}; mkdir {WORKSPACE}; fi
 cd {WORKSPACE} && {_NO_FILES} -print0 | base64"""
-"""A turn may have removed the folder, or put a link there."""
+"""Prints the time, which some images only know in seconds, and then these. A turn may have removed the folder, or put a
+link there."""
 
 
 class _View:
@@ -120,6 +124,11 @@ class _View:
         """Whether a command ran since the last commit, so that there is a turn to end."""
         self._running = 0
         """How many commands did not return yet."""
+        self._files: Tree = {}
+        """What the view shows from the next turn on, and what is beside it. The times are those that the files have in
+        the view, which may be later than in the commit."""
+        self._ended = 0
+        """When the last turn ended, by the clock of the sandbox."""
         self._beside: Tree = {}
         """What the turns before left beside the commit (W3)."""
         self._own: Store | None = None
@@ -131,7 +140,8 @@ class _View:
         self._lock = asyncio.Lock()
         self._is_closed = False
 
-    async def bring_reading(self) -> None:
+    async def begin(self) -> None:
+        await self._show(self._at)
         for name, files in self._spec.reading.items():
             assert isinstance(files, Reading)
             tree = await in_thread(self._store.tree, files.commit)
@@ -151,8 +161,7 @@ class _View:
             if self._is_closed:
                 raise MinicombError("this view is closed")
             if not self._has_begun:
-                shown = self._shown(await in_thread(self._store.tree, self._at))
-                await self._upload({**shown, **self._beside}, WORKSPACE)
+                await self._upload(self._files, WORKSPACE)
                 self._has_begun = True
         variables = {**self._spec.env, **(env or {})}
         run = self._sandbox.exec(
@@ -182,7 +191,8 @@ class _View:
     async def move(self, to: CommitId) -> None:
         async with self._lock:
             if self._has_begun:
-                await self._home.reach(self._end_all)
+                await self._look()
+                self._files = {}  # Nobody knows what the turn did to them.
             await self._show(to)
 
     async def close(self) -> None:
@@ -206,10 +216,20 @@ class _View:
 
     async def _show(self, at: CommitId) -> None:
         """Show this commit from the next turn on, with what can stay beside it (W8)."""
-        tree = await in_thread(self._store.tree, at)
+        files, beside = await in_thread(self._files_at, at)
+        self._at, self._has_begun, self._files, self._beside, self._no_files = at, False, files, beside, set()
+
+    def _files_at(self, at: CommitId) -> tuple[Tree, Tree]:
+        tree = self._store.tree(at)
         trees.check_folder(tree, self._spec.folder)
-        beside = trees.beside_of(self._shown(tree), self._beside)
-        self._at, self._has_begun, self._beside, self._no_files = at, False, beside, set()
+        shown = self._shown(tree)
+        beside = trees.beside_of(shown, self._beside)
+        files = shown | beside
+        if self._ended:  # What the turn did not leave like this is newer than all that it built (W2, W8).
+            for name, file in files.items():
+                was = self._files.get(name)
+                files[name] = replace(file, time=was.time if was and was.hash == file.hash else self._ended)
+        return files, beside
 
     async def _count(self, run: Awaitable[ExecResult]) -> ExecResult:
         self._running += 1
@@ -237,23 +257,29 @@ class _View:
         except TimeoutError as error:
             raise TransientError(f"what a turn left running did not end within {_LIMIT_S} seconds") from error
 
-    async def _end_turn(self, id: CommitId) -> Committed:
+    async def _look(self) -> None:
+        """End all of the turn, and note when that was, and what it left that is no file, folder or link."""
         await self._home.reach(self._end_all)
-        found = await self._home.reach(lambda: self._sandbox.exec(_LIST_NO_FILES, timeout_s=_LIMIT_S))
+        found = await self._home.reach(lambda: self._sandbox.exec(_LOOK, timeout_s=_LIMIT_S))
         if found.exit_code:
             raise MinicombError(f"what a turn left in {WORKSPACE} could not be listed: {found.stderr[-500:]}")
-        self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(found.stdout).split(b"\0")[:-1]}
+        ended, names = found.stdout.split("\n", 1)
+        self._ended = int(ended)
+        self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(names).split(b"\0")[:-1]}
+
+    async def _end_turn(self, id: CommitId) -> Committed:
+        await self._look()
         if self._no_files:
             await self._home.reach(
                 lambda: self._sandbox.exec(f"{_NO_FILES} -delete", cwd=WORKSPACE, timeout_s=_LIMIT_S)
             )
-        with self._store.work() as work:
-            await self._home.reach(lambda: self._sandbox.download(WORKSPACE, work / "all"))
-            return await in_thread(self._sort, work / "all", id)
+        with aside() as folder:
+            await self._home.reach(lambda: self._sandbox.download(WORKSPACE, folder / "all"))
+            return await in_thread(self._sort, folder / "all", id)
 
     def _sort(self, all: Path, id: CommitId) -> Committed:
         """Make the commit of a turn that left these files."""
-        own = Store(self._store.folder / "work" / new_id())
+        own = Store(new_folder())
         own.prepare()
         left = own.take_in(all, self._home.secrets)
         shutil.rmtree(all)  # Each content has only one name now, so no copy is needed to keep it.
@@ -266,7 +292,7 @@ class _View:
                 self._store.keep(own.place(file.hash), file.hash)
         if changed:
             self._store.make(id, self._at, trees.under(folder, changed))
-        self._beside = turn.beside
+        self._files, self._beside = left, turn.beside
         self._keep_beside(own)
         kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
         return trees.committed(id if changed else self._at, kinds)
