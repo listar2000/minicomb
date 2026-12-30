@@ -1072,9 +1072,9 @@ async def test_work_leaves_nothing_behind_that_a_view_sees(maker, shared, tmp_pa
     at = await commit_of(shared, {"a": "1"}, tmp_path)
     await (await shared.open(at)).close()  # The machine is ready now.
     since = (await maker.outside(shared.history, "sleep 1; date +%s")).strip()
-    # If the machine is this computer, other tests come and go in most of its folders.
+    # If the machine is this computer, other tests come and go in most of its folders, and Python writes to its own.
     is_here = await maker.outside(shared.history, f"ls -d {tmp_path} 2> /dev/null; true")
-    where = "/usr /etc /opt" if is_here else "/"
+    where = "/usr /etc /opt -maxdepth 1" if is_here else "/"
     look = f"find {where} -xdev -path '/workspace/*' -prune -o -newerct @{since} -print | sort"
 
     async def seen() -> list[str]:
