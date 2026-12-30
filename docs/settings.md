@@ -24,7 +24,7 @@ item_timeout_s = 7200  # an item that takes longer fails; no limit by default
 rounds = 3
 
 [sandbox.default]
-use = "modal"          # or "docker" or "sail"
+use = "docker"         # or "modal" or "sail"
 image = "python:3.12"  # or build = "a/folder/with/a/Dockerfile"
 cpus = 2
 memory_mb = 4096
@@ -61,7 +61,7 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 At Modal and Sail, all agents and commands of an item share the sandbox of `[sandbox.default]`, so make it larger if many work at once, or if they build something large. With Docker, each has a sandbox of its own.
 
-A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
+A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]`, `[agent.default]` and `[trials]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `turn_timeout_s`, whatever `[agent.default]` says.
 
 `options` is passed to the plug-in. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
 

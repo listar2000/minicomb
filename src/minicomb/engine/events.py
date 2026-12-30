@@ -156,7 +156,8 @@ class ItemState(Spent):
     waits_for_trials: bool = False
     """Whether a `solve` with several trials runs, also when something beside it is shown."""
     problems: tuple[str, ...] = ()
-    """What the last checks found, in a step that still runs. For an item that was rejected, in the step that was."""
+    """What the last checks found, in a step that still runs. For an item that was rejected, the problems of its
+    `Reject`."""
     checks: tuple[Mapping[str, Any], ...] = ()
     """What each of the last checks found, over all runs, as `Report.as_json` gives it."""
     attempts_used: int = 0
@@ -200,8 +201,6 @@ class ItemState(Spent):
     """What goes on in each call: the agent of a loop until its checks start, whether checks run, and the attempt."""
     _problems: dict[str | None, tuple[str, ...]] = field(default_factory=dict, repr=False)
     """What the last checks found in each running step. The item shows the last entry."""
-    _rejected_for: tuple[str, ...] = field(default=(), repr=False)
-    """The problems of the last step that was rejected, until something else starts."""
 
     def _apply(self, event: Event) -> None:
         data = event.data
@@ -220,12 +219,9 @@ class ItemState(Spent):
             case "step_started":
                 self.steps.append(event.step or "")
                 self._attempts[event.step, None] = 0, 0
-                self._rejected_for = ()
             case "step_ended":
                 self.steps = [step for step in self.steps if step != event.step]
-                problems = self._problems.pop(event.step, ())
-                if data.get("outcome") == "rejected":
-                    self._rejected_for = self._rejected_for or problems
+                self._problems.pop(event.step, None)
                 self._forget(event.step)
             case "call_reused":
                 self.reused += 1
@@ -233,7 +229,6 @@ class ItemState(Spent):
                 self.attempts_used += 1
                 _set_last(self._attempts, call, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, call, data["agent"])
-                self._rejected_for = ()
             case "turn_started" | "solve_started":
                 _set_last(self._texts, turn, "")
                 _set_last(self._turns, turn, data["agent"])
@@ -274,14 +269,12 @@ class ItemState(Spent):
                 self.ended = data
                 self.ended_at = event.at
                 self.steps.clear()
-                self._problems.clear()
+                self._problems = {None: tuple(data.get("problems", ()))}
                 self._forget()
             case _:
                 return
         self.last_at = event.at
         self.problems = next(reversed(self._problems.values()), ())
-        if self.status == "rejected":
-            self.problems = self._rejected_for
         steps = [(step, None) for step in self.steps]
         busy = self._retries or self._turns or self._trials or self._checks or self._attempts or steps
         shown = next(reversed(busy), (None, None))

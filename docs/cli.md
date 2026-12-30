@@ -13,19 +13,20 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--at-once N` | Run this many items at the same time. |
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
-| `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
+| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it. An item that was done has no results until it is done again. It can be repeated. |
 | `--dry` | Load the pipeline and the settings, see that there are items and that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them, and start nothing. With `--out`, it also says which items would run in that record. |
 
 Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake, such as a name in the settings that is much like one in the pipeline, an agent that the settings do not have, or a model that its service does not list. The run starts anyway.
 
-Running the same command again resumes the run. It says first how many items run and how many stay as they are, and which results `--redo` takes away:
+Running the same command again resumes the run. It says first how many items run and how many stay as they are, and what `--redo` takes away and makes again:
 
 ```text
 This run goes on with 3 items. 5 done and 1 rejected stay as they are.
 Done before, and without results until done again: heron.
+Made again, and then what depends on it: review.
 ```
 
-A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`. An item that ended does not run again when its folder changes. The run says so, and ends with the command that runs it again.
+A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`. An item that ended [stays as it is](record.md#resuming) when its folder changes. The run says so, and ends with the command that runs it again.
 
 A run can also end before all items have started, when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering). It says why, and the same command goes on with the rest.
 
@@ -92,7 +93,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and in which attempt. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried. If it says that a sandbox starts, that can take a minute the first time, because the image is built.
+- **A running item** says who works on it, in which step and in which attempt. `draft#2` is the second call of the step `draft`. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried. If it says that a sandbox starts, that can take a minute the first time, because the image is built.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
 - **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.

@@ -63,13 +63,15 @@ A plain name in `sees` has to exist when an agent starts, and one in `writes` wh
 
 ## Steps
 
-What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does.
+What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. With `writes=()`, it keeps no files, which suits a step that only judges.
 
 Other files that the step or its agents make are scratch, and end with it. If your own code changes a file outside `writes` that was there before, that is an error. A step without `writes` has no scratch: all its files reach the workspace.
 
 What the pipeline's own step `writes` is what the run delivers, in [`results/`](record.md). Without `writes`, that is the whole folder.
 
 A step can take more arguments than the workspace, and return a value. Both must be made of JSON values, tuples, [versions](#versions-and-forks), paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. `minicomb show` shows what the pipeline returned, so a small dictionary works well.
+
+What you may want to make again by itself, such as a review whose criteria you still change, should be a step of its own, because [`--redo`](record.md#resuming) names a step.
 
 When a step ends, minicomb cancels the calls that are still running inside it, so do not catch `asyncio.CancelledError` and go on. Raise `Reject("why")` to give an item up.
 
