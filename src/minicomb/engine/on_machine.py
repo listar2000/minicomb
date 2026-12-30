@@ -184,7 +184,7 @@ def name_safe(commits: Sequence[str]) -> dict[str, Any]:
 def take(commits: Mapping[str, str], blobs: Sequence[str], uploads: Sequence[str]) -> dict[str, Any]:
     """Take commits that were made elsewhere, as `Store.add` does. Those of their contents that are not here yet are in
     `blobs`, or in the last of these folders of `/mc/uploads`. The others are of tries that broke off."""
-    with MC.work() as work, contextlib.suppress(FileNotFoundError):  # An earlier try may have ended meanwhile.
+    with MC.work() as work:
         for number, content in enumerate(blobs):
             (work / str(number)).write_bytes(base64.b64decode(content))
         for path in itertools.chain(_paths(str(work)), *(_paths(f"{UPLOADS}/{name}") for name in uploads[-1:])):

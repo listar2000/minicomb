@@ -135,6 +135,7 @@ async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
         held.unlink(missing_ok=True)
         await asyncio.sleep(0.01)
     assert made in (await second)["commits"]
+    await machine.ask("name_safe", commits=[])  # Another try of the first that comes late.
     assert made in json.loads((machine.sandbox.place / "safe.json").read_text())
 
 
