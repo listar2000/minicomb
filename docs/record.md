@@ -12,17 +12,16 @@ runs/june/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
     ├── last-attempt/     for a rejected item, the files that were turned down
-    ├── calls/            saved calls: their problems, chat and sessions
-    ├── history/          the item's files at each point, as far as they are on this computer
-    └── machine.json      its sandboxes that run, and its last save
+    ├── calls/            the chat and the sessions of each saved call that had some
+    └── history/          the item's files at each point, as far as they are on this computer
 ```
 
-You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads all of it.
+A later run reads only `events.jsonl`, `history/` and `harbor/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads the events.
 
 - **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`outcome.json`** says whether an item is done. In its `value`, a dataclass that the pipeline returned is an object, and a version is the names of its files.
-- **`sessions/`** in the folder of a saved call has a file for each chat with an agent in it, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command and what it printed, in the harness's own form. It is saved after each turn, so it is there when an item fails later. `open_record` leaves out a loop that was cut off, so look in the folder then. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
+- **`sessions/`** in the folder of a saved call has a file for each chat with an agent in it, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command and what it printed, in the harness's own form. It is saved after each turn, so it is there when an item fails later. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
 - **`harbor/`** is the only copy of what Harbor wrote, and [Harbor's web page](harbor.md#looking-into-trials) shows it. If you delete the folders of a `solve`, a resumed run makes it again. Those of a check are never read again.
 
 **Look for secrets before you pass a record on.** Minicomb writes no key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). A model may spell a key out with spaces, or a program may print a sign in front of each of its lines. So if an agent has a key from `pass_env`, treat all sessions as if they held it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no `pass_env` names. While Harbor runs, its folders [may hold a key](harbor.md#looking-into-trials).
@@ -47,13 +46,13 @@ await fetch(record, "otter", "b6d0852", Path("otter-b6d0852"))
 Where they are depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`:
 
 - **With Docker,** they are in the record, in `history/`, and stay there.
-- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background after each turn and step, and keeps the last save for 30 days, also when the item has ended.
+- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, within about two minutes, and keeps the last save for 30 days, also when the item has ended.
 
 A version that no save has is lost with its machine. After 30 days, only the results, the chats and what else is in the record are left.
 
 ## Resuming
 
-Running a command again with the same `--out` resumes the run. Items that are done or rejected keep their status. The others start again and reuse their saved calls.
+Running a command again with the same `--out` resumes the run. An item that is done or rejected stays as it is, also when you have changed the pipeline, the settings or its folder, until you ask for it with `--redo` or `--again`. The others start again and reuse their saved calls.
 
 These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.run` that ended with exit code 0, and any step that calls none of the first three and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved.
 
@@ -63,7 +62,7 @@ A saved call is reused if the files that it made are still there, and if everyth
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
 
-So if you change a late step, a rerun keeps the earlier calls. No other setting counts, so you can raise `turn_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+So if you change a late step, an item that runs again keeps the earlier calls. No other setting counts, so you can raise `turn_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
 A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. Those files are checked first. If the checks refuse them, a new chat starts with them and has the attempts that were left. If none was left, the loop ends as it would have without the break.
 
@@ -71,7 +70,7 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 `--again rejected` starts rejected items again and gives them a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
 
-`--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done.
+`--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done. What it had finished before that step is kept, so name the innermost step that you want again.
 
 ### With Modal and Sail
 

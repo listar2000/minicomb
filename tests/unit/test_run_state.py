@@ -65,33 +65,28 @@ def test_steps_that_write_at_once_do_not_mix_their_text():
     assert item.text == "A river runs by. It is cold."
 
 
-def test_an_item_shows_that_its_machine_is_starting_until_it_is_there():
-    state = fold([*started("a"), event("machine_starting", "a", save=None)])
-    item = state.items["a"]
-    assert (item.starting, item.from_save) == (1, False)
-    state.apply(event("machine_started", "a", error=None))
-    assert item.starting == 0
+def test_problems_go_when_their_step_ends():
+    state = fold(
+        [
+            *started("a"),
+            event("step_started", "a", "pipe"),
+            event("step_started", "a", "pipe/draft"),
+            event("checks_ended", "a", "pipe/draft", passed=False, problems=["the title is missing"]),
+            event("step_ended", "a", "pipe/draft", outcome="rejected"),
+            event("step_started", "a", "pipe/photos"),
+        ]
+    )
+    assert state.items["a"].problems == (), "the pipeline caught the rejection, and the next agent has another task"
 
-    state.apply(event("machine_lost", "a"))
+
+def test_an_item_that_was_rejected_has_the_problems_that_it_was_rejected_for():
+    found = event("checks_ended", "a", "pipe", passed=False, problems=["the title is missing"])
+    ended = event("item_ended", "a", status="rejected", reason="too thin", problems=["it has no photo"])
+    state = fold([*started("a"), event("step_started", "a", "pipe"), found, ended])
+    assert state.items["a"].problems == ("it has no photo",)
+
     state.apply(event("item_started", "a"))
-    state.apply(event("machine_starting", "a", save="s1"))
-    assert (item.starting, item.from_save) == (1, True)
-
-    state.apply(event("item_started", "a"))
-    assert item.starting == 0, "an earlier run was killed while a machine was starting"
-
-
-def test_an_item_that_was_rejected_keeps_the_problems_it_was_rejected_for():
-    draft = [event("step_started", "a", "pipe"), event("step_started", "a", "pipe/draft")]
-    found = event("checks_ended", "a", "pipe/draft", passed=False, problems=["the title is missing"])
-    ends = [event("step_ended", "a", step, outcome="rejected") for step in ("pipe/draft", "pipe")]
-    rejected = event("item_ended", "a", status="rejected", reason="draft left problems")
-
-    assert fold([*started("a"), *draft, found, *ends, rejected]).items["a"].problems == ("the title is missing",)
-
-    photos = [event("step_started", "a", "pipe/photos"), event("step_ended", "a", "pipe/photos", outcome="done")]
-    state = fold([*started("a"), *draft, found, ends[0], *photos, ends[1], rejected])
-    assert state.items["a"].problems == (), "the pipeline went on, and rejected it for something else"
+    assert state.items["a"].problems == ()
 
 
 def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
@@ -331,11 +326,13 @@ def test_items_that_were_cut_off_wait_to_run_again():
     assert died.count("running") == 0, "no process works on b any more"
 
 
-def test_an_item_that_runs_again_still_says_what_its_last_checks_found():
+def test_an_item_that_runs_again_still_says_what_its_last_checks_found_and_that_it_lost_a_machine():
     found = {"name": "is_long", "passed": True, "problems": []}
     checked = event("checks_ended", "a", "pipe", passed=True, problems=[], results=[found])
     again = event("run_started", pipeline="pipe", items=["a"], only=[])
-    assert fold([*started("a"), checked, again]).items["a"].checks == (found,), "a loop that is reused checks nothing"
+    item = fold([*started("a"), checked, event("machine_lost", "a", error="gone"), again]).items["a"]
+    assert item.checks == (found,), "a loop that is reused checks nothing"
+    assert item.machines_lost == 1
 
 
 def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():

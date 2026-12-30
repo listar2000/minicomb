@@ -19,7 +19,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
@@ -147,7 +147,6 @@ class Layers:
         repeat: Repeat,
         saved: str | None,
         on_machine: Callable[[str, bool], None],
-        on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, Sequence[CommitId], float], None],
         on_lost: Callable[[str], None],
     ) -> None:
@@ -159,7 +158,6 @@ class Layers:
         self._repeat = repeat
         self._saved = saved
         self._on_machine = on_machine
-        self._on_start = on_start
         self._on_saved = on_saved
         self._on_lost = on_lost
         self._context = copy_context()
@@ -479,15 +477,14 @@ class Layers:
         """A machine that is ready, and what it says about the history that it has."""
         settings = await in_thread(_settings_of, spec)
         try:
-            with self._on_start(saved):
-                sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
-                self._on_machine(sandbox.id, True)
-                machine = _Machine(sandbox)
-                try:
-                    return machine, await machine.prepare(settings)
-                except BaseException:
-                    await to_the_end(self._stop(machine))
-                    raise
+            sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
+            self._on_machine(sandbox.id, True)
+            machine = _Machine(sandbox)
+            try:
+                return machine, await machine.prepare(settings)
+            except BaseException:
+                await to_the_end(self._stop(machine))
+                raise
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
 

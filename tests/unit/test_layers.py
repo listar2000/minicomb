@@ -8,7 +8,6 @@ import os
 import subprocess
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -418,7 +417,6 @@ class Starts:
         self.record = folder / "record"
         self.provider = this_machine.ThisMachine(folder / "machines")
         self.running: set[str] = set()
-        self.starts: list[str | None] = []
         self.saves: list[str] = []
         self.losses: list[str] = []
 
@@ -431,7 +429,6 @@ class Starts:
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
-            on_start=lambda saved: nullcontext(self.starts.append(saved)),
             on_saved=lambda saved, *_: self.saves.append(saved),
             on_lost=self.losses.append,
         )
@@ -451,11 +448,9 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     digests = [await history.digest(commit) for commit in commits]
     await history.close()
     start.memory_mb += 1
-    before = start.saves[-1]
     history = start()
     assert await history.begin(tmp_path / "given", new_id()) == commits[0]
     assert all(await history.has(commits))
-    assert start.starts == [None, before, None]
     assert len(start.running) == 1
     assert [await history.digest(commit) for commit in commits] == digests
     assert (await history.read(commits[2], "large"))[:3] == b"111"

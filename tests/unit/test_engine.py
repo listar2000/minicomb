@@ -206,7 +206,7 @@ async def test_results_hold_only_what_the_pipeline_writes_and_only_for_items_tha
     enough = 2
     await world.run(pipeline, items, redo=["count"])
     assert [path.name for path in (world.out / "results").iterdir()] == ["lake"]
-    assert open_record(world.out).item("pond").results is None
+    assert "results" not in open_record(world.out).folders("pond")
 
 
 async def test_a_link_in_the_results_becomes_the_file_that_the_pipeline_had(world, tmp_path):
@@ -291,33 +291,6 @@ async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
     assert record.state().items["item"].status == "done"
 
 
-async def test_a_call_that_a_crash_left_beside_its_successor_is_never_used(world, monkeypatch):
-    attempts, crashed = [], []
-
-    async def loop(ws, start):
-        used = start.attempts if start else 0
-        attempts.append(used)
-        while used < 3:
-            used += 1
-            await save_turn(ws, used, "")
-            if used == 2 and not crashed:
-                crashed.append(True)
-                raise RuntimeError("the process dies here")
-        return len(attempts)
-
-    @step
-    async def pipeline(ws):
-        return [await saved_call("writer.work", ws, {}, loop) for _ in range(2)]
-
-    # As if it was killed each time between saving a call and deleting the one that it replaces.
-    monkeypatch.setattr("minicomb.engine.record._delete", lambda folder: None)
-    await world.run_one(pipeline)
-    item = await world.run_one(pipeline)
-
-    assert attempts == [0, 2, 0], "the first call goes on from its second attempt, and the other one starts afresh"
-    assert item.value == [2, 3]
-
-
 async def test_nothing_that_one_item_does_ends_the_others(world):
     @step
     async def call_a_tool(ws):
@@ -393,12 +366,12 @@ async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
 
 async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
     saving = threading.Event()
-    save_call = ItemWriter.save_call
+    write_chats = ItemWriter.write_chats
 
     def slowly(self, call, *others, **named):
         saving.set()
         time.sleep(0.05)
-        return save_call(self, call, *others, **named)
+        return write_chats(self, call, *others, **named)
 
     @step
     async def draft(ws):
@@ -406,7 +379,7 @@ async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_a
 
     @step
     async def pipeline(ws):
-        monkeypatch.setattr(ItemWriter, "save_call", slowly)
+        monkeypatch.setattr(ItemWriter, "write_chats", slowly)
         drafting = asyncio.create_task(draft(ws))
         await asyncio.to_thread(saving.wait)
         drafting.cancel()
@@ -614,21 +587,18 @@ async def test_a_damaged_commit_of_one_item_does_not_end_the_others(world):
     assert items["heron"].status == "done"
 
 
-@pytest.mark.parametrize("name", ["run.json", "items/item/calls/*/call.json", "items/item/outcome.json"])
-async def test_a_damaged_file_of_the_record_is_named(world, name):
-    @step
-    async def look(ws):
-        pass
-
+@pytest.mark.parametrize(
+    ("name", "told"), [("run.json", "run.json is damaged"), ("events.jsonl", "line 1, is damaged")]
+)
+async def test_a_damaged_file_of_the_record_is_named(world, name, told):
     @step
     async def pipeline(ws):
-        await look(ws)
         raise RuntimeError("a bug")
 
     await world.run_one(pipeline)
-    (damaged,) = world.out.glob(name)
-    damaged.write_bytes(damaged.read_bytes()[:40])
-    with pytest.raises(MinicombError, match=damaged.name):
+    damaged = world.out / name
+    damaged.write_bytes(damaged.read_bytes()[4:])
+    with pytest.raises(MinicombError, match=told):
         await world.run_one(pipeline)
 
 
@@ -746,7 +716,10 @@ async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_w
 
     assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
 
-    (world.out / "items/item/outcome.json").unlink()  # As if it was killed before it wrote this.
+    events = world.out / "events.jsonl"  # As if it was killed before it wrote the last ones.
+    events.write_text(
+        "".join(line for line in events.open() if '"item_ended"' not in line and '"run_ended"' not in line)
+    )
     item = await world.run_one(pipeline)
 
     assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})

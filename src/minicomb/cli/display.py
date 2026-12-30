@@ -28,7 +28,7 @@ from minicomb.cli.run_page import (
     starts_a_sandbox,
     to_follow,
 )
-from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, many, pad, reason_of
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
 from minicomb.cli.version_page import version_line
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.parts import Parts
@@ -118,11 +118,13 @@ def _draw(
         live.stop()
 
 
-_ENDS = ("checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
-"""Events after which no line says where the item is, because what comes next does."""
+_ENDS = ("step_started", "call_reused", "checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
+"""Events after which no line says at once where the item is, because what comes next does. A step may only find again
+what is saved."""
 
 _LOOK_S = 10
-"""How long to wait before looking again whether an item has gone quiet, or a sandbox takes long to start."""
+"""How long to wait before looking again whether nothing came next, an item has gone quiet, or a sandbox takes long to
+start."""
 
 _SLOW_S = 10
 """A sandbox that takes this long to start gets a line. Most take a few seconds."""
@@ -157,6 +159,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         now = time.time()
         for item in state.items.values():
             if item.status == "running" and only in (None, item.id) and not item.retrying:
+                tell(item, now)
                 before, seconds = told.get((item.id, item.last_at), 0), quiet_s(item, now)
                 if not before and starts_a_sandbox(item) and now - (item.last_at or now) >= _SLOW_S:
                     seconds = seconds or _SLOW_S
@@ -183,7 +186,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         state.apply(event)
         if resumed:
             print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
-        if event.kind == "provider_down":
+        if event.kind == "no_more_items":
             print(f"{duration(state.seconds(event.at)):>7}  {no_more(state)}", flush=True)
         item = state.items.get(event.item or "")
         if history:
@@ -197,8 +200,8 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
                 why = cut(clean(event.data["error"]), ENDLESS).plain
                 write(item, event.at, f"it lost its machine, so it starts again on another one: {why}")
             if event.kind == "calls_gone":
-                gone = many(event.data["count"], "finished call")
-                write(item, event.at, f"makes {gone} again, which the last save of its machine does not have")
+                lost = f"finished calls and turns: {event.data['count']}"
+                write(item, event.at, f"makes again what the last save of its machine does not have ({lost})")
             if only and event.kind == "tool":
                 write(item, event.at, cut(f"{clean(item.whose(event))} → {clean(event.data['text'])}", ENDLESS).plain)
 

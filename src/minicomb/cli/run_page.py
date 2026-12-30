@@ -347,9 +347,9 @@ def doing(item: ItemState) -> Text:
 
 def starts_a_sandbox(item: ItemState) -> str:
     """What a running item waits for that has nothing to show yet. The first time, the image may have to be built."""
-    if item.text or item.checking or not item.starting:
+    if item.text or item.checking or not item.attempt or item.kept.machines:
         return ""
-    return "a sandbox starts from the last save" if item.from_save else "a sandbox starts"
+    return "a sandbox starts from the last save" if item.kept.save else "a sandbox starts"
 
 
 def retry_or_trials(item: ItemState) -> str:
@@ -448,10 +448,13 @@ def goes_on(state: RunState) -> list[Text]:
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
     says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
     if counts:
-        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
+        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}"
+        says += " until you name a step to make again, with --redo STEP." if not count and "done" in kept else "."
     lines = [Text(says)]
-    if state.plan.replaced:
-        lines.append(Text(f"Done before, and without results until done again: {_some(state.plan.replaced)}."))
+    if replaced := state.plan.replaced:
+        lines.append(Text(f"Done before, and without results until done again: {_some(replaced)}."))
+        steps = sorted(set().union(*(state.items[id].kept.not_saved() for id in replaced)))
+        lines.append(Text(f"Made again, and then what depends on it: {_some(steps)}."))
     if changed := state.plan.changed:
         which = "The folder of {} has" if len(changed) == 1 else "The folders of {} have"
         lines.append(Text(f"{which.format(_some(changed))} changed since then."))
@@ -468,12 +471,8 @@ def asked_for(state: RunState) -> Sequence[str]:
 
 
 def no_more(state: RunState) -> str:
-    """Why no more items start, if a provider is to blame."""
-    if not (down := state.provider_down):
-        return ""
-    start, gives = ("started", "gave") if state.ended_at else ("start", "gives")
-    provider, model, error = (clean(down[name]) for name in ("provider", "model", "error"))
-    return f"No more items {start}, because {provider} {gives} no answers from {model}: {error}"
+    start = "started" if state.ended_at else "start"
+    return f"No more items {start}, because several in a row failed like this: {clean(state.no_more or '')}"
 
 
 def totals(state: RunState, now: float, width: int) -> list[Text]:
@@ -497,7 +496,7 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
     width = max(width - 2, 1)
     line = [bar({status: by_status[status] for status in ENDED}, len(state.items), min(width, READABLE))]
     lines = [*flow(title, width), *flow(counts(by_status, running, now), width)]
-    if state.provider_down and not state.ended_at:  # Afterwards, it stands with what to do next.
+    if state.no_more and not state.ended_at:  # Afterwards, it stands with what to do next.
         lines += [Text(part, "yellow") for part in first_lines(no_more(state), min(width, READABLE), 3)]
     return [*(line if width < ENDLESS - 2 else []), *lines]
 

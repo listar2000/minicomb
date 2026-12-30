@@ -106,7 +106,7 @@ def main(arguments: Sequence[str]) -> int:
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
 @click.option("--at-once", metavar="N", type=click.IntRange(1), help="Run this many items at the same time.")
 @click.option("--only", metavar="ID", multiple=True, help="Run only this item. *")
-@click.option("--again", type=click.Choice(["rejected"]), help="Also run rejected items. Failed ones always run again.")
+@click.option("--again", metavar="rejected", help="Also run rejected items. Failed ones always run again.")
 @click.option("--redo", metavar="STEP", multiple=True, help="Make this step again, in every item that called it. *")
 @click.option("--dry", is_flag=True, help="Check and print the settings and items, start nothing.")
 def _run(
@@ -134,6 +134,8 @@ def _run(
     The exit code is 0 if every item is done, 1 if one is not or you stop the run, and 2 for a mistake in the command
     or the settings. With --only, just the items it names count. An option with a * can be repeated.
     """
+    if again not in (None, "rejected"):
+        raise SettingsError(f"--again {again}: it takes only `rejected`. For items that are done, use --redo STEP.")
     if not out and not dry:
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
     beside = Path(file or "minicomb.toml")
@@ -171,7 +173,7 @@ def _run(
             doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
-            start = {"pipeline": pipeline.name, "only": only, "items": plan.items, "changed": plan.changed}
+            start = {"pipeline": pipeline.name, "items": plan.items, "changed": plan.changed, **chosen}
             state = fold([*events, Event("run_started", time.time(), data=start)])
             print_all(Text(), *describe_resumed(Record(out), state, command))
         if doubtful or plan.items:
@@ -405,7 +407,7 @@ def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_j
     if as_json:
         now = time.time()
         if history and attempt:
-            data = attempt_data(opened, history, numbered(history, attempt), now)
+            data = attempt_data(opened, history, numbered(history, attempt))
         elif history:
             data = history_data(opened, state.items[history.id], history, now)
         else:

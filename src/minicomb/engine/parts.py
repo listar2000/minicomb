@@ -30,6 +30,8 @@ class Turn(Spent):
     """For a `solve`, its solver."""
     started_at: float
     model: str = ""
+    message: str = ""
+    """What a chat was told after its first reply."""
     ended_at: float | None = None
     did: list[Did] = field(default_factory=list)
     error: str | None = None
@@ -211,7 +213,7 @@ class Parts:
             case "turn_started" | "solve_started":
                 if not part or part.is_turn:
                     part = self._begin(event, data["agent"])
-                self._turns[step, event.turn] = Turn(data["agent"], event.at, data["model"])
+                self._turns[step, event.turn] = Turn(data["agent"], event.at, data["model"], data.get("message", ""))
                 part.turns.append(self._turns[step, event.turn])
             case "text" | "tool" | "retry_started" if turn:
                 _add(turn, event)

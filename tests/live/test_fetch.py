@@ -87,13 +87,13 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
 
 def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> None:
     record = open_record(Path("june"))
-    assert record.machines() == {}, "all sandboxes are stopped"
+    assert record.state().machines == {}, "all sandboxes are stopped"
     for id, last in (("heron", "Rain.\nThe end.\n"), ("owl", "Rain.\nSnow.\n")):
         main(["show", "june", id])
         page = capsys.readouterr().out
         main(["show", "june", id, "--json"])
         versions = json.loads(capsys.readouterr().out)["versions"]
-        assert [version["made_by"] for version in versions] == ["input", "command", "turn", "turn"]
+        assert [version["by"] for version in versions] == ["input", "command", "turn", "turn"]
         pages = []
         for version in versions:
             is_here = (record.history(id) / version["id"]).exists()
@@ -103,22 +103,22 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
             page += f"{version['id'][:7]} fetched in {time.monotonic() - started:.1f} s\n"
             assert (to / "photos/1.raw").read_bytes() == photo
             pages.append((to / "page.md").read_text() if (to / "page.md").exists() else None)
-            if version["made_by"] != "input":
+            if version["by"] != "input":
                 assert os.access(to / "photos/show", os.X_OK)
-            assert (to / "photos/cover").is_symlink() == (version["made_by"] == "command")
+            assert (to / "photos/cover").is_symlink() == (version["by"] == "command")
         assert pages == [None, None, "Rain.\n", last]
         assert (record.path / "results" / id).exists() == (id == "heron")
         capsys.readouterr()
         with capsys.disabled():
             print(page)
-    assert open_record(Path("june")).machines() == {}, "what `fetch` starts is not in the record, and it stops it"
+    assert open_record(Path("june")).state().machines == {}, "what `fetch` starts is not in the record, and it stops it"
 
 
 async def leave_nothing(provider: SandboxProvider) -> None:
     record = open_record(Path("june"))
-    for machines in record.machines().values():
+    for machines in record.state().machines.values():
         for id in machines:
             await provider.stop(id)
     for id in ("heron", "owl"):
-        if save := record.save(id):
+        if save := record.item(id).kept.save:
             await provider.forget(save.id)

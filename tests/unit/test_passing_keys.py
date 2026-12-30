@@ -7,7 +7,6 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
-from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import solve
@@ -121,9 +120,9 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     item = await world.run_one(pipeline, {"page.md": "It rains."})
 
     assert item.status == "done", item.reason
-    (call,) = open_record(world.out).item("item").calls
-    assert [path.name for path in call.sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
-    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in call.sessions]
+    sessions = sorted(world.out.glob("items/item/calls/*/sessions/*"))
+    assert [path.name for path in sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
+    deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in sessions]
     hidden, none = "[secret]", "none"
     assert deployer == [{"model": "deployer/1", "printed": [hidden, *as_json(hidden)], hidden: None}] * 2
     assert judge == [{"model": "judge/1", "printed": [none, *as_json(none)], none: None}]

@@ -16,9 +16,7 @@ from jsonschema.validators import validator_for
 
 from minicomb.engine.context import (
     agent_settings,
-    answered,
     at_end,
-    at_work,
     check_works,
     emit,
     emit_commit,
@@ -36,8 +34,8 @@ from minicomb.engine.context import (
     variables_for,
 )
 from minicomb.engine.history import Committed, Names
+from minicomb.engine.kept import Turn
 from minicomb.engine.line import OpenView, claiming, missing, open_view
-from minicomb.engine.record import Turn
 from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
@@ -336,7 +334,8 @@ class _OpenAgent:
                 broken.append(await view.pause())
                 raise
 
-        with claiming(self._ws, self._writes), _shown(mine) as shown:
+        said = "" if self._is_new or found else message
+        with claiming(self._ws, self._writes), _shown(mine, said) as shown:
             view = await self._show(mine)
             reply = await retrying(turn)
             shown.unfinished = reply.unfinished
@@ -417,7 +416,7 @@ class _OpenLLM:
         mine = llm_settings(self.name)
         message = _text(message)
         messages = (*self._messages, Message("user", message))
-        with _shown(mine) as shown, shown.counting():
+        with _shown(mine, message if self._messages else "") as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
@@ -450,7 +449,6 @@ class _Shown:
             self._counted = True
             emit_usage(self.of, event.usage)
         elif event.kind in ("text", "tool"):
-            answered(self.of)
             emit(event.kind, text=event.text)
 
     @contextmanager
@@ -461,22 +459,20 @@ class _Shown:
         try:
             yield
             ended = True
-            answered(self.of)  # A harness may tell nothing before the reply.
         finally:
             if not self._counted if ended else self._began:
                 emit_usage(self.of, Usage())
 
 
 @contextmanager
-def _shown(of: AgentSettings | LLMSettings) -> Iterator[_Shown]:
+def _shown(of: AgentSettings | LLMSettings, message: str) -> Iterator[_Shown]:
     """Emit the events of one turn of an agent or an LLM, with all its tries: its start, what it writes and does, what
-    it spent, and how it ended."""
-    emit("turn_started", agent=of.name, model=of.model)
+    it spent, and how it ended. `message` is what a chat is told after its first reply."""
+    emit("turn_started", agent=of.name, model=of.model, message=message)
     shown = _Shown(of)
     outcome, told = "done", None
     try:
-        with at_work(of):
-            yield shown
+        yield shown
         if shown.unfinished:
             outcome, told = "failed", shown.unfinished
     except BaseException as error:

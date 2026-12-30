@@ -23,8 +23,9 @@ from minicomb.cli.commands import _follow, _Stopped
 from minicomb.cli.output import print_all
 from minicomb.cli.text import offered
 from minicomb.engine.events import Event
-from minicomb.engine.record import Machine, RecordWriter, open_record
+from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
+from tests.support.world import add_event
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +38,7 @@ def folder(tmp_path, monkeypatch) -> Path:
 
 def write(name: str, body: str) -> None:
     """Save a pipeline called `pipe` as `<name>.py`. All tests share one process, so each needs its own name."""
-    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import Reject, step\n"
+    imports = "import asyncio, time\nfrom pathlib import Path\nfrom minicomb import Reject, check, step, verify\n"
     Path(f"{name}.py").write_text(f"{imports}\n@step\nasync def pipe(ws):\n    Path('started').touch()\n{body}")
 
 
@@ -144,7 +145,18 @@ def test_a_thread_that_hangs_is_named_and_ctrl_c_ends_it():
 def test_a_run_whose_output_nobody_reads_any_more_stops_and_fails_no_item():
     write(
         "talks",
-        "    for _ in range(500):\n        await tick(ws)\n\n@step\nasync def tick(ws): await asyncio.sleep(0.01)\n",
+        """
+    for _ in range(500):
+        await tick(ws)
+
+@step
+async def tick(ws):
+    await verify(ws, [slow])
+
+@check
+async def slow(ws):
+    await asyncio.sleep(0.01)
+""",
     )
     run = start("talks")
     assert run.stdout
@@ -161,8 +173,7 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     run = start("dies")
     run.kill()
     run.communicate()
-    record = RecordWriter(Path("june"), Secrets(()))
-    record.item("item").note_machine("box-1", Machine("docker", {}))
+    add_event(Path("june"), "machine_runs", id="box-1", use="docker", options={})
 
     assert main(["watch", "june"]) == 1
     shown = capsys.readouterr().out
@@ -194,7 +205,7 @@ async def tick(ws):
     try:
         assert main(["watch", "june", "newt"]) == 1, "it was rejected"
         told = capsys.readouterr().out
-        assert re.search(r"newt +running +tick", told)
+        assert re.search(r"newt +running", told)
         assert "too shy" in told
         assert "heron" not in told and "owl" not in told
         assert main(["watch", "june", "heron"]) == 0, "whatever the others do"
@@ -259,7 +270,8 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
     assert main(command) == 1, "newt is still rejected"
     first, _, resumed = capsys.readouterr().out.partition("\n")
-    assert first == "There is nothing left to run. 1 done and 1 rejected stay as they are."
+    left = "1 done and 1 rejected stay as they are until you name a step to make again, with --redo STEP."
+    assert first == f"There is nothing left to run. {left}"
     assert "✓ 1 done   ✗ 1 rejected" in resumed
     assert "too shy" in resumed, "it is why the exit code is 1"
     assert "0:00  heron" not in resumed, "that was in the first run"
@@ -268,7 +280,8 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
 
 def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
-    write("improves", "    if not await ws.exists('good'):\n        raise Reject('too shy')\n")
+    does = "    await sing(ws, await look(ws))\n    if not await ws.exists('good'):\n        raise Reject('too shy')\n"
+    write("improves", f"{does}\n@step\nasync def look(ws): return 1\n\n@step\nasync def sing(ws, seen): pass\n")
     for id in ("heron", "newt", "owl"):
         Path("items", id).mkdir(parents=True)
     Path("items/heron/good").touch()
@@ -284,9 +297,10 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert f"\n{plan}\n\n" in said("--dry")
     assert "with 1 item. 1 rejected stays as it is." in said("--dry", "--only", "newt", "--only", "owl")
     assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
-    assert "There is nothing left to run. 1 done stays as it is.\n" in said("--dry", "--only", "heron")
-    replaced = "Done before, and without results until done again: heron.\n"
-    assert f"with 1 item.\n{replaced}" in said("--dry", "--only", "heron", "--redo", "pipe")
+    assert "There is nothing left to run. 1 done stays as it is until" in said("--dry", "--only", "heron")
+    replaced = "Done before, and without results until done again: heron.\nMade again, and then what depends on it"
+    assert f"with 1 item.\n{replaced}: look, pipe, sing.\n" in said("--dry", "--only", "heron", "--redo", "pipe")
+    assert f"{replaced}: look.\n" in said("--dry", "--only", "heron", "--redo", "look")
     assert list(open_record(Path("june")).state().items) == ["heron", "newt"], "--dry started nothing"
 
     resumed = said()
@@ -308,7 +322,6 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
     said()
     assert "changed" not in said()
     whole = "minicomb run tells.py:pipe items --out june"
-    assert f"\nRun again what is done already:\n  {whole} --redo pipe --only owl\n" in said("--only", "owl", "--dry")
     rejected = said("--only", "newt")
     assert f"\nTry what was rejected again:\n  {whole} --only newt --again rejected\n" in rejected
     assert "--redo" not in rejected, "that would throw away what the item can go on with"
@@ -321,7 +334,7 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
         assert again in told, "owl has not"
     said()
     assert main(["show", "june", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["changed"] == ["heron"]
+    assert json.loads(capsys.readouterr().out)["plan"]["changed"] == ["heron"]
     assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
 
     Path("items/newt/topic.md").write_text("ice")
@@ -472,7 +485,7 @@ def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
         (["run", "a.py:pipe"], "--out runs/june"),
         (["run", "a.py:pipe", "--out", "june", "--set", "run.attempts"], "--set run.attempts=5"),
         (["run", "a.py:pipe", "--out", "june", "--at-once", "0"], "0 is not in the range x>=1"),
-        (["run", "a.py:pipe", "--out", "june", "--again", "done"], "'done' is not 'rejected'"),
+        (["run", "a.py:pipe", "--out", "june", "--again", "done"], "use --redo STEP"),
         (["list"], "No such command 'list'"),
     ],
 )
@@ -613,17 +626,19 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     assert main(command) == 0
     before = capsys.readouterr().out
     pairs = re.findall(r"options\S+ = \S+", before)
+    assert "image" not in before, "there is no table for a sandbox"
     assert pairs == ['options.environment.type = "modal"', "options.environment.kwargs.idle_s = 60"]
     Path("minicomb.toml").unlink()
     again = [part for pair in pairs for part in ("--set", f"trials.{pair.replace(' ', '')}")]
     assert main([*command, *again]) == 0
     assert capsys.readouterr().out == before
 
-    Path("minicomb.toml").write_text('[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n')
+    kwargs = '[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n'
+    Path("minicomb.toml").write_text(f"{kwargs}[sandbox.default]\ncpus = 4\n")
     assert main(command) == 0
-    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in capsys.readouterr().out, (
-        "--set takes a dot for a table in a table"
-    )
+    said = capsys.readouterr().out
+    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in said, "--set takes a dot for a table in a table"
+    assert re.search(r'image = "python:3.12" +cpus = 4 +memory_mb = 4096', said), "what the run uses, set or not"
 
 
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
@@ -636,7 +651,8 @@ def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
         assert main(["run", "fits.py:pipe", "--dry", *options]) == 2
         return capsys.readouterr().err
 
-    assert error("citty=Oslo") == 'error: [pipeline]: pipe takes no "citty"; did you mean "city"?\n'
+    told = error("citty=Oslo")
+    assert '[pipeline]: pipe takes no "citty"; did you mean "city"?' in told and "--settings FILE" in told
     assert "[pipeline] does not fit pipe: missing a required argument: 'city'" in error("days=2")
     Path("fits_nothing.py").write_text("from minicomb import step\n\n@step\nasync def pipe():\n    pass\n")
     assert main(["run", "fits_nothing.py:pipe", "--dry"]) == 2

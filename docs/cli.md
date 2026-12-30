@@ -13,21 +13,22 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--at-once N` | Run this many items at the same time. |
 | `--only ID` | Run only this item. It can be repeated. |
 | `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
-| `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
+| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it. An item that was done has no results until it is done again. It can be repeated. |
 | `--dry` | Load the pipeline and the settings, see that there are items and that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them, and start nothing. With `--out`, it also says which items would run in that record. |
 
 Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake, such as a name in the settings that is much like one in the pipeline, an agent that the settings do not have, or a model that its service does not list. The run starts anyway.
 
-Running the same command again resumes the run. It says first how many items run and how many stay as they are, and which results `--redo` takes away:
+Running the same command again resumes the run. It says first how many items run and how many stay as they are, and what `--redo` takes away and makes again:
 
 ```text
 This run goes on with 3 items. 5 done and 1 rejected stay as they are.
 Done before, and without results until done again: heron.
+Made again, and then what depends on it: review.
 ```
 
-A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`. An item that ended does not run again when its folder changes. The run says so, and ends with the command that runs it again.
+A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`. An item that ended [stays as it is](record.md#resuming) when its folder changes. The run says so, and ends with the command that runs it again.
 
-A run can also end before all items have started, when a provider [stops answering](providers/README.md#when-a-provider-stops-answering). It says why, and the same command goes on with the rest.
+A run can also end before all items have started, when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering). It says why, and the same command goes on with the rest.
 
 Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
@@ -92,7 +93,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and in which attempt. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried. If it says that a sandbox starts, that can take a minute the first time, because the image is built.
+- **A running item** says who works on it, in which step and in which attempt. `draft#2` is the second call of the step `draft`. If several work at once, it names one that is being retried, or else the last that started. Beside that, or below it, is what the last checks found. The last line says what is done just now: the end of what the agent is writing, the last tool it used, or the error being retried. If it says that a sandbox starts, that can take a minute the first time, because the image is built.
 - **An item that was rejected or failed** says why. Three or more that ended with the same words share a row.
 - **An item that is done** has a row while there is room on the screen for all of them.
 - **The totals** are at the bottom. Like the time and cost of each item, they count all runs of the record, and `this run 0:05 $0.02` is the part of the last one, if there were others.
@@ -192,7 +193,7 @@ Try it again:
   minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
-The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
+The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. `writer#2` is the writer's second loop in that step. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
 
 A row that did not come to its own end says why, such as `failed: the service is down`, and one whose checks stopped at the first problem names those that did not run.
 
@@ -202,7 +203,7 @@ Below that is what the last checks found. When that does not fit on the screen, 
 
 ## The page of an attempt
 
-`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. Then come the checks, and what they found:
+`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. If a judge had to answer again, the page says why. Then come the checks, and what they found:
 
 ```text
 ✗ otter   1 problem   row 4   draft   attempt 3 of 3   4:20   $0.24
@@ -239,25 +240,22 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 
 ## As JSON
 
-`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and it cuts no text to fit a screen. These are the fields:
+`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and cuts no text to fit a screen. The names are those of minicomb's own classes, so they can change with any release. Their docstrings say what each field means, and these are the ones that you may want:
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `provider_down` with the `provider`, `model` and `error` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, `resume`, the command that goes on with it, if items wait or failed, and `sandboxes_left` with those that an earlier run could not stop, each with its `item`, its `id` and the provider that it `use`s |
-| a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
-| an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `machines_lost` with how often it started again because its sandbox was gone, and its [folders](record.md), as far as they are there: `results`, `files` with what its pipeline had when it was rejected or failed, `last_attempt` and `calls` |
-| an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
-| an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `starts_a_sandbox`, which is true while one starts, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
-| `show RECORD ITEM` | those of the item, `spent_by` each agent, `history`, with the rows of its page, `versions` of its files, and `put_back` with the files that a `step` changed and that did not leave it, because its `writes` does not cover them |
-| a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
-| a version | `id`, `made_at`, `made_by` (`input`, `turn`, `command`, `check`, `code` or `landing`), the `run`, `step`, `agent` and `row` in which that was, the version that it `follows`, for a landing the last version of what `lands`, and `files` |
-| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, the `version` that it left, its `files`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
-| the `files` of a turn or a version | those that it `changed`, and which of these it `added` or `deleted`. For a turn, also those that were `put_back`, and those that were `left_out`, because its `writes` does not cover them |
-| files, there and in `put_back` | the `count`, and the names of the `first` few |
-| a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
-| a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
+| [a run](../src/minicomb/engine/events.py) | `record`, `pipeline`, `phase` (`live`, `ended`, or `died` if its process did), `counts` of items by status, `items`, `stages`, `models` with the agents that worked with each, `without_price`, `no_more` with the reason if no more items started because several in a row [failed for it](providers/README.md#when-a-provider-stops-answering), `last_run` with what the last one took if there were others, `resume`, the command that goes on with it if items wait or failed, and `sandboxes_left`, the IDs of those that no run could stop, by item, each with its provider |
+| [an item](../src/minicomb/engine/events.py) | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found, `returned`, `folders` with the path of each [folder](record.md) that is there, `machines_lost`, `place` and `cut_off` with where it is or was when the run stopped, `text` with the end of what its agent does now, `retrying`, and `last_at`, when something last happened in it |
+| `show RECORD ITEM` | those of the item, `history` with the rows of its page, `versions` of its files, `spent_by` each agent, and `put_back` with the files that a step changed and that its `writes` does not cover |
+| [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step` with those around it, such as `field_guide/draft`, `agent`, `attempt`, `status` (`running`, `done`, `rejected`, `failed` or `stopped`; one that passed is `done`), `problems`, `results` of its checks, and `turns`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |
+| [a version](../src/minicomb/engine/parts.py) | `id`, who or what it was made `by`, `step`, `agent`, `part`, the number of its row, `parent`, the version that it follows, and `files` |
+| `show RECORD ITEM ATTEMPT` | those of the row, and the paths that the record has `kept`: `messages`, `sessions` and `trials` |
+| [a stage](../src/minicomb/engine/stages.py) | `step`, `agent`, `items` with their status there, `median_seconds`, `attempts`, `sent_back_by` each check, and to which stages items went, `then` or `back` |
+| a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores` and `reasons` |
+| [a problem](../src/minicomb/engine/shortfall.py) | `why`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
+| files | those `changed`, and which of these were `added` or `deleted`, each with the `count` and the `first` few names |
 
-A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. A run and an item have `ended_at` too. A stage has the last four of these. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
+A run, an item, a row, a turn and a stage also have `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. `seconds` counts all runs of the record. A time such as `started_at` is in seconds since 1970.
 
 This prints each rejected item with the criteria that lack points:
 

@@ -123,7 +123,8 @@ async def test_the_files_of_every_version_can_be_brought_back_when_the_run_is_ov
 
     assert item.status == "rejected"
     assert world.open_sandboxes == 0
-    assert record.item("item").calls[-1].version == attempts[-1].id, "a finished call says which version it left"
+    *_, last = record.item("item").kept.calls.values()
+    assert last.turns[-1].commit == attempts[-1].id, "a finished call says which version it left"
     for number, version in enumerate([first, command, *attempts]):
         assert await fetch(record, "item", version.id[:8], tmp_path / str(number)) == []
     assert world.open_sandboxes == 0, "one that is started for this is stopped"

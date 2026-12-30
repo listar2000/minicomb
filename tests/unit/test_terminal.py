@@ -22,6 +22,7 @@ from minicomb.cli.run_page import final_page, live_page, render, to_follow
 from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState, fold
 from minicomb.engine.history import File
+from minicomb.engine.kept import Kept, Machine, Save
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.trees import committed, kinds_of
 
@@ -60,11 +61,11 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
 
 def test_why_no_more_items_start_takes_little_room_and_is_whole_afterwards():
     state = run_of(running("heron"), ItemState("otter", "failed", reason="No."), ItemState("newt"))
-    state.provider_down = {"provider": "proxy", "model": "heron-2", "error": "HTTP 429: " + "It is used up. " * 90}
+    state.no_more = "HTTP 429: " + "It is used up. " * 90
 
     lines = plain(live_page(state, 9, 80, 24))
 
-    assert lines[-3].startswith("No more items start, because proxy gives no answers from heron-2: HTTP 429: It")
+    assert lines[-3].startswith("No more items start, because several in a row failed like this: HTTP")
     assert lines[-1].endswith("…")
     assert len(lines) <= 24
 
@@ -228,12 +229,14 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
 
 def test_an_item_says_that_a_sandbox_starts_while_it_has_nothing_else_to_show():
     def says(**fields: Any) -> tuple[str, str]:
-        item = running("a", agent="writer", starting=1, **fields)
+        item = running("a", agent="writer", **fields)
         return live_page(run_of(item), 0, 100)[2].plain, live_item_page(item, [], 0, 100, 24)[1].plain
 
     where = "  writer in draft, attempt 1/3"
     assert says() == ("    a sandbox starts", f"{where}   a sandbox starts")
-    assert says(from_save=True)[0] == "    a sandbox starts from the last save"
+    docker = Machine("docker", {})
+    assert says(kept=Kept(save=Save("s1", docker, 1)))[0] == "    a sandbox starts from the last save"
+    assert says(kept=Kept(machines={"m1": docker}))[0] == "    no output yet"
     assert says(text="I see.") == ("    I see.", where), "that of another agent starts"
 
 
@@ -402,8 +405,8 @@ def test_what_a_resumed_run_does_stays_above_the_drawing():
     with _draw(screen, [Event("run_started", 0, data=started), ended, Event("run_ended", 3)]) as show:
         show(Event("run_started", 9, data={**started, "items": [], "changed": ["a\x1b[2J"]}))
 
-    said = "There is nothing left to run. 1 done stays as it is.\nThe folder of a has changed since then.\n"
-    assert screen.file.getvalue().startswith(said)
+    says = "There is nothing left to run. 1 done stays as it is until you name a step to make again, with --redo STEP."
+    assert screen.file.getvalue().startswith(f"{says}\nThe folder of a has changed since then.\n")
 
 
 def test_a_cost_that_is_not_exact_is_told_in_words():
@@ -471,6 +474,7 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
 
     assert [line.split("running")[1].strip() for line in lines] == [
         "",
+        "solver",
         "solver  0 of 2 trials ended",
         "solver  1 of 2 trials ended",
         "solver  retry 1: Modal is down",
@@ -527,14 +531,15 @@ def says(capsys, monkeypatch) -> Callable[..., bool]:
 def test_a_log_says_once_that_a_sandbox_takes_long_to_start(says, capsys):
     run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []})
     with display() as show:
-        for event in (run, Event("item_started", 100, "a"), Event("machine_starting", 100, "a", data={"save": None})):
+        attempt = {"attempt": 1, "attempts": 3, "agent": "writer"}
+        for event in (run, Event("item_started", 100, "a"), Event("attempt_started", 100, "a", "pipe", data=attempt)):
             show(event)
         capsys.readouterr()
         assert says(109)
-        assert says(111, "   0:11  a  running   a sandbox starts")
+        assert says(111, "   0:11  a  running   writer, attempt 1/3  a sandbox starts")
         assert says(399)
-        assert says(401, "   5:01  a  running   quiet for 5:01  a sandbox starts")
-        show(Event("machine_started", 402, "a", data={"error": None}))
+        assert says(401, "   5:01  a  running   writer, attempt 1/3  quiet for 5:01  a sandbox starts")
+        show(Event("machine_runs", 402, "a", data={"id": "m1", "use": "docker", "options": {}}))
         assert says(500)
 
 
@@ -562,6 +567,24 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         show(Event("item_started", 1004, "b"))
         capsys.readouterr()
         assert says(1005), "nobody asked for the other item"
+
+
+def test_a_log_names_a_step_when_something_happens_in_it_or_nothing_for_a_while(says, capsys, monkeypatch):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []})
+    begin = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
+    draft = [Event(kind, 101, "a", "pipe/draft", {"name": "writer.work"}) for kind in ("step_started", "call_reused")]
+    photos = Event("step_started", 102, "a", "pipe/photos")
+    assert says(103)
+    with display() as show:
+        for event in (run, *begin, photos):
+            show(event)
+        assert says(103, "   0:00  a  running", "   0:03  a  running   photos")
+
+    monkeypatch.setattr("minicomb.cli.display._LOOK_S", 60)
+    with display() as show:
+        for event in (run, *begin, *draft, Event("step_ended", 101, "a", "pipe/draft"), photos):
+            show(event)
+    assert capsys.readouterr().out == "   0:00  a  running\n", "the draft is only found again"
 
 
 def test_a_log_begins_with_what_runs_already(capsys):

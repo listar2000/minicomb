@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -79,6 +80,12 @@ class Outcome:
     """The text of every file that the item delivered, or if it is not done, of what its pipeline had when it ended."""
     last_attempt: dict[str, str]
     """The text of every file that the loop which ended the item had."""
+
+
+def add_event(out: Path, kind: str, **data: object) -> None:
+    """As a run writes it for the item `item`."""
+    with (out / "events.jsonl").open("a") as events:
+        events.write(json.dumps({"kind": kind, "at": time.time(), "item": "item", "data": data}) + "\n")
 
 
 class World:
