@@ -336,7 +336,9 @@ class Work:
             assert (await repeat(lambda: view.view.exec("sleep 60", timeout_s=0.2))).exit_code == 124
         elif how == "cancelled":
             await cut_off(view.view.exec("sleep 60"), after=0.1)
-        self.count["boxes cut off"] += how is not None
+        if how:
+            self.count["boxes cut off"] += 1
+            assert await view.look() == await view.look(), "W10: a process outlived its box"
 
     async def _evidence(self, view: View, at: CommitId, chance: random.Random) -> CommitId:
         """What a check writes: with a command in a view of its own, or from this computer."""
