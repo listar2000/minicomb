@@ -1,10 +1,8 @@
 """The history of an item as plain folders on this computer, with a sandbox of its own for each view.
 
 It is the simple one of the two: a commit is a folder that anybody can look into, the files are copied into a sandbox
-before a turn, and back after it. docs/dev/history.md has the rules that hold for both.
-
-A turn's processes are found by a variable that they inherit. So one that empties its environment, as `service x start`
-does, outlives the turn, and could write while the files are copied back.
+before a turn, and back after it. In between, the sandbox is restarted, which ends all that the turn left running.
+docs/dev/history.md has the rules that hold for both.
 """
 
 from __future__ import annotations
@@ -26,7 +24,6 @@ from minicomb.engine.history import (
     File,
     Reading,
     ViewSpec,
-    new_id,
 )
 from minicomb.engine.plain import PlainCommits, Source, lay_out
 from minicomb.engine.secrets import Secrets
@@ -174,22 +171,13 @@ class Copies:
 _LIMIT_S = 60
 """How long it may take to stop a sandbox, or to end what a turn left running."""
 
-_TURN = "MINICOMB_TURN"
-"""The variable by which a process is known to belong to a turn, wherever it went."""
-
 _NO_FILES = "find . ! -type f ! -type d ! -type l"
 """Finds pipes, sockets and devices, which a copy cannot have."""
 
-_END_TURN = f"""\
-mark=$(cat)
-while found=$(grep -lsF -- "$mark" /proc/[0-9]*/environ); [ -n "$found" ]; do
-  for file in $found; do file=${{file%/environ}}; kill -9 "${{file#/proc/}}" 2>/dev/null; done
-  sleep 0.01
-done
+_LIST_NO_FILES = f"""\
 if [ -L {WORKSPACE} ] || [ ! -d {WORKSPACE} ]; then rm -rf {WORKSPACE}; mkdir {WORKSPACE}; fi
 cd {WORKSPACE} && {_NO_FILES} -print0 | base64"""
-"""It ends the processes that have the variable that standard input names, and never all that run, because a sandbox may
-share its processes with others. Then it names what is no file, folder or link."""
+"""A turn may have removed the folder, or put a link there."""
 
 
 class _View:
@@ -201,8 +189,10 @@ class _View:
         self._sandbox = sandbox
         self._spec = spec
         self._at = at
-        self._turn: str | None = None
-        """The value of `_TURN` in this turn, or None before the first command of it."""
+        self._has_begun = False
+        """Whether a command ran since the last commit, so that there is a turn to end."""
+        self._running = 0
+        """How many commands did not return yet."""
         self._beside: Source = self._commits.folder(), {}
         """What the turns before left beside the commit (W3)."""
         self._no_files: set[str] = set()
@@ -233,20 +223,23 @@ class _View:
         async with self._lock:
             if self._is_closed:
                 raise MinicombError("this view is closed")
-            if self._turn is None:
+            if not self._has_begun:
                 source = await in_thread(self._commits.source, self._at)
                 files = {**self._shown(source[1]), **self._beside[1]}
                 await self._upload(files, [source, self._beside], WORKSPACE)
-                self._turn = new_id()
-            variables = {**self._spec.env, **(env or {}), _TURN: self._turn}
+                self._has_begun = True
+        variables = {**self._spec.env, **(env or {})}
         run = self._sandbox.exec(
             command, cwd=cwd or WORKSPACE, env=variables, stdin=stdin, timeout_s=timeout_s, on_output=on_output
         )
         try:
-            return await self._history.unless_lost(run)
+            return await self._history.unless_lost(self._count(run))
         except TransientError:
-            # The turn may be sent again, but only if the sandbox is still there.
-            await self._history.reach(lambda: self._sandbox.exec("true", timeout_s=_LIMIT_S))
+            # The turn may be sent again, but only if the sandbox is still there. With the lock, because it cannot be
+            # reached while it restarts.
+            async with self._lock:
+                if not self._is_closed:
+                    await self._history.reach(lambda: self._sandbox.exec("true", timeout_s=_LIMIT_S))
             raise
 
     async def commit(self, id: CommitId) -> Committed:
@@ -254,6 +247,8 @@ class _View:
 
     async def move(self, to: CommitId) -> None:
         async with self._lock:
+            if self._has_begun:
+                await self._history.reach(self._end_all)
             await self._show(to)
 
     async def close(self) -> None:
@@ -267,7 +262,7 @@ class _View:
         async with self._lock:
             if self._answer and self._answer[0] == id:
                 return self._answer[1]
-            if self._turn is None:  # No command ran, so nothing changed.
+            if not self._has_begun:  # No command ran, so nothing changed.
                 answer = Committed(self._at, left_out=trees.names_of(self._beside[1]))
             else:
                 answer = await self._end_turn(id)
@@ -284,14 +279,32 @@ class _View:
             for name, file in self._beside[1].items()
             if name not in shown and name not in folders and not any(way in shown for way in trees.around(name))
         }
-        self._at, self._turn, self._beside, self._no_files = at, None, (self._beside[0], beside), set()
+        self._at, self._has_begun, self._beside, self._no_files = at, False, (self._beside[0], beside), set()
+
+    async def _count(self, run: Awaitable[ExecResult]) -> ExecResult:
+        self._running += 1
+        try:
+            return await run
+        finally:
+            self._running -= 1
+
+    async def _end_all(self) -> None:
+        """End all that runs in the sandbox, also a command that was still on its way there."""
+        try:
+            async with asyncio.timeout(_LIMIT_S):
+                await self._sandbox.restart()
+                while self._running:
+                    await asyncio.sleep(0.05)
+                    await self._sandbox.restart()
+        except TimeoutError as error:
+            raise TransientError(f"what a turn left running did not end within {_LIMIT_S} seconds") from error
 
     async def _end_turn(self, id: CommitId) -> Committed:
-        mark = f"{_TURN}={self._turn}"
-        ended = await self._history.reach(lambda: self._sandbox.exec(_END_TURN, stdin=mark, timeout_s=_LIMIT_S))
-        if ended.exit_code:
-            raise MinicombError(f"what a turn left running could not be ended: {ended.stderr[-500:]}")
-        self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(ended.stdout).split(b"\0")[:-1]}
+        await self._history.reach(self._end_all)
+        found = await self._history.reach(lambda: self._sandbox.exec(_LIST_NO_FILES, timeout_s=_LIMIT_S))
+        if found.exit_code:
+            raise MinicombError(f"what a turn left in {WORKSPACE} could not be listed: {found.stderr[-500:]}")
+        self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(found.stdout).split(b"\0")[:-1]}
         if self._no_files:
             await self._history.reach(
                 lambda: self._sandbox.exec(f"{_NO_FILES} -delete", cwd=WORKSPACE, timeout_s=_LIMIT_S)
