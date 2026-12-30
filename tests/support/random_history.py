@@ -441,9 +441,6 @@ class Insistent:
             await asyncio.gather(cut_off, return_exceptions=True)
         return await operation()
 
-    async def change(self, at: CommitId, changes: list[Change], id: CommitId) -> None:
-        await self.ask(lambda: self.whole.change(at, changes, id))
-
     async def land(self, onto: CommitId, base: CommitId, end: CommitId, id: CommitId, **more: Any) -> Any:
         return await self.ask(lambda: self.whole.land(onto, base, end, id, **more))
 
