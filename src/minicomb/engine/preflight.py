@@ -11,14 +11,14 @@ may expect that the run has started, and it can raise `SettingsError` when it is
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from minicomb.engine.plugins import Plugins, spec_of
 from minicomb.errors import SettingsError
 from minicomb.providers import ProviderSettings
-from minicomb.settings import AgentSettings, LLMSettings, TrialSettings, built_in
+from minicomb.settings import DEFAULT, AgentSettings, LLMSettings, TrialSettings, built_in
 
 
 async def check_settings(plugins: Plugins) -> None:
@@ -46,6 +46,7 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
     """Raise `SettingsError` when the agent cannot work with its harness, its sandbox and `provider`."""
     try:
         sandbox = plugins.settings.sandbox(agent.sandbox)
+        _check_sandbox(agent.sandbox, plugins)
         if not _is_own(agent.harness):
             _ask(plugins.get("harness", agent.harness), agent, provider)
             if provider.is_here and not _is_own(sandbox.use):
@@ -60,9 +61,23 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
                 f"and not at {provider.url}"
             )
         if not _is_own(sandbox.use):
-            _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=address.hostname))
+            hosts = (address.hostname,) if address.hostname else ()
+            _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=hosts))
     except SettingsError as error:
         raise SettingsError(f"agent.{agent.name}: {error}") from None
+
+
+def _check_sandbox(name: str, plugins: Plugins) -> None:
+    """Raise `SettingsError` when an agent wants another sandbox than its item can give it."""
+    its, items = plugins.settings.sandbox(name), plugins.settings.sandbox(DEFAULT)
+    shares = plugins.get("sandbox", DEFAULT).mounts
+    for each in fields(its):
+        if each.name in ("use", "options") or (shares and each.name != "name"):
+            if getattr(its, each.name) != getattr(items, each.name):
+                why = "all agents of an item share its machine" if shares else "an item stays with one provider"
+                raise SettingsError(
+                    f"`{each.name}` in sandbox.{name} cannot differ from that in sandbox.{DEFAULT}, because {why}"
+                )
 
 
 def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:

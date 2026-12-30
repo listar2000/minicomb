@@ -7,11 +7,12 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from functools import partial, update_wrapper
 from typing import Any, overload
 
-from minicomb.engine.call import Start, current_call, in_thread
+from minicomb.engine.call import current_call
 from minicomb.engine.codec import source_of
-from minicomb.engine.context import changing
+from minicomb.engine.line import missing
 from minicomb.errors import FileProblem, Reject
-from minicomb.workspace import Workspace, patterns_of
+from minicomb.patterns import Patterns, checked
+from minicomb.workspace import Workspace, all_awaited
 
 type StepFunction = Callable[..., Awaitable[Any]]
 
@@ -19,16 +20,16 @@ type StepFunction = Callable[..., Awaitable[Any]]
 class Step:
     """An async function over a workspace. Calling it runs it within the current run.
 
-    A call checks `needs`, runs the function on a private copy of the workspace, checks `makes`, and then swaps the
-    copy in. If anything raises, the workspace stays as it was. A missing file rejects the item. Calls still running
-    inside the step when it ends are cancelled.
+    The function works on a private copy of the workspace. When it has returned, what it changed and `writes` covers lands
+    on the workspace, and the rest ends with the step. If anything raises, the workspace stays as it was. Each plain name
+    in `writes` has to exist then, or the item is rejected. Calls still running inside the step when it ends are
+    cancelled.
     """
 
     name: str
-    needs: tuple[str, ...]
-    makes: tuple[str, ...]
+    writes: Patterns
 
-    def __init__(self, function: StepFunction, *, needs: tuple[str, ...], makes: tuple[str, ...]) -> None:
+    def __init__(self, function: StepFunction, *, writes: Patterns) -> None:
         name = getattr(function, "__name__", None)
         # A later run would not notice that the arguments in a `partial` changed.
         if name is None or isinstance(function, partial) or not inspect.iscoroutinefunction(function):
@@ -38,47 +39,48 @@ class Step:
             )
         update_wrapper(self, function)
         self.name = name
-        self.needs = needs
-        self.makes = makes
+        self.writes = writes
         self._function = function
         self._source = source_of(function)
 
     async def __call__(self, ws: Workspace, *args: Any, **kwargs: Any) -> Any:
         """Run the step and return what the function returns.
 
-        Raise `MinicombError` outside a run, `WorkspaceBusy` when another call is changing `ws`, and `TypeError` for an
-        argument or a value of a type that minicomb cannot save. docs/pipelines.md lists those it can.
+        Raise `MinicombError` outside a run, `WorkspaceBusy` when a call that runs may write the same files, and
+        `TypeError` for an argument or a value of a type that minicomb cannot save. docs/pipelines.md lists those it can.
         """
-        arguments = self._arguments(ws, *args, **kwargs)
-        place = current_call().place_of(ws)
+        # Nothing may be awaited before `make`, so that calls of one `gather` start from the same files.
+        arguments = {"source": self._source, "writes": self.writes, "arguments": self._arguments(ws, *args, **kwargs)}
 
-        async def work(_: Start | None) -> Any:
-            copy = await in_thread(ws.fork)
-            if place is not None:
-                call.own = copy.path, place
-            await in_thread(_require, copy, self.needs, f"{self.name} cannot start without")
-            value = await self._function(copy, *args, **kwargs)
-            await call.end_inner()  # From here on, nothing may write to the copy.
-            await in_thread(_require, copy, self.makes, f"{self.name} did not make")
+        async def work(mine: Workspace, _: int | None) -> Any:
+            with all_awaited():
+                value = await self._function(mine, *args, **kwargs)
+            await call.end_inner()  # From here on, nothing may write there.
+            if absent := await missing(mine, self.writes, onto=ws):
+                raise FileProblem(f"{self.name} did not write {', '.join(absent)}")
             call.check_value(value)
-            call.made = copy
             return value
 
-        with changing(ws):
-            call = current_call().open(self.name, is_step=True)
-            call.publish("step_started")
-            outcome = "failed"
-            try:
-                value = await call.make(ws, {"source": self._source, "arguments": arguments}, work, lambda _: "always")
-                if place is not None:
-                    await in_thread(call.item.show, ws, place)
-                outcome = "done"
-                return value
-            except Reject:
-                outcome = "rejected"
-                raise
-            finally:
-                call.publish("step_ended", outcome=outcome)
+        call = current_call().open(self.name, is_step=True)
+        call.publish("step_started")
+        outcome = "failed"
+        try:
+            value = await call.make(
+                ws,
+                arguments,
+                work,
+                sees=[None],
+                writes=[self.writes],
+                only=self.writes,
+                reuse=lambda _: "always",
+            )
+            outcome = "done"
+            return value
+        except Reject:
+            outcome = "rejected"
+            raise
+        finally:
+            call.publish("step_ended", outcome=outcome)
 
     def _arguments(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
         """Every argument except the workspace, by name, with the defaults."""
@@ -87,19 +89,15 @@ class Step:
         return dict(list(bound.arguments.items())[1:])
 
 
-def _require(ws: Workspace, patterns: Sequence[str], message: str) -> None:
-    if missing := [pattern for pattern in patterns if not ws.exists(pattern)]:
-        raise FileProblem(f"{message} {', '.join(missing)}")
-
-
 @overload
 def step(function: StepFunction, /) -> Step: ...
 @overload
-def step(*, needs: str | Sequence[str] = (), makes: str | Sequence[str] = ()) -> Callable[[StepFunction], Step]: ...
-def step(function=None, /, *, needs=(), makes=()):
-    """Turn an async function into a `Step`. `needs` and `makes` are patterns that must match before and after."""
+def step(*, writes: str | Sequence[str] | None = None) -> Callable[[StepFunction], Step]: ...
+def step(function=None, /, *, writes=None):
+    """Turn an async function into a `Step`. `writes` are patterns for what the step delivers. Without them, that is
+    everything."""
 
     def make(function: StepFunction, /) -> Step:
-        return Step(function, needs=patterns_of(needs), makes=patterns_of(makes))
+        return Step(function, writes=checked(writes))
 
     return make(function) if function else make

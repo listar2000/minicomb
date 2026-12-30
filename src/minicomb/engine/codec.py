@@ -6,24 +6,24 @@ import functools
 import importlib
 import inspect
 import operator
-import os
 from collections.abc import Callable
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from types import FunctionType
 from typing import Any
 
-from minicomb.workspace import Workspace, files_and_links
+from minicomb.errors import Reject
+from minicomb.workspace import Version, Workspace
 
 # What is not JSON becomes an object with one of the `$` keys below. A dictionary that has such a key itself, perhaps
 # from a file that an agent wrote, goes into a `$dict`, so that it can never pass for one of ours.
 
 
-def encode(value: Any, save: Callable[[Workspace], str]) -> Any:
+def encode(value: Any, save: Callable[[Version], Any]) -> Any:
     """`value` as JSON. It may be made of:
 
     - JSON values, which includes dictionaries whose keys are text, and tuples;
-    - workspaces, whose files `save` keeps under the name it returns;
+    - versions of a workspace, for which `save` returns JSON;
     - paths, but not the files there;
     - dataclasses, such as an `Agent` or an `LLM`, by their fields;
     - checks, which means anything with a `judge` method, by their attributes. One whose class is not minicomb's own
@@ -41,7 +41,7 @@ def encode(value: Any, save: Callable[[Workspace], str]) -> Any:
         raise TypeError("minicomb cannot save a value that contains itself or is nested this deeply") from None
 
 
-def _encode(value: Any, save: Callable[[Workspace], str], place: str) -> Any:
+def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
     kind = type(value)
     if value is None or kind in (bool, int, float, str):
         return value
@@ -54,8 +54,10 @@ def _encode(value: Any, save: Callable[[Workspace], str], place: str) -> Any:
                 raise TypeError(f"minicomb cannot save {place}, because its key {key!r} is not text")
         encoded = {key: _encode(item, save, f"{place}[{key!r}]") for key, item in value.items()}
         return {"$dict": encoded} if any(key.startswith("$") for key in value) else encoded
+    if kind is Version:
+        return {"$version": save(value)}
     if kind is Workspace:
-        return {"$workspace": save(value)}
+        raise TypeError(f"minicomb cannot save {place}, because a workspace can still change. Use its `version`.")
     if kind is type(Path()):
         return {"$path": str(value)}
     if kind is FunctionType:
@@ -79,14 +81,14 @@ def _encode(value: Any, save: Callable[[Workspace], str], place: str) -> Any:
             "exception or a container has. Use a plain dataclass."
         )
     raise TypeError(
-        f"minicomb cannot save {place}, of type {kind.__name__}. It saves JSON values, tuples, workspaces, paths, "
+        f"minicomb cannot save {place}, of type {kind.__name__}. It saves JSON values, tuples, versions, paths, "
         "dataclasses, agents, LLMs, checks and functions. Use a list for a set, `.value` for an enum, and "
         "`.isoformat()` for a date."
     )
 
 
-def decode(encoded: Any, load: Callable[[str], Workspace]) -> Any:
-    """The value that `encode` got. `load` returns the files that `save` kept under a name.
+def decode(encoded: Any, load: Callable[[Any], Version]) -> Any:
+    """The value that `encode` got. `load` returns the version for which `save` returned this JSON.
 
     Fields and attributes are set without calling `__init__`. An object that was in the value twice comes back as two.
 
@@ -98,8 +100,8 @@ def decode(encoded: Any, load: Callable[[str], Workspace]) -> Any:
             return [decode(item, load) for item in encoded]
         case {"$tuple": items}:
             return tuple(decode(items, load))
-        case {"$workspace": name}:
-            return load(name)
+        case {"$version": saved}:
+            return load(saved)
         case {"$path": path}:
             return Path(path)
         case {"$function": name}:
@@ -120,6 +122,35 @@ def decode(encoded: Any, load: Callable[[str], Workspace]) -> Any:
     return encoded
 
 
+def versions_in(value: Any) -> list[Version]:
+    """The versions in a value. Raise `TypeError` when minicomb cannot save it."""
+    found: list[Version] = []
+    encode(value, found.append)
+    return found
+
+
+def encode_rejection(rejection: Reject, save: Callable[[Version], Any]) -> tuple[str, Any]:
+    """The name of its class, and its attributes as JSON. Raise `TypeError` for one that minicomb cannot save, or could
+    not read back, as when its class was defined in a function."""
+    kind, attributes = _name_of(type(rejection)), encode(vars(rejection), save)
+    try:
+        if _find(kind, _is_rejection) is not type(rejection):
+            raise LookupError(f"{kind} is another class")
+    except LookupError as error:
+        raise TypeError(f"minicomb cannot save this rejection: {error}") from error
+    return kind, attributes
+
+
+def decode_rejection(name: str, attributes: Any, load: Callable[[Any], Version]) -> Reject:
+    """What `encode_rejection` got. Raise `LookupError` as `decode` does."""
+    kind = _find(name, _is_rejection)
+    # Without `__init__`, because a pipeline's own class may take any arguments.
+    rejection = kind.__new__(kind)
+    vars(rejection).update(decode(attributes, load))
+    rejection.args = (rejection.reason,)
+    return rejection
+
+
 def source_of(function: Callable[..., Any]) -> str:
     """The source of a step's or a check's function, to notice when it changes.
 
@@ -136,20 +167,6 @@ def source_of(function: Callable[..., Any]) -> str:
 
 _sources: dict[int, tuple[Any, str]] = {}
 """What `source_of` has read, with the code itself, so that no other code gets the same `id`."""
-
-
-def fingerprint(ws: Workspace) -> dict[str, str]:
-    """A text for each file and each link, by name. It differs when the content, the executable bit or the target of
-    the link does."""
-    texts = ws.hashes()
-    folder = ws.path
-    for name in files_and_links(folder):
-        path = folder / name
-        if path.is_symlink():
-            texts[name] = f"link to {os.readlink(path)}"
-        elif path.stat().st_mode & 0o111:
-            texts[name] += " executable"
-    return texts
 
 
 def _name_of(definition: FunctionType | type) -> str:
@@ -169,6 +186,10 @@ def _find(name: str, fits: Callable[[Any], bool]) -> Any:
 
 def _is_check(kind: type) -> bool:
     return callable(getattr(kind, "judge", None))
+
+
+def _is_rejection(kind: Any) -> bool:
+    return isinstance(kind, type) and issubclass(kind, Reject)
 
 
 def _comes_back(kind: Any) -> bool:
