@@ -143,7 +143,7 @@ class Started:
         endpoint = OpenAIEndpoint(provider.url, "sk-fake-123")
         chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint)
         with pytest.raises(MinicombError, match="exit code 3, It broke"):
-            await chat.turn(message, on_event=lambda event: None)
+            await chat.turn(message, limit_s=60, on_event=lambda event: None)
 
     def environment(self) -> dict[str, str]:
         return dict(line.split("=", 1) for line in self.read("environment").splitlines() if "=" in line)

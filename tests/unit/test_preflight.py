@@ -84,7 +84,7 @@ async def test_a_solver_may_have_a_sandbox_that_it_does_not_use(service):
     """As a copy of `agent.default` can."""
     pytest.importorskip("harbor")
     solver = '[agent.solver]\nharness = "terminus-2"\nmodel = "proxy:small"\nsandbox = "big"\n'
-    await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.big]\nmemory_mb = 8192')
+    await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192')
 
 
 async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_gives_it():
