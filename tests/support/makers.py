@@ -1,0 +1,71 @@
+"""How the tests get a history of each implementation, and break its machine."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from minicomb.engine.history import CommitId, History
+from minicomb.engine.secrets import Secrets
+from minicomb.protocols import SandboxProvider, SandboxSpec
+from tests.support.twice import KEY, repeat
+
+
+class Machines:
+    """A `Maker` for an implementation whose views are in sandboxes of `provider`.
+
+    With `crash`, a command that kills its helper there, it can also break the machine.
+    """
+
+    def __init__(
+        self,
+        kind: Callable[..., History],
+        provider: SandboxProvider,
+        spec: SandboxSpec,
+        *,
+        own_system: bool,
+        crash: str | None = None,
+    ) -> None:
+        self._kind, self._provider, self._spec, self._kill = kind, provider, spec, crash
+        self.own_system = own_system
+        self.crash = self._crash if crash else None
+        self.lose = self._lose if crash else None
+        self.running: list[str] = []
+        """The machines that are not stopped yet, by their ID."""
+        self._records: dict[History, Path] = {}
+        self._saves: dict[Path, tuple[str, Sequence[CommitId]]] = {}
+
+    async def make(self, record: Path) -> History:
+        record.mkdir(parents=True, exist_ok=True)
+
+        def on_machine(id: str, runs: bool) -> None:
+            if runs:
+                self.running.append(id)
+            elif id in self.running:
+                self.running.remove(id)
+
+        history = self._kind(
+            folder=record,
+            provider=self._provider,
+            spec=lambda name: self._spec,
+            secrets=Secrets([KEY]),
+            repeat=repeat,
+            saved=self._saves[record][0] if record in self._saves else None,
+            on_machine=on_machine,
+            on_saved=lambda save, commits: self._saves.update({record: (save, tuple(commits))}),
+            on_lost=lambda: None,
+        )
+        self._records[history] = record
+        return history
+
+    async def stop_all(self) -> None:
+        for id in list(self.running):
+            await self._provider.stop(id)
+
+    async def _crash(self, history: History) -> None:
+        if history.machine:
+            await history.machine.exec(self._kill)
+
+    async def _lose(self, history: History) -> Sequence[CommitId]:
+        await self._provider.stop(history.machine.id)
+        return self._saves.get(self._records[history], ("", ()))[1]

@@ -11,7 +11,7 @@ import asyncio
 import time
 from typing import Any
 
-from minicomb.engine.call import Call, Run
+from minicomb.engine.call import Call, Life, Run
 from minicomb.engine.context import model_behind, retrying
 from minicomb.engine.record import ItemWriter
 from minicomb.errors import TransientError
@@ -69,7 +69,7 @@ class Starts:
                 raise
 
         try:
-            async with Call(self._run, item).running():
+            async with Call(self._run, Life(item)).running():
                 return await retrying(ask)
         except TransientError as error:
             return str(error)

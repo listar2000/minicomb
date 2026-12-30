@@ -37,6 +37,8 @@ class Turn(Spent):
     """How many trials it has and how many `ended`, or once all have, how many `passed` and how many are `valid`."""
     folders: list[str] = field(default_factory=list)
     """Where in the record its trials are."""
+    files: Mapping[str, Any] | None = None
+    """What became of the files, as the event `committed` gives it, or None if it changed none."""
 
 
 @dataclass
@@ -99,6 +101,9 @@ class Parts:
         self.found: list[Part] = []
         """For each saved call that a run found again, what it did when it was made. A loop, a `verify` or a `solve` has
         the time at which it was found, and so does a step in `steps`."""
+        self.put_back: dict[str, Mapping[str, Any]] = {}
+        """For each step that changed files of the step around it which it does not write, their names. These changes
+        ended with it."""
         self._parts: list[Part] = []
         self._run = 0
         self._ended = True
@@ -141,6 +146,7 @@ class Parts:
         part, turn = self._open.get(here), self._turns.get((step, event.turn))
         match event.kind:
             case "item_started":
+                self._stop(event.at)  # Its machine was lost.
                 self._run += 1
                 self._ended = False
             case "item_ended":
@@ -167,6 +173,10 @@ class Parts:
                 part.turns.append(self._turns[step, event.turn])
             case "text" | "tool" | "retry_started" if turn:
                 _add(turn, event)
+            case "committed" if turn:
+                turn.files = data
+            case "committed" if not event.call and data["put_back"]["count"]:
+                self.put_back[step] = data["put_back"]
             case "trials_started" if turn:
                 turn.folders.append(data["folder"])
             case "trials_ended" if turn and data["trials"]:

@@ -1,291 +1,461 @@
-"""The workspace: the folder a step works on."""
+"""The workspace: an item's folder, as a pipeline's code sees it. Its files may be anywhere, so calls are awaited."""
 
 from __future__ import annotations
 
-import atexit
-import errno
+import asyncio
+import concurrent.futures
 import functools
-import hashlib
 import json
-import os
-import re
+import posixpath
 import shutil
-import tempfile
-import uuid
-from collections.abc import Sequence, Set
-from contextlib import suppress
+import sys
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn, Protocol
 
-from minicomb.errors import FileProblem
+from minicomb.errors import FileProblem, MinicombError, Reject
+from minicomb.folders import content_of, files_and_links, find, new_folder, remove_links_out
+from minicomb.patterns import Patterns, checked, covers
+from minicomb.protocols import ExecResult
 
-copies: ContextVar[Path | None] = ContextVar("minicomb_copies", default=None)
-"""The folder that holds what `new_folder` makes. Whoever sets it deletes that folder. While it is None, there is a
-temporary one, which is deleted when Python ends."""
-
-
-def new_folder() -> Path:
-    """An empty folder in `copies`, for a fork or a download."""
-    folder = (copies.get() or _temporary_folder()) / uuid.uuid4().hex
-    folder.mkdir()
-    return folder
+# Awaiting
 
 
-@functools.cache
-def _temporary_folder() -> Path:
-    folder = Path(tempfile.mkdtemp(prefix="minicomb-"))
-    atexit.register(shutil.rmtree, folder, ignore_errors=True)
-    return folder
+class NotAwaited[T](Coroutine[Any, Any, T]):
+    """What a method of a workspace returns: a call that begins when it is awaited. Until then it is no value, so
+    whatever takes it for one raises `TypeError`."""
+
+    def __init__(self, told: str, begin: Callable[[], Coroutine[Any, Any, T]]) -> None:
+        self.told = told
+        self._begin = begin
+        self._begun: Coroutine[Any, Any, T] | None = None
+        self._calls = _calls.get()
+        if self._calls is not None:
+            self._calls[id(self)] = self
+
+    def _coroutine(self) -> Coroutine[Any, Any, T]:
+        if self._begun is None:
+            self._begun = self._begin()
+            if self._calls is not None:
+                del self._calls[id(self)]
+        return self._begun
+
+    def __await__(self) -> Any:
+        return self._coroutine().__await__()
+
+    def send(self, value: Any) -> Any:
+        return self._coroutine().send(value)
+
+    def throw(self, *error: Any) -> Any:
+        return self._coroutine().throw(*error)
+
+    def close(self) -> None:
+        self._coroutine().close()
+
+    def __repr__(self) -> str:
+        return f"<{self.told}, not awaited>"
+
+    def _refuse(self, *_: object) -> NoReturn:
+        raise TypeError(f"`await` is missing before {self.told}")
+
+    def __getattr__(self, name: str) -> NoReturn:
+        raise AttributeError(f"`await` is missing before {self.told}")
+
+    __hash__ = object.__hash__
+    __bool__ = __str__ = __format__ = __len__ = __iter__ = __contains__ = __getitem__ = _refuse
+    __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = __add__ = __radd__ = _refuse
 
 
-def patterns_of(patterns: str | Sequence[str]) -> tuple[str, ...]:
-    """The patterns in an argument that may be one or several, such as `makes`."""
-    return (patterns,) if isinstance(patterns, str) else tuple(patterns)
+def awaited[**P, T](method: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, NotAwaited[T]]:
+    """Make an async method return a `NotAwaited`."""
+
+    @functools.wraps(method)
+    def call(*args: P.args, **kwargs: P.kwargs) -> NotAwaited[T]:
+        caller = sys._getframe(1)
+        about = repr(args[1])[:60] if len(args) > 1 and isinstance(args[1], str) else ""
+        place = f"{Path(caller.f_code.co_filename).name}:{caller.f_lineno}"
+        return NotAwaited(f"{call.__name__}({about}) at {place}", lambda: method(*args, **kwargs))
+
+    return call
 
 
-def files_and_links(folder: Path) -> list[str]:
-    """The names of all files and links below `folder`, whatever the links point to. No link is followed."""
-    return [name for name, entry in _walk(folder) if entry.is_symlink() or entry.is_file()]
+_calls: ContextVar[dict[int, NotAwaited[Any]] | None] = ContextVar("minicomb_calls", default=None)
+"""The calls that were made and not awaited yet, while `all_awaited` looks."""
 
 
-def copy_folder(source: Path, target: Path) -> None:
-    """Copy what is in the folder `source` to the folder `target`, which is new or empty.
-
-    Files keep their executable bit and their times. Links stay links, wherever they lead. Empty folders are copied
-    too. Pipes, sockets and devices are left out.
+@contextmanager
+def all_awaited() -> Iterator[None]:
+    """Raise `MinicombError` at the end of this block when a call on a workspace that was made in it was never awaited.
+    It takes the place of a `Reject`, such as for a file that is missing because nobody awaited the call that writes it.
     """
-    target.mkdir(exist_ok=True)
-    for name, entry in _walk(source):
-        if entry.is_symlink() or entry.is_file():
-            shutil.copy2(entry, target / name, follow_symlinks=False)
-        elif entry.is_dir():
-            (target / name).mkdir()
+    calls: dict[int, NotAwaited[Any]] = {}
+    token = _calls.set(calls)
+    rejection = None
+    try:
+        yield
+    except Reject as error:
+        rejection = error
+    finally:
+        _calls.reset(token)
+    if calls:
+        told = ", ".join(call.told for call in [*calls.values()][:5])
+        raise MinicombError(f"`await` is missing, so this never happened: {told}") from rejection
+    if rejection:
+        raise rejection
+
+
+# Where the files are
+
+
+@dataclass(frozen=True)
+class Ran(ExecResult):
+    """How a command of `Workspace.run` ended, and what became of the files. Each list has at most 100 names."""
+
+    changed: tuple[str, ...] = ()
+    """What `writes` covers and the command changed, added or removed. This is in the workspace now."""
+    put_back: tuple[str, ...] = ()
+    """What `writes` does not cover, and the command changed or removed. The workspace has it as it was."""
+    left_out: tuple[str, ...] = ()
+    """What `writes` does not cover, and the command added. The workspace does not get it."""
+
+
+class Files(Protocol):
+    """Where a `Version` has its files. In each method, `folder` is that of the version, and names and patterns are
+    relative to it. A name that leads out of it raises `FileProblem`. A pattern follows no link."""
+
+    async def names(self, folder: str, patterns: Patterns) -> Sequence[str]:
+        """The files and links that the patterns cover, sorted."""
+        ...
+
+    async def hashes(self, folder: str, patterns: Patterns) -> Mapping[str, str]:
+        """The same with a hash of each: the SHA-256 of its content, or for a link, of where it leads."""
+        ...
+
+    async def read(self, folder: str, name: str) -> bytes: ...
+
+    async def fetch(self, folder: str, patterns: Patterns) -> Path: ...
+
+    def fork(self) -> Line: ...
+
+
+class Line(Files, Protocol):
+    """Where a `Workspace` has its files, and what changes them. docs/dev/history.md has the rules."""
+
+    def version(self) -> Files:
+        """The files as they are now."""
+        ...
+
+    async def write(self, folder: str, name: str, content: bytes) -> None: ...
+
+    async def copy(self, folder: str, source: str, to: str, *, of: Files, of_folder: str) -> None: ...
+
+    async def bring(self, folder: str, source: Path, to: str) -> None: ...
+
+    async def remove(self, folder: str, patterns: Patterns) -> None: ...
+
+    async def run(
+        self,
+        folder: str,
+        command: str,
+        *,
+        sees: Patterns,
+        writes: Patterns,
+        timeout_s: float | None,
+        env: Mapping[str, str],
+    ) -> Ran: ...
 
 
 class Workspace:
-    """A folder of files. Every name is relative to it, with `/` between parts.
+    """An item's folder. Every name is relative to it, with `/` between parts.
 
-    A pattern is a file name, a folder name ending in `/` for everything below it, or a glob in which `*` stays
-    within one part of the path and `**` crosses parts. Every other character stands for itself. A name that leaves
-    the workspace, directly or through a link, raises `FileProblem`. A pattern matches nothing outside, and removing
-    or replacing a link leaves what it points to as it was.
+    A pattern is a name, which covers the file or the folder that has it and everything in that folder, or it has a `*`,
+    which stays within one part of the path, or `**`, which crosses parts. `!` before a pattern leaves out what it
+    covers. Every other character stands for itself.
 
-    A link to a file in the workspace counts as that file, and no other link does. When `images` is a link to another
-    folder, `images/one.png` is a file, but `images/` and `images/*` match nothing. A copy of a folder keeps links as
-    links, and leaves out pipes and the like.
+    A name that leaves the workspace, directly or through a link, raises `FileProblem`. Reading and writing follow a
+    link that stays in it. A pattern takes a link for what it is, and does not look behind it.
+
+    Await every call, except `at`, `fork` and `version`.
     """
 
-    def __init__(self, path: Path) -> None:
-        self._path = Path(os.path.realpath(path))
+    def __init__(self, line: Line, folder: str = ".") -> None:
+        """For minicomb itself. A pipeline gets its workspace, and more of them from `at` and `fork`."""
+        self.line = line
+        self.folder = folder
 
-    @property
-    def path(self) -> Path:
-        """The folder on this machine, for code that needs a real path.
-
-        Raise `FileProblem` when a link has taken its place since this object was made, as an agent may do to a
-        folder that `at` gave.
-        """
-        if os.path.realpath(self._path) != str(self._path):
-            raise FileProblem(f"{self._path.name} was replaced by a link")
-        return self._path
-
-    def read(self, name: str) -> str:
+    @awaited
+    async def read(self, name: str) -> str:
         """The file as UTF-8 text. Raise `FileProblem` when it is missing or is not UTF-8."""
-        try:
-            return self.read_bytes(name).decode()
-        except UnicodeDecodeError as error:
-            raise FileProblem(f"{name} is not UTF-8 text: {error.reason} at byte {error.start}") from error
+        return _text(name, await self.line.read(self.folder, name))
 
-    def read_bytes(self, name: str) -> bytes:
-        path = self._locate(name)
-        if not os.path.isfile(path):  # Opening a pipe would wait forever.
-            raise FileProblem(f"{name} is not a file" if os.path.exists(path) else f"{name} is missing")
-        return path.read_bytes()
+    @awaited
+    async def read_bytes(self, name: str) -> bytes:
+        return await self.line.read(self.folder, name)
 
-    def json(self, name: str) -> Any:
+    @awaited
+    async def json(self, name: str) -> Any:
         """The file as JSON. Raise `FileProblem` when it is missing or does not parse."""
-        try:
-            return json.loads(self.read(name))
-        except (ValueError, RecursionError) as error:
-            raise FileProblem(f"{name} is not valid JSON: {error}") from error
+        return _json(name, await self.line.read(self.folder, name))
 
-    def write(self, name: str, content: str | bytes) -> None:
+    @awaited
+    async def write(self, name: str, content: str | bytes) -> None:
         """Write a file, making its folders."""
-        path = self._make_room(self._locate(name))
-        path.write_bytes(content.encode() if isinstance(content, str) else content)
+        await self.line.write(self.folder, name, content.encode() if isinstance(content, str) else content)
 
-    def write_json(self, name: str, value: Any) -> None:
-        self.write(name, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    @awaited
+    async def write_json(self, name: str, value: Any) -> None:
+        content = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+        await self.line.write(self.folder, name, content.encode())
 
-    def exists(self, pattern: str) -> bool:
-        """Whether any file matches. A folder with no files in it does not count."""
-        return bool(self.files(pattern))
+    @awaited
+    async def files(self, *patterns: str) -> list[str]:
+        """The names of the files and links that any pattern covers, or of all, sorted."""
+        return [*await self.line.names(self.folder, _several(patterns))]
 
-    def files(self, *patterns: str) -> list[str]:
-        """The names of the files that match any pattern, or of all files, sorted."""
-        return list(self._contents(patterns))
+    @awaited
+    async def exists(self, pattern: str) -> bool:
+        """Whether there is any such file. A folder with no files in it does not count."""
+        return bool(await self.line.names(self.folder, checked(pattern)))
 
-    def hashes(self, *patterns: str) -> dict[str, str]:
-        """The SHA-256 of each file `files` lists."""
-        hashes = {}
-        for name, path in self._contents(patterns).items():
-            with path.open("rb") as file:
-                hashes[name] = hashlib.file_digest(file, "sha256").hexdigest()
-        return hashes
+    @awaited
+    async def hashes(self, *patterns: str) -> dict[str, str]:
+        """The SHA-256 of each file `files` lists. That of a link is of where it leads."""
+        return {**await self.line.hashes(self.folder, _several(patterns))}
 
-    def copy(self, source: str | Path, to: str) -> None:
-        """Copy a file or folder to `to`, replacing what is there.
+    @awaited
+    async def copy(self, source: str | Path, to: str | None = None, *, of: Version | Workspace | None = None) -> None:
+        """Make `to` equal a file or a folder. What was there is replaced and not merged.
 
-        A `str` source is a name in this workspace. A `Path` source is on this machine.
+        A `str` source is a name in this workspace, or in the version or workspace `of`. A `Path` source is on this
+        computer. If `to` is None, it is the name that the source has. Raise `FileProblem` when the source is missing.
+        A link is copied as a link.
         """
-        origin = self._locate(source) if isinstance(source, str) else source.resolve(strict=True)
-        copy = new_folder() / "copy"
-        if os.path.isdir(origin):
-            copy_folder(origin, copy)
-        elif os.path.isfile(origin):
-            shutil.copy2(origin, copy)
-        else:
-            raise FileProblem(f"{source} is missing")
-        self._replace(to, copy)
-        copy.parent.rmdir()
+        if isinstance(source, Path):
+            if of is not None:
+                raise TypeError("a Path is on this computer and not in a version, so leave out one of the two")
+            await self.line.bring(self.folder, source, source.resolve().name if to is None else to)
+            return
+        if to is None and of is None:
+            raise TypeError(f"say where to copy {source} to, or which version it is to come from")
+        files, folder = (of.source, of.folder) if isinstance(of, Version) else ((of or self).line, (of or self).folder)
+        await self.line.copy(self.folder, source, source if to is None else to, of=files, of_folder=folder)
 
-    def remove(self, pattern: str) -> None:
-        """Remove the files that match and the folders this empties. Removing nothing is fine."""
-        self._remove(set(self._matching([pattern]).values()))
+    @awaited
+    async def remove(self, pattern: str) -> None:
+        """Remove the files that the pattern covers. Removing nothing is fine."""
+        await self.line.remove(self.folder, checked(pattern))
+
+    @awaited
+    async def run(
+        self,
+        command: str,
+        *,
+        sees: str | Sequence[str] | None = None,
+        writes: str | Sequence[str] | None = (),
+        timeout_s: float | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> Ran:
+        """Run `command` in bash, in a private copy of the folder as it is now, which is `/workspace`.
+
+        It finds the files that `sees` or `writes` covers, or all. Only what `writes` covers comes back into the
+        workspace. A nonzero exit is a result and no error, and so is 124 after `timeout_s`.
+        """
+        return await self.line.run(
+            self.folder,
+            command,
+            sees=checked(sees),
+            writes=checked(writes),
+            timeout_s=timeout_s,
+            env=dict(env or {}),
+        )
+
+    @awaited
+    async def fetch(self, *patterns: str) -> Path:
+        """A folder on this computer with a copy of all files, or of those that any pattern covers, for Python that
+        needs one. It is there until the call ends that this is in, and what is changed there reaches nobody. A link
+        that leads out of the workspace is left out."""
+        return await self.line.fetch(self.folder, _several(patterns))
 
     def at(self, folder: str) -> Workspace:
-        """The workspace that starts at `folder`. It shares its files with this one."""
-        return Workspace(self._locate(folder))
+        """The workspace that starts at `folder`, which need not be there yet. It shares its files with this one."""
+        return Workspace(self.line, _place(self.folder, folder))
 
     def fork(self) -> Workspace:
-        """A separate copy. Changes to either do not reach the other."""
-        folder = new_folder()
-        copy_folder(self.path, folder)
-        return Workspace(folder)
+        """A copy of the workspace as it is now. Changes to either do not reach the other."""
+        return Workspace(self.line.fork(), self.folder)
 
-    def adopt(self, other: Workspace, *patterns: str) -> None:
-        """Make this workspace equal `other`, or only the files that match `patterns`, in both directions:
-        a matching file that `other` lacks is removed here.
+    @property
+    def version(self) -> Version:
+        """The workspace as it is now. It stays so."""
+        return Version(self.line.version(), self.folder)
 
-        With `patterns`, a link that counts as a file arrives as a file with that content, because what it leads to
-        may not match. A link here gives way where `other` has a folder. Other links are left alone.
 
-        With `patterns`, a file in the way or two files that links make one raise `FileProblem`, and some files may
-        have changed by then. To be able to go back, adopt into a fork.
-        """
-        if not patterns:
-            self._replace(".", other.fork().path)
-            return
-        if self.path.is_relative_to(other.path) or other.path.is_relative_to(self.path):
-            other = other.fork()  # Otherwise a file could be removed here before it is copied.
-        theirs = other._contents(patterns)
-        self._remove({self._locate(name, follow=False) for name in self.files(*patterns) if name not in theirs})
-        for folder in sorted({str(folder) for name in theirs for folder in Path(name).parents}):
-            path = self._locate(folder, follow=False)
-            if path.is_symlink() and not (other.path / folder).is_symlink():
-                path.unlink()
-        sources: dict[Path, Path] = {}
-        for name, source in theirs.items():
-            path = self._locate(name, follow=False)
-            if sources.setdefault(path, source) != source:
-                raise FileProblem(f"{name} cannot be written, because a link makes it the same file as another one")
-            if _is_file_or_link(path):
-                path.unlink()
-            shutil.copy2(source, self._make_room(path))
+@dataclass(frozen=True)
+class Version:
+    """The files of a workspace at one moment, or a folder that minicomb keeps. Its methods are those of `Workspace`
+    that change nothing."""
 
-    def _locate(self, name: str, *, follow: bool = True) -> Path:
-        """Where `name` really is. With `follow` False, a link at its end stands for itself."""
-        path = os.path.normpath(self._path / name)
-        folder, last = os.path.split(path)
+    source: Files
+    folder: str = "."
+
+    @awaited
+    async def read(self, name: str) -> str:
+        return _text(name, await self.source.read(self.folder, name))
+
+    @awaited
+    async def read_bytes(self, name: str) -> bytes:
+        return await self.source.read(self.folder, name)
+
+    @awaited
+    async def json(self, name: str) -> Any:
+        return _json(name, await self.source.read(self.folder, name))
+
+    @awaited
+    async def files(self, *patterns: str) -> list[str]:
+        return [*await self.source.names(self.folder, _several(patterns))]
+
+    @awaited
+    async def exists(self, pattern: str) -> bool:
+        return bool(await self.source.names(self.folder, checked(pattern)))
+
+    @awaited
+    async def hashes(self, *patterns: str) -> dict[str, str]:
+        return {**await self.source.hashes(self.folder, _several(patterns))}
+
+    @awaited
+    async def fetch(self, *patterns: str) -> Path:
+        return await self.source.fetch(self.folder, _several(patterns))
+
+    def at(self, folder: str) -> Version:
+        return Version(self.source, _place(self.folder, folder))
+
+    def fork(self) -> Workspace:
+        """A workspace that starts with these files. What changes there reaches nobody."""
+        return Workspace(self.source.fork(), self.folder)
+
+
+@dataclass(frozen=True)
+class KeptFolder:
+    """The files of a folder of this computer that nobody changes any more."""
+
+    path: Path
+
+    async def names(self, folder: str, patterns: Patterns) -> Sequence[str]:
+        return await asyncio.to_thread(self._names, folder, patterns)
+
+    async def hashes(self, folder: str, patterns: Patterns) -> Mapping[str, str]:
+        def hash_all() -> dict[str, str]:
+            return {name: content_of(self.path / folder / name).hash for name in self._names(folder, patterns)}
+
+        return await asyncio.to_thread(hash_all)
+
+    async def read(self, folder: str, name: str) -> bytes:
+        path = find(self.path, folder, name)
+        if path.is_dir():
+            raise FileProblem(f"{name} is not a file")
+        return await asyncio.to_thread(path.read_bytes)
+
+    async def fetch(self, folder: str, patterns: Patterns) -> Path:
+        def copy() -> Path:
+            target = new_folder()
+            for name in self._names(folder, patterns):
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.path / folder / name, target / name, follow_symlinks=False)
+            remove_links_out(target)
+            return target
+
+        return await asyncio.to_thread(copy)
+
+    def place(self, folder: str, name: str) -> Path:
+        """Where a file or folder is. A link at the end of the name is taken for what it is."""
+        way, last = posixpath.split(posixpath.normpath(name))
+        return find(self.path, folder, way or ".") / last if last not in (".", "..") else find(self.path, folder, name)
+
+    def fork(self) -> Line:
+        raise MinicombError(
+            "this folder is no version of the workspace; copy what you need with `ws.copy(..., of=...)`"
+        )
+
+    def _names(self, folder: str, patterns: Patterns) -> list[str]:
+        top = "" if folder == "." else f"{folder}/"
+        inside = (name[len(top) :] for name in files_and_links(self.path) if name.startswith(top))
+        return [name for name in inside if covers(patterns, name)]
+
+
+def kept_version(folder: Path) -> Version:
+    """A version of a folder that nobody changes any more, such as one in the record. It stays where it is, and cannot
+    be forked."""
+    return Version(KeptFolder(folder))
+
+
+# For a check that runs in a thread
+
+
+def waiting(files: Workspace | Version) -> Any:
+    """The same workspace or version with methods that wait by themselves, for code in another thread. Call this where
+    the event loop runs. When a call was cancelled, it raises `asyncio.CancelledError` there."""
+    return _Waiting(files, asyncio.get_running_loop())
+
+
+class _Waiting:
+    def __init__(self, files: Workspace | Version, loop: asyncio.AbstractEventLoop) -> None:
+        self._files = files
+        self._loop = loop
+
+    def __getattr__(self, name: str) -> Any:
+        if not callable(getattr(type(self._files), name, None)):
+            return self._do(lambda: getattr(self._files, name))
+
+        def call(*args: Any, **named: Any) -> Any:
+            plain = {key: _plain(value) for key, value in named.items()}
+            return self._do(lambda: getattr(self._files, name)(*map(_plain, args), **plain))
+
+        return call
+
+    def _do(self, use: Callable[[], Any]) -> Any:
+        """Do it all in the event loop, because nothing in a line expects two threads."""
+
+        async def do() -> Any:
+            found = use()
+            return await found if isinstance(found, NotAwaited) else found
+
         try:
-            real = os.path.realpath(path) if follow else os.path.join(os.path.realpath(folder), last)
-        except ValueError as error:
-            raise FileProblem(f"{name!r} cannot be a file name") from error
-        if os.path.commonpath([real, self._path]) != str(self._path):
-            raise FileProblem(f"{name} leads out of the workspace")
-        return Path(real)
-
-    def _make_room(self, path: Path) -> Path:
-        """Make the folders for a file at `path`, and return `path`."""
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            if error.errno not in (errno.EEXIST, errno.ENOTDIR, errno.ELOOP):
-                raise
-            name = path.relative_to(self._path)
-            raise FileProblem(f"{name} cannot be written, because a part of its path is not a folder") from error
-        if os.path.lexists(path) and not os.path.isfile(path):
-            raise FileProblem(f"{path.relative_to(self._path)} cannot be written, because it is not a file")
-        return path
-
-    def _replace(self, name: str, source: Path) -> None:
-        """Move `source` to `name` and delete what was there."""
-        path = self._locate(name, follow=False)
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        elif os.path.lexists(path):
-            path.unlink()
-        shutil.move(source, self._make_room(path))
-
-    def _remove(self, paths: Set[Path]) -> None:
-        """Remove files and links, and the folders this empties."""
-        for path in paths:
-            path.unlink()
-        for folder in {path.parent for path in paths}:
-            while folder != self._path:
-                try:
-                    folder.rmdir()
-                except OSError:  # It is not empty, or gone already.
-                    break
-                folder = folder.parent
-
-    def _matching(self, patterns: Sequence[str]) -> dict[str, Path]:
-        """The files and links that match, by name, and where they really are."""
-        found: dict[str, Path] = {}
-        for pattern in patterns:
-            name = os.path.normpath(pattern) + ("/**" if pattern.endswith("/") else "")
-            if "*" in name:
-                folder = self.path
-                matches = _glob(name.removeprefix("./")).fullmatch
-                found.update({name: folder / name for name in files_and_links(folder) if matches(name)})
-                continue
-            with suppress(FileProblem):
-                path = self._locate(name, follow=False)
-                if _is_file_or_link(path):
-                    found[name] = path
-        return found
-
-    def _contents(self, patterns: Sequence[str]) -> dict[str, Path]:
-        """What `files` lists, and where the content of each file is, which is somewhere else for a link."""
-        contents = {}
-        for name, path in sorted(self._matching(patterns or ["**"]).items()):
-            with suppress(FileProblem):
-                content = self._locate(name) if path.is_symlink() else path
-                if os.path.isfile(content):
-                    contents[name] = content
-        return contents
+            found = asyncio.run_coroutine_threadsafe(do(), self._loop).result()
+        except concurrent.futures.CancelledError:
+            raise asyncio.CancelledError from None  # The other one could be caught as an ordinary error.
+        return _Waiting(found, self._loop) if isinstance(found, Workspace | Version) else found
 
 
-def _glob(pattern: str) -> re.Pattern[str]:
-    meanings = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
-    parts = re.split(r"((?<![^/])\*\*/|\*\*|\*)", pattern)
-    return re.compile("".join(meanings.get(part) or re.escape(part) for part in parts), re.DOTALL)
+def _plain(argument: Any) -> Any:
+    return argument._files if isinstance(argument, _Waiting) else argument
 
 
-def _is_file_or_link(path: Path) -> bool:
-    return os.path.islink(path) or os.path.isfile(path)
+def _several(patterns: Sequence[str]) -> Patterns:
+    return checked(patterns) if patterns else None
 
 
-def _walk(folder: Path) -> list[tuple[str, os.DirEntry[str]]]:
-    """Everything below `folder` by name, each folder before what is in it. No link is followed."""
-    found = []
-    waiting = [""] if folder.is_dir() else []
-    while waiting:
-        top = waiting.pop()
-        with os.scandir(folder / top) as entries:
-            for entry in entries:
-                found.append((top + entry.name, entry))
-                if entry.is_dir(follow_symlinks=False):
-                    waiting.append(f"{top}{entry.name}/")
-    return found
+def _place(folder: str, name: str) -> str:
+    """The folder `name` of the workspace at `folder`, as seen from the top."""
+    place = posixpath.normpath(name)
+    if place.startswith(("/", "../")) or place == ".." or "\0" in place:
+        raise FileProblem(f"{name!r} leads out of the workspace")
+    if "*" in place or place.startswith("!"):
+        raise ValueError(f"{name!r} would be a pattern; `at` takes the name of one folder")
+    return folder if place == "." else place if folder == "." else f"{folder}/{place}"
+
+
+def _text(name: str, content: bytes) -> str:
+    try:
+        return content.decode()
+    except UnicodeDecodeError as error:
+        raise FileProblem(f"{name} is not UTF-8 text: {error.reason} at byte {error.start}") from error
+
+
+def _json(name: str, content: bytes) -> Any:
+    try:
+        return json.loads(_text(name, content))
+    except (ValueError, RecursionError) as error:
+        raise FileProblem(f"{name} is not valid JSON: {error}") from error

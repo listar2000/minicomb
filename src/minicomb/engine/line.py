@@ -1,0 +1,533 @@
+"""The line that a workspace stands on: where it is, what changes it, and what lands on it.
+
+A line is a row of commits of one item, and its end is what the workspace shows. A step, a loop, a check and a command
+each work on a line of their own, a branch, and what they did lands on the line that they came from. The rules that the
+numbers name are in docs/dev/history.md.
+
+What a pipeline's code changes is collected (C10): the line knows at once which files it then has, or that it cannot be
+done, and the commit is made when somebody needs it. So writing a hundred small files takes one journey to where the
+history is, and code that only reads what it wrote takes none.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import posixpath
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from minicomb.engine import trees
+from minicomb.engine.commits import Commit, Commits
+from minicomb.engine.history import (
+    Bring,
+    Change,
+    CommitId,
+    Committed,
+    Copy,
+    File,
+    History,
+    Reading,
+    Remove,
+    View,
+    ViewSpec,
+    Write,
+    new_id,
+)
+from minicomb.engine.secrets import Secrets
+from minicomb.engine.trees import Tree
+from minicomb.engine.waiting import Repeat, in_thread
+from minicomb.errors import FileProblem, MinicombError, WorkspaceBusy
+from minicomb.folders import content_of, files_and_links, new_folder
+from minicomb.patterns import Patterns, below, covers, names_in, overlap
+from minicomb.protocols import ExecResult
+from minicomb.workspace import Files, KeptFolder, Ran, Version, Workspace
+
+_MOST_COLLECTED = 4_000_000
+"""How many bytes a line collects before it makes a commit of them."""
+
+
+@dataclass(frozen=True)
+class Command:
+    """What `ws.run` was asked to do. The patterns are relative to the workspace."""
+
+    command: str
+    sees: Patterns = None
+    writes: Patterns = ()
+    timeout_s: float | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
+type Run = Callable[[Workspace, Command], Awaitable[Ran]]
+
+
+@dataclass(frozen=True)
+class _Item:
+    """What all lines of an item share."""
+
+    commits: Commits
+    secrets: Secrets
+    repeat: Repeat
+    run: Run
+
+
+class _Files:
+    """The files of a commit, or of a line as it is now."""
+
+    def __init__(self, item: _Item, at: Commit, shown: Sequence[Patterns] | None = None) -> None:
+        self.item = item
+        self.at = at
+        """Which commit has the files. Take it from `now`, unless it is only to read them."""
+        self.shown = shown
+        """What a check says that it sees or writes, as seen from the top, or None if it says nothing."""
+
+    def now(self) -> Commit:
+        """The commit that has the files as they are now. Nothing is added to it any more."""
+        self.at.is_open = False
+        return self.at
+
+    def version(self) -> _Files:
+        return _Files(self.item, self.now(), self.shown)
+
+    def fork(self) -> _Line:
+        return _Line(self.item, self.now(), self.shown)
+
+    async def names(self, folder: str, patterns: Patterns) -> list[str]:
+        return [file.name for file in await self._find(folder, patterns)]
+
+    async def hashes(self, folder: str, patterns: Patterns) -> dict[str, str]:
+        return {file.name: file.hash for file in await self._find(folder, patterns)}
+
+    async def _find(self, folder: str, patterns: Patterns) -> list[File]:
+        tree = await self.item.commits.tree(self.at)
+        self.check_asked(tree, folder, names_in(patterns))
+        return await _covered(tree, folder, patterns)
+
+    async def read(self, folder: str, name: str) -> bytes:
+        at = self.at
+        tree = await self.item.commits.tree(at)
+        real = _place(tree, folder, name, follow_last=True)
+        self.check_asked(tree, folder, [name])
+        if real not in tree:
+            raise FileProblem(f"{name} is {'not a file' if _is_there(tree, real) else 'missing'}")
+        return await self.item.commits.content(at, tree[real])
+
+    async def fetch(self, folder: str, patterns: Patterns) -> Path:
+        at = self.now()
+        tree = await self.item.commits.tree(at)
+        self.check_asked(tree, folder, names_in(patterns))
+        _check_folder(tree, folder)
+        to = new_folder()
+        await self.item.commits.history.fetch(await self.item.commits.make(at), patterns, to, folder)
+        return to
+
+    def check_asked(self, tree: Tree, folder: str, names: Collection[str]) -> None:
+        """Raise `MinicombError` when a check asks for a file by its name that it does not say that it sees (A4)."""
+        if self.shown is None:
+            return
+        for name in names:
+            place = posixpath.normpath(posixpath.join(folder, name))
+            if place != "." and not any(overlap((place,), some) for some in self.shown) and not _is_there(tree, place):
+                raise MinicombError(f"this check asks for {name}, and neither its `sees` nor its `writes` covers that")
+
+
+class _Line(_Files):
+    """The files of a `Workspace`, and what changes them. One change or landing at a time (C6)."""
+
+    def __init__(
+        self,
+        item: _Item,
+        at: Commit,
+        shown: Sequence[Patterns] | None = None,
+        *,
+        may_change: Patterns = None,
+    ) -> None:
+        super().__init__(item, at, shown)
+        self.base = at
+        self.claims: list[Patterns] = []
+        """What the calls write that run on this line, as seen from the top (C8)."""
+        self._may_change = may_change
+        self._lock = asyncio.Lock()
+
+    async def write(self, folder: str, name: str, content: bytes) -> None:
+        content = self.item.secrets.clean_content(content)
+        file = File("", len(content), hashlib.sha256(content).hexdigest())
+
+        def change(tree: dict[str, File]) -> Change:
+            _check_folder(tree, folder)
+            real = trees.real_name(tree, self.item.secrets.clean(name), folder=folder)
+            trees.write(tree, real, file)
+            return Write(real, content)
+
+        await self._change(change, size=len(content))
+        self.item.commits.keep(file.hash, content)
+
+    async def copy(self, folder: str, source: str, to: str, *, of: Files, of_folder: str) -> None:
+        if isinstance(of, KeptFolder):
+            await self.bring(folder, of.place(of_folder, source), to)
+            return
+        assert isinstance(of, _Files)
+        given = None if of is self else of.now()
+        theirs = await self.item.commits.tree(given) if given else None
+
+        def change(tree: dict[str, File]) -> Change:
+            all = tree if theirs is None else theirs
+            of.check_asked(all, of_folder, [source])
+            what = _place(all, of_folder, source)
+            found = trees.pick(all, what)
+            target = _place(tree, folder, self.item.secrets.clean(to))
+            _check_whole(folder, target, isinstance(found, File))
+            trees.put(tree, target, found)
+            return Copy(what, target, given.id if given else None)
+
+        await self._change(change, needs=[given] if given else [])
+
+    async def bring(self, folder: str, source: Path, to: str) -> None:
+        # Its content is needed now, because the pipeline may change the file when this has returned.
+        async with self._lock:
+            tree = await self.item.commits.tree(self.at)
+            target = _place(tree, folder, self.item.secrets.clean(to))
+            _check_whole(folder, target, not source.is_dir())
+            after = Commit(new_id(), [self.now()])
+            after.changes = [Bring(source, target)]
+            await self._check_change(tree, await self.item.commits.tree(after))
+            self.at = after
+
+    async def remove(self, folder: str, patterns: Patterns) -> None:
+        def change(tree: dict[str, File]) -> Change:
+            _check_folder(tree, folder)
+            trees.remove(tree, below(folder, patterns))
+            return Remove(below(folder, patterns))
+
+        await self._change(change)
+
+    async def run(
+        self,
+        folder: str,
+        command: str,
+        *,
+        sees: Patterns,
+        writes: Patterns,
+        timeout_s: float | None,
+        env: Mapping[str, str],
+    ) -> Ran:
+        return await self.item.run(Workspace(self, folder), Command(command, sees, writes, timeout_s, env))
+
+    async def land(self, base: Commit, end: Commit, only: Patterns, folder: str) -> Committed:
+        """Put what changed from `base` to `end` on top of this line."""
+        # Calls that were started together have now all begun, so none of them starts from what another one landed (C7).
+        await asyncio.sleep(0)
+        async with self._lock:
+            onto = await self.item.commits.make(self.now())
+            if base.id == end.id:
+                return Committed(onto)
+            ids = [await self.item.commits.make(commit) for commit in (base, end)]
+            done = await self.item.commits.history.land(onto, *ids, new_id(), only=only, folder=folder)
+            if done.commit != onto:
+                self.at = Commit(done.commit)
+            return done
+
+    async def _change(
+        self, change: Callable[[dict[str, File]], Change], *, needs: Sequence[Commit] = (), size: int = 0
+    ) -> None:
+        """Collect a change. `change` does it to the files that the line has, or raises."""
+        async with self._lock:
+            before = await self.item.commits.tree(self.at)
+            after = dict(before)
+            done = change(after)
+            if after == before:
+                return
+            await self._check_change(before, after)
+            if not self.at.is_open:
+                self.at = Commit(new_id(), [self.at], is_open=True)
+            self.at.changes.append(done)
+            self.at.needs += needs
+            self.at.size += size
+            self.at.tree = after
+            if self.at.size > _MOST_COLLECTED:
+                await self.item.commits.make(self.at)
+
+    async def _check_change(self, before: Tree, after: Tree) -> None:
+        """Raise when the pipeline's own code changes what its step may not write (A3)."""
+        if self._may_change is None:
+            return
+        wrong = [
+            name
+            for name, file in (await self.item.commits.tree(self.base)).items()
+            if after.get(name) != before.get(name) and after.get(name) != file and not covers(self._may_change, name)
+        ]
+        if wrong:
+            raise MinicombError(
+                f"this step changes {', '.join(sorted(wrong)[:5])}, which was there when it began and which its "
+                "`writes` does not cover; add it there, or change it in a fork"
+            )
+
+
+# For the engine and the pipeline side. Each `Workspace` and `Version` here is of one item, on a line of this module.
+
+
+def main_workspace(history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run) -> Workspace:
+    """The workspace of an item, which starts from the commit `at`. `run` does what its `run` is asked, and that of
+    every workspace that comes from it, by calling `run_command` on a branch."""
+    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run), Commit(at)))
+
+
+@contextmanager
+def claiming(ws: Workspace, *writes: Patterns) -> Iterator[None]:
+    """Say what a call writes on `ws` while it runs, in lists that are each judged by themselves. Raise `WorkspaceBusy`
+    when another call that still runs there may write the same (C8)."""
+    line, mine = _line(ws), [below(ws.folder, some) for some in writes]
+    for other in line.claims:
+        if any(overlap(some, other) for some in mine):
+            what = "everything" if other is None else ", ".join(other)
+            raise WorkspaceBusy(
+                f"a call that still runs may write the same files: it writes {what}; say with `writes` what each of "
+                "them writes, or give each its own fork"
+            )
+    line.claims += mine
+    try:
+        yield
+    finally:
+        for some in mine:
+            line.claims.remove(some)
+
+
+async def branch(
+    files: Workspace | Version, *, sees: Patterns = None, writes: Patterns = None, may_change: Patterns = None
+) -> Workspace:
+    """A workspace on a line of its own, from where this one stands when the call begins, before anything is awaited
+    (C7).
+
+    With `sees`, it is for a check, and starts from a commit that has only what `sees` and `writes` cover (A4). Then
+    `writes` None covers nothing. With `may_change`, it is for a step, and the pipeline's own code may change nothing
+    else that is there now (A3)."""
+    source, folder = _files(files), files.folder
+    at, shown = source.now(), source.shown
+    if sees is not None:
+        shown = below(folder, sees), below(folder, () if writes is None else writes)
+        at = await source.item.commits.only(at, *shown)
+    return Workspace(_Line(source.item, at, shown, may_change=below(folder, may_change)), folder)
+
+
+async def land(mine: Workspace, ws: Workspace, *, only: Patterns = None) -> Committed:
+    """Put what changed on the branch `mine` since it began on top of `ws` (C4, C5), or the part that `only` covers."""
+    line = _line(mine)
+    return await _line(ws).land(line.base, line.now(), only, ws.folder)
+
+
+async def land_commits(ws: Workspace, base: CommitId, end: CommitId, *, only: Patterns = None) -> Committed:
+    """The same for a call that ended before, or for a turn of it."""
+    return await _line(ws).land(Commit(base), Commit(end), only, ws.folder)
+
+
+async def commits(mine: Workspace) -> tuple[CommitId, CommitId]:
+    """Where a branch began and where it stands. Both commits are there."""
+    line = _line(mine)
+    end = line.now()
+    return await line.item.commits.make(line.base), await line.item.commits.make(end)
+
+
+async def commit_of(files: Workspace | Version) -> CommitId:
+    """The commit that has these files. It is there."""
+    source = _files(files)
+    return await source.item.commits.make(source.now())
+
+
+def version_at(ws: Workspace, commit: CommitId, folder: str = ".") -> Version:
+    """A commit of the item that `ws` belongs to, as the pipeline sees it."""
+    return Version(_Files(_line(ws).item, Commit(commit)), folder)
+
+
+async def entries(files: Workspace | Version, patterns: Patterns = None) -> Sequence[File]:
+    """The files and links that the patterns cover, sorted, with names relative to the folder of `files`."""
+    source = _source(files)
+    if isinstance(source, _Files):
+        return await _covered(await source.item.commits.tree(source.at), files.folder, patterns)
+    top = source.path / files.folder
+    return await in_thread(
+        lambda: [File(name, *content_of(top / name)) for name in files_and_links(top) if covers(patterns, name)]
+    )
+
+
+async def digest(files: Workspace | Version, patterns: Patterns = None) -> str:
+    """A hash of what `entries` gives. The same files have the same one, wherever they are (C3)."""
+    return trees.digest_of(await entries(files, patterns))
+
+
+async def missing(ws: Workspace, patterns: Patterns, *, onto: Workspace | None = None) -> list[str]:
+    """The plain names among the patterns, as they are written there, with which there is no file, and no folder with a
+    file in it. A link counts if what it leads to is there. With `onto`, that is where `ws` is about to land what the
+    patterns cover, and the answer is for afterwards (A6)."""
+    names = names_in(patterns)
+    if not names:
+        return []
+    line, folder = _line(ws), ws.folder
+    tree = await line.item.commits.tree(line.at)
+    if onto:
+        base, outer = await line.item.commits.tree(line.base), await line.item.commits.tree(_line(onto).at)
+        tree = trees.land(outer, base, tree, patterns, folder).tree
+
+    def is_there(name: str) -> bool:
+        try:
+            return _is_there(tree, _place(tree, folder, name, follow_last=True))
+        except FileProblem:
+            return False
+
+    return [pattern for pattern in patterns or () if pattern.rstrip("/") in names and not is_there(pattern)]
+
+
+async def run_command(mine: Workspace, command: Command) -> Ran:
+    """Run a command in a view of its own of the branch `mine`, and land there what it may write. When something breaks
+    off, it runs again from the start, in a new view."""
+
+    async def run() -> Ran:
+        view = await open_view(mine, sees=command.sees, writes=command.writes, env=command.env)
+        try:
+            ended = await view.exec(command.command, timeout_s=command.timeout_s)
+            done = await view.keep()
+        finally:
+            await view.close()
+        names = done.changed.first, done.put_back.first, done.left_out.first
+        return Ran(ended.exit_code, ended.stdout, ended.stderr, *names)
+
+    return await _line(mine).item.repeat(run)
+
+
+async def open_view(
+    ws: Workspace,
+    *,
+    sees: Patterns = None,
+    writes: Patterns = None,
+    evidence: Patterns = (),
+    sandbox: str = "default",
+    reading: Mapping[str, Path | Version | Workspace] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> OpenView:
+    """A view of `ws` as it is now, for an agent or a command. Close it."""
+    line = _line(ws)
+    at = line.now()
+    line.check_asked(await line.item.commits.tree(at), ws.folder, names_in(sees))
+    beside = {name: await _reading(files) for name, files in (reading or {}).items()}
+    spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
+    return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))
+
+
+class OpenView:
+    """A view of a workspace, from one turn to the next. What a turn may write lands on the workspace."""
+
+    def __init__(self, line: _Line, at: Commit, spec: ViewSpec, view: View) -> None:
+        self._line = line
+        self._spec = spec
+        self._view = view
+        self._base = at
+        """The commit from which this turn started."""
+        self._at = at.id
+        """The commit that the view shows, before what the turn does."""
+        self._is_used = False
+        """Whether something ran since the last commit."""
+
+    async def exec(
+        self,
+        command: str,
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        stdin: str | None = None,
+        timeout_s: float | None = None,
+        on_output: Callable[[str], None] | None = None,
+    ) -> ExecResult:
+        """As `View.exec`."""
+        self._is_used = True
+        return await self._view.exec(command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output)
+
+    async def update(self) -> None:
+        """Begin a turn: show the workspace as it is now. What a turn did that nobody ended is dropped."""
+        now = self._line.now()
+        if self._is_used:
+            await self.pause()
+        self._base = now
+        if self._at != await self._line.item.commits.make(now):
+            await self._view.move(now.id)
+            self._at = now.id
+
+    async def pause(self) -> Committed:
+        """End what the turn runs, and make a commit of what it did, which does not land yet. The turn can go on."""
+        done = await self._view.commit(new_id())
+        self._at, self._is_used = done.commit, False
+        return done
+
+    async def keep(self) -> Committed:
+        """End the turn, and land what changed since `update`. The names are those of `View.commit`."""
+        done = await self.pause()
+        await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
+        return done
+
+    async def close(self) -> None:
+        """End what still runs. Closing twice is fine."""
+        await self._view.close()
+
+
+async def _reading(files: Path | Version | Workspace) -> Path | Reading:
+    if isinstance(files, Path):
+        return files
+    source = _source(files)
+    if isinstance(source, KeptFolder):
+        return source.path / files.folder
+    return Reading(await commit_of(files), files.folder)
+
+
+def _source(files: Workspace | Version) -> _Files | KeptFolder:
+    source = files.source if isinstance(files, Version) else files.line
+    assert isinstance(source, _Files | KeptFolder)
+    return source
+
+
+def _files(files: Workspace | Version) -> _Files:
+    source = _source(files)
+    if isinstance(source, KeptFolder):
+        raise MinicombError(f"{source.path} is a folder of the record, and not a version of the workspace")
+    return source
+
+
+def _line(ws: Workspace) -> _Line:
+    assert isinstance(ws.line, _Line)
+    return ws.line
+
+
+# Names
+
+
+def _place(tree: Tree, folder: str, name: str, *, follow_last: bool = False) -> str:
+    """Where `name` of `folder` is, as seen from the top. `.` is the folder itself."""
+    _check_folder(tree, folder)
+    if posixpath.normpath(name) == ".":
+        return folder
+    return trees.real_name(tree, name, folder=folder, follow_last=follow_last)
+
+
+async def _covered(tree: Tree, folder: str, patterns: Patterns) -> list[File]:
+    """What the patterns cover in `folder`, sorted, with names relative to it."""
+    _check_folder(tree, folder)
+
+    def find() -> list[File]:
+        return trees.covered(trees.inside(tree, folder), patterns)
+
+    return find() if len(tree) < 3000 else await in_thread(find)
+
+
+def _check_folder(tree: Tree, folder: str) -> None:
+    """Raise when `at` was given what is a file or a link by now, or is in one."""
+    if any(place in tree for place in (*trees.around(folder), folder)):
+        raise FileProblem(f"{folder} is not a folder")
+
+
+def _check_whole(folder: str, target: str, is_file: bool) -> None:
+    if target == folder and is_file:
+        raise FileProblem("a file cannot take the place of the whole folder")
+
+
+def _is_there(tree: Tree, place: str) -> bool:
+    """Whether a file or a link has this name, or a folder with something in it."""
+    return place in tree or any(name.startswith(f"{place}/") for name in tree)
