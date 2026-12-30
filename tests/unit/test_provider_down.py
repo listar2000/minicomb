@@ -174,6 +174,8 @@ async def test_a_model_that_answers_others_meanwhile_is_not_down(world, outage, 
             await asyncio.sleep(0)
         await LLM(who if await ws.exists("bee.md") else "judge").ask("Is it good?")
         bee_was_answered.set()
+        while when == "before" and not asked:  # When the bee ends, another item may start.
+            await asyncio.sleep(0)
 
     ended = await world.run(pipeline, {**ITEMS, "adder": {"adder.md": ""}, "bee": {"bee.md": ""}})
 

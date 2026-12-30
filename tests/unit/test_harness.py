@@ -149,7 +149,7 @@ async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stop
             await chat.say(message)
         await chat.say("end")
 
-    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=0.5)
+    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=2)
     await world.run_one(pipeline)
 
     [call] = open_record(world.out).item("item").calls

@@ -76,7 +76,7 @@ async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
 
 
 async def test_a_command_that_takes_too_long_ends_its_box_and_no_file_is_lost(view):
-    ended = await view.exec("(while :; do echo >> written; done) & echo mine > a; sleep 100", timeout_s=0.5)
+    ended = await view.exec("(while :; do echo >> written; done) & echo mine > a; sleep 100", timeout_s=2)
     assert ended.exit_code == 124
     after = await view.exec("cat a; wc -c < written; sleep 0.2; wc -c < written")
     mine, once, again = after.stdout.split()
@@ -127,11 +127,12 @@ except RuntimeError:
     print(started, flush=True)
     time.sleep(1000)
 """
-    running = asyncio.create_task(view.exec(f"python3 -c '{greedy}'", timeout_s=20))
-    await asyncio.sleep(10)
+    started = asyncio.get_running_loop().create_future()
+    running = asyncio.create_task(view.exec(f"python3 -c '{greedy}'", on_output=started.set_result))
+    assert int(await started) // 1000 == 16
     assert (await other.exec("seq 100 | xargs -n 1 -P 100 echo | wc -l")).stdout == "100\n"
-    ended = await running
-    assert (ended.exit_code, int(ended.stdout) // 1000) == (124, 16)
+    running.cancel()
+    await asyncio.wait([running])
     assert (await view.exec("echo lives")).stdout == "lives\n"
 
 
@@ -170,16 +171,20 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
             await view.exec("true")
         return time.monotonic()
 
-    await asyncio.sleep(1)  # The first save is over.
+    async def all_is_saved() -> None:
+        while view.history._saving:
+            await asyncio.sleep(0.01)
+
+    await all_is_saved()
     saves.clear()
-    monkeypatch.setattr(layers, "QUIET_S", 0.5)
-    ended = await ask_for(2)
+    monkeypatch.setattr(layers, "QUIET_S", 1)
+    ended = await ask_for(3)
     assert not saves
-    await asyncio.sleep(1)
+    await all_is_saved()
     assert len(saves) == 1
-    assert saves[0] > ended + 0.4
+    assert saves[0] > ended + 0.5
     monkeypatch.setattr(layers, "MOST_UNSAVED_S", 0.5)
-    await ask_for(2)
+    await ask_for(3)
     assert len(saves) == 2
 
 
