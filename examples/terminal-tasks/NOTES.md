@@ -32,20 +32,21 @@ SETA's prompts are under the Apache License 2.0. `rewrite.md`, `build.md`, `fail
 
 ## What our runs made
 
-On 2026-12-29 we ran the pipeline as it stands with two sets of models. The solver was DeepSeek V4.1 Flash in both. The inputs `stale-mirror` (a copy that keeps deleted files) and `unwritable-database` are no longer here.
+On 2026-12-29 and 2026-12-30 we ran the pipeline with two sets of models. The solver was DeepSeek V4.1 Flash in both. The inputs `stale-mirror` (a copy that keeps deleted files) and `unwritable-database` are no longer here.
 
 | Thread | Author and judge | How far it got | Time | Models and trials |
 | --- | --- | --- | --- | --- |
 | `month-old-mail` | GPT-6.2 Sol, Gemini 4 Neon | Through all stages up to the tries. The solver failed at the first variant in four of four tries, each time at the same one of seven tests. The investigator found that this test refuses a fair repair, so the thread was rejected | 38 min | $3.80 |
+| `month-old-mail`, again | GPT-6.2 Sol, Gemini 4 Neon | **It became a task,** about the mail of a tool library. The investigator threw out the first and the third variant, because their wording was at fault, and the second was solved in 4 of 4 tries. So the author made the task harder. Of the new variants, only the second was not always solved, in 3 of 4 tries, and it is the request | 1 h 39 min | $10.00 |
 | `stale-mirror` | GPT-6.2 Sol, Gemini 4 Neon | The judge labelled it as trivial | 9 s | $0.02 |
 | `month-old-mail` | Claude Opus 5.6, GPT-6.2 Sol | **It became a task,** the one with the dairy. The build took three attempts. The solver passed the first variant in 4 of 4 tries, the second in 3 and the third in 1, so the third is the request. The investigator read the four failures and found the task fair | 2 h 28 min | $11.70 |
 | `old-release` | Claude Opus 5.6, GPT-6.2 Sol | The specification was not complete: its generator for test data could not pass the checks that it asked for itself | 21 min | $1.65 |
 | `unwritable-database` | Claude Opus 5.6, GPT-6.2 Sol | The specification was not complete: the order of the tests stopped a service that the next test needs | 12 min | $1.35 |
 | `stale-mirror` | Claude Opus 5.6, GPT-6.2 Sol | The judge labelled it as trivial. Asked another time, the same judge had said moderate | 3 s | under $0.01 |
 
-The costs of the two rows with `month-old-mail` have our estimates for the trials and the sandboxes in them.
+The costs of the three rows with `month-old-mail` have our estimates for the trials and the sandboxes in them.
 
-In the finished task, the wrong figures come from a rule that nobody wrote down: what the office enters stands, also when a driver's mail comes later. One can see it from what was paid in the months before. Two of the four tries that failed missed that. A third saw the rule, but not the mails in which the office gives the figures. The fourth is a mishap: a command that stops the mail system never returned, and the 30 minutes ran out. So the third variant was really solved in one of three tries.
+In the task with the dairy, the wrong figures come from a rule that nobody wrote down: what the office enters stands, also when a driver's mail comes later. One can see it from what was paid in the months before. Two of the four tries that failed missed that. A third saw the rule, but not the mails in which the office gives the figures. The fourth is a mishap: a command that stops the mail system never returned, and the 30 minutes ran out. So the third variant was really solved in one of three tries.
 
 Before that, four threads from Stack Overflow went through earlier versions. Two got through all stages, and their tasks were too easy or had an unclear sentence that failed the solver. That is why the author now puts rules into records and damage into data that no rewrite repairs, why there is a second, harder round, why the author gets all remarks of the judge, and why an investigator reads the failures.
 

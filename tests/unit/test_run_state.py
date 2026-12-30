@@ -126,17 +126,14 @@ def test_problems_go_when_their_step_ends():
     assert state.items["a"].problems == (), "the pipeline caught the rejection, and the next agent has another task"
 
 
-def test_an_item_that_was_rejected_keeps_the_problems_it_was_rejected_for():
-    draft = [event("step_started", "a", "pipe"), event("step_started", "a", "pipe/draft")]
-    found = event("checks_ended", "a", "pipe/draft", passed=False, problems=["the title is missing"])
-    ends = [event("step_ended", "a", step, outcome="rejected") for step in ("pipe/draft", "pipe")]
-    rejected = event("item_ended", "a", status="rejected", reason="draft left problems")
+def test_an_item_that_was_rejected_has_the_problems_that_it_was_rejected_for():
+    found = event("checks_ended", "a", "pipe", passed=False, problems=["the title is missing"])
+    ended = event("item_ended", "a", status="rejected", reason="too thin", problems=["it has no photo"])
+    state = fold([*started("a"), event("step_started", "a", "pipe"), found, ended])
+    assert state.items["a"].problems == ("it has no photo",)
 
-    assert fold([*started("a"), *draft, found, *ends, rejected]).items["a"].problems == ("the title is missing",)
-
-    photos = [event("step_started", "a", "pipe/photos"), event("step_ended", "a", "pipe/photos", outcome="done")]
-    state = fold([*started("a"), *draft, found, ends[0], *photos, ends[1], rejected])
-    assert state.items["a"].problems == (), "the pipeline went on, and rejected it for something else"
+    state.apply(event("item_started", "a"))
+    assert state.items["a"].problems == ()
 
 
 def test_an_item_shows_who_works_on_it():

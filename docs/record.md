@@ -52,7 +52,7 @@ The record always has the names, sizes and hashes of the files of each version, 
 
 ## Resuming
 
-Running a command again with the same `--out` resumes the run. Items that are done or rejected keep their status. The others start again and reuse their saved calls.
+Running a command again with the same `--out` resumes the run. An item that is done or rejected stays as it is, also when you have changed the pipeline, the settings or its folder, until you ask for it with `--redo` or `--again`. The others start again and reuse their saved calls.
 
 These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.run` that ended with exit code 0, and any step that calls none of the first three and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved.
 
@@ -62,7 +62,7 @@ A saved call is reused if the files that it made are still there, and if everyth
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
 
-So if you change a late step, a rerun keeps the earlier calls. No other setting counts, so you can raise `turn_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+So if you change a late step, an item that runs again keeps the earlier calls. No other setting counts, so you can raise `turn_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
 A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. Those files are checked first. If the checks refuse them, a new chat starts with them and has the attempts that were left. If none was left, the loop ends as it would have without the break.
 
@@ -70,7 +70,7 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 `--again rejected` starts rejected items again and gives them a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
 
-`--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done.
+`--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done. What it had finished before that step is kept, so name the innermost step that you want again.
 
 ### With Modal and Sail
 

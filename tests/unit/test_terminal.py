@@ -405,8 +405,8 @@ def test_what_a_resumed_run_does_stays_above_the_drawing():
     with _draw(screen, [Event("run_started", 0, data=started), ended, Event("run_ended", 3)]) as show:
         show(Event("run_started", 9, data={**started, "items": [], "changed": ["a\x1b[2J"]}))
 
-    said = "There is nothing left to run. 1 done stays as it is.\nThe folder of a has changed since then.\n"
-    assert screen.file.getvalue().startswith(said)
+    says = "There is nothing left to run. 1 done stays as it is until you name a step to make again, with --redo STEP."
+    assert screen.file.getvalue().startswith(f"{says}\nThe folder of a has changed since then.\n")
 
 
 def test_a_cost_that_is_not_exact_is_told_in_words():
@@ -474,6 +474,7 @@ def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
 
     assert [line.split("running")[1].strip() for line in lines] == [
         "",
+        "solver",
         "solver  0 of 2 trials ended",
         "solver  1 of 2 trials ended",
         "solver  retry 1: Modal is down",
@@ -566,6 +567,24 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         show(Event("item_started", 1004, "b"))
         capsys.readouterr()
         assert says(1005), "nobody asked for the other item"
+
+
+def test_a_log_names_a_step_when_something_happens_in_it_or_nothing_for_a_while(says, capsys, monkeypatch):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []})
+    begin = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
+    draft = [Event(kind, 101, "a", "pipe/draft", {"name": "writer.work"}) for kind in ("step_started", "call_reused")]
+    photos = Event("step_started", 102, "a", "pipe/photos")
+    assert says(103)
+    with display() as show:
+        for event in (run, *begin, photos):
+            show(event)
+        assert says(103, "   0:00  a  running", "   0:03  a  running   photos")
+
+    monkeypatch.setattr("minicomb.cli.display._LOOK_S", 60)
+    with display() as show:
+        for event in (run, *begin, *draft, Event("step_ended", 101, "a", "pipe/draft"), photos):
+            show(event)
+    assert capsys.readouterr().out == "   0:00  a  running\n", "the draft is only found again"
 
 
 def test_a_log_begins_with_what_runs_already(capsys):

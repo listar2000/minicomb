@@ -60,6 +60,10 @@ class SavedCall:
         """All commits that it could need."""
         return {*self._needed(), *(commit for turn in self.turns for commit in turn[:2])}
 
+    def all_steps(self) -> set[str]:
+        """The names of the steps around it and in it."""
+        return {*steps_in(self.step), *self.steps}
+
     def _needed(self) -> set[CommitId]:
         return {*self.versions, *filter(None, (self.base, self.end))}
 
@@ -79,7 +83,7 @@ class SavedCall:
     def after_restart(self, forgive: bool, redo: Collection[str]) -> SavedCall | None:
         """What is left of it when its item runs again without the calls in the steps that `redo` names. With
         `forgive`, a rejection does not count any more, but its loop can go on."""
-        if not {*steps_in(self.step), *self.steps}.isdisjoint(redo):
+        if not self.all_steps().isdisjoint(redo):
             return None
         if not (forgive and self.until_again):
             return self
@@ -133,6 +137,10 @@ class Kept:
     def restart(self, forgive: bool, redo: Collection[str]) -> None:
         left = {folder: call.after_restart(forgive, redo) for folder, call in self.calls.items()}
         self.calls = {folder: call for folder, call in left.items() if call}
+
+    def not_saved(self) -> set[str]:
+        """The names of the steps that it called and that have no saved call left."""
+        return self.steps.difference(*(call.all_steps() for call in self.calls.values()))
 
     def commits(self) -> set[CommitId]:
         return set().union(*(call.commits() for call in self.calls.values()))

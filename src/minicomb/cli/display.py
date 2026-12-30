@@ -118,11 +118,13 @@ def _draw(
         live.stop()
 
 
-_ENDS = ("checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
-"""Events after which no line says where the item is, because what comes next does."""
+_ENDS = ("step_started", "call_reused", "checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
+"""Events after which no line says at once where the item is, because what comes next does. A step may only find again
+what is saved."""
 
 _LOOK_S = 10
-"""How long to wait before looking again whether an item has gone quiet, or a sandbox takes long to start."""
+"""How long to wait before looking again whether nothing came next, an item has gone quiet, or a sandbox takes long to
+start."""
 
 _SLOW_S = 10
 """A sandbox that takes this long to start gets a line. Most take a few seconds."""
@@ -157,6 +159,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         now = time.time()
         for item in state.items.values():
             if item.status == "running" and only in (None, item.id) and not item.retrying:
+                tell(item, now)
                 before, seconds = told.get((item.id, item.last_at), 0), quiet_s(item, now)
                 if not before and starts_a_sandbox(item) and now - (item.last_at or now) >= _SLOW_S:
                     seconds = seconds or _SLOW_S
