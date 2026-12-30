@@ -25,9 +25,13 @@ def test_the_price_of_a_model_is_found_under_the_names_that_services_give_it():
     assert price_of(REQUEST, "claude-haiku-5.5") == price_of(REQUEST, "claude-haiku-5-5")
     assert price_of(REQUEST, "claude-opus-5-6[1m]") == price_of(REQUEST, "claude-opus-5-6")
     assert price_of(REQUEST, "deepseek/deepseek-v4-flash-0731") == price_of(REQUEST, "deepseek-v4-flash")
+    assert price_of(REQUEST, "openai/gpt-5.2-codex") == price_of(REQUEST, "gpt-5.2"), "one model with two names"
+    for name in ("gemini-3.1-flash-lite-preview", "mistral/magistral-medium-latest", "mixtral-8x7b-instruct"):
+        assert price_of(REQUEST, name), name
     for name in (
         f"openai.{KNOWN}",
         "us.anthropic.claude-opus-5-6",
+        "anthropic.claude-opus-4-8",
         "anthropic.claude-haiku-4-5-20251001-v1:0",
         "openai.gpt-oss-120b-1:0",
     ):
@@ -46,7 +50,6 @@ def test_the_price_of_a_model_is_found_under_the_names_that_services_give_it():
         ("claude-opus-5.6:batch", ""),
         ("DeepSeek-R1-Distill-Llama-8B", ""),
         (f"openai.{KNOWN}", ""),
-        (KNOWN, "bedrock"),
         ("us.anthropic.claude-opus-5-6-fast", "bedrock"),
     ],
 )
@@ -62,6 +65,11 @@ def test_what_was_read_from_the_cache_costs_less_and_what_was_written_to_it_more
     assert whole and cached and written
     assert cached < whole < written
     assert price_of(Usage(1_000, 1_000, cache_read_tokens=9_000), model) == cached, "counted beside the input"
+
+
+def test_numbers_that_make_no_sense_have_no_price():
+    assert price_of(Usage(-1, 1_000), KNOWN) is None
+    assert price_of(Usage(10_000, 1_000, cache_read_tokens=-1), KNOWN) is None
 
 
 def test_many_short_requests_do_not_cost_as_much_as_a_long_one():
@@ -110,8 +118,10 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
 
 
 async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world, monkeypatch, capsys):
+    spent = Usage(100, 20, cache_read_tokens=60, cache_write_tokens=30)
+
     async def read(self, output):
-        yield TurnEvent("usage", usage=Usage(100, 20))
+        yield TurnEvent("usage", usage=spent)
         yield TurnEvent("reply", "Done.")
 
     @step
@@ -124,9 +134,12 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     world.agent("painter", model="painter/bird")
     await world.run_one(pipeline)
 
-    state = open_record(world.out).state()
+    record = open_record(world.out)
+    [first, *_] = [event.data for event in record.events() if event.kind == "usage"]
+    assert (first["cache_read_tokens"], first["cache_write_tokens"]) == (60, 30)
+    state = record.state()
     assert state.without_price == ["painter/bird"]
-    assert (state.tokens, state.cost_usd) == (360, price_of(Usage(100, 20), KNOWN))
+    assert (state.tokens, state.cost_usd) == (360, price_of(spent, KNOWN))
     assert (state.spent.some_cost_estimated, state.spent.some_cost_unknown) == (True, True)
     assert main(["show", str(world.out), "--json"]) == 0
     shown = json.loads(capsys.readouterr().out)
