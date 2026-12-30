@@ -2,6 +2,7 @@
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -70,7 +71,11 @@ def test_the_examples_make_tasks_in_the_latest_format_of_harbor():
     for file in EXAMPLES.rglob("*"):
         if file.suffix not in (".md", ".py", ".toml") or "runs" in file.relative_to(EXAMPLES).parts:
             continue
-        versions = re.findall(r'^schema_version = "(.*)"', file.read_text(), re.MULTILINE)
-        if set(versions) - {latest} or (file.name == "task.toml" and not versions):
+        text = file.read_text()
+        if file.name == "task.toml":
+            versions = {tomllib.loads(text).get("schema_version")}
+        else:
+            versions = set(re.findall(r'schema_version = \\?"([\d.]+)', text))
+        if versions - {latest}:
             wrong.append(f"{file.relative_to(EXAMPLES)}: {versions}")
     assert not wrong, f'Write `schema_version = "{latest}"` there.'
