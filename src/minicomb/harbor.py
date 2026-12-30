@@ -91,14 +91,15 @@ async def solve(
     async def body(*_: object) -> tuple[Sequence[Trial], Version]:
         folder = await exact_copy(files, *(["!solution/"] if solver else []))
         outlives_machine()
-        trials = await _run_trials(folder, solver, name, times, replacements)
-        if _valid(trials) < times and not allow_fewer:
-            errors = dict.fromkeys(_error(trial) for trial in trials if not trial.valid)
-            who = f"agent.{solver.name}" if solver else "the task's own solution"
-            raise MinicombError(
-                f"only {_valid(trials)} of {len(trials)} trials of {who} got a reward, and {times} have to. "
-                f"The others: {'; '.join(errors)}"
-            )
+        with at_work(agent_settings(solver.name) if solver else None):
+            trials = await _run_trials(folder, solver, name, times, replacements)
+            if _valid(trials) < times and not allow_fewer:
+                errors = dict.fromkeys(_error(trial) for trial in trials if not trial.valid)
+                who = f"agent.{solver.name}" if solver else "the task's own solution"
+                raise MinicombError(
+                    f"only {_valid(trials)} of {len(trials)} trials of {who} got a reward, and {times} have to. "
+                    f"The others: {'; '.join(errors)}"
+                )
         return trials, await _keep_logs(trials, name)
 
     arguments = {
@@ -162,9 +163,8 @@ async def _run_trials(
                     emit_usage(settings, usage)
 
     emit("solve_started", agent=name, model=settings.model if settings else "")
-    with at_work(settings):
-        while count := min(times - _valid(trials), times + replacements - len(trials)):
-            trials += await retrying(partial(run, count))
+    while count := min(times - _valid(trials), times + replacements - len(trials)):
+        trials += await retrying(partial(run, count))
     passed = sum(trial.passed for trial in trials)
     emit("solve_ended", agent=name, passed=passed, valid=_valid(trials), trials=len(trials))
     # Harbor's errors name files in the folder where the trial ran, whose path differs each time.

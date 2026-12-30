@@ -23,7 +23,7 @@ from minicomb.cli.commands import _follow, _Stopped
 from minicomb.cli.output import print_all
 from minicomb.cli.text import offered
 from minicomb.engine.events import Event
-from minicomb.engine.record import RecordWriter, open_record
+from minicomb.engine.record import Machine, RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
 
 
@@ -161,10 +161,13 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     run = start("dies")
     run.kill()
     run.communicate()
+    record = RecordWriter(Path("june"), Secrets(()))
+    record.item("item").note_machine("box-1", Machine("docker", {}))
 
     assert main(["watch", "june"]) == 1
     shown = capsys.readouterr().out
-    assert "died" in shown and "`lifetime_s`" in shown, "nobody stopped its sandboxes"
+    assert "died" in shown
+    assert "These sandboxes may still run: box-1 of item, at docker." in shown
     assert main(["show", "june", "item"]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
@@ -575,7 +578,8 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
     of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
     of_v0_1_0 = {name: value for name, value in of_v0_1_1.items() if name != "command"}
     Path("started").unlink()
-    for told, by in ((of_v0_1_0, "0.1.0"), (now | {"format": now["format"] + 1, "version": "7.8.9"}, "7.8.9")):
+    of_later = now | {"format": now["format"] + 1, "version": "7.8.9"}
+    for told, by in ((of_v0_1_0, "0.1.0"), (of_v0_1_1, "0.1.1"), (of_later, "7.8.9")):
         path.write_text(json.dumps(told))
         before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
         looks = [["show", "june"], ["show", "june", "heron", "--json"], ["watch", "june"]]
@@ -593,9 +597,6 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
     assert capsys.readouterr().err.endswith("No release has 7.8.9.dev0, so only the commit that wrote it can.\n")
 
     path.write_text(json.dumps(of_v0_1_1))
-    assert main(["show", "june"]) == 0, "it has the same format"
-
-    monkeypatch.setattr("minicomb.engine.record.FORMAT", now["format"] + 1)
     monkeypatch.setenv("FORCE_COLOR", "1")
     source = "git+https://github.com/listar2000/minicomb@v0.1.1"
     for width in ("70", "40"):  # The address alone is wider than the second.

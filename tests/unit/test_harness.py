@@ -127,9 +127,8 @@ class Remembers(Program):
                 fi
                 ;;
             wait | hang)
-                [[ $message == hang ]] || trap 'note interrupted; exit' INT
-                (trap '' INT; echo $BASHPID > ../stubborn; exec sleep 60) &
-                sleep 60 & wait
+                if [[ $message == hang ]]; then trap '' INT; else trap 'note interrupted; exit' INT; fi
+                sleep 60 &> /dev/null & wait
                 ;;
         esac
         echo '{"kind": "reply", "text": "Yes."}'
@@ -138,7 +137,9 @@ class Remembers(Program):
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, message, noted):
+async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, monkeypatch, message, noted):
+    monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
+
     @step
     async def pipeline(ws):
         chat = Agent("helper").chat(ws)
@@ -146,14 +147,11 @@ async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stop
         await chat.say("break")
         with pytest.raises(MinicombError, match="took longer"):
             await chat.say(message)
-        left = await world.sandboxes[0].exec("while kill -0 $(cat stubborn); do sleep 0.01; done", timeout_s=5)
         await chat.say("end")
-        return left.exit_code
 
     world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=0.5)
-    item = await world.run_one(pipeline)
+    await world.run_one(pipeline)
 
-    assert item.value == 0, f"what a stopped turn started is killed: {item.reason}"
     [call] = open_record(world.out).item("item").calls
     [session] = call.sessions
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]

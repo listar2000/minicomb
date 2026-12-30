@@ -56,7 +56,7 @@ in_the_top_two_tiers = Rubric(
     "0: one cannot tell what the task is.",
     points=3,
     minimum_each=2,
-    reading=["spec.md", "seed.md"],
+    sees=["spec.md", "seed.md"],
 )
 
 
@@ -112,7 +112,7 @@ is_a_good_task = Rubric(
     name="good_task",
     points=4,
     minimum_each=3,
-    reading=["spec.md", "task/"],
+    sees=["spec.md", "task/"],
 )
 
 # Variants
@@ -136,7 +136,7 @@ is_one_task = Rubric(
     name="one_task",
     points=4,
     minimum_each=3,
-    reading=["variants/", "task/environment/", "task/solution/", "task/tests/"],
+    sees=["variants/", "task/environment/", "task/solution/", "task/tests/"],
 )
 
 # Difficulty
