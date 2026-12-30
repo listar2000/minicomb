@@ -636,3 +636,14 @@ async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(
     assert lines() > 45
     monkeypatch.setenv("LINES", "45")
     assert lines() <= 45
+
+
+def test_a_long_reply_is_cut_in_its_row_also_where_the_page_has_no_edge():
+    answer = json.dumps({"query": "wren " * 1000})
+    reply = Reply("writer", 0, ended_at=1, did=[Did("text", answer, 0)])
+    part = Part(1, 1, "draft", 0, ended_at=1, agent="writer", replies=[reply])
+    page = plain(item_page(ItemState("item", "done"), [part], 1, 100_000))
+    assert "wren wren" in page
+    assert "…" in page
+    assert max(map(len, page.splitlines())) < 1000
+    assert plain(part_page(ItemState("item"), part, 1, 100)).count("wren") == 1000

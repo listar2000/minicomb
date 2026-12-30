@@ -355,7 +355,7 @@ class _OpenAgent:
         if self._view:
             await self._view.update()
             return self._view
-        check_works(mine, plugin("provider", mine.provider).url)
+        await check_works(mine, plugin("provider", mine.provider).url)
         await self._ws.files(*(self._sees or ()))  # In a check, this raises for what the check does not see.
         if absent := await missing(self._ws, self._sees):
             raise FileProblem(f"{self.name} cannot start without {', '.join(absent)}")
