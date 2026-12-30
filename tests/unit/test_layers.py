@@ -309,6 +309,28 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
     assert len(saves) == 2
 
 
+async def test_saves_take_at_most_a_tenth_of_the_time(view, monkeypatch):
+    machine, saves = view.history.machine, []
+    save = machine.save
+
+    async def slow(*given: Any) -> str:
+        began = time.monotonic()
+        await asyncio.sleep(0.05)
+        saved = await save(*given)
+        saves.append((began, time.monotonic()))
+        return saved
+
+    await asyncio.sleep(1)  # The first save is over.
+    monkeypatch.setattr(machine, "save", slow)
+    monkeypatch.setattr(layers, "SAVE_PAUSE", 9)
+    until = time.monotonic() + 4
+    while time.monotonic() < until or len(saves) < 2:
+        await view.exec("echo $RANDOM$RANDOM > a")
+        await view.commit(new_id())
+    for (began, ended), (again, _) in itertools.pairwise(saves):
+        assert again - ended >= 9 * (ended - began)
+
+
 async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path):
     machine, running, together = view.history.machine, set(), []
 

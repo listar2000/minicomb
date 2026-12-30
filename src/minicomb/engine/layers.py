@@ -96,12 +96,14 @@ MOST_STEPS = 100
 """How many small commits are followed back to one whose files are known, before the machine is asked."""
 
 ASK_LIMIT_S = 1800
-KILL_LIMIT_S = 30
+KILL_LIMIT_S = 120
 STOP_LIMIT_S = 60
 LAST_SAVE_LIMIT_S = 120
 QUIET_S = 2
 """A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
 waits for its end."""
+SAVE_PAUSE = 9
+"""And not before this many times as long as the last save took, so that saves take at most a tenth of the time."""
 MOST_UNSAVED_S = 120
 """How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
 LOST_LIMIT_S = 5
@@ -164,6 +166,8 @@ class Layers:
         self._starting: asyncio.Task[None] | None = None
         self._saving: asyncio.Task[None] | None = None
         self._is_saved = True
+        self._next_save = 0.0
+        """When another save may begin."""
         self._ending = asyncio.Event()
         self._at_home = asyncio.Lock()
         """Held while something works with the commits at home, and while they go over to a machine (F7)."""
@@ -539,10 +543,15 @@ class Layers:
             while not self._is_saved:
                 machine = await self.running()
                 latest = time.monotonic() + MOST_UNSAVED_S
-                while (wait_s := min(machine.quiet_in(), latest - time.monotonic())) > 0 and not self._ending.is_set():
+                while not self._ending.is_set():
+                    now = time.monotonic()
+                    wait_s = min(max(machine.quiet_in(), self._next_save - now), latest - now)
+                    if wait_s <= 0:
+                        break
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
                 self._is_saved = True
+                began = time.monotonic()
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
                     saved = await self._repeat(machine.save)
@@ -551,6 +560,8 @@ class Layers:
                 except MinicombError:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
                     return
+                ended = time.monotonic()
+                self._next_save = ended + SAVE_PAUSE * (ended - began)
                 older, self._saved = self._saved, saved
                 self._on_saved(saved, commits)
                 await in_thread(self._home.forget, commits)
@@ -920,11 +931,10 @@ class _Machine:
         """Asking again is always fine."""
         with self._in_use():
             result = await self.sandbox.exec(HELPER, stdin=_request(do, arguments), timeout_s=ASK_LIMIT_S)
-        hash, _, text = result.stdout.partition(" ")
-        if _hash(text) != hash:
+        if result.exit_code:  # Something killed the helper.
             said = result.stderr.strip()[-1000:]
-            raise TransientError(f"the machine gave no whole answer to `{do}`, exit code {result.exit_code}: {said}")
-        answer = json.loads(text)
+            raise TransientError(f"the machine did not finish `{do}`, exit code {result.exit_code}: {said}")
+        answer = json.loads(result.stdout)
         match answer.get("problem"):
             case None:
                 return answer
@@ -973,11 +983,7 @@ def _unfit(problem: str) -> SettingsError:
 def _request(do: str, arguments: Mapping[str, Any]) -> str:
     """In ASCII, so names that are no text arrive as they are."""
     text = json.dumps({"do": do, **arguments})
-    return f"{len(text)} {_hash(text)}\n{text}"
-
-
-def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode(errors="replace")).hexdigest()
+    return f"{len(text)}\n{text}"
 
 
 def _entry(file: File | None) -> list[Any] | None:

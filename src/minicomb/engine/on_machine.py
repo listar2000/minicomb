@@ -1,9 +1,8 @@
 """The history of an item, on the machine that holds it. `layers.py` sends this file there, with `patterns.py`, and
 calls it as root. It needs Python 3.9 and nothing that is not in the standard library.
 
-Each call is one process. It reads what to do from its standard input, and prints an answer that says how to notice when
-a part of it got lost. Any call may be killed at any moment and made again: whatever others can see appears by one
-`rename`.
+Each call is one process, which reads what to do from its standard input and prints an answer. Any call may be killed at
+any moment and made again: whatever others can see appears by one `rename`.
 
     /mc/commits/<id>/       one commit, which never changes
         own/                the files that it changed
@@ -913,17 +912,14 @@ OPERATIONS = {
 
 
 def main() -> None:
-    """The request is JSON, after a line with its length and hash."""
+    """The request is JSON, after a line with its length."""
     os.umask(0o022)
     line = b""
     while not line.endswith(b"\n"):
         line += os.read(0, 1) or sys.exit("no request came")
-    length, hash = line.decode().split()
     given = b""
-    while len(given) < int(length):
-        given += os.read(0, int(length) - len(given)) or sys.exit("a part of the request got lost")
-    if hashlib.sha256(given).hexdigest() != hash:
-        sys.exit("a part of the request got lost")
+    while len(given) < int(line):
+        given += os.read(0, int(line) - len(given)) or sys.exit("a part of the request got lost")
     request = json.loads(given)
     operation = request.pop("do")
     if operation == "run":
@@ -941,5 +937,4 @@ def main() -> None:
         answer = {"problem": problem.kind, "text": str(problem)}
     except Exception:
         answer = {"problem": "bug", "text": traceback.format_exc()}
-    text = json.dumps(answer)
-    print(hashlib.sha256(text.encode()).hexdigest(), text, end="")
+    print(json.dumps(answer))
