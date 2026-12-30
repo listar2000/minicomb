@@ -1,18 +1,22 @@
-"""Sandboxes for a pipeline's own code, such as a check that builds and runs what an agent wrote."""
+"""Clean sandboxes, in which nobody has worked yet, for a pipeline that has to know that something works anywhere."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Mapping
+import os
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from minicomb.engine.context import plugin, retrying, settings, spec_of, to_the_end
+from minicomb.engine.context import plugin, retrying, settings, spec_of
+from minicomb.engine.history import File
+from minicomb.engine.line import entries
+from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, SettingsError, TransientError
+from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
-from minicomb.workspace import Workspace
+from minicomb.workspace import Version, Workspace, kept_version
 
 STOP_LIMIT_S = 60
 
@@ -22,13 +26,13 @@ async def open_sandbox(
     name: str = "default",
     *,
     image: str | None = None,
-    build: Workspace | None = None,
+    build: Workspace | Version | Path | None = None,
     cpus: float | None = None,
     memory_mb: int | None = None,
     network: bool | None = None,
     env: Mapping[str, str] | None = None,
 ) -> AsyncIterator[Sandbox]:
-    """Create a sandbox and stop it at the end of the block, whatever happens in it.
+    """Create a clean sandbox, without the item's files, and stop it at the end of the block, whatever happens in it.
 
     The settings table `sandbox.<name>` gives the provider and the values not passed here. `build` is a folder that
     holds a Dockerfile, and replaces the image. If it does not build, raise `FileProblem` with the end of the log, so
@@ -37,12 +41,15 @@ async def open_sandbox(
     Creating it is retried, and so are its `upload` and `download`. Its `exec` is not.
     """
     table = settings().sandbox(name)
+    folder = None
     if build is not None:
-        build.read("Dockerfile")  # A provider may take a missing one for a bug, but the agent has to add it.
+        files = version_of(build)
+        await files.read_bytes("Dockerfile")  # If it is missing, that is a problem for the agent, and not a bug.
+        folder = await exact_copy(files)
     from_settings = build is None and image is None
     spec = spec_of(table)
     if not from_settings:
-        spec = replace(spec, image=None if build else image, build=build and build.path)
+        spec = replace(spec, image=None if folder else image, build=folder)
     spec = replace(
         spec,
         cpus=table.cpus if cpus is None else cpus,
@@ -54,12 +61,28 @@ async def open_sandbox(
         yield sandbox
 
 
-@asynccontextmanager
-async def open_agent_sandbox(name: str, *, setup: str, url: str, env: Mapping[str, str]) -> AsyncIterator[Sandbox]:
-    """As `open_sandbox`, for an agent. `setup` installs its harness, and `url` is where its model's service is."""
-    spec = replace(spec_of(settings().sandbox(name)), setup=setup, reachable=urlsplit(url).hostname, env=env)
-    async with _opened(name, spec, from_settings=True) as sandbox:
-        yield sandbox
+def version_of(files: Workspace | Version | Path) -> Version:
+    """The files as they are now, wherever they are."""
+    if isinstance(files, Workspace):
+        return files.version
+    return kept_version(files) if isinstance(files, Path) else files
+
+
+async def exact_copy(files: Version, *patterns: str) -> Path:
+    """A copy on this computer of what the patterns cover, also with the links that lead out of the folder. `fetch`
+    leaves those out, because Python would follow them here. But an image may need one, and a task with one has to be
+    refused. So do not read anything in this copy without looking for links."""
+    folder = await files.fetch(*patterns)
+    await in_thread(_add_links, folder, await entries(files, checked(patterns or None)))
+    return folder
+
+
+def _add_links(folder: Path, files: Iterable[File]) -> None:
+    for file in files:
+        path = folder / file.name
+        if file.link is not None and not os.path.lexists(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(file.link)
 
 
 @asynccontextmanager

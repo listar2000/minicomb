@@ -1,4 +1,4 @@
-"""Runs an agent's turns in its sandbox, in the same way for every harness."""
+"""Runs an agent's turns in its view, in the same way for every harness."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import suppress
 from typing import Any
 
+from minicomb.engine.line import OpenView
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, Sandbox, TurnEvent
 from minicomb.providers import ProviderSettings
@@ -21,11 +22,6 @@ REASON_LENGTH = 1000
 STOPPING = f"{MEMORY}.stopping"
 """A file that is there while a turn is being stopped."""
 
-SETUP = """\
-set -euo pipefail
-command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; }
-"""
-
 STOP = f"""\
 touch {STOPPING}
 kill -INT -- -"$PROCESS"
@@ -36,20 +32,20 @@ done
 """
 
 
-def setup_of(harness: Harness) -> str:
-    """What the image of an agent's sandbox needs."""
-    return SETUP + harness.install
-
-
 class HarnessChat:
     """One conversation of an agent. Each turn is one run of the harness's program."""
 
     def __init__(
-        self, harness: Harness, sandbox: Sandbox, agent: AgentSettings, provider: ProviderSettings, endpoint: Endpoint
+        self,
+        harness: Harness,
+        view: OpenView | Sandbox,
+        agent: AgentSettings,
+        provider: ProviderSettings,
+        endpoint: Endpoint,
     ) -> None:
         """`endpoint` is what was made from the `provider` of the agent."""
         self._harness = harness
-        self._sandbox = sandbox
+        self._view = view
         self._name = agent.harness
         self._key = endpoint.key
         self._variables = {
@@ -71,7 +67,7 @@ class HarnessChat:
         """
         output = _Output()
         running = asyncio.create_task(
-            self._sandbox.exec(self._command(), cwd=WORKSPACE, env=self._variables, stdin=message, on_output=output.add)
+            self._view.exec(self._command(), cwd=WORKSPACE, env=self._variables, stdin=message, on_output=output.add)
         )
         running.add_done_callback(lambda _: output.end())
         reading = asyncio.create_task(self._read(output, on_event))
@@ -99,7 +95,7 @@ class HarnessChat:
         if self._harness.session is None:
             return []
         entries = []
-        for line in (await self._sandbox.exec(f"cat {MEMORY}/{self._harness.session}")).stdout.split("\n"):
+        for line in (await self._view.exec(f"cat {MEMORY}/{self._harness.session}")).stdout.split("\n"):
             with suppress(ValueError):  # The program may have been killed while it wrote the last one.
                 entries.append(json.loads(line))
         return [entry for entry in entries if isinstance(entry, dict)]
@@ -147,8 +143,8 @@ exit $code"""
         return end.text
 
     async def _interrupt(self, process: int) -> None:
-        with suppress(MinicombError):  # The sandbox may have ended. Whatever still runs is killed next.
-            await self._sandbox.exec(STOP, env={"PROCESS": str(process)}, timeout_s=STOP_LIMIT_S * 2)
+        with suppress(MinicombError):  # Whatever still runs is killed next.
+            await self._view.exec(STOP, env={"PROCESS": str(process)}, timeout_s=STOP_LIMIT_S * 2)
 
     def _hide(self, text: str) -> str:
         # Before the text is cut, because a part of a key is not recognised later.
