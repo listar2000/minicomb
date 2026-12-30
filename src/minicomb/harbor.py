@@ -15,6 +15,7 @@ from typing import Any
 from minicomb.engine.context import (
     Start,
     agent_settings,
+    answered,
     at_work,
     emit,
     emit_usage,
@@ -152,6 +153,8 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
                 else:
                     ran = await runner.run(copy.path, settings, endpoint, times=count, out=out)
             spent = [trial.usage or Usage() for trial in ran]
+            if settings and any(trial.valid for trial in ran):  # Without answers there is no reward.
+                answered(settings)
             return ran
         finally:
             if followed:

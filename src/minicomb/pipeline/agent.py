@@ -18,6 +18,7 @@ from minicomb.engine.codec import fingerprint
 from minicomb.engine.context import (
     Start,
     agent_settings,
+    answered,
     at_end,
     at_work,
     changing,
@@ -415,6 +416,7 @@ class _Shown:
             self._counted = True
             emit_usage(self.of, event.usage)
         elif event.kind in ("text", "tool"):
+            answered(self.of)
             emit(event.kind, text=event.text)
 
     @contextmanager
@@ -425,6 +427,7 @@ class _Shown:
         try:
             yield
             ended = True
+            answered(self.of)  # A harness may tell nothing before the reply.
         finally:
             if not self._counted if ended else self._began:
                 emit_usage(self.of, Usage())
