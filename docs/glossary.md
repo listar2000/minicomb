@@ -254,7 +254,7 @@ A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes f
 
 ## Version
 
-A [workspace](#workspace) as it was at one moment: what `ws.version` gives, and what a [rejection](#rejected) of a [loop](#loop) carries. It can be read, compared and copied from, and never changes ([versions](pipelines.md#versions-and-forks)).
+A [workspace](#workspace) as it was at one moment: what `ws.version` gives, and what a [rejection](#rejected) of a [loop](#loop) carries. It can be read, compared and copied from, and never changes ([versions](pipelines.md#versions-and-forks)). `minicomb fetch` [brings its files here](record.md#getting-the-files-of-a-version).
 
 ## View
 

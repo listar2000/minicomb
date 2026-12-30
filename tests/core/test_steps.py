@@ -4,7 +4,7 @@ from asyncio import gather, sleep
 
 import pytest
 
-from minicomb import Agent, MinicombError, Reject, WorkspaceBusy, check, step, verify
+from minicomb import Agent, MinicombError, Reject, WorkspaceBusy, check, json_matches, step, verify
 
 
 async def test_a_step_works_on_a_private_copy_that_lands_when_it_ends(world):
@@ -211,6 +211,11 @@ async def test_a_type_that_cannot_be_saved_is_an_error_that_names_it(world, wher
     await world.in_step(use)
 
 
+@step
+async def write(ws):
+    await ws.write("page.md", "New.")
+
+
 @pytest.mark.parametrize(
     "forget",
     [
@@ -219,8 +224,11 @@ async def test_a_type_that_cannot_be_saved_is_an_error_that_names_it(world, wher
         lambda ws: ws.read("page.md") == "Page.",
         lambda ws: "Page" in ws.read("page.md"),
         lambda ws: ws.write("page.md", "New."),
+        lambda ws: Agent("writer").work(ws, "Write page.md."),
+        write,
+        lambda ws: verify(ws, [json_matches("page.json", {})]),
     ],
-    ids=["if", "for", "compare", "in", "never"],
+    ids=["if", "for", "compare", "in", "never", "agent", "step", "verify"],
 )
 async def test_a_call_that_is_not_awaited_is_an_error_that_says_so(world, forget):
     @step

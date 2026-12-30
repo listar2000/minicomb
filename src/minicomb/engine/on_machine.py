@@ -432,6 +432,8 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -
     answer = {
         "commit": id if changed else now["at"],
         "changed": _names([name[len(top) :] for name in changed]),
+        "added": _names([name[len(top) :] for name in changed if name not in tree]),
+        "deleted": _names([name[len(top) :] for name, entry in changed.items() if not entry]),
         "put_back": _names(put_back),
         "left_out": _names(left_out),
         "files": changed if len(changed) <= MANY else None,

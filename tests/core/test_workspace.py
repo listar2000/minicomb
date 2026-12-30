@@ -180,6 +180,9 @@ async def test_a_command_sees_the_folder_and_keeps_only_what_it_says(world):
         assert (await ws.run("ls", sees="a.txt", writes="made/")).stdout == "a.txt\nmade\n"
         assert (await ws.run("sleep 5", timeout_s=0.1)).exit_code == 124
 
+        ran = await ws.run("echo B > a.txt; echo C > c.txt")
+        assert (ran.changed, ran.put_back, ran.left_out) == ((), ("a.txt",), ("c.txt",)), "nothing is kept unsaid"
+
     item = await world.in_step(use, {"a.txt": "A", "b.txt": "B"})
 
     assert item.files == {"a.txt": "A", "b.txt": "B", "made/size.txt": "9\n"}

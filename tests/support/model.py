@@ -119,6 +119,8 @@ class Turn:
 
     commit: Tree
     changed: set[str]
+    added: set[str]
+    deleted: set[str]
     put_back: set[str]
     left_out: set[str]
 
@@ -156,7 +158,8 @@ class View:
         after = outside | self.clean(kept)
         self.at = put(self.at, self.folder, after)
         self._keep_beside(left_out)
-        return Turn(self.at, differences(before, after), put_back, set(left_out))
+        changed = differences(before, after)
+        return Turn(self.at, changed, changed - before.keys(), changed - after.keys(), put_back, set(left_out))
 
     def move(self, to: Tree) -> None:
         self.at = to
@@ -188,7 +191,8 @@ def land(onto: Tree, base: Tree, end: Tree, only: Patterns = None, folder: str =
     landed |= {name: end[name] for name in landing if name in end}
     if any(clashes(name, landed) for name in landing if name in end):
         raise Busy  # C5
-    return Turn(landed, changed, put_back, different - changed - put_back)
+    added, deleted = changed - inside(base, folder).keys(), changed - ours.keys()
+    return Turn(landed, changed, added, deleted, put_back, different - changed - put_back)
 
 
 def write(tree: Tree, name: str, content: bytes) -> Tree:

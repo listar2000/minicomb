@@ -11,12 +11,12 @@ import os
 import posixpath
 import shutil
 from collections import OrderedDict, defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from minicomb.engine import trees
-from minicomb.engine.history import Bring, Change, CommitId, Copy, File, History, Remove, new_id
+from minicomb.engine.history import Bring, Change, CommitId, Committed, Copy, File, History, Remove, new_id
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
 from minicomb.engine.waiting import in_thread
@@ -33,6 +33,9 @@ _SMALL = 64_000
 """How large a file may be that is brought along when another one of its folder is read, in bytes."""
 
 _MOST_NEIGHBOURS = 200
+
+
+type OnMade = Callable[[Committed], None]
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,8 @@ class Commit:
         """How many bytes its changes hold."""
         self.is_open = is_open
         """Whether more changes may be collected in it, because nobody has seen it yet."""
+        self.on_made: OnMade | None = None
+        """Gets what it changes, once it is there."""
         self.lock = asyncio.Lock()
 
 
@@ -145,13 +150,22 @@ class Commits:
                 waiting.append(planned)
                 continue
             async with last.lock:
-                if last.needs:
-                    await self._change(last.needs[0].id, last.changes, last.id)
+                before = last.needs[0] if last.needs else None
+                if before:
+                    await self._change(before.id, last.changes, last.id)
                     if last.tree is not None:
                         self._trees.keep(last.id, last.tree, len(last.tree))
                     last.needs, last.changes, last.tree = [], [], None
+            if before and last.on_made:
+                last.on_made(await self._compare(before, last))
             waiting.pop()
         return commit.id
+
+    async def _compare(self, one: Commit, other: Commit) -> Committed:
+        """What `other` changed, which follows `one`."""
+        before, after = await self.tree(one), await self.tree(other)
+        changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+        return trees.committed(other.id, trees.kinds_of(changed, before, after), parent=one.id)
 
     async def _change(self, at: CommitId, changes: Sequence[Change | Held], id: CommitId) -> None:
         folder = new_folder()
