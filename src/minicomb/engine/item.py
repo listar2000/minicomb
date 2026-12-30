@@ -21,6 +21,7 @@ from minicomb.engine.context import repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
 from minicomb.engine.history import KEPT_S, File, History, new_id
+from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, Machine, Save, readable
 from minicomb.engine.starts import Starts
@@ -40,7 +41,7 @@ _PATIENCE = 3
 
 def history_for(provider: SandboxProvider) -> Callable[..., History]:
     """The kind of history for items whose sandboxes come from `provider`."""
-    return Copies
+    return Layers if provider.mounts else Copies
 
 
 def hash_of(folder: Path) -> str:
