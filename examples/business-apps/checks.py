@@ -2,30 +2,18 @@
 
 import json
 import re
-from contextlib import asynccontextmanager
 from pathlib import Path
 
-from minicomb import Workspace, check, open_sandbox
+from minicomb import Workspace, check
 
 HERE = Path(__file__).parent
 MOST_SHOWN = 20
 
 
-@asynccontextmanager
-async def app_in_sandbox(ws: Workspace):
-    """A sandbox with app/ and tests/ where a finished task has them."""
-    async with open_sandbox() as sandbox:
-        await sandbox.upload(ws.at("app").path, "/srv/app")
-        if ws.exists("tests/"):
-            await sandbox.upload(ws.at("tests").path, "/tests")
-        yield sandbox
-
-
-@check(keeps="loaded.json")
-async def loads(ws: Workspace, file: str, max_failed: float):
+@check(writes="loaded.json")
+def loads(ws: Workspace, file: str, max_failed: float):
     """At most a share of `max_failed` of the statements in app/`file` fail. No other record is lost, no table empty."""
-    async with app_in_sandbox(ws) as sandbox:
-        built = await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
+    built = ws.run("python3 app/build.py", timeout_s=300)
     if built.exit_code:
         yield f"app/{file} cannot be loaded: {built.stderr[-3000:]}"
         return
@@ -71,11 +59,9 @@ def fits_the_database(ws: Workspace):
 
 
 @check
-async def serves_its_interface(ws: Workspace):
+def serves_its_interface(ws: Workspace):
     """The server starts and lists the functions of interface.json, with their arguments."""
-    async with app_in_sandbox(ws) as sandbox:
-        await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
-        listed = await sandbox.exec("python3 /srv/app/tool.py list", timeout_s=60)
+    listed = ws.run("python3 app/build.py > /dev/null && python3 app/tool.py list", timeout_s=360)
     if listed.exit_code:
         yield f"app/server.py does not start and list its tools. {listed.stdout[-3000:]}"
         return
@@ -94,32 +80,27 @@ async def serves_its_interface(ws: Workspace):
             )
 
 
-@check
-async def verifier_runs(ws: Workspace):
+@check(sees=["app/", "tests/"])
+def verifier_runs(ws: Workspace):
     """The verifier gives a verdict on the database as it was at the beginning, whichever that is."""
-    async with app_in_sandbox(ws) as sandbox:
-        await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
-        ran = await sandbox.exec(
-            "python3 /tests/grade.py /srv/app/initial.sqlite /srv/app/db.sqlite /work/answer.json", timeout_s=60
-        )
+    ask = "python3 tests/grade.py app/initial.sqlite app/db.sqlite /work/answer.json"
+    ran = ws.run(f"python3 app/build.py > /dev/null && {ask}", timeout_s=360)
     if ran.exit_code not in (0, 3):
         yield f"tests/verify.py fails when nobody has done anything yet and there is no answer: {ran.stderr[-3000:]}"
 
 
-@check
-async def scripts_run(ws: Workspace):
+@check(sees=["app/", "solution/", "near-miss.sh"])
+def scripts_run(ws: Workspace):
     """The solution and the near miss run to their end. Harbor grades what a script left, also when it broke off."""
     for script in ("solution/solve.sh", "near-miss.sh"):
-        # Each has its own sandbox, as in Harbor, so the near miss cannot live on what the solution left.
-        async with app_in_sandbox(ws) as sandbox:
-            await sandbox.exec("python3 /srv/app/build.py", timeout_s=300)
-            ran = await sandbox.exec("cat > /srv/script && bash /srv/script", stdin=ws.read(script), timeout_s=600)
+        # Each starts with a fresh app, as in Harbor, so the near miss cannot live on what the solution left.
+        ran = ws.run(f"reload > /dev/null && bash {script}", timeout_s=900)
         if ran.exit_code:
             printed = (ran.stdout + ran.stderr)[-3000:]
             yield f"{script} breaks off with the exit code {ran.exit_code}. The end of what it printed:\n{printed}"
 
 
-@check(keeps="task/")
+@check(writes="task/")
 def packaged(ws: Workspace):
     """It judges nothing. It puts the Harbor task together in task/, for the checks after it to try out."""
     ws.copy(HERE / "task", "task")

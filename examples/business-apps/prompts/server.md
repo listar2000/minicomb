@@ -1,6 +1,6 @@
 # Write the app
 
-Write `app/server.py`: one Python file, an MCP server with the functions in `interface.json` as its tools, over the database in `app/schema.sql` and `app/data.sql`. Leave the other files as they are.
+Write `app/server.py`: one Python file, an MCP server with the functions in `interface.json` as its tools, over the database in `app/schema.sql` and `app/data.sql`.
 
 It uses Python 3.12, its standard library and the package `mcp` 1.30, and starts like this:
 
