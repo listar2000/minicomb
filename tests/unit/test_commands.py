@@ -655,7 +655,7 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
     lacks = "note: misses.py uses {}, which the settings do not have"
     assert told(None) == ([lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"], False)
     writer, judge = '[agent.writer]\nmodel = "bird:a/b"\n', '[llm.judge]\nmodel = "bird:a/b"\n'
-    provider = '[provider.bird]\nurl = "https://example.com/v1"\n'
+    provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
     assert told(writer + judge + provider) == ([], True)
     assert told(writer + 'sandbox = "big"\n' + judge + provider) == ([lacks.format("[sandbox.big]")], False)
     default = writer.replace("writer", "default")
@@ -669,6 +669,21 @@ def test_a_run_points_out_what_it_will_miss_and_starts_anyway(capsys):
     )
     assert main(["run", "lacks.py:pipe", "--out", "june"]) == 0
     assert "note: lacks.py uses [agent.writer]" in capsys.readouterr().err
+
+
+def test_a_run_asks_its_providers_only_while_there_is_something_to_run(service, capsys):
+    write("runs_again", "    pass\n")
+
+    def run(url: str) -> int:
+        Path("minicomb.toml").write_text(f'[provider.bird]\nurl = "{url}"\n[llm.judge]\nmodel = "bird:small"\n')
+        return main(["run", "runs_again.py:pipe", "--out", "june"])
+
+    nowhere = "http://127.0.0.1:9/v1"
+    assert run(nowhere) == 2
+    assert f"provider.bird: nothing answers at {nowhere}" in capsys.readouterr().err
+    assert not Path("june").exists()
+    assert run(service) == 0
+    assert run(nowhere) == 0, "a finished run can be looked at while its provider is down"
 
 
 def test_a_run_that_is_stopped_says_so_while_it_cleans_up():
@@ -702,7 +717,7 @@ def test_a_provider_that_cannot_work_is_found_before_anything_starts(capsys):
 def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(capsys):
     write("sets", "    pass\n")
     names = "default", "writer", "judge_strict"
-    provider = '[provider.bird]\nurl = "https://example.com/v1"\n'
+    provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
     agents = "".join(f'[agent.{name}]\nmodel = "bird:a/b"\n' for name in names)
     Path("minicomb.toml").write_text(provider + agents)
 

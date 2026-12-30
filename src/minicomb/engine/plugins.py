@@ -37,7 +37,12 @@ class Plugins:
                 if trials.pass_env:
                     options = {**options, "env": {name: self.passed[name] for name in trials.pass_env}}
         if (kind, name) not in self._made:
-            self._made[kind, name] = load_plugin(kind, use, options)
+            try:
+                self._made[kind, name] = load_plugin(kind, use, options)
+            except SettingsError as error:
+                if kind != "provider":
+                    raise
+                raise SettingsError(f"provider.{name}: {error}") from None  # Several can have the same `use`.
         return self._made[kind, name]
 
 

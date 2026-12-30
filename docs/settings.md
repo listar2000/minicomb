@@ -86,18 +86,21 @@ What is closer to the run counts more. Minicomb looks in this order and takes th
 
 ## What is checked before a run starts
 
-Settings that cannot work are refused before anything starts, by `run` and by `run --dry`, with an error that says what to change:
+Settings that cannot work are refused before anything starts, by `run` and by `run --dry`, with an error that says what to change. When all items of a record are done, only the tables are checked, so you can look at it while a provider is down.
 
 - **A table by itself:** an unknown key, a wrong type, a missing key of a provider.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company. The programs themselves would ignore such an option.
 - **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model.
-- **The providers:** nothing answers at the address, or the service refuses the key or the model. Minicomb asks each service for its list of models. Only when that leaves a doubt does it send a request, of three words.
+- **The providers:** nothing answers at the address, or the service refuses the model of an LLM or of a Pi agent. Minicomb asks each service for its list of models. For a model that is not in it, and for a key that does not open it, the service is also asked for a word, and what it says then counts.
 - **Harbor:** `[trials]` has an option that Harbor does not know, or the extra `harbor` is missing.
 
 A run is refused only when the mistake is certain, so a few show later, when an item needs them, and the item then fails with the reason:
 
 - What your own plug-ins refuse.
-- A model on Amazon Bedrock, which has no list, and an unknown option of Claude Code, which it ignores.
+- A model on Amazon Bedrock, which has no list.
+- A wrong key for a service that shows its list to everybody, as OpenRouter does.
+- With Claude Code or an agent of Harbor, a model that does not exist. They may ask for it under another name, or in a way that minicomb does not know.
+- An unknown option of Claude Code, which it ignores.
 - With Harbor installed, a mistake in an agent that could be a solver. Harbor's `pi`, for example, has other options than minicomb's, and which one it is shows only when the pipeline calls `solve`.
 
 What is only likely to be a mistake is [a `note:`](cli.md#minicomb-run-pipeline-items---out-record), and the run starts.

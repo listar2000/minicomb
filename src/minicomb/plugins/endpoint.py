@@ -46,7 +46,7 @@ class OpenAIEndpoint:
         self._tls = httpx.create_ssl_context()
 
     async def check(self, models: Collection[str]) -> None:
-        """Raise `SettingsError` when nothing answers at the address, or when the service refuses the key or a model.
+        """Raise `SettingsError` when nothing answers at the address, or when the service refuses one of `models`.
 
         A service may take a model that is not in its list, or a key that does not open the list. So what the list says
         is not enough, and the service is asked for a word. One without a list is not checked.
@@ -63,11 +63,12 @@ class OpenAIEndpoint:
             if response.status_code != 401 and (not known or model in known):
                 continue
             try:
-                await self.complete(CompletionRequest(model, (Message("user", "Say only: yes"),)))
-            except TransientError:  # That is no mistake in the settings, and may pass until the run needs the model.
+                async with asyncio.timeout(CHECK_S):
+                    await self.complete(CompletionRequest(model, (Message("user", "Say only: yes"),)))
+            except (TransientError, TimeoutError):  # No mistake in the settings, and it may pass until the run asks.
                 continue
             except MinicombError as error:
-                problem = f'it has no model "{model}"; {instead(model, known)}' if known else "it refuses the key."
+                problem = f'it has no model "{model}"; {instead(model, known)}' if known else f'it refuses "{model}".'
                 raise SettingsError(f"{problem} It says: {error}") from error
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:

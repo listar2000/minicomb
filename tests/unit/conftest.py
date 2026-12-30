@@ -4,9 +4,11 @@ import importlib
 import json
 import sys
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from time import sleep
 from types import ModuleType
 
 import pytest
@@ -34,8 +36,9 @@ def load_example(monkeypatch) -> Iterator[Callable[[str], ModuleType]]:
 
 @pytest.fixture
 def service() -> Iterator[str]:
-    """The address of a service that lists the model `small` and also takes `hidden`. It refuses the key `sk-refused`,
-    and repeats it, and does not show its list to `sk-limited`."""
+    """The address of a service that lists the model `small` and also takes `hidden`. It never answers about
+    `slow`, and only shows that it is still there. It refuses the key `sk-refused`, and repeats it, and does not show
+    its list to `sk-limited`."""
 
     class Service(BaseHTTPRequestHandler):
         def _answer(self, status: int, body: str, kind: str = "application/json") -> None:
@@ -55,6 +58,12 @@ def service() -> Iterator[str]:
             if asked["model"] == "hidden":
                 chunk = json.dumps({"choices": [{"delta": {"content": "yes"}, "finish_reason": "stop"}]})
                 self._answer(200, f"data: {chunk}\n\ndata: [DONE]\n\n", "text/event-stream")
+            elif asked["model"] == "slow":
+                self._answer(200, "", "text/event-stream")
+                with suppress(ConnectionError):
+                    for _ in range(100):
+                        self.wfile.write(b": still there\n\n")
+                        sleep(0.05)
             else:
                 self._answer(404, json.dumps({"error": {"message": "unknown model"}}))
 

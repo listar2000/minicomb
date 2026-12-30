@@ -1,5 +1,6 @@
 """Settings that are fine table by table and cannot work together. Each is refused before anything starts."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,7 @@ def project(tmp_path, monkeypatch) -> None:
     ("text", "problem"),
     [
         (HERE + WRITER, r"agent.writer: .* a sandbox, where http://127.0.0.1:9/v1 is not this machine; .* \"proxy\""),
+        (HERE.replace("127.0.0.1", "localhost") + WRITER, "where http://localhost:9/v1 is not this machine"),
         (FAR + WRITER + 'options = { defaultThinkingLevl = "high" }', '"defaultThinkingLevl"; did you mean "defaultT'),
         (FAR + WRITER + 'options = { defaultThinkingLevel = "hihg" }', '"hihg"; did you mean "high"'),
         (FAR + WRITER + 'harness = "claude-code"\noptions = { defaultThinkingLevel = "high" }', "effortLevel"),
@@ -43,7 +45,6 @@ def project(tmp_path, monkeypatch) -> None:
             '[agent.writer]\nharness = "claude-code"\nmodel = "bedrock:openai.gpt-6"\nenv = { A = "b" }',
             "only with Claude models",
         ),
-        (FAR + WRITER + 'sandbox = "big"\n[sandbox.small]', r"agent.writer: .* no \[sandbox.big\]"),
         (FAR + WRITER + "env = { A = 'b' }\n" + CLOSED, "docker cannot open a closed network for models.example"),
         (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
@@ -65,6 +66,7 @@ async def test_an_agent_that_cannot_work_with_its_other_settings_is_refused(text
         ),
         (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
         (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
+        (FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }', "For a solver: it cannot have `env` or `pass_env`"),
         ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],
 )
@@ -72,6 +74,23 @@ async def test_a_solver_that_harbor_would_refuse_is_refused(text, problem):
     pytest.importorskip("harbor")
     with pytest.raises(SettingsError, match=problem):
         await check(text)
+
+
+async def test_a_solver_may_have_a_sandbox_that_it_does_not_use(service):
+    """As a copy of `agent.default` can."""
+    pytest.importorskip("harbor")
+    solver = '[agent.solver]\nharness = "terminus-2"\nmodel = "proxy:small"\nsandbox = "big"\n'
+    await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.big]\nmemory_mb = 8192')
+
+
+async def test_a_model_is_not_refused_when_the_harness_may_ask_for_it_in_another_way(service):
+    """Claude Code takes the end off this ID before it asks."""
+    isolated = '[sandbox.default]\nuse = "tests.support.fakes:FakeSandboxProvider"\n'
+    provider = f'[provider.proxy]\nurl = "{service}"\n'
+    agent = '[agent.writer]\nharness = "claude-code"\nmodel = "proxy:small[1m]"\n'
+    await check(provider + isolated + agent)
+    with pytest.raises(SettingsError, match=r'provider.proxy: it has no model "small\[1m\]"'):
+        await check(provider + isolated + agent.replace("claude-code", "pi"))
 
 
 def judge(url: str, model: str) -> str:
@@ -87,9 +106,17 @@ async def test_a_model_or_a_key_that_the_service_refuses_is_refused(service, mon
     monkeypatch.setenv("PROXY_KEY", "sk-limited")
     await check(judge(service, "hidden"))
     monkeypatch.setenv("PROXY_KEY", "sk-refused")
-    with pytest.raises(SettingsError, match=r"provider.proxy: it refuses the key.* 401: wrong key") as refused:
+    with pytest.raises(
+        SettingsError, match=r"provider.proxy: it refuses \"small\". It says: .* 401: wrong key"
+    ) as refused:
         await check(judge(service, "small"))
     assert "sk-refused" not in str(refused.value)
+
+
+async def test_a_service_that_takes_too_long_to_say_a_word_is_not_refused(service, monkeypatch):
+    monkeypatch.setattr("minicomb.plugins.endpoint.CHECK_S", 0.5)
+    async with asyncio.timeout(4):
+        await check(judge(service, "slow"))
 
 
 async def test_a_provider_where_nothing_answers_is_refused_at_once():

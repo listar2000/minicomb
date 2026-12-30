@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from minicomb.engine.plugins import Plugins, spec_of
 from minicomb.errors import SettingsError
 from minicomb.providers import ProviderSettings
-from minicomb.settings import DEFAULT, AgentSettings, TrialSettings, built_in
+from minicomb.settings import AgentSettings, LLMSettings, TrialSettings, built_in
 
 
 async def check_settings(plugins: Plugins) -> None:
@@ -29,9 +29,9 @@ async def check_settings(plugins: Plugins) -> None:
     models: dict[str, dict[str, None]] = {}
     for table in (*settings.agents.values(), *settings.llms.values()):
         if table.model:
-            models.setdefault(table.provider, {})[table.model] = None
-            if isinstance(table, AgentSettings) and not _is_own(table.harness):
-                _check_agent_or_solver(table, plugins)
+            used = models.setdefault(table.provider, {})
+            if isinstance(table, LLMSettings) or _check_agent_or_solver(table, plugins):
+                used[table.model] = None
     for alias, used in models.items():
         if not _is_own(settings.provider(alias).use):
             try:
@@ -64,23 +64,36 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
         raise SettingsError(f"agent.{agent.name}: {error}") from None
 
 
-def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
-    """Only a call of `solve` makes an agent a solver, and that comes later. So the agent is refused if it can be
-    neither."""
+def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> bool:
+    """Raise `SettingsError` when the agent can neither work in a sandbox of minicomb nor be a solver. Which one it is
+    shows only later, when the pipeline calls `solve`.
+
+    Return whether what the service says about a model to an LLM also holds for this agent. Its harness may use another
+    API, or change the model's ID.
+    """
+    if _is_own(agent.harness):
+        return False
     provider = plugins.settings.provider(agent.provider)
+    if _is_own(provider.use):  # It may give the agent another address than the settings have.
+        provider = replace(provider, url="")
+    is_known = agent.harness in built_in("harness")
     try:
-        return check_agent(agent, provider, plugins)
+        check_agent(agent, provider, plugins)
     except SettingsError as error:
-        problem = error
-    if agent.sandbox != DEFAULT or agent.env or agent.pass_env:  # A solver has none of these.
-        raise problem
+        if problem := _why_no_solver(agent, provider, plugins):
+            raise SettingsError(str(error) if is_known else f"{error}. For a solver: {problem}") from None
+    return is_known and getattr(plugins.get("harness", agent.harness), "asks_like_an_llm", False)
+
+
+def _why_no_solver(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> str:
+    if agent.env or agent.pass_env:
+        return "it cannot have `env` or `pass_env`, because Harbor makes its sandbox"
     if not _is_own(plugins.settings.trials.use):
         try:
             _ask(plugins.get("trials", ""), agent, provider)
         except SettingsError as error:
-            if agent.harness not in built_in("harness"):
-                problem = SettingsError(f"{problem}. For a solver: {error}")
-            raise problem from None
+            return str(error)
+    return ""
 
 
 def _ask(plugin: Any, *given: Any) -> None:

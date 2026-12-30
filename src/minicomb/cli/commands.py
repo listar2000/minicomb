@@ -534,13 +534,15 @@ def _show(options: argparse.Namespace) -> int:
 
 
 def _providers(options: argparse.Namespace) -> int:
-    if options.add is None:
+    given = {"use": options.use, "url": options.url, "region": options.region}
+    if options.add is None and not any(given.values()):
         print_all(*describe_providers(width_here()))
         return 0
     if options.add != "add" or options.name is None:
-        problem = "NAME is missing" if options.add == "add" else f'there is no "{options.add}" for providers, only add'
+        problem = f'there is no "{options.add}" for providers, only add'
+        if options.add in (None, "add"):
+            problem = "NAME is missing" if options.add else "add NAME is missing"
         raise SettingsError(f"{problem}\n\n  minicomb providers\n  minicomb providers add NAME --url URL")
-    given = {"use": options.use, "url": options.url, "region": options.region}
     print_all(*add_provider(options.name, {name: value for name, value in given.items() if value}))
     return 0
 
