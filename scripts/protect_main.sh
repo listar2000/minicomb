@@ -57,8 +57,9 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
           { "context": "checks", "integration_id": 15368 },
           { "context": "core", "integration_id": 15368 },
           { "context": "core-suite", "integration_id": 15368 },
-          { "context": "layers (core)", "integration_id": 15368 },
-          { "context": "layers (unit)", "integration_id": 15368 },
+          { "context": "layers (0)", "integration_id": 15368 },
+          { "context": "layers (1)", "integration_id": 15368 },
+          { "context": "layers (2)", "integration_id": 15368 },
           { "context": "review", "integration_id": 15368 }
         ]
       }
