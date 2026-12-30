@@ -219,14 +219,7 @@ class History:
     async def begin(self, files: Path | None, id: CommitId) -> CommitId:
         """The first commit, with what is in `files`, or empty. An item that goes on gets the one it had if it began
         with the same files, and `id` is not used."""
-
-        async def begin() -> CommitId:
-            before = self._first.read_text() if self._first.exists() else None
-            if before and not (await self._have([before]))[0]:
-                before = None
-            return await in_thread(self._begin, files, id, before)
-
-        return await self._home.do(begin())
+        return await self._home.do(in_thread(self._begin, files, id))
 
     async def has(self, commits: Sequence[CommitId]) -> Sequence[bool]:
         """Which of these commits are there, for an item that goes on."""
@@ -384,9 +377,9 @@ class History:
         if missing := await in_thread(self._home.missing, files):
             await self._views.bring(missing)
 
-    def _begin(self, files: Path | None, id: CommitId, before: CommitId | None) -> CommitId:
-        new = self._take_in(files)
-        if before and self._store.tree(before) == new:
+    def _begin(self, files: Path | None, id: CommitId) -> CommitId:
+        new = self._take_in(files)  # So its contents are here in any case.
+        if self._first.exists() and self._store.tree(before := self._first.read_text()) == new:
             return before
         self._store.make(id, None, new)
         with self._store.work() as work:
