@@ -19,7 +19,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
 from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
@@ -102,8 +102,8 @@ LAST_SAVE_LIMIT_S = 120
 QUIET_S = 2
 """A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
 waits for its end."""
-MOST_UNSAVED_S = 30
-"""How long a save waits for that at most."""
+MOST_UNSAVED_S = 120
+"""How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
@@ -144,7 +144,8 @@ class Layers:
         repeat: Repeat,
         saved: str | None,
         on_machine: Callable[[str, bool], None],
-        on_saved: Callable[[str, Sequence[CommitId]], None],
+        on_start: Callable[[str | None], AbstractContextManager[None]],
+        on_saved: Callable[[str, Sequence[CommitId], float], None],
         on_lost: Callable[[], None],
     ) -> None:
         self.secrets = secrets
@@ -155,6 +156,7 @@ class Layers:
         self._repeat = repeat
         self._saved = saved
         self._on_machine = on_machine
+        self._on_start = on_start
         self._on_saved = on_saved
         self._on_lost = on_lost
         self._context = copy_context()
@@ -468,14 +470,15 @@ class Layers:
         """A machine that is ready, and what it says about the history that it has."""
         settings = await in_thread(_settings_of, spec)
         try:
-            sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
-            self._on_machine(sandbox.id, True)
-            machine = _Machine(sandbox)
-            try:
-                return machine, await machine.prepare(settings)
-            except BaseException:
-                await to_the_end(self._stop(machine))
-                raise
+            with self._on_start(saved):
+                sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
+                self._on_machine(sandbox.id, True)
+                machine = _Machine(sandbox)
+                try:
+                    return machine, await machine.prepare(settings)
+                except BaseException:
+                    await to_the_end(self._stop(machine))
+                    raise
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
 
@@ -545,14 +548,14 @@ class Layers:
                 self._is_saved = True
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
-                    saved = await self._repeat(machine.save)
+                    saved, seconds = await self._repeat(machine.save)
                 except SandboxEnded:
                     await self.lose()
                 except MinicombError:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
                     return
                 older, self._saved = self._saved, saved
-                self._on_saved(saved, commits)
+                self._on_saved(saved, commits, seconds)
                 await in_thread(self._home.forget, commits)
                 if older:
                     with suppress(MinicombError):  # It ends by itself after KEPT_S.
@@ -896,12 +899,14 @@ class _Machine:
         async with self._copying():
             await self.sandbox.download(f"{PLACE}/stage/{name}", target)
 
-    async def save(self) -> str:
-        """Save the history. No folder is on its way meanwhile, because at Sail a save cuts it off."""
+    async def save(self) -> tuple[str, float]:
+        """Save the history, and say how many seconds that took. No folder is on its way meanwhile, because at Sail a
+        save cuts it off."""
         self._no_save.clear()
         try:
             await self._no_copy.wait()
-            return await self.sandbox.save(PLACE, KEPT_S)
+            started = time.monotonic()
+            return await self.sandbox.save(PLACE, KEPT_S), time.monotonic() - started
         finally:
             self._no_save.set()
 

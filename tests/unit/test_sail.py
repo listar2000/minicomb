@@ -7,9 +7,9 @@ import itertools
 import os
 import signal
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -43,16 +43,14 @@ class LocalBox:
 
     sailbox_id = "sb_1"
 
-    def __init__(
-        self, piece: int = 65536, lost: Callable[[int], bool] = lambda _: False, stream: str = "stdout"
-    ) -> None:
+    def __init__(self, piece: int = 65536, lost: Callable[[int, int], bool] = lambda *_: False) -> None:
         self.exec = aio(self._exec)
         self.run = aio(self._run)
         self._piece = piece
         """How many bytes of output arrive at once."""
         self._lost = lost
-        """Whether the piece of `stream` with this number gets lost on its way."""
-        self._stream = stream
+        """Whether a piece gets lost on its way, by the number of the command and that of the piece in its output."""
+        self._commands = itertools.count()
         self.started: dict[str, asyncio.subprocess.Process] = {}
         """The commands so far, by their keys."""
         self.killed: list[str] = []
@@ -62,13 +60,21 @@ class LocalBox:
         self.killed.append(command[-1])
 
     async def _exec(
-        self, command: list[str], *, cwd: str | None, env: dict[str, str], idempotency_key: str, **_: Any
+        self,
+        command: list[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] = MappingProxyType({}),
+        idempotency_key: str = "",
+        **_: Any,
     ) -> Any:
+        command_number = next(self._commands)
         pipe = asyncio.subprocess.PIPE
         process = await asyncio.create_subprocess_exec(
             *command, cwd=cwd, env={**os.environ, **env}, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
-        self.started[idempotency_key] = process
+        if idempotency_key:
+            self.started[idempotency_key] = process
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 
@@ -76,7 +82,7 @@ class LocalBox:
             for number in itertools.count():
                 if not (piece := await stream.read(self._piece)):
                     return
-                if stream is not getattr(process, self._stream) or not self._lost(number):
+                if not self._lost(command_number, number):
                     yield piece
 
         async def write(data: bytes) -> None:
@@ -100,6 +106,14 @@ class LocalBox:
             cancel=cancel,
             close=lambda: None,
         )
+
+
+@pytest.fixture(autouse=True)
+def kept(monkeypatch, tmp_path_factory) -> Path:
+    """Where the outputs of commands are kept."""
+    kept = tmp_path_factory.mktemp("kept") / "outputs"
+    monkeypatch.setattr("minicomb.plugins.sandboxes.sail.KEPT", str(kept))
+    return kept
 
 
 @pytest.fixture(autouse=True)
@@ -169,23 +183,61 @@ async def is_killed(box: LocalBox) -> None:
     assert box.killed == [key]
 
 
-@pytest.mark.parametrize("stream", ["stdout", "stderr"])
-@pytest.mark.parametrize("command", ["seq 1 100000 | tee /dev/stderr", "seq 1 100000 | tee /dev/stderr; exit 1"])
-async def test_an_output_whose_end_gets_lost_is_not_taken_for_a_whole_one(command, stream):
+@pytest.mark.parametrize(
+    "lost",
+    [
+        lambda command, piece: (command, piece) == (0, 5),
+        lambda command, piece: command == 0 and piece % 3 == 1,
+        lambda command, piece: command == 0 and piece > 5,
+        lambda command, piece: command == 0,
+        lambda command, piece: command < 4 and piece > 5,
+    ],
+    ids=["one piece", "every third", "the end", "everything", "a part of the copy too"],
+)
+async def test_what_gets_lost_of_an_output_is_read_again(lost, monkeypatch):
+    monkeypatch.setattr("minicomb.plugins.sandboxes.sail.PIECE", 100_000)
+    arrived: list[str] = []
+    command = "seq 1 100000 | tee /dev/stderr; exit 3"
+    result = await sandbox_on(LocalBox(4096, lost)).exec(command, on_output=arrived.append)
+    whole = "".join(f"{number}\n" for number in range(1, 100001))
+    assert result == ExecResult(3, whole, whole)
+    assert "".join(arrived) == whole
+
+
+@pytest.mark.parametrize("lost", [lambda _, piece: piece == 5, lambda _, piece: piece > 5], ids=["a part", "the end"])
+async def test_an_output_is_never_returned_in_part(lost, kept):
+    kept.write_text("in the way, so that no output is kept")
     with pytest.raises(TransientError, match="lost"):
-        await sandbox_on(LocalBox(4096, lost=lambda number: number > 1, stream=stream)).exec(command)
+        await sandbox_on(LocalBox(4096, lost)).exec("seq 1 100000")
+    assert (await sandbox_on(LocalBox()).exec("seq 3")).stdout == "1\n2\n3\n"
 
 
-async def test_a_folder_arrives_whole_or_not_at_all(tmp_path):
+async def test_an_output_is_kept_only_until_the_next_command(kept):
+    box = LocalBox()
+    sandbox = sandbox_on(box)
+    for _ in range(3):
+        await sandbox.exec("echo hello")
+    assert {path.name for path in kept.iterdir()} == {
+        f"{list(box.started)[-1]}.{name}" for name in ("stdout", "stderr")
+    }
+    assert kept.stat().st_mode & 0o077 == 0
+
+
+async def test_a_folder_arrives_whole_or_not_at_all(tmp_path, kept):
     source, target = tmp_path / "source", tmp_path / "target"
     write_files(source, {f"{number}.txt": f"{number}\n" * 999 for number in range(50)})
     write_files(target, {"before.txt": "still here"})
-    for lost in (lambda number: number == 5, lambda number: number > 5):
-        with pytest.raises(TransientError, match="lost"):
-            await sandbox_on(LocalBox(4096, lost)).download(str(source), target)
-        assert [path.name for path in target.iterdir()] == ["before.txt"]
 
-    await sandbox_on(LocalBox(4096)).download(str(source), target)
+    def lost(command: int, piece: int) -> bool:
+        return command == 0 and piece == 5
+
+    kept.write_text("in the way, so that no output is kept")
+    with pytest.raises(TransientError, match="lost"):
+        await sandbox_on(LocalBox(4096, lost)).download(str(source), target)
+    assert [path.name for path in target.iterdir()] == ["before.txt"]
+
+    kept.unlink()
+    await sandbox_on(LocalBox(4096, lost)).download(str(source), target)
     assert {path.name: path.read_text() for path in target.iterdir()} == {
         path.name: path.read_text() for path in source.iterdir()
     }

@@ -19,7 +19,18 @@ from weakref import WeakKeyDictionary
 from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
 from minicomb.engine.history import CommitId, Committed
-from minicomb.engine.line import branch, claiming, commit_of, commits, digest, end, land, land_commits, version_at
+from minicomb.engine.line import (
+    branch,
+    check_own,
+    claiming,
+    commit_of,
+    commits,
+    digest,
+    end,
+    land,
+    land_commits,
+    version_at,
+)
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, Session, Turn
 from minicomb.engine.waiting import in_thread, to_the_end
@@ -207,6 +218,9 @@ class Call:
         covers it."""
         await self.life.goes_on(self)
         try:
+            if ws:
+                assert self.life.workspace
+                check_own(ws, self.life.workspace)
             with claiming(ws, *writes) if ws else nullcontext():
                 mine = await branch(ws, may_change=only) if ws else None
                 if self.around and self.around.around is None:
@@ -399,6 +413,8 @@ class Call:
     async def _place_of(self, version: Version) -> dict[str, str]:
         """How the record names a version."""
         if not isinstance(version.source, KeptFolder):
+            assert self.life.workspace
+            check_own(version, self.life.workspace)
             return {"commit": await commit_of(version), "folder": version.folder}
         if path := self.item.path_of(version.source.path):
             return {"path": path, "folder": version.folder}

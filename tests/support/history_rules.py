@@ -934,6 +934,32 @@ async def test_a_view_keeps_its_system_until_it_is_closed(maker, shared, tmp_pat
     await later.close()
 
 
+async def test_work_leaves_nothing_behind_that_a_view_sees(maker, shared, tmp_path):
+    """S10: of all that came to the machine outside of the workspace, the next view sees no more than the first one."""
+    needs_a_system(maker)
+    at = await commit_of(shared, {"a": "1"}, tmp_path)
+    await (await shared.open(at)).close()  # The machine is ready now.
+    since = (await maker.outside(shared.history, "sleep 1; date +%s")).strip()
+    ours = " -o ".join(f"-path '{place}'" for place in ("/workspace/*", "/proc", "/sys", "/dev", "/tmp/pytest-of-*"))
+    look = f"find / -xdev \\( {ours} \\) -prune -o -newerct @{since} -print | sort"
+
+    async def seen() -> list[str]:
+        view = await shared.open(at)
+        try:
+            return (await view.do(look)).stdout.splitlines()
+        finally:
+            await view.close()
+
+    first = await seen()
+    view = await shared.open(at, writes=None)
+    for number in range(3):
+        await view.do(f"echo {number} | tee a /tmp/{number} /usr/{number}")
+        end = await view.end_turn()
+        await shared.land(await shared.change(end, Write("b", b"1")), end, end)
+    await view.close()
+    assert await seen() == first
+
+
 async def test_the_commands_of_one_turn_meet(maker, shared, tmp_path):
     """S7."""
     needs_a_system(maker)
