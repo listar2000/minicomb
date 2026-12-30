@@ -13,6 +13,16 @@ Minicomb stays useful by staying small. Most of the rules below are there for th
 - **Delete what a change makes unused,** in that same change: code, tests, docs and settings.
 - **Repeat a little rather than abstract too early.** Two similar places are fine. At the third, look for what they really share.
 
+## Build only what is ours
+
+Ours are the pipeline, the agents and checks in it, and the history of an item. Containers, processes, networks and file systems are not, and a home-made version works for the 80 percent that its author thought of. The rest is where the damage happens. When something is not ours and easy to get wrong, ask in this order:
+
+1. **Can the need go away?** The safest code is none.
+2. **Is there a tool whose whole job it is?** Use it for all of that job, as its authors meant it, and pin its version.
+3. **Is there a blunt way?** End the whole box that you made, and make a new one. Never look for the parts of it that are yours, because a mistake then hits something else.
+
+If all three fail, say in the pull request what can go wrong, and what it can reach when it does. "We make sure of it" is not an answer.
+
 ## Keep it plain
 
 - **Functions first.** Use a class when there is state to hold. Do not use inheritance to share code. Protocols are for plug-ins.
