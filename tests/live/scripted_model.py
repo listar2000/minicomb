@@ -34,6 +34,11 @@ def refuses(status: int) -> Answer:
     return {"status": status}
 
 
+def breaks_off() -> Answer:
+    """A reply that ends in the middle of a line, as from a service in between that lost the one behind it."""
+    return {"text": "Hello.", "whole": False}
+
+
 class _Service(BaseHTTPRequestHandler):
     folder: Path
 
@@ -56,7 +61,8 @@ class _Service(BaseHTTPRequestHandler):
             error = {"type": "error", "error": {"type": kind, "message": f"refused with {answer['status']}"}}
             self._send(answer["status"], "application/json", json.dumps(error))
         else:
-            self._send(200, "text/event-stream", write(f"answer_{uuid4().hex}", answer, request))
+            reply = write(f"answer_{uuid4().hex}", answer, request)
+            self._send(200, "text/event-stream", reply if answer.get("whole", True) else reply[:60])
 
     def _send(self, status: int, kind: str, body: str) -> None:
         self.send_response(status)
