@@ -19,6 +19,7 @@ from minicomb.engine.plugins import Plugins, spec_of
 from minicomb.errors import SettingsError
 from minicomb.providers import ProviderSettings
 from minicomb.settings import DEFAULT, AgentSettings, LLMSettings, TrialSettings, built_in
+from minicomb.waiting import in_own_thread
 
 
 async def check_settings(plugins: Plugins) -> None:
@@ -31,7 +32,8 @@ async def check_settings(plugins: Plugins) -> None:
     for agent in settings.agents.values():
         if agent.model:
             _check_sandbox(agent, plugins)
-            _check_agent_or_solver(agent, plugins)
+            # It may wait for a program that hangs, and Ctrl-C has to end that.
+            await in_own_thread(_check_agent_or_solver, agent, plugins)
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
     for llm in settings.llms.values():

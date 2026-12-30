@@ -32,8 +32,12 @@ def test_docker_has_to_answer_before_a_run_and_may_restart_later(docker, tmp_pat
     provider.check(spec)
     (tmp_path / "off").touch()
     provider.check(spec)
+    provider = DockerProvider()
     with pytest.raises(SettingsError):
-        DockerProvider().check(spec)
+        provider.check(spec)
+    (tmp_path / "off").unlink()
+    with pytest.raises(SettingsError):  # What it once said counts for the whole run.
+        provider.check(spec)
 
 
 FETCHING = "failed to resolve source metadata for docker.io/library/finch:1: "

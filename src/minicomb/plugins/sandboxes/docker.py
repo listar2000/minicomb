@@ -449,7 +449,7 @@ def _end_of_log(built: ExecResult) -> str:
     log has before that may not be there."""
     log = _said(built)
     if failed := FAILED.search(log):
-        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|ERROR: ))(.*)$", log, re.MULTILINE))
+        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|resolve |ERROR: ))(.*)$", log, re.MULTILINE))
     return log if len(log) <= LOG_END else "...\n" + log[-LOG_END:].partition("\n")[2]
 
 
