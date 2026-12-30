@@ -10,6 +10,7 @@ import signal
 import tarfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,10 +21,16 @@ from modal.exception import ConflictError, ImageBuildError, InvalidError, NotFou
 from modal.types import SandboxState
 
 from minicomb.errors import FileProblem, MinicombError, SaveGone, SettingsError, TransientError
-from minicomb.plugins.sandboxes.modal import ModalProvider, ModalSandbox
+from minicomb.plugins.sandboxes.modal import KILL, ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
-pytestmark = pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs the /proc of Linux")
+
+@pytest.fixture(autouse=True)
+def groups(tmp_path_factory, monkeypatch) -> Path:
+    """A folder in place of the control groups of a machine. `LocalSandbox` does what `cgroup.kill` does."""
+    groups = tmp_path_factory.mktemp("groups")
+    monkeypatch.setattr("minicomb.plugins.sandboxes.modal.GROUPS", str(groups))
+    return groups
 
 
 def aio(function: Callable[..., Awaitable[Any]]) -> Any:
@@ -50,8 +57,13 @@ class LocalSandbox:
         pipe = asyncio.subprocess.PIPE
         environment = {**os.environ, "PATH": f"{self._path}:{os.environ['PATH']}", **(env or {})}
         process = await asyncio.create_subprocess_exec(
-            *command, cwd=workdir, env=environment, stdin=pipe, stdout=pipe, stderr=pipe
+            *command, cwd=workdir, env=environment, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
+        if KILL in command:
+            await process.wait()
+            if (Path(command[-1]) / "cgroup.kill").exists():
+                with suppress(ProcessLookupError):
+                    os.killpg(int((Path(command[-1]) / "cgroup.procs").read_text()), signal.SIGKILL)
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 
@@ -86,12 +98,9 @@ def sandbox_on(local: Any) -> ModalSandbox:
     return ModalSandbox(local, ends_at=time.monotonic() + 60)
 
 
-# `setsid` takes the loop out of the command's process group, as a server that goes into the background does. `env -i`
-# gives it an empty environment, as `sudo` nearly does.
-@pytest.mark.parametrize("start", ["setsid", "env -i"])
 @pytest.mark.parametrize("ending", ["timeout", "cancelled", "lost connection"])
-async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp_path):
-    command = f"{start} bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
+async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
+    command = "bash -c 'while sleep 0.02; do echo >> ticks; done' & until [ -s ticks ]; do sleep 0.02; done; "
     command += "echo x; sleep 60"
     started = asyncio.Event()
     lost = modal.exception.ServiceError("the connection was lost")
@@ -120,9 +129,8 @@ async def test_a_command_is_killed_with_everything_it_started(ending, start, tmp
     assert (tmp_path / "ticks").stat().st_size == ticks
 
 
-async def test_a_timeout_does_not_wait_for_a_process_that_escaped_the_kill(tmp_path):
-    # This `sleep` has lost its parent and its environment, and keeps the output open.
-    command = "echo early; echo broken >&2; (env -i sleep 60 & echo $! > escaped); sleep 60"
+async def test_a_timeout_does_not_wait_for_a_process_of_another_group(tmp_path):
+    command = "echo early; echo broken >&2; setsid sh -c 'echo $$ > escaped; exec sleep 60' & sleep 60"
     started = time.monotonic()
     result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=0.5)
     assert result == ExecResult(124, "early\n", "broken\n")

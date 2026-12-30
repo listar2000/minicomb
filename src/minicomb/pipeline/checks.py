@@ -14,7 +14,7 @@ from jsonschema.validators import validator_for
 
 from minicomb.engine.codec import source_of
 from minicomb.engine.context import emit, emit_commit, inside_check, is_in_check, retrying, saved_call
-from minicomb.engine.line import branch, land, missing
+from minicomb.engine.line import branch, end, land, missing
 from minicomb.engine.waiting import in_own_thread
 from minicomb.errors import FileProblem, MinicombError, Reject, WorkspaceBusy
 from minicomb.patterns import Patterns, below, checked, names_in
@@ -308,6 +308,8 @@ async def _judge(checker: Checker, start: Version, ws: Workspace) -> CheckResult
                 result = await checker.judge(mine)
         except FileProblem as problem:
             result = CheckResult(checker.name, False, (problem.reason,))
+        finally:
+            await end(mine)
         try:
             landed = await land(mine, ws, only=_writes(checker))
         except WorkspaceBusy as error:
