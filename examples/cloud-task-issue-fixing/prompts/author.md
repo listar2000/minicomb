@@ -4,7 +4,7 @@ recognise as a real incident on a real system, that takes understanding the syst
 the solver named in `brief.md` often fails for reasons that engineer would call the solver's own.
 
 Everything lives in your working folder, `/workspace`, where your shell starts, so read `brief.md` and
-write `task/`. Nothing you write outside that folder is kept.
+write `task/`.
 
 ## What you can read
 
@@ -48,8 +48,7 @@ defects **planted where the source had them**. `issue_fixing` is the only task t
    what you expect the solver to try.
 
 `workbench/` is yours for scripts, repro harnesses and scratch notes. It is kept for the steward and
-never shipped; use it as you see fit, but keep installs, virtualenvs and caches under `/tmp`: the
-item is copied every round, and so is everything in it.
+never shipped; use it as you see fit, but keep installs, virtualenvs and caches under `/tmp`.
 
 ## The gate you are held to
 
@@ -76,6 +75,4 @@ exactly the bytes it probed; otherwise the steward revises and the next round me
 low pass rate that rests on a test a careful engineer could not have seen coming does not ship; it
 gets repaired.
 
-Do not run models, launch solver evaluations, or claim empirical difficulty. Write only `task/`,
-`notes/` and `workbench/`; leave `brief.md`, `environment.md`, `knowledge/` and `package/` as they
-are.
+Do not run models, launch solver evaluations, or claim empirical difficulty.

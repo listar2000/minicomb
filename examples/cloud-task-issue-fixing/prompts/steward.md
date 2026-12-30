@@ -28,7 +28,7 @@ revision. {last}
 
 ## What you write
 
-1. **`verdict.json`**, at the root of your working folder: one entry for every failed valid trial of this round.
+1. **`history/round-{round}/verdict.json`**: one entry for every failed valid trial of this round.
 
    ```json
    {{"summary": "what this round showed, in two sentences", "failures": [{{"trial": "trial-2", "attribution": "work", "where_findable": "the runbook in /app/docs says a recreated slot must replay from the recorded position", "summary": "it stopped on a recreated slot that missed no row"}}]}}
@@ -58,6 +58,5 @@ revision. {last}
    repeating a strategy that already failed.
 
 `workbench/` is yours across sittings for scripts, repro harnesses and scratch notes; it is kept and
-never shipped. It is copied with the item every round, so keep installs, virtualenvs, caches and
-unpacked submissions under `/tmp`, not here. Change only `verdict.json`, `task/`, `notes/` and `workbench/`; the pipeline owns
-`history/`.
+never shipped. Keep installs, virtualenvs, caches and unpacked submissions under `/tmp`, which ends
+with this sitting.
