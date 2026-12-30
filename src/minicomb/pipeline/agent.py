@@ -42,7 +42,7 @@ from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
 from minicomb.pipeline.checks import Checks, Report, mismatches, require_checks, run_checks, seen_by, written_by
-from minicomb.pipeline.harness import HarnessChat
+from minicomb.pipeline.harness import HarnessChat, TimeIsUp
 from minicomb.pipeline.sandbox import version_of
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, TurnEvent, Usage
 from minicomb.settings import AgentSettings, LLMSettings
@@ -367,15 +367,10 @@ class _OpenAgent:
             provider = settings().provider(mine.provider)
             harness, endpoint = plugin("harness", mine.harness), plugin("provider", mine.provider)
             self._chat = HarnessChat(harness, view, mine, provider, endpoint)
-        limit = asyncio.timeout(mine.turn_timeout_s)
         try:
             with shown.counting():
-                async with limit:
-                    text = await self._chat.turn(message, on_event=shown.add)
-            reply = _Reply(text)
-        except TimeoutError:
-            if not limit.expired():
-                raise
+                reply = _Reply(await self._chat.turn(message, limit_s=mine.turn_timeout_s, on_event=shown.add))
+        except TimeIsUp:
             reply = _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
         remember(*_exchange(message, reply.text))
         if session := await retrying(self._chat.session):

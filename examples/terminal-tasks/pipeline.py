@@ -17,13 +17,11 @@ from checks import (
     unfit,
 )
 
-from minicomb import Agent, Reject, Work, Workspace, step, unchanged, verify
+from minicomb import Agent, Reject, Version, Work, Workspace, step, verify
 from minicomb.harbor import noop_fails, oracle_passes, solve, valid
 
 HERE = Path(__file__).parent
 VARIANTS = (1, 2, 3)  # from the most hints to the fewest
-POSTS = ["thread.json", "seed.md"]  # what other people wrote, so no author may change it
-READY = ["task/task.toml", "task/tests/test.sh", "task/SOURCE.md"]  # the files of a task that code writes
 VERDICTS = ["flaw_in_task", "flaw_in_wording", "hard"]  # why a variant failed, as prompts/failures.md explains them
 VERDICT = {
     "type": "object",
@@ -37,7 +35,7 @@ solver = Agent("solver")
 investigator = Agent("investigator")
 
 
-@step(needs="thread.json", makes=["task/", "variants/", "difficulty.json"])
+@step(writes=["task/", "variants/", "difficulty.json"])
 async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
@@ -55,40 +53,39 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
             return difficulty
         if number < rounds:
             await harden(ws, trials, remarks(evolved.report))
-            ws.remove("variants/")
+            await ws.remove("variants/")
     raise Reject("difficulty: every fair variant was solved every time, so the task is too simple")
 
 
-@step(needs="thread.json", makes=["labels.json", "seed.md"])
+@step(writes=["labels.json", "seed.md"])
 async def annotate(ws: Workspace) -> dict:
     """Label the thread, and keep the question and one good answer."""
-    thread = ws.json("thread.json")
+    thread = await ws.json("thread.json")
     question = f"# {thread['title']}\n\nTags: {', '.join(thread['tags'])}\n\n{thread['question']['text']}"
     answers = [f"## Answer {number}\n\n{answer['text']}" for number, answer in enumerate(thread["answers"], 1)]
     schema = json.loads((HERE / "labels.schema.json").read_text())
     schema["properties"]["best_answer"] = {"type": "integer", "enum": list(range(1, len(answers) + 1))}
     labels = await judge.ask(prompt("annotate") + "\n\n".join([question, *answers]), schema=schema)
-    ws.write_json("labels.json", labels)
-    ws.write("seed.md", f"{question}\n\n{answers[labels['best_answer'] - 1]}\n")
+    await ws.write_json("labels.json", labels)
+    await ws.write("seed.md", f"{question}\n\n{answers[labels['best_answer'] - 1]}\n")
     return labels
 
 
-@step(needs="seed.md", makes="spec.md")
+@step(writes="spec.md")
 async def rewrite(ws: Workspace) -> None:
-    await author.work(ws, prompt("rewrite"), makes="spec.md", until=[unchanged(ws, *POSTS)])
+    await author.work(ws, prompt("rewrite"), writes="spec.md")
 
 
-@step(needs="spec.md", makes="task/")
+@step(writes="task/")
 async def build(ws: Workspace, remarks: str) -> Work:
     """Have the environment, the tests and a solution made and repaired. `remarks` are the judge's on `spec.md`."""
-    ws.copy(HERE / "template", "task")
-    ws.write("task/SOURCE.md", source(ws.json("thread.json")))
+    await ws.copy(HERE / "template", "task")
+    await ws.write("task/SOURCE.md", source(await ws.json("thread.json")))
     return await author.work(
         ws,
         prompt("build") + remarks,
-        makes=["task/instruction.md", "task/solution/solve.sh", "task/tests/test_outputs.py"],
+        writes=["task/", "!task/task.toml", "!task/tests/test.sh", "!task/SOURCE.md"],
         until=[
-            unchanged(ws, *POSTS, "spec.md", *READY),
             (valid.at("task"), is_plain_text.at("task"), has_five_to_ten_tests.at("task")),
             (oracle_passes.at("task"), noop_fails.at("task")),
             is_a_good_task,
@@ -96,17 +93,15 @@ async def build(ws: Workspace, remarks: str) -> Work:
     )
 
 
-@step(needs="task/", makes=["task/", "variants/"])
+@step(writes=["task/tests/", "variants/"])
 async def evolve(ws: Workspace, remarks: str) -> Work:
     """Take the hints out of the instruction, step by step, and make one test suite that suits all variants."""
-    ws.copy("task/instruction.md", "variants/1.md")
-    frozen = [*POSTS, "spec.md", "task/instruction.md", "task/environment/", "task/solution/", *READY]
+    await ws.copy("task/instruction.md", "variants/1.md")
     return await author.work(
         ws,
         prompt("evolve") + remarks,
-        makes=[f"variants/{number}.md" for number in VARIANTS],
+        writes=["task/tests/test_outputs.py", *(f"variants/{number}.md" for number in VARIANTS)],
         until=[
-            unchanged(ws, *frozen),
             (is_plain_text.at("task"), has_five_to_ten_tests.at("task")),
             (oracle_passes.at("task"), noop_fails.at("task")),
             is_one_task,
@@ -114,13 +109,13 @@ async def evolve(ws: Workspace, remarks: str) -> Work:
     )
 
 
-@step(needs=["task/", "variants/"], makes=["task/instruction.md", "difficulty.json"])
-async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Workspace | None]:
+@step(writes=["task/instruction.md", "difficulty.json"])
+async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Version | None]:
     """Let a solver try each variant, and put the hardest fair one into the task. Return its trials too."""
     tried, logs = [], {}
     for number in VARIANTS:
         variant = ws.fork()
-        variant.copy(f"variants/{number}.md", "task/instruction.md")
+        await variant.copy(f"variants/{number}.md", "task/instruction.md")
         trials = await solve(variant.at("task"), solver, times=tries, replacements=tries)
         logs[number] = trials.logs
         tried.append({"variant": number, "passes": trials.passes, "tries": trials.valid, "pass_rate": trials.pass_rate})
@@ -131,28 +126,28 @@ async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Worksp
             tried[-1] |= {"failures": found["verdict"], "why": found["why"]}
     best = choose(tried)
     if best:
-        ws.copy(f"variants/{best['variant']}.md", "task/instruction.md")
+        await ws.copy(f"variants/{best['variant']}.md", "task/instruction.md")
     difficulty = {
         "chosen": best and best["variant"],
         "pass_rate": best and best["pass_rate"],
         "variants": tried,
         **made,
     }
-    ws.write_json("difficulty.json", difficulty)
+    await ws.write_json("difficulty.json", difficulty)
     return difficulty, logs.get(difficulty["chosen"])
 
 
 @step
-async def investigate(ws: Workspace, trials: Workspace) -> dict:
+async def investigate(ws: Workspace, trials: Version) -> dict:
     """Why trials of this variant failed: because it is hard, or because of a flaw, and where that is."""
-    return await investigator.chat(ws, reading={"trials": trials}).say(prompt("failures"), schema=VERDICT)
+    return await investigator.chat(ws, writes=(), reading={"trials": trials}).say(prompt("failures"), schema=VERDICT)
 
 
-@step(needs="spec.md", makes="spec.md")
-async def harden(ws: Workspace, trials: Workspace, remarks: str) -> None:
+@step(writes="spec.md")
+async def harden(ws: Workspace, trials: Version, remarks: str) -> None:
     """Every solver got through, so have the author make the specification harder. Then all is built again from it."""
-    until = [(unchanged(ws, *POSTS), is_rewritten.bind(before=ws.read("spec.md")))]
-    await author.work(ws, prompt("harden") + remarks, makes="spec.md", until=until, reading={"trials": trials})
+    until = [is_rewritten.bind(before=await ws.read("spec.md"))]
+    await author.work(ws, prompt("harden") + remarks, writes="spec.md", until=until, reading={"trials": trials})
 
 
 def prompt(name: str) -> str:

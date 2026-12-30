@@ -9,6 +9,6 @@ Find out why, and correct the file that is wrong:
 - **the near miss,** if what it does is right after all, or if it breaks off. It runs to its end and makes one mistake that is easy to make and that matters;
 - **the request,** if two careful people could understand it differently. Then change as few words as you can. It still sounds like a colleague, and it never explains how it will be checked.
 
-Do not make the verifier accept something only because the solution does it. Leave `app/` as it is. `task/` is put together from the other files, so changes in it are lost. You have one try.
+Do not make the verifier accept something only because the solution does it. `task/` is put together from the other files after you. You have one try.
 
 To try things out: `reload` puts a fresh app in `/srv/app`, with the database at the beginning in `/srv/app/initial.sqlite`. `tool list` and `tool call NAME '{"argument": "value"}'` use it and change `/srv/app/db.sqlite`. `python3 tests/grade.py /srv/app/initial.sqlite /srv/app/db.sqlite /work/answer.json` asks the verifier.

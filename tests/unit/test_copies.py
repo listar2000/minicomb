@@ -122,6 +122,7 @@ async def test_a_sandbox_that_ends_with_a_turn_is_lost(opened):
 
 async def test_what_a_run_did_not_finish_is_removed_when_it_goes_on(tmp_path):
     first = await PlainCommits(tmp_path / "record", Secrets([])).begin(None, new_id())
-    (tmp_path / "record/.unfinished/files").mkdir(parents=True)
-    commits = PlainCommits(tmp_path / "record", Secrets([]))
-    assert [path.name for path in (tmp_path / "record").iterdir()] == commits.commits() == [first]
+    unfinished = tmp_path / "record/.unfinished"
+    (unfinished / "files").mkdir(parents=True)
+    assert PlainCommits(tmp_path / "record", Secrets([])).commits() == [first]
+    assert not unfinished.exists()

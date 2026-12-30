@@ -1,6 +1,7 @@
 """The example `business-apps` still runs on this version of minicomb, with scripted agents and trials."""
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -65,8 +66,12 @@ def requests(count: int) -> str:
     return json.dumps({"app": "ClaimWise", "requests": asked})
 
 
-async def test_business_apps_keeps_the_tasks_that_are_proven(world, load_example, tmp_path):
+async def test_business_apps_keeps_the_tasks_that_are_proven(world, load_example, tmp_path, monkeypatch):
     pytest.importorskip("mcp.server.mcpserver")  # From the `harbor` extra. The app's own image has another version.
+    # The image has this command, which starts the app afresh. The scripts of this test do not use the app.
+    write_files(tmp_path, {"bin/reload": "#!/bin/sh\n"})
+    (tmp_path / "bin/reload").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:{os.environ['PATH']}")
     pipeline = load_example("business-apps")
     drafts = {
         "# Write 2 requests": ("requests.json", [requests(1), requests(2)]),
@@ -83,7 +88,7 @@ async def test_business_apps_keeps_the_tasks_that_are_proven(world, load_example
     def author(turn):
         opening = next(t.message for t in world.turns("author") if t.chat == turn.chat).splitlines()[0]
         if opening.startswith("# Do one request"):
-            assert not turn.exists("tests/verify.py"), "the solution is written without a look at the verifier"
+            assert not turn.exists("tests"), "the solution is written without a look at the verifier"
             turn.write("solution/solve.sh", SOLUTION)
             turn.write("near-miss.sh", 'cat "$HOME/found"' if turn.number == 1 else "echo hurry")
         elif opening.startswith("# Find out who is wrong"):

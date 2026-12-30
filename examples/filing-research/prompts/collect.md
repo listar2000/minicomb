@@ -41,7 +41,7 @@ First find out which facts of the chunk make it support the clue. Then look for 
 
 ## What to write
 
-Write `$file`, and no other file: a JSON list of the chunks you found, without the original. If there are none, write an empty list.
+Write `$file`: a JSON list of the chunks you found, without the original. If there are none, write an empty list.
 
 ```json
 [
