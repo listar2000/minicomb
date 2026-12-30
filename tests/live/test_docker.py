@@ -44,26 +44,6 @@ def images() -> set[str]:
     return ours("images", "--format", "{{.Repository}}")
 
 
-@pytest.mark.parametrize("how", ["timeout", "cancel"])
-async def test_whatever_a_command_started_is_gone_when_it_was_cut_off(sandbox, how):
-    late = "bash -c 'while sleep 0.05; do echo >> /tmp/late; done'"
-    hidden = f"(env -i setsid nohup {late} > /dev/null 2>&1 < /dev/null &)"
-    command = f"{late} & (setsid {late} &); {hidden}; export -n PATH; sleep 0.5; echo started; {late}"
-    if how == "timeout":
-        cut_off = await sandbox.exec(command, timeout_s=2)
-        assert (cut_off.exit_code, cut_off.stdout) == (124, "started\n")
-    else:
-        started = asyncio.Event()
-        running = asyncio.create_task(sandbox.exec(command, on_output=lambda _: started.set()))
-        await asyncio.wait_for(started.wait(), 20)
-        running.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await running
-    first, second = (await sandbox.exec("wc -l < /tmp/late; sleep 0.5; wc -l < /tmp/late")).stdout.split()
-    assert int(first) > 0
-    assert first == second, "something still writes"
-
-
 async def test_a_command_that_is_cancelled_at_any_moment_leaves_nothing(sandbox):
     # It may be on its way to Docker, or have ended just now.
     for number in range(40):

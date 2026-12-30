@@ -274,7 +274,7 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
     view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
     mark = f"left-{new_id()}"
-    await other.do(left_running("echo >> ticks", "in the background"))
+    await other.do("while [ $SECONDS -lt 300 ]; do echo >> ticks; sleep 0.002; done > /dev/null 2>&1 &")
     for number, how in enumerate(LEFT):
         act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
         await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
@@ -310,8 +310,9 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
             assert await shared.history.files(told.commit) == files, "the commit went on changing"
             assert seen["b"] == File(b"2")
             assert {file.name for file in files} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
-        ticks = (await other.do("wc -l < ticks; sleep 0.3; wc -l < ticks")).stdout.split()
-        assert len(set(ticks)) == 2, "a process of another view ended"
+        more = "[ $(wc -l < ticks) -gt $n ] && echo more && break"
+        goes_on = await other.do(f"n=$(wc -l < ticks); for i in {{1..50}}; do sleep 0.1; {more}; done; true")
+        assert goes_on.stdout == "more\n", "a process of another view ended"
         assert not stranger.done(), "a process that belongs to no view ended"
     finally:
         await cut_off(stranger)

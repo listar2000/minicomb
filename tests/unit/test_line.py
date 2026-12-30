@@ -610,6 +610,33 @@ async def test_what_a_check_starts_from_is_in_the_history_too(start, sees):
     assert [file.name for file in await check.line.item.commits.history.files(await line.commit_of(check))] == expected
 
 
+async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp_path):
+    ws = await start({"a": "1"})
+    (tmp_path / "new").write_text("2")
+    mine = await line.branch(ws)
+    writing = [asyncio.create_task(mine.at("d").write(f"{number}", "x")) for number in range(3)]
+    await asyncio.sleep(0)
+    await line.end(mine)
+    written = [
+        f"d/{number}" for number, done in enumerate(await asyncio.gather(*writing, return_exceptions=True)) if not done
+    ]
+    for change in [
+        mine.write("late", "x"),
+        mine.at("d").write_json("late", 1),
+        mine.copy("a", "late"),
+        mine.copy(tmp_path / "new"),
+        mine.remove("a"),
+        line.land(await line.branch(mine), mine),
+    ]:
+        with pytest.raises(MinicombError, match="has ended"):
+            await change
+
+    assert await mine.read("a") == "1"
+    await mine.fork().write("a", "Nobody sees it.")
+    await line.land(mine, ws)
+    assert await ws.files() == ["a", *written], "whoever was told that it is written finds it"
+
+
 # Views
 
 
