@@ -234,8 +234,11 @@ def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
         cost_usd=cost_usd,
         estimated=is_estimate,
     )
-    if usage.output_tokens:
-        current_call().run.answered[agent.provider, agent.model] = time.monotonic()
+
+
+def answered(of: AgentSettings | LLMSettings) -> None:
+    """Remember that the model of an agent or LLM is answering, which `Run.answered` is for."""
+    current_call().run.answered[of.provider, of.model] = time.monotonic()
 
 
 def ended_by(error: BaseException) -> tuple[str, str | None]:

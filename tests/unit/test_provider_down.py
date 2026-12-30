@@ -14,7 +14,8 @@ from minicomb.cli.display import display
 from minicomb.engine.events import fold
 from minicomb.engine.record import Record
 from minicomb.harbor import solve
-from tests.support.fakes import FakeEndpoint
+from minicomb.protocols import TurnEvent
+from tests.support.fakes import FakeEndpoint, FakeHarness
 
 ITEMS: dict[str, dict[str, Any]] = {name: {} for name in ("adder", "bee", "crab", "dove", "eel")}
 USED_UP = "HTTP 429, come back in 2:00:00: the plan is used up"
@@ -144,24 +145,55 @@ async def test_no_item_starts_while_the_provider_is_asked_and_its_retries_can_be
     assert world.state.count("done") == 4
 
 
-async def test_a_model_that_answers_others_meanwhile_is_not_down(world, outage):
+@pytest.mark.parametrize(
+    ("who", "when", "goes_on"),
+    [
+        ("judge", "meanwhile", True),
+        ("writer", "meanwhile", True),
+        ("judge", "before", False),
+        ("editor", "meanwhile", False),
+    ],
+    ids=["an LLM", "an agent that is still at work", "too early", "another model"],
+)
+async def test_a_model_that_answers_others_meanwhile_is_not_down(world, outage, monkeypatch, who, when, goes_on):
     """It is slow or busy, so the question of a word may have to wait for longer than anyone can."""
-    others_were_answered = asyncio.Event()
-    asked = outage((others_were_answered, TransientError("no answer")))
+    bee_was_answered = asyncio.Event()
+    asked = outage((bee_was_answered, TransientError("no answer")))
     world.limits |= {"at_once": 2, "retries": 0}
-    world.llm("judge", [MinicombError("HTTP 400"), *["Yes."] * 4])
+
+    def judge(request):
+        if "Fail" in request.messages[-1].text:
+            raise MinicombError("HTTP 400")
+        return "Yes."
+
+    async def read(self, output):
+        yield TurnEvent("text", "Hm.")
+        bee_was_answered.set()
+        await asyncio.sleep(0.05)
+        yield TurnEvent("reply", "Yes.")
+
+    world.llm("judge", judge)
+    world.llm("editor", ["Yes."])
+    world.agent("writer", model="judge/1")
+    monkeypatch.setattr(FakeHarness, "read", read)
 
     @step
     async def pipeline(ws):
-        if ws.exists("slow.md"):
-            while not asked:
-                await asyncio.sleep(0)
-        await LLM("judge").ask("Is it good?")
-        others_were_answered.set()
+        if ws.exists("adder.md"):
+            if when == "before":
+                await bee_was_answered.wait()
+            await LLM("judge").ask("Fail.")
+        while ws.exists("bee.md") and when == "meanwhile" and not asked:
+            await asyncio.sleep(0)
+        if ws.exists("bee.md") and who == "writer":
+            await Agent("writer").chat(ws).say("Is it good?")
+        else:
+            await LLM(who if ws.exists("bee.md") else "judge").ask("Is it good?")
+        bee_was_answered.set()
 
-    items = await world.run(pipeline, {**ITEMS, "bee": {"slow.md": ""}})
+    ended = await world.run(pipeline, {**ITEMS, "adder": {"adder.md": ""}, "bee": {"bee.md": ""}})
 
-    assert [item.status for item in items.values()] == ["failed", *["done"] * 4]
+    assert [item.status for item in ended.values()] == ["failed", *["done"] * (4 if goes_on else 1)]
 
 
 async def test_several_items_that_fail_at_once_ask_each_model_once_and_the_next_waits_for_all(world, outage):
