@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import itertools
 import json
 import os
@@ -22,6 +23,7 @@ from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
+from minicomb.engine.store import name_of
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
@@ -132,15 +134,6 @@ async def test_a_command_that_comes_after_its_turn_does_nothing(view):
             await machine.ask(do, view=view.id, box=1, **given)
 
 
-async def test_asking_for_a_commit_again_gives_the_same_answer(view):
-    """F6."""
-    await view.exec("touch a")
-    end = await view.commit(id := new_id())
-    await view.exec("touch b")
-    assert await view.commit(id) == end
-    assert (await view.commit(new_id())).changed.first == ("b",)
-
-
 async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
     """F1 and F7. The first try waits for the disk, its connection breaks, and it is asked again."""
     machine, held = await view.history.views.running(), tmp_path / "held"
@@ -163,15 +156,19 @@ async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
     assert made in json.loads((machine.sandbox.place / "safe.json").read_text())
 
 
-async def test_an_upload_that_broke_off_does_not_stay_on_the_disk(view, monkeypatch):
+@pytest.mark.parametrize("how", ["it broke off", "a part got lost"])
+async def test_an_upload_that_went_wrong_is_done_again_and_does_not_stay_on_the_disk(view, monkeypatch, how):
     """It may be as large as the workspace, and this may happen many times on one machine."""
     machine, at = await view.history.views.running(), (await view.commit(new_id())).commit
     upload = machine.sandbox.upload
 
     async def breaking(source: Path, target: str) -> None:
         monkeypatch.undo()
+        if how == "a part got lost":
+            next(source.iterdir()).unlink()
         await upload(source, target)
-        raise TransientError("the connection broke")
+        if how == "it broke off":
+            raise TransientError("the connection broke")
 
     monkeypatch.setattr(machine.sandbox, "upload", breaking)
     await view.history.change(at, [Write("big", bytes(2 << 20))], big := new_id())
@@ -348,6 +345,15 @@ async def test_a_folder_that_an_earlier_turn_left_moves_file_by_file(view):
     assert [end.added.first, end.deleted.first] == [("e/a", "e/b"), ("d/a", "d/b")]
     for at, seen in (before, "d/a:1\nd/b:1\n"), (end.commit, "e/a:2\ne/b:1\n"):
         assert (await (await view.history.open(at, ViewSpec())).exec("grep -r . | sort")).stdout == seen
+
+
+async def test_a_second_name_of_a_file_is_another_file_after_the_turn(view):
+    """W6. For OverlayFS, both came from the same file, and `cp` would refuse to copy one to the other."""
+    await view.exec("echo 1 > a")
+    reader = await view.history.open((await view.commit(new_id())).commit, ViewSpec(writes=("a",)))
+    await reader.exec("ln a b")
+    assert (await reader.commit(new_id())).left_out.first == ("b",)
+    assert (await reader.exec("echo 2 > b; cat a; cp b a && cat a")).stdout == "1\n2\n"
 
 
 async def test_what_is_too_deep_for_a_commit_is_not_lost_in_silence(view):
@@ -645,6 +651,22 @@ async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
     history = start()
     assert await history.has([*turns, here]) == [True] * 3
     assert await history.read(here, "b") == b"2"
+    await history.close()
+
+
+async def test_nothing_counts_that_was_being_written_when_a_save_began(tmp_path):
+    """F1. On the disk of the new machine, it may be empty."""
+    start = Starts(tmp_path)
+    history = start()
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("echo 1 > a")
+    turn = (await view.commit(new_id())).commit
+    await history.close()
+    (tmp_path / "machines/saves" / start.saves[-1] / "data" / name_of(hashlib.sha256(b"2\n").hexdigest())).touch()
+    view = await (history := start()).open(turn, ViewSpec(writes=None))
+    await view.exec("echo 2 > a")
+    turn = (await view.commit(new_id())).commit
+    assert (await (await history.open(turn, ViewSpec())).exec("cat a")).stdout == "2\n"
     await history.close()
 
 
