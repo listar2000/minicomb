@@ -62,7 +62,7 @@ async def rebuild_feature(ws) -> dict:
 FETCH = """\
 set -e
 curl -fsSL --retry 3 "$ADDRESS" -o code.tar.gz
-echo "$SHA256  code.tar.gz" | sha256sum --check
+echo "$SHA256  code.tar.gz" | sha256sum --check || exit 3
 mkdir original
 tar -xzf code.tar.gz -C original --strip-components=1  # GitHub puts everything into one folder.
 cp -a original start
@@ -74,8 +74,10 @@ async def fetch(ws):
     source = await ws.json("source.json")
     about = {"ADDRESS": source["archive"], "SHA256": source["sha256"]}
     ran = await ws.run(FETCH, writes=["original/", "start/"], env=about, timeout_s=600)
+    if ran.exit_code == 3:
+        raise Reject(f"{source['archive']} does not have the SHA-256 that source.json says")
     if ran.exit_code:
-        raise RuntimeError(f"{source['archive']} did not arrive as source.json describes it:\n{ran.stdout}{ran.stderr}")
+        raise RuntimeError(f"{source['archive']} did not arrive:\n{ran.stderr}")
 
 
 # 1. Task design
@@ -99,7 +101,7 @@ async def write_tests(ws):
     await tester.work(
         ws,
         prompt("tests"),
-        writes=["tests/", "instruction.md", "feature.json"],
+        writes=["tests/", "tests/run.sh", "instruction.md", "feature.json"],
         until=[
             json_matches("feature.json", FEATURE),
             json_matches("tests/coverage.json", COVERAGE),
