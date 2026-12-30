@@ -1,6 +1,7 @@
 """The rules of an item's history, for layers on a machine. It has to be one that nobody needs afterwards."""
 
 import asyncio
+import json
 import os
 import time
 from collections.abc import Awaitable, Callable
@@ -103,6 +104,21 @@ async def test_a_command_that_comes_after_its_turn_does_nothing(view):
     assert (await view.exec("ls")).stdout == ""
     with pytest.raises(TransientError, match="its box has ended"):
         await machine.run("touch late\0", None, **late)
+
+
+async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
+    """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
+    await view.exec("echo 1 > a; echo 1 > b")
+    first = await view.commit(new_id())
+    place = Path(view.history.machine.place) / "views" / view.id
+    answer = json.loads((place / "view.json").read_text())["answers"][first.commit]
+    decision = {"id": first.commit, "answer": answer, "beside": []}
+    (place / "decision.json").write_text(json.dumps(decision))
+    await view.exec("echo 2 > a; rm b")
+    second = await view.commit(new_id())
+    assert set(second.changed.first) == {"a", "b"}
+    assert await view.history.read(second.commit, "a") == b"2\n"
+    assert not (place / "decision.json").exists()
 
 
 async def test_a_program_that_wants_too_much_memory_is_killed_alone(view):
