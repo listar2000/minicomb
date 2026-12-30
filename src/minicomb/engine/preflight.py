@@ -116,7 +116,7 @@ def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
     try:
         plugins.get("service", agent.service).check_agent(agent, provider)
     except SettingsError as error:
-        raise SettingsError(f"agent.{agent.name}: {error}") from None
+        raise SettingsError(f"agent.{agent.name}: {plugins.clean(error)}") from None
 
 
 def _ask(plugin: Any, *given: Any) -> None:

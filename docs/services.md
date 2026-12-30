@@ -60,10 +60,10 @@ Minicomb does the rest: it saves the result and [reuses it](record.md#resuming),
 ## The class
 
 - **`name`** is that of its table in the settings and of its folder in the record.
-- **The options** are a dataclass, whose names and types minicomb checks before a run starts. Write `Service[dict[str, Any]]` instead if another program checks them.
+- **The options** are a dataclass, whose names and types minicomb checks before a run starts. A field can be a `str`, `bool`, `int` or `float`, a `list` or `dict` of them, `Any`, or one of these `| None`. Write `Service[dict[str, Any]]` instead if another program checks them.
 - **`keys`** names the environment variables that it always needs. The settings still have to pass them with `pass_env`, so that a person decides which keys go where. A key never belongs in `options`, because the record shows those.
 - **`check`** is optional. It raises `SettingsError` for options that cannot work together.
-- **`run`** does the work. It can take and return what a step can: JSON values, dataclasses and versions.
+- **`run`** does the work. It can take JSON values and dataclasses, and return these and versions. All files that it needs go into the one folder, because it may have to work after the item's machine is lost.
 
 `self.options` and `self.env` are there in `check` and `run`, but not when the file is imported, so the class can have no `__init__`. Each run has an object of its own.
 
@@ -75,7 +75,7 @@ A service cannot change the workspace. It returns files, and the pipeline decide
 - **`job.out`** is a folder in the record, for what the service wants to keep. `job.kept` has its files as a version, to return.
 - **`job.tell("2 of 5 pages")`** shows how it goes, in place of the last line.
 - **`await job.retrying(part)`** repeats only that part after a `TransientError`. Otherwise the whole `run` starts again.
-- **`job.reusable = False`** says that the result is too poor to keep, so a later run makes the call again.
+- **`job.reusable = False`** says that the result is too poor to keep, so a later run makes the call again. In a check it changes nothing, because the verdict of the check is saved with the loop or the `verify` around it. If a check cannot judge such a result, let it raise a `TransientError`.
 
 ## A service that runs an agent
 

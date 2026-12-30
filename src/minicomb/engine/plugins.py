@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import SettingsError
 from minicomb.protocols import Harness, SandboxSpec
 from minicomb.providers import ProviderSettings, home
@@ -61,9 +62,13 @@ class Plugins:
                 made = services[name].in_run(table.options, {key: self.passed[key] for key in table.pass_env})
                 made.check()
             except SettingsError as error:
-                raise SettingsError(f"service.{name}: {error}") from None
+                raise SettingsError(f"service.{name}: {self.clean(error)}") from None
             self._made["service", name] = made
         return self._made["service", name]
+
+    def clean(self, error: SettingsError) -> str:
+        """What the code of a service says, without the keys that it got."""
+        return Secrets(self.passed.values()).clean(str(error))
 
     def spec_for_agents(self, sandbox: str) -> SandboxSpec:
         """The sandbox of the table `sandbox`, for any agent of the settings: it has the program of each, and reaches

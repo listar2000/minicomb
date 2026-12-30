@@ -341,3 +341,16 @@ async def test_trials_that_the_platform_cut_off_make_the_cost_of_the_run_incompl
     assert item.status == "done", item.reason
     assert world.state.cost_usd == 0.5
     assert world.state.some_cost_unknown
+
+
+async def test_a_solver_needs_a_table_that_names_the_service(world):
+    world.agent("writer")
+
+    @step
+    async def pipeline(ws):
+        await solve(ws, Agent("writer"), times=1)
+
+    item = await world.run_one(pipeline, TASK)
+
+    assert 'agent.writer: its table needs `service = "harbor"`' in item.reason
+    assert world.trial_runs == []

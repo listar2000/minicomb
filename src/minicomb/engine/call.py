@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from itertools import count
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
@@ -340,7 +340,7 @@ class Call:
                 ) from error
 
     def _versions(self, uses: Iterable[str]) -> dict[str, str | None]:
-        return {table: _version(self.run.settings, table) for table in sorted(uses)}
+        return {table: _version(self.run.plugins, table) for table in sorted(uses)}
 
     def _is_whole(self) -> bool:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
@@ -554,14 +554,16 @@ def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _version(settings: Settings, table: str) -> str | None:
+def _version(plugins: Plugins, table: str) -> str | None:
     """A hash of what a saved call depends on in a table such as `agent.writer`, or None if there is none for it."""
     kind, _, name = table.partition(".")
-    if kind == "service":
-        return _hash(settings.service(name).options)
     try:
-        used = settings.agent(name) if kind == "agent" else settings.llm(name)
-    except SettingsError:
+        if kind == "service":
+            service = plugins.get("service", name)
+            options = service.options
+            return _hash([service._source, asdict(options) if is_dataclass(options) else options])
+        used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
+    except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
     limit = used.reply_timeout_s if isinstance(used, AgentSettings) and used.service else None
     return _hash([getattr(used, "harness", None), used.model, used.options, limit])

@@ -14,7 +14,7 @@ from pathlib import Path
 from types import get_original_bases
 from typing import Any, ClassVar, Protocol, Self, get_args, get_origin
 
-from minicomb.engine.codec import source_of
+from minicomb.engine.codec import source_of, versions_in
 from minicomb.engine.context import (
     agent_settings,
     emit,
@@ -35,13 +35,13 @@ from minicomb.pipeline.sandbox import version_of
 from minicomb.protocols import Endpoint, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, made_of
-from minicomb.workspace import NotAwaited, Version, Workspace, awaited, kept_version
+from minicomb.workspace import KeptFolder, NotAwaited, Version, Workspace, awaited, kept_version
 
 
 class Job:
     """One call of a service, for the class that does the work."""
 
-    def __init__(self, folder: Path, out: Path) -> None:
+    def __init__(self, folder: Path, out: Path, service: str) -> None:
         self.folder = folder
         """A copy of the files on this computer, for this try alone. No link in it leads out."""
         self.out = out
@@ -50,14 +50,17 @@ class Job:
         self.kept: Version = kept_version(out)
         """The files of `out`, to return: the pipeline can read them, copy them or give them to an agent."""
         self.reusable = True
-        """Set it to False when the result says too little, and a later run makes the call again."""
+        """Set it to False when the result says too little, and a later run makes the call again. In a check, that
+        changes nothing: its verdict is saved with the loop or the `verify` around it."""
+        self._service = service
         self._owed: AgentSettings | None = None
 
     def model(self, agent: Agent) -> tuple[AgentSettings, Endpoint]:
         """What an agent's table says, and the address and key of its model, for a program that runs the agent."""
         settings = agent_settings(agent.name)
-        if not settings.service:
-            raise SettingsError(f"agent.{agent.name} works in the item's sandbox; say which `service` runs it instead")
+        if settings.service != self._service:
+            needs = f'service = "{self._service}"'
+            raise SettingsError(f"agent.{agent.name}: its table needs `{needs}`, because that service is to run it")
         self._settle()
         self._owed = settings
         return settings, plugin("provider", settings.provider)
@@ -176,6 +179,9 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
     bound = signature(does.run).bind(None, *args, **kwargs)
     bound.apply_defaults()
     _, *given = bound.arguments.items()
+    if any(not isinstance(version.source, KeptFolder) for version in versions_in(dict(given))):
+        # It would be read from the machine of the item, which may be lost by then.
+        raise TypeError(f"{name} gets files only as its first argument; put all that it needs in that folder")
     agent = next((value for _, value in given if isinstance(value, Agent)), None)
     settings = agent_settings(agent.name) if agent else None
     reusable = True
@@ -189,7 +195,7 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             if does.resumes and not before:
                 await save_start(kept_version(out))
             emit("service_files", folder=f"{group}/{out.name}")
-            job = Job(folder, out)
+            job = Job(folder, out, name)
             is_over = True
             try:
                 result = await does.run(job, *args, **kwargs)
@@ -220,5 +226,5 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
         finally:
             emit("service_ended")
 
-    arguments = {"source": service._source, "files": sent, "arguments": dict(given)}
+    arguments = {"files": sent, "arguments": dict(given)}
     return await saved_call(name, None, arguments, body, sees=(), reuse=lambda _: "always" if reusable else "never")

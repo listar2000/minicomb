@@ -6,7 +6,8 @@ import http.server
 import io
 import tarfile
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 from types import new_class
 
@@ -23,6 +24,7 @@ from minicomb import (
     Version,
     check,
     step,
+    verify,
 )
 from minicomb.cli import main
 from minicomb.engine import plugins
@@ -296,7 +298,7 @@ async def test_a_service_in_a_check_starts_anew(world):
 
 async def test_a_service_goes_on_and_is_retried_while_the_machine_of_its_item_is_lost(world):
     """It has its copy, so it asks a machine for nothing that nobody replaces before the service has ended."""
-    is_waiting, sent = asyncio.Event(), []
+    is_waiting, is_lost, sent = asyncio.Event(), asyncio.Event(), []
 
     class Slow(Service[dict]):
         name = "slow"
@@ -305,8 +307,8 @@ async def test_a_service_goes_on_and_is_retried_while_the_machine_of_its_item_is
             sent.append((job.folder / "page.md").read_text())
             (job.folder / "page.md").unlink()
             is_waiting.set()
-            await asyncio.sleep(0.3)  # Until the item knows that its machine is lost.
             if len(sent) == 1:
+                await is_lost.wait()
                 raise TransientError("the service is down")
             return len(sent)
 
@@ -325,6 +327,121 @@ async def test_a_service_goes_on_and_is_retried_while_the_machine_of_its_item_is
 
     world.agent("writer", writer)
     async with asyncio.timeout(20):
-        item = await world.run_one(pipeline, {"page.md": "Otters."})
+        item = await world.run_one(
+            pipeline, {"page.md": "Otters."}, on_event=lambda event: event.kind == "machine_lost" and is_lost.set()
+        )
     assert (item.value, sent) == (2, ["Otters."] * 2), item.reason
     assert len(world.replies("writer")) == 2
+
+
+async def test_a_service_gets_files_only_as_its_first_argument(world):
+    """Any other would be read from a machine that may be lost."""
+
+    class Both(Service[dict]):
+        name = "both"
+
+        async def run(self, job: Job, more: Version | None = None) -> Version:
+            (job.out / "page.md").write_text("Otters.")
+            return job.kept
+
+    both = Both()
+
+    async def use(ws):
+        kept = await both(ws)
+        assert await (await both(ws, kept)).read("page.md") == "Otters.", "what a service made is on this computer"
+        with pytest.raises(TypeError, match="only as its first argument"):
+            await both(ws, ws.version)
+
+    await world.in_step(use)
+
+
+async def test_a_saved_check_depends_on_the_service_that_it_used(world):
+    ran = []
+
+    def make(size: int, note: str) -> None:
+        """The same class, as if its file had been edited."""
+
+        @dataclass(frozen=True)
+        class SizeOptions:
+            size: int = 0
+
+        class Measure(Service[SizeOptions]):
+            name = "measure"
+
+            async def run(self, job: Job) -> int:
+                ran.append(self.options.size)
+                return self.options.size
+
+        SizeOptions.__init__.__defaults__ = (size,)
+        plugins.services.pop("measure", None)
+        Measure()._source = note
+
+    @check
+    async def is_small(ws):
+        if await plugins.services["measure"](ws) > 150:
+            yield "too large"
+
+    @step
+    async def pipeline(ws):
+        found = await verify(ws, [is_small])
+        assert len(ran) == 3, "a bug after the check"
+        return found.passed
+
+    for size, note in ((100, "a"), (100, "a"), (100, "b"), (200, "b")):
+        make(size, note)
+        item = await world.run_one(pipeline)
+    assert (item.value, ran) == (False, [100, 100, 200]), item.reason
+
+
+@dataclass(frozen=True)
+class AllOptions:
+    name: str
+    provider: str = ""
+    pages: list[str] = field(default_factory=list)
+    sizes: dict[str, float] | None = None
+    when: date | None = None
+
+
+class All(Service[AllOptions]):
+    name = "all"
+
+    async def run(self, job: Job) -> None: ...
+
+
+@pytest.mark.parametrize(
+    ("options", "wrong"),
+    [
+        ({"name": "a", "provider": "b", "pages": ["c"], "sizes": {"d": 1}}, None),
+        ({"name": "a", "pages": [123]}, r"options.pages\[0\]: expected a string, not a whole number"),
+        ({"name": "a", "sizes": {"d": "e"}}, "options.sizes.d: expected"),
+        ({"name": "a", "when": "today"}, "options.when: minicomb cannot check this type"),
+    ],
+)
+def test_the_options_are_checked_against_the_authors_own_class(options, wrong):
+    if wrong is None:
+        assert All().in_run(options, {}).options == AllOptions(**options)
+    else:
+        with pytest.raises(SettingsError, match=wrong):
+            All().in_run(options, {})
+
+
+def test_a_key_reaches_neither_the_screen_nor_a_service_that_nobody_gave_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RENDER_KEY", KEY)
+    Path("tells.py").write_text(
+        "from minicomb import Service, SettingsError, step\n"
+        "class Tells(Service[dict]):\n    name = 'tells'\n    async def run(self, job): ...\n"
+        "    def check(self): raise SettingsError(f'it has {[*self.env.values()]}')\n"
+        "Tells()\n@step\nasync def pipe(ws): ...\n"
+    )
+    command = ["run", "tells.py:pipe", "--dry", "--set", "service.tells.options.width=800"]
+
+    Path("minicomb.toml").write_text('[service.tells]\npass_env = ["RENDER_KEY"]\n')
+    assert main(command) == 2
+    told = capsys.readouterr()
+    assert "service.tells: it has ['[secret]']" in told.err
+    assert KEY not in told.out + told.err
+
+    Path("minicomb.toml").write_text('[service.default]\npass_env = ["RENDER_KEY"]\n')
+    assert main(command) == 2
+    assert "service.tells: it has []" in capsys.readouterr().err

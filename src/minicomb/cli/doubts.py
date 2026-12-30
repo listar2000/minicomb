@@ -53,7 +53,7 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
             needed.append(("sandbox", table.sandbox))
     for name in services.keys() - settings.services.keys():
         try:
-            services[name].in_run({}, {})
+            services[name].in_run({}, {}).check()
         except SettingsError:  # It has an option or a key that it cannot do without.
             missing[f"[service.{name}]"] = None
     if missing:
