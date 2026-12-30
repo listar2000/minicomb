@@ -5,8 +5,7 @@ attempts = 5
 [sandbox.default]
 use = "sail"
 build = "workbench"
-cpus = 4  # of the machine that all agents of an app share: two for each of up to five requests at once
-memory_mb = 8192
+cpus = 4  # of the machine that all agents of an app share: up to ten work at once, and each starts the app many times
 
 [agent.default]  # the author of everything: requests, database, functions, verifiers, solutions, repairs
 model = "vercel:openai/gpt-6.2-sol"
