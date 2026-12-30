@@ -299,10 +299,10 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
     for number, how in enumerate(LEFT):
         act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
         await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
-    before = await view.look()
-    await view.do("sleep 0.3")
-    now = await view.look()
-    assert all(before[name] != now[name] for name in map("c{}".format, range(len(LEFT)))), "this tests nothing"
+    before = now = await view.look()
+    async with asyncio.timeout(20):  # Otherwise this tests nothing.
+        while any(before[name] == now[name] for name in map("c{}".format, range(len(LEFT)))):
+            now = await view.look()
     stranger = asyncio.create_task(maker.outside(shared.history, "exec sleep 60"))
     try:
         await asyncio.sleep(0.2)

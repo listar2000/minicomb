@@ -76,7 +76,7 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 ### With Modal and Sail
 
-If a machine is lost during the run, its item starts again from the last save at once. Its page says how often this happened. The item fails when three starts, one after the other, found nothing more to reuse than the one before.
+If a machine is lost during the run, its item starts again from the last save at once. Its page says how often this happened, and also when a save failed, because then a new machine lacks what came after the one before. The next commit tries again. The item fails when three starts, one after the other, found nothing more to reuse than the one before.
 
 A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew, and `run` says before it starts how many these are.
 

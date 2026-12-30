@@ -468,6 +468,8 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
     title += [Text(duration(state.seconds(now))), Text(cost(spent)), Text(f"{tokens(spent.tokens)} tokens", "dim")]
     if lost := sum(item.machines_lost for item in state.items.values()):
         title.append(Text(f"{many(lost, 'machine')} lost", "yellow"))
+    if unsaved := sum(bool(item.unsaved) for item in state.items.values()):
+        title.append(Text(f"{many(unsaved, 'item')} not saved", "yellow"))
     if spent.some_cost_estimated:
         title.append(Text("≈ by public prices", "dim"))
     if state.without_price:

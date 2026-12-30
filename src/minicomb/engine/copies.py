@@ -63,10 +63,10 @@ class Copies:
             sandbox = await self.home.repeat(lambda: self._provider.create(self._spec(spec.sandbox)))
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.{spec.sandbox}: `build` does not build: {problem.reason}") from problem
-        self._on_machine(sandbox.id, True)
         view = _View(self, sandbox, at, spec)
         self._views.add(view)
         try:
+            self._on_machine(sandbox.id, True)
             await view.begin()
             if self.home.closed.is_set():
                 raise asyncio.CancelledError

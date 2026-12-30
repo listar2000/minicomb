@@ -80,6 +80,7 @@ CHECK_PYTHON = "python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'"
 ASK_LIMIT_S = 1800
 KILL_LIMIT_S = 120
 STOP_LIMIT_S = 60
+SAVE_LIMIT_S = 900
 LAST_SAVE_LIMIT_S = 120
 QUIET_S = 2
 """A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
@@ -153,10 +154,12 @@ class Layers:
         return view
 
     async def close(self) -> Collection[CommitId]:
+        is_late: object = False
         if not self.home.is_over:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
             try:
                 await asyncio.wait({settling, lost}, timeout=LAST_SAVE_LIMIT_S, return_when=asyncio.FIRST_COMPLETED)
+                is_late = self._saving and not self._commits.issubset(self._safe) and not self.home.is_over
             finally:
                 settling.cancel()
                 lost.cancel()
@@ -167,6 +170,8 @@ class Layers:
         if self._machine:
             limit_s = LOST_LIMIT_S if self.home.lost.is_set() else STOP_LIMIT_S
             await to_the_end(self._stop(self._machine, limit_s))
+        if is_late:
+            self.home.on_unsaved(f"the last save took longer than {LAST_SAVE_LIMIT_S} s")
         return self._safe
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
@@ -286,9 +291,9 @@ class Layers:
         """A machine that is ready, and the commits that it has."""
         try:
             sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
-            self._on_machine(sandbox.id, True)
             machine = _Machine(sandbox)
             try:
+                self._on_machine(sandbox.id, True)
                 return machine, await machine.prepare()
             except BaseException:
                 await to_the_end(self._stop(machine))
@@ -326,15 +331,17 @@ class Layers:
                     saved, seconds = await self.home.repeat(machine.save)
                 except SandboxEnded:
                     raise
-                except MinicombError:  # The save before is still there, and the next commit tries again.
+                except MinicombError as error:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
+                    self.home.on_unsaved(str(error))
                     return
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
                 self._on_saved(saved, self._settings, seconds)
                 older, self._saved, self._safe = self._saved, (saved, self._settings), safe
                 if older:
-                    with suppress(MinicombError):  # It ends by itself after KEPT_S.
-                        await self._provider.forget(older[0])
+                    with suppress(MinicombError, TimeoutError):  # It ends by itself after KEPT_S.
+                        async with asyncio.timeout(STOP_LIMIT_S):
+                            await self._provider.forget(older[0])
         except Exception as error:  # Nobody waits for this, and without saves, a loss would cost everything.
             await self.home.lose(error)
         finally:
@@ -500,7 +507,10 @@ class _Machine:
         try:
             await self._no_copy.wait()
             started = time.monotonic()
-            return await self.sandbox.save(PLACE, KEPT_S), time.monotonic() - started
+            async with asyncio.timeout(SAVE_LIMIT_S):
+                return await self.sandbox.save(PLACE, KEPT_S), time.monotonic() - started
+        except TimeoutError as error:
+            raise TransientError(f"a save took longer than {SAVE_LIMIT_S} s") from error
         finally:
             self._no_save.set()
 
@@ -542,15 +552,19 @@ class _Machine:
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
 
     async def run(
-        self, stdin: str, on_output: Callable[[str], None] | None, **arguments: Any
+        self, stdin: str, on_output: Callable[[str], None] | None, *, timeout_s: float | None, **arguments: Any
     ) -> tuple[ExecResult, bool]:
         """Run a command in a view. `stdin` starts with the command and a NUL. Return its result, and whether its box
-        ended with it."""
+        ended with it. The helper keeps to `timeout_s`. If it does not answer, the provider ends it, but later than any
+        save that holds it up."""
         mark = new_id()
         self._last = time.monotonic()
         try:
             result = await self.sandbox.exec(
-                HELPER, stdin=_request("run", {**arguments, "mark": mark}) + stdin, on_output=on_output
+                HELPER,
+                stdin=_request("run", {**arguments, "timeout_s": timeout_s, "mark": mark}) + stdin,
+                timeout_s=None if timeout_s is None else timeout_s + SAVE_LIMIT_S,
+                on_output=on_output,
             )
         finally:
             self._last = time.monotonic()
