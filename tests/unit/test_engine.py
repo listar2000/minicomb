@@ -802,3 +802,31 @@ class Size(Base):
     assert "a bug" in first.reason
     mine = checks("False")
     assert (await world.run_one(pipeline)).status == "done"
+
+
+@pytest.mark.parametrize("how", ["kept", "in a task"])
+async def test_a_write_after_the_end_of_a_step_is_not_lost_in_silence(world, how):
+    kept, late = [], []
+
+    @step
+    async def draft(ws):
+        async def write():
+            await asyncio.sleep(0.02)
+            await ws.write("notes.md", "Late.")
+            late.append("written")
+
+        kept.append(ws)
+        if how == "in a task":
+            late.append(asyncio.create_task(write()))
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        if how == "kept":
+            await kept[0].write("notes.md", "Late.")
+            late.append("written")
+        await asyncio.sleep(0.05)
+        return await ws.exists("notes.md")
+
+    item = await world.run_one(pipeline)
+    assert item.value or "written" not in late, (item, late)

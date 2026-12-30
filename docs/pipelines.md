@@ -122,7 +122,7 @@ await gather(translate(ws, "German"), translate(ws, "French"))
 
 Two calls of one step write the same files, so they need a fork each too, or a subfolder each, as in `build(ws.at("apps/1"))`.
 
-Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that reads more than it says raises an error.
+Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that asks for a file that is there, without saying that it sees it, raises an error.
 
 ## Versions and forks
 

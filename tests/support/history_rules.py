@@ -274,7 +274,7 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
     view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
     mark = f"left-{new_id()}"
-    await other.do(left_running("echo >> ticks", "in the background"))
+    await other.do("while [ $SECONDS -lt 300 ]; do echo >> ticks; sleep 0.002; done > /dev/null 2>&1 &")
     for number, how in enumerate(LEFT):
         act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
         await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
@@ -310,8 +310,9 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
             assert await shared.history.files(told.commit) == files, "the commit went on changing"
             assert seen["b"] == File(b"2")
             assert {file.name for file in files} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
-        ticks = (await other.do("wc -l < ticks; sleep 0.3; wc -l < ticks")).stdout.split()
-        assert len(set(ticks)) == 2, "a process of another view ended"
+        more = "[ $(wc -l < ticks) -gt $n ] && echo more && break"
+        goes_on = await other.do(f"n=$(wc -l < ticks); for i in {{1..50}}; do sleep 0.1; {more}; done; true")
+        assert goes_on.stdout == "more\n", "a process of another view ended"
         assert not stranger.done(), "a process that belongs to no view ended"
     finally:
         await cut_off(stranger)
@@ -652,12 +653,17 @@ async def test_the_files_that_patterns_cover(shared, tmp_path):
 async def test_fetching_leaves_out_links_that_lead_away(shared, tmp_path):
     files = {"d/run": RUN, "d/in": Link("e/x"), "d/e/x": "2", "d/none": Link("missing"), f"d/{ODD}": "4"}
     away = {"a": "1", "d/up": Link("../a"), "d/etc": Link("/etc/passwd"), "d/out": Link("../../a")}
+    away |= {"d/whole": Link(".."), "d/e/whole": Link("..")}  # Out of `d` or to `d` itself, and never out of the top.
     at = await commit_of(shared, {**files, **away}, tmp_path / "given")
     for number, (some, folder) in enumerate([(None, "."), (None, "d"), (("e/", "in", "up"), "d"), (("!d/e/",), ".")]):
         to = tmp_path / str(number)
         to.mkdir()
         await shared.history.fetch(at, some, to, folder)
-        assert look_at(to) == model.fetch(shared.trees[at], some, folder)
+        fetched = look_at(to)
+        assert fetched == model.fetch(shared.trees[at], some, folder)
+        if some is None:
+            whole = {name for name in fetched if name.endswith("whole")}
+            assert whole == ({"d/whole", "d/e/whole"} if folder == "." else {"e/whole"})
 
 
 async def test_an_item_that_goes_on_gets_the_commit_that_it_had(maker, tmp_path):

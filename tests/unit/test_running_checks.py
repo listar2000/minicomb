@@ -9,6 +9,7 @@ import pytest
 from minicomb import (
     Check,
     CheckResult,
+    MinicombError,
     Reject,
     check,
     json_matches,
@@ -120,6 +121,25 @@ async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
 
     assert item.value == ["guide: list: there are too few birds", "guide: Two birds."], item.reason
     assert list(item.files) == ["guide/list/birds.md"]
+
+
+async def test_what_is_written_after_the_end_of_a_check_is_refused(world):
+    kept = []
+
+    @check(writes="found.md")
+    async def finds(ws):
+        kept.append(ws)
+        await ws.write("found.md", "Two birds.")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [finds])
+        with pytest.raises(MinicombError, match="has ended"):
+            await kept[0].write("found.md", "Three birds.")
+        return await ws.read("found.md")
+
+    item = await world.run_one(pipeline)
+    assert item.value == "Two birds.", item.reason
 
 
 async def test_an_unreadable_file_is_a_problem_also_in_a_task_group(world):
