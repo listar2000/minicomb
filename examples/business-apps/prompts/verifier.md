@@ -2,7 +2,7 @@
 
 Somebody gets the request in `request.md` and does it with the app in `app/`, by calling its functions with the command `tool`. If the request asks for information, they write it to `/work/answer.json`. Write the program that decides whether the request was done. No person and no model looks at the result after it, so what it says is final.
 
-Write `tests/verify.py` with this function. Leave the other files as they are.
+Write `tests/verify.py` with this function.
 
 ```python
 def verify_task_completion(initial_db_path: str, final_db_path: str, final_answer: dict) -> dict:

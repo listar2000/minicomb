@@ -1,13 +1,13 @@
 """Turn a question about how a system fails into the idea for a programming task on an emulated cloud."""
 
-import json
 from pathlib import Path
 
 from checks import each_quote_is_in_its_source, only_uses_what_works
 
-from minicomb import Agent, Reject, Rubric, json_matches, step, unchanged
+from minicomb import Agent, Reject, Rubric, json_matches, step
 
 HERE = Path(__file__).parent
+MADE = ["idea.json", "README.md", "sources/"]
 
 researcher = Agent("researcher")
 
@@ -24,28 +24,27 @@ worth_building = Rubric(
     points=4,
     minimum_each=2,
     minimum_total=14,
-    reading=["idea.json", "README.md", "sources/", "seed.json", "emulator.json"],
+    sees=[*MADE, "seed.json", "emulator.json"],
 )
 
 
-@step(needs="seed.json", makes=["idea.json", "README.md", "sources/"])
+@step(writes=MADE)
 async def find_task(ws) -> dict:
-    seed = ws.json("seed.json")
+    seed = await ws.json("seed.json")
     if not seed.get("question") or not seed.get("links"):
         raise Reject("seed.json needs a question, and links to start from")
-    ws.copy(HERE / "emulator.json", "emulator.json")
-    ws.copy(HERE / "idea.schema.json", "idea.schema.json")
+    await ws.copy(HERE / "emulator.json")
+    await ws.copy(HERE / "idea.schema.json")
 
     work = await researcher.work(
         ws,
         (HERE / "research.md").read_text(),
-        makes=["idea.json", "README.md", "sources/"],
+        writes=MADE,
         until=[
-            unchanged(ws, "seed.json", "emulator.json"),
-            json_matches("idea.json", json.loads(ws.read("idea.schema.json"))),
+            json_matches("idea.json", await ws.json("idea.schema.json")),
             each_quote_is_in_its_source,
             only_uses_what_works,
             worth_building,
         ],
     )
-    return {"task": ws.json("idea.json")["task"]["title"], "attempts": work.attempts}
+    return {"task": (await ws.json("idea.json"))["task"]["title"], "attempts": work.attempts}
