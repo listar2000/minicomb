@@ -87,8 +87,10 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
         the one that is left when an agent changes its harness."""
         if "defaultThinkingLevel" in agent.options:
             raise SettingsError('Claude Code has no setting "defaultThinkingLevel"; its own is effortLevel')
-        # On Bedrock it uses an API that other models do not have. An ARN does not say which model it is.
-        if provider.service == "bedrock" and not agent.model.startswith("arn:") and "anthropic" not in agent.model:
+        # On Bedrock it uses an API that other models do not have. Their IDs begin with a company, as in `openai.gpt-6`.
+        # It also takes names of its own, such as `opus` and `claude-haiku-5-5`, and an ARN, which can be any model.
+        known = any(name in agent.model for name in ("anthropic.", "claude", "arn:"))
+        if provider.service == "bedrock" and "." in agent.model and not known:
             raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:

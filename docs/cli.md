@@ -16,7 +16,7 @@ Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. I
 | `--redo STEP` | Do not reuse this step's saved calls, and run again each item that called it. An item that was done has no results until it is done again. It can be repeated. |
 | `--dry` | Load the pipeline and the settings, see that there are items and that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them, and start nothing. With `--out`, it also says which items would run in that record. |
 
-Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake: a name in the settings that is much like one in the pipeline, or an agent, LLM or sandbox that the settings do not have. It knows the agents and LLMs whose names are written in the pipeline's own file. The run starts anyway.
+Before a run starts, and with `--dry`, a `note:` points out what is probably a mistake: a name in the settings that is much like one in the pipeline, an agent, LLM or sandbox that the settings do not have, or a model of an agent that its service does not list. It knows the agents and LLMs whose names are written in the pipeline's own file. The run starts anyway.
 
 Running the same command again resumes the run. It says first how many items run and how many stay as they are, and which results `--redo` takes away:
 

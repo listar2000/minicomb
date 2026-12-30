@@ -34,7 +34,7 @@ An address like `http://127.0.0.1:8317/v1` means the machine that calls it, and 
 | A [solver](../harbor.md) with Harbor's `terminus-2` | Your machine | Works |
 | A solver with most other agents of Harbor, such as `codex` | Its sandbox | A run does not start |
 
-For an agent in a sandbox, the proxy needs an address that the sandbox can reach. Use HTTPS there and a long key, because everybody who has the key can use up your plan. The key is also [in the sandbox](../harnesses/README.md#the-key).
+For an agent in a sandbox, the proxy needs an address that the sandbox can reach. With Docker Desktop, that is [`http://host.docker.internal:8317/v1`](https://docs.docker.com/desktop/features/networking/networking-how-tos/) for a proxy on your machine. A sandbox in the cloud needs a public address. Use HTTPS there and a long key, because everybody who has the key can use up your plan. The key is also [in the sandbox](../harnesses/README.md#the-key).
 
 ## Which API it needs
 

@@ -8,8 +8,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from minicomb.engine.plugins import Plugins
 from minicomb.engine.step import Step
-from minicomb.errors import misspelling_of
+from minicomb.errors import SettingsError, misspelling_of
 from minicomb.settings import DEFAULT, Settings, misspelt
 
 
@@ -44,6 +45,28 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
     if missing:
         where = "" if file.exists() else f"; there is no {file} here"
         found.append(f"{source.name} uses {', '.join(missing)}, which the settings do not have{where}")
+    return found
+
+
+async def doubts_about_models(settings: Settings) -> list[str]:
+    """Models of agents that their service does not seem to have, and services that do not answer.
+
+    The agent may work all the same: its sandbox can reach what this machine cannot, and its harness may ask for the
+    model under another name.
+    """
+    plugins = Plugins(settings)
+    models: dict[str, dict[str, None]] = {}
+    for agent in settings.agents.values():
+        if agent.model and ":" not in settings.provider(agent.provider).use:  # A plug-in of minicomb.
+            models.setdefault(agent.provider, {})[agent.model] = None
+    found = []
+    for alias, used in models.items():
+        provider = plugins.get("provider", alias)
+        try:
+            doubts = (await provider.doubts(used)).values()
+        except SettingsError as error:
+            doubts = [str(error)]
+        found += [f"provider.{alias}: {doubt}" for doubt in dict.fromkeys(doubts)]
     return found
 
 

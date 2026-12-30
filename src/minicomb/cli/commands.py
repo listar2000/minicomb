@@ -21,7 +21,7 @@ from rich.text import Text
 
 from minicomb.cli.data import attempt_data, history_data, run_data
 from minicomb.cli.display import display
-from minicomb.cli.doubts import doubts
+from minicomb.cli.doubts import doubts, doubts_about_models
 from minicomb.cli.output import (
     Phase,
     asked_for,
@@ -309,6 +309,7 @@ def _run(options: argparse.Namespace) -> int:
             with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
             go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
+    doubtful += asyncio.run(doubts_about_models(settings))
     if options.dry:
         plan = asyncio.run(check_run(pipeline, items, settings, out, **chosen))
         print_all(*describe_plan(pipeline.name, plan.items, settings))

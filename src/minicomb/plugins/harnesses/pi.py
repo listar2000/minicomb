@@ -97,10 +97,6 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
 
     session = "session.jsonl"
 
-    asks_like_an_llm = True
-    """It asks a service for the model that the settings name, by chat completions if it does not know the service. So
-    minicomb can find out before a run whether there is such a model."""
-
     def check(self, agent: AgentSettings, provider: ProviderSettings) -> None:
         """Pi ignores a setting that it does not know, so a misspelt one would go unnoticed."""
         for name in agent.options:

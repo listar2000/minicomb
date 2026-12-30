@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from minicomb import MinicombError
+from minicomb import MinicombError, SettingsError
 from minicomb.pipeline.harness import HarnessChat
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
@@ -184,3 +184,13 @@ async def test_on_bedrock_the_program_gets_the_region_and_the_key_and_no_address
     assert environment["CLAUDE_CODE_USE_BEDROCK"] == "1"
     assert (environment["AWS_BEARER_TOKEN_BEDROCK"], environment["AWS_REGION"]) == ("sk-fake-123", "eu-west-1")
     assert not {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} & environment.keys()
+
+
+@pytest.mark.parametrize(
+    "model", ["us.anthropic.claude-opus-5-6-v1:0", "claude-haiku-5-5", "opus", "arn:aws:bedrock:x"]
+)
+def test_on_bedrock_only_a_model_that_is_surely_of_another_company_is_refused(model):
+    bedrock = ProviderSettings("bedrock", use="bedrock")
+    ClaudeCodeHarness().check(AgentSettings(model=model), bedrock)
+    with pytest.raises(SettingsError, match="only with Claude models"):
+        ClaudeCodeHarness().check(AgentSettings(model="us.moonshotai.kimi-k3.1"), bedrock)

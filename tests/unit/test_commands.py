@@ -732,6 +732,22 @@ def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(ca
     assert notes("judge_a", "judge_b", "judge", "painter", "writer", "default") == []
 
 
+def test_an_agents_model_that_its_service_does_not_list_is_pointed_out_but_not_refused(service, capsys):
+    """Claude Code, for example, takes the end off `some/model[1m]` before it asks."""
+    write("lists", "    pass\n")
+
+    def notes(url: str, model: str) -> list[str]:
+        sandbox = '[sandbox.default]\nuse = "tests.support.fakes:FakeSandboxProvider"\n'
+        agent = f'[agent.writer]\nharness = "claude-code"\nmodel = "bird:{model}"\n'
+        Path("minicomb.toml").write_text(f'[provider.bird]\nurl = "{url}"\n{sandbox}{agent}')
+        assert main(["run", "lists.py:pipe", "--dry"]) == 0
+        return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
+
+    unlisted = 'note: provider.bird: it does not list the model "smal"; did you mean "small"?'
+    assert (notes(service, "small"), notes(service, "smal")) == ([], [unlisted])
+    assert "nothing answers at http://127.0.0.1:9/v1" in notes("http://127.0.0.1:9/v1", "small")[0]
+
+
 def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys, monkeypatch):
     assert main(["help"]) == 0
     assert "/docs/pipelines.md" in capsys.readouterr().out

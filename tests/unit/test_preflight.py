@@ -1,14 +1,17 @@
 """Settings that are fine table by table and cannot work together. Each is refused before anything starts."""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from minicomb import Agent, SettingsError, step
+from minicomb.engine.plugins import Plugins
+from minicomb.engine.preflight import check_agent
 from minicomb.engine.runner import check_run
 from minicomb.providers import ProviderSettings
-from minicomb.settings import load_settings
+from minicomb.settings import AgentSettings, Settings, load_settings
 
 HERE = '[provider.proxy]\nurl = "http://127.0.0.1:9/v1"\n'
 PLAIN = '[provider.proxy]\nurl = "http://models.example/v1"\n'
@@ -92,24 +95,25 @@ async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_g
         await check(f'{own}{WRITER}harness = "{harness}"')
 
 
-async def test_a_solver_is_not_checked_as_if_it_were_an_agent_with_the_same_harness(service, monkeypatch):
-    """Harbor's `pi` can use other APIs than minicomb's."""
+async def test_a_solver_may_reach_this_machine_where_harbor_shares_its_network():
     pytest.importorskip("harbor")
-    monkeypatch.setattr(ProviderSettings, "is_here", False)  # Both work in a sandbox, which must seem to reach it.
-    text = f'[provider.proxy]\nurl = "{service}"\n{WRITER}'
-    with pytest.raises(SettingsError, match='it has no model "some/model"'):
-        await check(text)
-    await check(text + 'options = { model_api = "anthropic-messages" }')
+    solver = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
+    await check(solver + 'type = "singularity"')
+    with pytest.raises(SettingsError, match="is not this machine"):
+        await check(solver + 'type = "modal"')
 
 
-async def test_a_model_is_not_refused_when_the_harness_may_ask_for_it_in_another_way(service):
-    """Claude Code takes the end off this ID before it asks."""
-    isolated = '[sandbox.default]\nuse = "tests.support.fakes:FakeSandboxProvider"\n'
-    provider = f'[provider.proxy]\nurl = "{service}"\n'
-    agent = '[agent.writer]\nharness = "claude-code"\nmodel = "proxy:small[1m]"\n'
-    await check(provider + isolated + agent)
-    with pytest.raises(SettingsError, match=r'provider.proxy: it has no model "small\[1m\]"'):
-        await check(provider + isolated + agent.replace("claude-code", "pi"))
+async def test_a_provider_that_only_an_agent_uses_does_not_have_to_answer_this_machine():
+    """Its sandbox may reach more, such as `host.docker.internal` in Docker Desktop."""
+    await check(FAR + WRITER)
+
+
+def test_an_own_harness_may_have_its_model_in_the_sandbox():
+    agent = AgentSettings("writer", harness="my_package:Harness", model="some/model", provider="local")
+    provider = ProviderSettings("local", use="proxy", url="http://localhost:8000/v1")
+    check_agent(agent, provider, Plugins(Settings()))
+    with pytest.raises(SettingsError, match="is not this machine"):
+        check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
 
 
 def judge(url: str, model: str) -> str:
@@ -119,14 +123,15 @@ def judge(url: str, model: str) -> str:
 async def test_a_model_or_a_key_that_the_service_refuses_is_refused(service, monkeypatch):
     await check(judge(service, "small"))
     await check(judge(service, "hidden"))
-    with pytest.raises(SettingsError, match=r'provider.proxy: .*"smal"; did you mean "small"\? .* unknown model'):
+    await check(judge(service, "strict") + "options = { max_tokens = 9 }")
+    with pytest.raises(SettingsError, match=r'provider.proxy: .*"smal"; did you mean "small"\?\n.* unknown model'):
         await check(judge(service, "smal"))
 
     monkeypatch.setenv("PROXY_KEY", "sk-limited")
     await check(judge(service, "hidden"))
     monkeypatch.setenv("PROXY_KEY", "sk-refused")
     with pytest.raises(
-        SettingsError, match=r"provider.proxy: it refuses \"small\". It says: .* 401: wrong key"
+        SettingsError, match=r"provider.proxy: it does not show its list .*\n.* 401: wrong key"
     ) as refused:
         await check(judge(service, "small"))
     assert "sk-refused" not in str(refused.value)

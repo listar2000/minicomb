@@ -74,7 +74,7 @@ class HarborRunner:
         self._job = {"schema_version": 2, **job}
         try:
             # Harbor ignores a key that it does not know, so a misspelled one would go unnoticed.
-            JobConfig.model_validate(self._job, extra="forbid")
+            self._environment = JobConfig.model_validate(self._job, extra="forbid").environment
         except ValidationError as error:
             wrong = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
@@ -91,7 +91,10 @@ class HarborRunner:
             runs_here = not issubclass(AgentFactory.get_agent_class_from_config(config), BaseInstalledAgent)
         except ValueError as error:
             raise SettingsError(f"Harbor says: {error}") from error
-        if provider.is_here and not runs_here:
+        where = self._environment
+        # Singularity shares the network of this machine, and what somebody's own files or code do is not known.
+        may_be_here = where.type == "singularity" or where.import_path or where.extra_docker_compose
+        if provider.is_here and not runs_here and not may_be_here:
             raise SettingsError(
                 f"Harbor runs {solver.harness} in a sandbox, where {provider.url} is not this machine; give the "
                 f'provider "{provider.name}" an address that the sandbox can reach'

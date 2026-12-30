@@ -36,9 +36,11 @@ def load_example(monkeypatch) -> Iterator[Callable[[str], ModuleType]]:
 
 @pytest.fixture
 def service() -> Iterator[str]:
-    """The address of a service that lists the model `small` and also takes `hidden`. It never answers about
-    `slow`, and only shows that it is still there. It refuses the key `sk-refused`, and repeats it, and does not show
-    its list to `sk-limited`."""
+    """The address of a service that lists the model `small`. It also takes `hidden`, and `strict` with `max_tokens`. It
+    never answers about `slow`, and only shows that it is still there.
+
+    It refuses the key `sk-refused`, and repeats it, and does not show its list to `sk-limited`.
+    """
 
     class Service(BaseHTTPRequestHandler):
         def _answer(self, status: int, body: str, kind: str = "application/json") -> None:
@@ -55,7 +57,7 @@ def service() -> Iterator[str]:
 
         def do_POST(self) -> None:
             asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if asked["model"] == "hidden":
+            if asked["model"] == "hidden" or (asked["model"] == "strict" and "max_tokens" in asked):
                 chunk = json.dumps({"choices": [{"delta": {"content": "yes"}, "finish_reason": "stop"}]})
                 self._answer(200, f"data: {chunk}\n\ndata: [DONE]\n\n", "text/event-stream")
             elif asked["model"] == "slow":
