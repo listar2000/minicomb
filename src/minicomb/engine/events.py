@@ -11,6 +11,9 @@ type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 type EventKind = Literal[
     "run_started",  # pipeline: str, only: list[str] that `--only` named, and items and changed: see `Plan`
     "item_started",  # it comes again when the item starts again after `machine_lost`
+    "machine_starting",  # save: str | None, the one that it starts from; without `mounts`, each turn has a machine
+    "machine_started",  # error: str | None, why it did not start; it comes once after each `machine_starting`
+    "machine_saved",  # save: str, seconds: float, how long it took; what the machine had to do then may have waited
     "machine_lost",  # the item's machine ended, so nothing new starts, and then the item starts again
     "calls_gone",  # count: int, of the finished calls and turns that the last save did not have, so they are made again
     "step_started",
@@ -159,6 +162,10 @@ class ItemState(Spent):
     ended_at: float | None = None
     earlier_s: float = 0
     """How long it ran in the earlier runs of the record."""
+    starting: int = 0
+    """How many machines are being started for it now."""
+    from_save: bool = False
+    """Whether the last of these starts from a save, after a loss or in a later run."""
     machines_lost: int = 0
     """How often it started again in this run, because its machine had ended."""
     last_at: float | None = None
@@ -199,8 +206,14 @@ class ItemState(Spent):
                 self.status = "running"
                 self.started_at = self.started_at or event.at
                 self.steps.clear()  # What went on before its machine was lost.
+                self.starting = 0
                 self._problems.clear()
                 self._forget()
+            case "machine_starting":
+                self.starting += 1
+                self.from_save = bool(data["save"])
+            case "machine_started":
+                self.starting = max(self.starting - 1, 0)
             case "machine_lost":
                 self.machines_lost += 1
             case "step_started":
