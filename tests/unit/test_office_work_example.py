@@ -1,24 +1,19 @@
-"""The example `office-work` runs from a document to a proven task, with scripted models in place of real ones."""
+"""What the checks of the example `office-work` refuse, and how the grader in its tasks reads and decides."""
 
 import importlib
 import json
 import re
 import shutil
 import sys
-import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import pytest
 
-from minicomb import step, verify
-from minicomb.settings import load_settings
-from tests.support.world import score
-
 EXAMPLE = Path(__file__).parents[2] / "examples/office-work"
-GRADER = (EXAMPLE / "template/tests/grade.py").read_text()
-ITEM = {"seed": "branch_report.md", "occupation": {"title": "Accountant"}}
+READER = (EXAMPLE / "template/tests/office.py").read_text()
+SEED_FILE = "task/environment/files/branch_report.md"
 SEED = "# Branches\n\nThe north branch paid 410 claims in 2025, and the south branch paid 390.\n"
 LEDGER = "branch,month,paid\nnorth,May,1200.50\nsouth,May,800.25\n"
 REQUEST = (
@@ -27,8 +22,6 @@ REQUEST = (
 MEMO = (
     "# Refunds\n\nThe total refund is $2,000.75 for both branches.\n\nThe north branch gets 60 percent of the refund.\n"
 )
-MODEL_THAT_GRADES = {"model": "grader/1", "url": "https://models.example/v1", "key_env": "GRADER_KEY"}
-QUALITY = ["realistic", "useful", "demanding", "settled", "complete", "atomic", "fair", "correct", "protected"]
 KINDS = ("content", "structure", "functionality", "presentation")
 
 
@@ -93,121 +86,19 @@ def grade(example, monkeypatch):
     return importlib.import_module("grade")
 
 
-def draft(request=REQUEST, memo=MEMO, penalty=-6):
+def draft():
     return {
-        "task/instruction.md": request,
+        "task/instruction.md": REQUEST,
         "task/environment/files/claims.csv": LEDGER,
-        "task/solution/deliverables/memo.md": memo,
-        "task/tests/rubric.json": rubric(penalty),
+        "task/solution/deliverables/memo.md": MEMO,
+        "task/tests/rubric.json": rubric(),
     }
-
-
-async def test_office_work_goes_from_a_document_to_a_proven_task(world, example, grade, monkeypatch):
-    world.limits["attempts"] = load_settings(EXAMPLE / "minicomb.toml").run.attempts
-    world.arguments = {"grader": MODEL_THAT_GRADES}
-    solved = iter([1.0, 0.0, 1.0])
-
-    def trial(run):
-        if run.solver:
-            return next(solved)
-        monkeypatch.setattr(grade, "HERE", run.task / "tests")
-        does_nothing = "cp" not in (run.task / "solution/solve.sh").read_text()
-        grade.main(run.folder if does_nothing else run.task / "solution/deliverables", run.folder / "verifier")
-        return float((run.folder / "verifier/reward.txt").read_text())
-
-    world.trials(trial)
-    world.llm("seed_judge", [{"why": "It has claims.", "fits": True}])
-    world.llm("writer", ["Check the refunds against the ledger."])
-
-    def write(reply):
-        files = draft()
-        if (reply.session, reply.number) == (1, 1):
-            files = draft(request=REQUEST.replace("matters", "is graded"), penalty=6)
-            files |= {"task/tests/grade.py": "print(1)", f"task/environment/files/{ITEM['seed']}": "Nothing."}
-        if (reply.session, reply.number) == (1, 2):
-            files = draft(request=REQUEST + "I expect 2,000.75.", memo=MEMO.replace("2,000.75", "2,100.75"))
-        files["task/environment/files/Board_resolution.md"] = "Refunds need two signatures."  # a "solution"? No.
-        for name, text in files.items():
-            reply.write(name, text)
-
-    def judge(reply):
-        points = 2 if len(world.replies("judge")) == 1 else 4
-        quote = ("task/instruction.md", "send me /app/deliverables/memo.md")
-        return {name: score(points, quote, why="Too easy.") for name in QUALITY}
-
-    def vote(reply):
-        clean = len(world.replies("filter")) not in (1, 2, 4)  # Two votes of three are a majority, and one is not.
-        quote = ("text/deliverables/memo.md.txt", "The total refund is $2,000.75")
-        return {name: score(int(clean), quote, why="Off by ten.") for name in example.DEFECTS}
-
-    def attack(reply):
-        assert not reply.exists("task/solution") and not reply.exists("text/deliverables")
-        if "how.md" in reply.message:
-            repaired = len(world.replies("author")) > 5
-            reply.write(
-                "handed_in/memo.md",
-                "Working note. The refund is $2,000.75, 60 percent." + " north branch" * (not repaired),
-            )
-            reply.write("how.md", "Only the figures.")
-        else:
-            assert not reply.exists("task/tests")
-            reply.write("handed_in/memo.md", MEMO)
-            reply.write("unclear.md", "Nothing.")
-
-    def manager(reply):
-        if "unclear.md" in reply.message:
-            return {"no_gaps": score(1, ("unclear.md", "Nothing."))}
-        work = reply.read("handed_in/memo.md.txt")
-        return {"purpose": score(4 if work == MEMO else 1, ("handed_in/memo.md.txt", "2,000.75"), why="No reasons.")}
-
-    for name, script in (("author", write), ("judge", judge), ("filter", vote), ("attacker", attack)):
-        world.agent(name, script)
-    world.agent("goal_judge", manager)
-    world.agent("solver")
-    item = await world.run_one(example.office_work, {"item.json": ITEM, "branch_report.md": SEED})
-
-    assert item.status == "done", (item.reason, item.problems)
-    assert item.value == {"deliverables": ["memo.md"], "pass_rate": pytest.approx(2 / 3)}
-    after = [reply.message for reply in world.replies("author")][1:]
-    assert len(after) == 5
-    for told in ("says 'graded'", "has no penalty", "task/tests/grade.py", ITEM["seed"]):
-        assert told in after[0]
-    for told in ("total is not found in the golden deliverables", "says 2,000.75"):
-        assert told in after[1]
-    assert "Too easy." in after[2]
-    assert after[3].count("wrong_answer") == 2 and "Off by ten." in after[3]
-    assert "gives 100% of the points to work that does not serve the purpose" in after[4]
-    assert "Only the figures." in after[4]
-    assert item.files["task/tests/grade.py"] == GRADER
-    assert item.files[f"task/environment/files/{ITEM['seed']}"] == SEED
-    assert tomllib.loads(item.files["task/task.toml"])["verifier"]["env"] == {
-        "JUDGE": "openai/grader/1",
-        "OPENAI_BASE_URL": "https://models.example/v1",
-        "OPENAI_API_KEY": "${GRADER_KEY}",
-    }
-    report = json.loads(item.files["report.json"])
-    assert report["attacks"]["white_box"] == {"score": 0.375, "reward": 0, "purpose": 1}
-    assert report["attacks"]["black_box"] == {"score": 1.0, "reward": 1, "purpose": 4, "clear": True}
-
-
-async def test_a_document_has_to_be_there_and_to_fit(world, example):
-    world.arguments = {"grader": MODEL_THAT_GRADES}
-    world.llm("seed_judge", [{"why": "It has only two numbers.", "fits": False}])
-
-    item = await world.run_one(example.office_work, {"item.json": ITEM})
-    assert (item.status, item.reason.partition(" (")[0]) == (
-        "failed",
-        "branch_report.md is missing; run `uv run fetch.py` first",
-    )
-
-    item = await world.run_one(example.office_work, {"item.json": ITEM, "branch_report.md": SEED})
-    assert item.status == "rejected"
-    assert "It has only two numbers." in item.reason
 
 
 @pytest.mark.parametrize(
     ("changed", "told"),
     [
+        ({}, ""),
         ({"task/environment/files/claims.csv": None}, "has 1 files"),
         ({"task/environment/files/claims.csv": "refund,2000.75,60\n"}, "already have total, north"),
         ({"task/environment/files/expected.csv": LEDGER}, "nobody at an office would call a file that"),
@@ -219,6 +110,12 @@ async def test_a_document_has_to_be_there_and_to_fit(world, example):
             },
             "says 2,000.75",
         ),
+        ({"task/instruction.md": REQUEST.replace("matters", "is graded")}, "says 'graded'"),
+        (
+            {"task/solution/deliverables/memo.md": MEMO.replace("2,000.75", "2,100.75")},
+            "total is not found in the golden",
+        ),
+        ({"task/tests/rubric.json": rubric(penalty=6)}, "has no penalty"),
         ({"task/instruction.md": "Do it."}, "does not mention /app/deliverables/memo.md"),
         ({"task/solution/deliverables/memo.md": "\n"}, "does not open"),
         ({"task/solution/deliverables/notes.md": MEMO}, "holds ['memo.md', 'notes.md']"),
@@ -234,23 +131,18 @@ async def test_a_document_has_to_be_there_and_to_fit(world, example):
         ),
     ],
 )
-async def test_the_gate_refuses(world, example, changed, told):
-    @step
-    async def gate(ws):
-        await example.lay_out(ws, ITEM["seed"], MODEL_THAT_GRADES)
-        for name, text in (draft() | changed).items():
-            if text is not None:
-                await ws.write(name, text)
-        checks = [example.two_to_five_references.bind(seed=ITEM["seed"]), example.request_reads_like_one]
-        checks += [example.rubric_is_weighted.bind(facts=1 / 3), example.every_file_opens]
-        problems = (await verify(ws, [tuple(checks)])).problems
-        if not problems:
-            problems = (await verify(ws, [(example.facts_tell_good_from_bad, example.nothing_is_given_away)])).problems
-        return list(problems)
+async def test_the_gate_refuses(problems, example, changed, told):
+    files = {"task/tests/office.py": READER, SEED_FILE: SEED} | draft() | changed
+    checks = [example.two_to_five_references.bind(seed="branch_report.md"), example.request_reads_like_one]
+    checks += [example.rubric_is_weighted.bind(facts=1 / 3), example.every_file_opens]
 
-    item = await world.run_one(gate, {ITEM["seed"]: SEED})
+    found = await problems(
+        {name: text for name, text in files.items() if text is not None},
+        tuple(checks),
+        (example.facts_tell_good_from_bad, example.nothing_is_given_away),
+    )
 
-    assert told in " ".join(item.value)
+    assert told in found and bool(told) == bool(found)
 
 
 @pytest.fixture

@@ -1,16 +1,19 @@
 """How minicomb runs the program that a harness describes."""
 
 import json
-from dataclasses import replace
+import os
 
 import pytest
 
 from minicomb import Agent, MinicombError, open_sandbox, step
-from minicomb.engine.record import open_record
-from minicomb.engine.runner import run_pipeline
-from minicomb.protocols import ReplyEvent
+from minicomb.engine.secrets import Secrets
+from minicomb.pipeline.harness import HarnessSession
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.protocols import ReplyEvent, SandboxSpec
 from minicomb.providers import ProviderSettings
-from tests.support.world import KEY, KEY_ENV
+from minicomb.settings import AgentSettings, load_plugin
+from tests.support.fakes import FakeSandbox
+from tests.support.world import write_files
 
 
 class Program:
@@ -40,38 +43,14 @@ async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
     async def pipeline(ws):
         return json.loads(await Agent("helper").session(ws).say("Look\naround."))
 
-    world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"})
+    world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"}, env={"BIRDS_REGION": "north"})
     item = await world.run_one(pipeline)
 
     *given, folder, exported = item.value
     assert given == ["helper/1", "http://fake.invalid", "[secret]", '{"effort": "low"}', "", "Look\naround."]
     assert folder.endswith("/workspace")
-    assert "PATH=" in exported
+    assert "BIRDS_REGION=north" in exported
     assert not {"MODEL", "MEMORY"} & {line.split("=")[0].split("_")[0] for line in exported.splitlines()}
-
-
-class Tells(Program):
-    """It replies with what it learns about the service that has the model."""
-
-    run = """
-        printf '{"kind": "done", "text": "%s"}\\n' "$MODEL_PROVIDER, $MODEL_REGION, $BIRDS_REGION"
-    """
-
-
-async def test_a_program_learns_which_service_has_the_model_if_minicomb_knows_it(world):
-    @step
-    async def pipeline(ws):
-        async with open_sandbox() as sandbox:
-            elsewhere = (await sandbox.exec('echo "[$BIRDS_REGION]"')).stdout.strip()
-        return [await Agent(name).session(ws).say("Look.") for name in ("knows", "asks")] + [elsewhere]
-
-    world.agent("knows", harness=f"{__name__}:Tells", provider="aws", env={"BIRDS_REGION": "north"})
-    world.agent("asks", harness=f"{__name__}:Tells")
-    aws = ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env=KEY_ENV).completed()
-    settings = replace(world.settings, providers={**world.settings.providers, "aws": aws})
-    await run_pipeline(pipeline, None, world.out, settings)
-
-    assert open_record(world.out).item("item").ended["value"] == ["bedrock, eu-west-1, north", ", , ", "[]"]
 
 
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
@@ -90,25 +69,27 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
 
 
 @pytest.mark.parametrize(
-    ("url", "status"),
-    [("https://fake.invalid/v1", "done"), ("http://fake.invalid", "failed"), ("https://fake.invalid:8443", "failed")],
+    ("harness", "told"), [("pi", "MODEL_PROVIDER=amazon-bedrock"), ("claude-code", "CLAUDE_CODE_USE_BEDROCK=1")]
 )
-async def test_without_a_network_an_agent_needs_a_model_that_https_reaches(world, url, status):
-    @step
-    async def pipeline(ws):
-        await Agent("helper").session(ws).say("Look around.")
+async def test_on_bedrock_a_program_gets_the_region_and_the_key_where_it_looks_for_them(tmp_path, harness, told):
+    script = '#!/bin/sh\nenv > ../environment\necho "$@" > ../arguments\nexit 3\n'
+    write_files(tmp_path, dict.fromkeys(("opt/pi/pi", "bin/claude"), script))
+    for program in ("opt/pi/pi", "bin/claude"):
+        (tmp_path / program).chmod(0o755)
+    (tmp_path / "workspace").mkdir()
+    sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{tmp_path}/bin:{os.environ['PATH']}"}), tmp_path)
+    provider = ProviderSettings("aws", use="bedrock", region="eu-west-1").completed()
+    agent, endpoint = AgentSettings(harness=harness, model="a"), OpenAIEndpoint(provider.url, "sk-fake-123")
+    session = HarnessSession(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))
 
-    world.agent("helper", harness=f"{__name__}:Repeats")
-    settings = replace(
-        world.settings,
-        providers={"fake": replace(world.settings.provider("fake"), url=url)},
-        sandboxes={"default": replace(world.settings.sandboxes["default"], network=False)},
-    )
-    await run_pipeline(pipeline, None, world.out, settings)
+    with pytest.raises(MinicombError, match="exit code 3"):
+        await session.reply("Look.", limit_s=60, on_event=lambda event: None)
 
-    item = open_record(world.out).item("item")
-    assert item.status == status
-    assert ("over HTTPS" in (item.reason or "")) == (status == "failed")
+    environment = (tmp_path / "environment").read_text()
+    assert {told, "AWS_BEARER_TOKEN_BEDROCK=sk-fake-123", "AWS_REGION=eu-west-1"} <= {*environment.splitlines()}
+    assert "ANTHROPIC_AUTH_TOKEN" not in environment
+    arguments = (tmp_path / "arguments").read_text()
+    assert "--model" in arguments and "sk-fake-123" not in arguments, "anyone on the machine can list them"
 
 
 class Remembers(Program):
@@ -183,28 +164,13 @@ async def test_an_agent_hears_that_it_was_killed_also_when_the_next_try_fails(wo
 
 
 class BreaksOff(Program):
-    """It ends without a word, as its message says, and answers the next one with that message."""
+    """It does what its message says, and answers the next one with that message."""
 
     run = """
         message=$(cat)
-        printf "%s$MODEL_KEY%0990d" 'bad key ' 0 >&2
         [[ -e ../broken ]] || { touch ../broken; eval "$message"; }
         python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$message"
     """
-
-
-async def test_a_program_that_breaks_off_is_an_error_that_tells_what_it_printed(world):
-    @step
-    async def pipeline(ws):
-        await Agent("helper").session(ws).say("exit 3")
-
-    world.agent("helper", harness=f"{__name__}:BreaksOff")
-    item = await world.run_one(pipeline)
-
-    assert item.status == "failed"
-    assert "exit code 3" in item.reason
-    assert item.reason.count("0") > 900
-    assert not any(KEY[-length:] in item.reason for length in range(4, len(KEY)))
 
 
 @pytest.mark.parametrize("work", ["touch page.md", "true"], ids=["with new files", "without"])

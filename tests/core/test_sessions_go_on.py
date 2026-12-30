@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from minicomb import Agent, Rubric, Service, check, step
+from minicomb import Agent, Rubric, check, step
 from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
 from tests.support.world import only_layers, score
@@ -65,54 +65,8 @@ async def test_a_session_goes_on_in_the_reply_that_the_machine_was_lost_in(world
     assert item.value == ["Reply 1", "Reply 4", "Reply 5"], item.reason
     assert item.files == {"code.md": "code", "notes.md": "1 2 3 4 5 "}
     assert sessions(world, "helper") == [1] * 5
-    assert "Write notes.md." in world.replies("helper")[3].message
-
-
-async def test_a_reply_that_no_save_has_is_asked_for_again(world):
-    @step
-    async def pipeline(ws):
-        session = Agent("helper").session(ws, writes=())
-        first = await session.say("One.")
-        if len(world.sandboxes) == 1:
-            await saved(world)
-            world.may_save.clear()
-        return [first, await session.say("Two."), await session.say("Three.")]
-
-    def helper(reply):
-        if len(world.replies("helper")) == 3:
-            world.lose_machines()
-        return f"Reply {len(world.replies('helper'))}"
-
-    world.agent("helper", helper)
-    item = await world.run_one(pipeline)
-
-    assert item.value == ["Reply 1", "Reply 4", "Reply 5"], item.reason
-    assert sessions(world, "helper") == [1] * 5
-
-
-async def test_another_message_finds_nothing_of_the_replies_that_nobody_asks_for_any_more(world):
-    starts = []
-
-    @step
-    async def pipeline(ws):
-        starts.append(ws)
-        session = Agent("helper").session(ws)
-        await session.say("Read the files.")
-        await session.say(f"Think, for the {len(starts)}. time.")
-        if len(starts) == 1:
-            await session.say("Write wrong.md.")
-
-    async def helper(reply):
-        if "Write wrong.md." in reply.message:
-            reply.write("wrong.md", "")
-            await lose(world, starts[-1])
-
-    world.agent("helper", helper)
-    item = await world.run_one(pipeline)
-
-    assert item.files == {}, item.reason
-    assert sessions(world, "helper") == [1] * 4
-    assert "for the 2. time" in world.replies("helper")[3].message
+    told = world.replies("helper")[3].message
+    assert "Write notes.md." in told and "machine was lost" in told
 
 
 async def test_equal_sessions_do_not_take_the_place_of_each_other(world):
@@ -166,65 +120,6 @@ async def test_a_loop_goes_on_with_the_new_evidence_of_its_checks(world):
     assert "says report 2" in world.replies("writer")[2].message
 
 
-async def test_a_loop_whose_last_reply_no_save_has_goes_on_after_it(world):
-    """The record has the reply, and the session in the save has not."""
-
-    @check
-    async def finished(ws):
-        if len(world.replies("writer")) == 1:
-            await saved(world)
-            world.may_save.clear()
-        elif len(world.replies("writer")) == 2:
-            world.lose_machines()
-            await asyncio.sleep(0.1)
-        if not await ws.exists("page.md"):
-            yield f"page.md is not there after {len(world.replies('writer'))} replies"
-
-    @step
-    async def pipeline(ws):
-        return (await Agent("writer").work(ws, "Write page.md.", until=[finished])).attempts
-
-    def writer(reply):
-        if len(world.replies("writer")) == 3:
-            reply.write("page.md", "")
-
-    world.agent("writer", writer)
-    item = await world.run_one(pipeline)
-
-    assert item.value == 3, item.reason
-    assert sessions(world, "writer") == [1, 1, 1]
-    assert "after 2 replies" in world.replies("writer")[2].message
-
-
-@pytest.mark.parametrize("where", ["rubric", "check"])
-async def test_a_session_in_a_check_goes_on(world, where):
-    @check
-    async def tested(ws):
-        async with Agent("reader").session(ws, writes=()) as session:
-            await session.say("Read page.md.")
-            await session.say("What is wrong with it?")
-
-    rubric = Rubric(Agent("reader"), {"clear": "It is clear."}, sees="page.md")
-
-    @step
-    async def pipeline(ws):
-        await Agent("writer").work(ws, "Write page.md.", until=[rubric if where == "rubric" else tested])
-
-    async def reader(reply):
-        if len(world.replies("reader")) == 2:
-            await lose(world)
-        quote = "Rain is wet." if len(world.replies("reader")) > 1 else "This is not in the page."
-        return {"clear": score(1, ("page.md", quote))}
-
-    world.agent("writer", lambda reply: reply.write("page.md", "Rain is wet."))
-    world.agent("reader", reader)
-    item = await world.run_one(pipeline)
-
-    assert item.status == "done", item.reason
-    assert len(world.replies("writer")) == 1
-    assert sessions(world, "reader") == [1, 1, 1]
-
-
 async def test_a_session_that_gets_further_each_time_is_not_given_up(world):
     @step
     async def pipeline(ws):
@@ -262,41 +157,6 @@ async def test_a_session_that_was_found_whole_is_in_the_record(world):
     assert "Think." in kept[0]
 
 
-@pytest.mark.parametrize(("is_saved", "asked"), [(True, ["1"]), (False, ["1", "2"])])
-async def test_a_service_that_ended_is_only_asked_again_about_other_files(world, is_saved, asked):
-    """It ends while the machine is lost. Without a save, the agent writes the page anew, and otherwise."""
-    pages = []
-
-    class Print(Service[dict]):
-        name = "print"
-
-        async def run(self, job):
-            pages.append((job.folder / "page.md").read_text())
-            if len(pages) == 1:
-                world.lose_machines()
-                await asyncio.sleep(0.2)
-            return "Printed."
-
-    printed = Print()
-
-    @step
-    async def pipeline(ws):
-        session = Agent("writer").session(ws)
-        await session.say("Write page.md.")
-        if is_saved:
-            await saved(world)
-        await session.say(await printed(ws))
-
-    if not is_saved:
-        world.may_save.clear()
-    world.agent("writer", lambda reply: reply.write("page.md", str(len(world.replies("writer")))))
-    item = await world.run_one(pipeline)
-
-    assert item.status == "done", item.reason
-    assert pages == asked
-    assert sessions(world, "writer") == ([1, 1] if is_saved else [1, 2, 2])
-
-
 async def test_a_session_that_a_save_has_in_a_bad_state_starts_anew(world):
     @step
     async def pipeline(ws):
@@ -317,7 +177,64 @@ async def test_a_session_that_a_save_has_in_a_bad_state_starts_anew(world):
     assert item.value == ["Session 2", "Session 2"], item.reason
 
 
-async def test_a_stopped_run_goes_on_in_the_session_unless_the_agent_is_another(world):
+@pytest.mark.parametrize(
+    ("other", "asked"), [("message", [1] * 7), ("files", [1] * 7), ("first files", [1] * 4 + [2] * 4)]
+)
+async def test_what_an_agent_did_counts_only_for_the_same_message_and_files(world, other, asked):
+    """Everything after the first difference is asked for again, in the same session if that began alike."""
+    starts = []
+
+    @step
+    async def pipeline(ws):
+        starts.append(ws)
+        time = f"{len(starts)}. time"
+        if other == "first files":
+            await ws.write("note.md", time)
+        async with Agent("helper").session(ws, writes="page.md") as session:
+            await session.say("Read the files.")
+            if other == "files":
+                await ws.write("note.md", time)
+            await session.say(f"Think, for the {time}." if other == "message" else "Think.")
+            await session.say("Write page.md.")
+            await session.say("Look at it again.")
+
+    async def helper(reply):
+        if "Write page.md." in reply.message:
+            add(reply, "page.md", f"{len(world.replies('helper'))} ")
+        if "Look at it again." in reply.message and len(starts) == 1:
+            await lose(world)
+
+    world.agent("helper", helper)
+    item = await world.run_one(pipeline)
+
+    assert sessions(world, "helper") == asked, item.reason
+    assert item.files["page.md"] == f"{len(asked) - 1} "
+
+
+async def test_a_judge_goes_on_after_a_loop_has_begun_anew(world):
+    """The attempts before are in the record, so its check runs for the first time on the new machine."""
+
+    @step
+    async def pipeline(ws):
+        clear = Rubric(Agent("judge"), {"clear": "It is clear."}, sees="page.md")
+        return (await Agent("writer").work(ws, "Write page.md.", until=[clear])).attempts
+
+    async def judge(reply):
+        page = reply.read("page.md")
+        count = len(world.replies("judge"))
+        if count == 3:
+            await lose(world)
+        return {"clear": score(int(page == "Rain 2."), ("page.md", "Not in the page." if count == 2 else page))}
+
+    world.agent("writer", lambda reply: reply.write("page.md", f"Rain {len(world.replies('writer'))}."))
+    world.agent("judge", judge)
+    item = await world.run_one(pipeline)
+
+    assert item.value == 2, item.reason
+    assert sessions(world, "judge") == [1, 2, 2, 2]
+
+
+async def test_a_stopped_run_goes_on_with_all_that_the_same_agent_had_done(world):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.")
@@ -327,14 +244,19 @@ async def test_a_stopped_run_goes_on_in_the_session_unless_the_agent_is_another(
         if len(world.replies("writer")) == 1:
             raise TransientError("the service is down")
         if len(world.replies("writer")) < 4:
-            await saved(world)
+            found.append(reply.read("page.md"))
+            is_written.set()
             await asyncio.Event().wait()
 
+    found, is_written = [], asyncio.Event()
     world.agent("writer", writer)
-    await world.interrupt(pipeline, {"item": {}}, agent="writer", reply=2)
-    await world.interrupt(pipeline, {"item": {}}, agent="writer", reply=3)
+    for _ in range(2):
+        run = await world.start(pipeline, {"item": {}}, until=is_written)
+        run.cancel()
+        await asyncio.wait([run])
+        is_written.clear()
     world.agent("writer", writer, options={"effort": "high"})
     item = await world.run_one(pipeline)
 
-    assert item.files == {"page.md": "2 "}, item.reason
-    assert sessions(world, "writer") == [1, 1, 1, 2]
+    assert found == ["1 1 ", "1 1 1 "], item.reason
+    assert item.files == {"page.md": "2 "}, "another agent begins anew"

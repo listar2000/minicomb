@@ -130,7 +130,7 @@ def _rows(parts: Sequence[Part], now: float, width: int) -> list[list[Text]]:
             line.append_text(pad(cell, size, right=n in (1, 5, 6))).append(" " if n == 0 else "   ")
         fits = not row[-1] or row[-1].cell_len <= beside
         if fits:
-            line.append_text(row[-1])
+            line.append_text(cut(row[-1], beside))
         line.rstrip()
         lines.append(line)
         if not fits and row[-1].plain != "passed":  # The mark says that already.
