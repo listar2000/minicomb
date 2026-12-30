@@ -8,7 +8,7 @@ import pytest
 
 from minicomb.engine import line
 from minicomb.engine.copies import Copies
-from minicomb.engine.history import new_id
+from minicomb.engine.history import Committed, new_id
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
@@ -160,6 +160,15 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
         assert not any(KEY.encode() in content for content in contents)
 
 
+async def test_a_file_can_have_the_text_that_a_link_leads_to(start):
+    """The two have the same hash, and contents are found by theirs."""
+    ws = await start({"link": Path("a"), "a": "A", "d/link": Path("a")})
+    await ws.write("text", "a")
+    await ws.copy("link", "second")
+    assert (await ws.run("cat text second", sees=None)).stdout == "aA"
+    assert await ws.version.read("text") == "a"
+
+
 # Many small files
 
 
@@ -297,6 +306,31 @@ async def test_calls_that_start_together_start_from_the_same_files(start):
     await asyncio.gather(*(call(name) for name in "bcd"), ws.write("e", "e"))
     assert seen == [["a"]] * 3
     assert await files_of(ws) == {"a": "1", "b": "b", "c": "c", "d": "d", "e": "e"}
+
+
+async def test_calls_that_are_reused_together_start_from_the_same_files_too(start):
+    """Reusing a call may take no time at all. If the next one then started from what it landed, it would have another
+    key, and its agent would work again."""
+    ws = await start({"a": "1"})
+    ended = []
+    for name in "bcd":
+        mine = await line.branch(ws)
+        await mine.write(name, name)
+        ended.append(await line.commits(mine))
+    history = ws.line.item.commits.history.history
+    land, seen = history.land, []
+
+    async def land_at_once(onto, base, end, id, **limits):
+        return Committed(end) if onto == base else await land(onto, base, end, id, **limits)
+
+    async def call(base, end):
+        seen.append(await line.digest(await line.branch(ws)))
+        await line.land_commits(ws, base, end)
+
+    history.land = land_at_once
+    await asyncio.gather(*(call(*commits) for commits in ended))
+    assert len(seen) == 3 and len(set(seen)) == 1
+    assert await ws.files() == ["a", "b", "c", "d"]
 
 
 async def test_writes_and_landings_at_once_all_count(start):
