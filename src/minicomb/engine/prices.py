@@ -16,9 +16,10 @@ from minicomb.protocols import Usage
 if TYPE_CHECKING:
     from genai_prices.types import MatchLogic
 
-_THINKING = re.compile(r"(\(.*\)|\[.*\]|-(minimal|low|medium|high|xhigh))$")
+_THINKING = re.compile(r"(\(.*\)|\[.*\]|@default|-(minimal|low|medium|high|xhigh))$")
 """What some services add to the ID of a model to say how it is asked, as in `gemini-4-neon-high`. It changes how many
-tokens the model writes, and not their price. `-max` is missing, because other models have it in their own name."""
+tokens the model writes, and not their price. Google has `@default` behind the models of other companies. `-max` is
+missing, because other models have it in their own name."""
 
 _SHORT = 1_000_000
 """A sum is priced as if each of its requests were this many times smaller, so that none counts as a long one."""
@@ -27,7 +28,7 @@ _SHORT = 1_000_000
 _REGION = re.compile(r"^(regional|global|us|us-gov|eu|apac|au|ca|jp|in)\.")
 _VERSION = re.compile(r"-v?\d+:\d+$|-v\d+$")
 """What Amazon puts around the name of a model."""
-_SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct|default))+$")
+_SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct))+$")
 """What a model may or may not have at the end of its name, such as a date."""
 
 
@@ -85,5 +86,5 @@ def _names(model: str) -> list[str]:
     With a `~`, as in `~google/gemini-flash-latest`, OpenRouter chooses the model. What is left may then name another
     model of the company.
     """
-    names = [model] if model.startswith("~") else [model, model.rpartition("/")[2]]
+    names = [model] if "~" in model else [model, model.rpartition("/")[2]]
     return list(dict.fromkeys([*names, *(_THINKING.sub("", name) for name in names)]))
