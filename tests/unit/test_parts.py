@@ -17,7 +17,7 @@ from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page, problem_lines
 from minicomb.cli.text import needed_in_all
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.history import Did, History, Part, Turn
+from minicomb.engine.parts import Did, Part, Parts, Turn
 from minicomb.engine.record import open_record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.harbor import solve
@@ -31,7 +31,7 @@ def is_long(ws):
 
 
 def parts_of(world: World) -> list[Part]:
-    return History("item", open_record(world.out).events()).parts
+    return Parts("item", open_record(world.out).events()).parts
 
 
 def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -79,7 +79,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
     await world.run_one(pipeline)
 
     events = open_record(world.out).events()
-    parts = History("item", events).parts
+    parts = Parts("item", events).parts
     item = fold(events).items["item"]
 
     assert list(map(told, parts)) == [
@@ -458,7 +458,7 @@ def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on(died)
     end = [] if died else [("step_ended", {"outcome": "failed"}), ("run_ended", {})]
     again = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 2, **ATTEMPT})]
     found = ("checks_ended", {"passed": True, "problems": [], "results": []})
-    parts = History("a", events_of(RUN, *BEGUN, *end, RUN, *again, found)).parts
+    parts = Parts("a", events_of(RUN, *BEGUN, *end, RUN, *again, found)).parts
 
     assert [(part.number, part.run, part.attempt, part.outcome) for part in parts] == [
         (1, 1, 1, "stopped"),
@@ -485,7 +485,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
     item = fold(events).items["a"]
 
     for width, height in ((40, 14), (100, 24), (200, 60)):
-        page = live_item_page(item, History("a", events).parts, 0, width, height)
+        page = live_item_page(item, Parts("a", events).parts, 0, width, height)
         assert len(page) <= height
         assert max(line.cell_len for line in page) <= width
         assert page[-1].plain == "  0:50   → bash: ls 49", "how long after its start"
@@ -494,7 +494,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
 
 def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
     events = events_of(RUN, *BEGUN, TURN)
-    item, parts = fold(events).items["a"], History("a", events).parts
+    item, parts = fold(events).items["a"], Parts("a", events).parts
     assert "quiet for" not in "\n".join(plain(live_item_page(item, parts, 200, 80, 24)).splitlines())
     assert "quiet for 16:35" in "\n".join(plain(live_item_page(item, parts, 1000, 80, 24)).splitlines())
     narrow = plain(live_item_page(item, parts, 1000, 24, 24)).splitlines()
@@ -512,7 +512,7 @@ def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
 )
 def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, shown):
     events = events_of(RUN, *BEGUN, TURN, ("text", {"text": text}))
-    page = live_item_page(fold(events).items["a"], History("a", events).parts, 0, 80, 24)
+    page = live_item_page(fold(events).items["a"], Parts("a", events).parts, 0, 80, 24)
     assert page[-1].plain.endswith(f"   {shown}")
 
 
@@ -524,7 +524,7 @@ def test_the_page_of_an_item_that_runs_keeps_what_the_agent_before_did_while_the
         ("tool", {"text": "read: a.md"}),
     ]
     events = events_of(RUN, *BEGUN, *turns)
-    item, parts = fold(events).items["a"], History("a", events).parts
+    item, parts = fold(events).items["a"], Parts("a", events).parts
 
     def told(height: int) -> list[str]:
         page = [line.plain for line in live_item_page(item, parts, 0, 80, height)]

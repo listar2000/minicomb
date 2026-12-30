@@ -29,7 +29,7 @@ from minicomb.cli.run_page import (
 )
 from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.history import History
+from minicomb.engine.parts import Parts
 from minicomb.engine.stages import Stages
 
 
@@ -68,7 +68,7 @@ def _draw(
     watch: str = "",
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
-    history = History(item, earlier) if item else None
+    history = Parts(item, earlier) if item else None
     stages = Stages(earlier) if graph else None
     lock = threading.Lock()  # `Live` draws from a thread of its own, so the clock goes on while a pipeline is busy.
     last_width = console.width

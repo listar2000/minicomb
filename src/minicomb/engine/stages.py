@@ -13,7 +13,7 @@ from statistics import median
 from typing import NamedTuple
 
 from minicomb.engine.events import Event, ItemState, Spent, Status
-from minicomb.engine.history import History, Part
+from minicomb.engine.parts import Part, Parts
 
 type Name = tuple[str, str]
 """A step, without the pipeline's own around it, and who works there. Either can be empty."""
@@ -70,13 +70,13 @@ class Stages:
     """What each item of a run did, for reading the stages from it at any time."""
 
     def __init__(self, events: Iterable[Event] = ()) -> None:
-        self._histories: dict[str, History] = {}
+        self._histories: dict[str, Parts] = {}
         for event in events:
             self.apply(event)
 
     def apply(self, event: Event) -> None:
         if event.kind == "run_started":
-            self._histories |= {id: History(id) for id in event.data["items"] if id not in self._histories}
+            self._histories |= {id: Parts(id) for id in event.data["items"] if id not in self._histories}
         for id in [event.item] if event.item else self._histories:
             if id in self._histories:
                 self._histories[id].apply(event)
@@ -131,7 +131,7 @@ def _in_order(ways: Iterable[Sequence[Part]]) -> list[Name]:
     return order
 
 
-def _connect(stages: Mapping[Name, Stage], history: History, way: Sequence[Part]) -> None:
+def _connect(stages: Mapping[Name, Stage], history: Parts, way: Sequence[Part]) -> None:
     """Add how an item went from stage to stage. A run that goes on with it repeats the way up to there, so of all its
     runs the highest number counts."""
     order = {name: n for n, name in enumerate(stages)}

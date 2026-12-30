@@ -13,7 +13,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 
 ## The folders
 
-Six files are shared by everything else: `archive.py`, `errors.py`, `protocols.py`, `providers.py`, `settings.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
+Eight files are shared by everything else: `archive.py`, `errors.py`, `folders.py`, `patterns.py`, `protocols.py`, `providers.py`, `settings.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
 
 | Where | What it holds | What it may import |
 | --- | --- | --- |
@@ -33,6 +33,8 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | --- | --- |
 | `archive.py` | Folders as tar files, for sandbox providers. |
 | `errors.py` | The exceptions that decide how an item ends. |
+| `folders.py` | Plain folders on this computer: list, copy, hash, without following links. |
+| `patterns.py` | What a pattern in `sees` and `writes` covers. |
 | `protocols.py` | What a plug-in implements. |
 | `providers.py` | What a provider needs, and which kinds minicomb knows. |
 | `settings.py` | Reads the settings and makes plug-ins. |
@@ -44,7 +46,8 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/harness.py` | Runs an agent's turns, in the same way for every harness. |
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
-| `engine/history.py` | What an item did, one part after the other, from its events. |
+| `engine/history.py` | What the engine needs of the [history of an item](history.md). |
+| `engine/parts.py` | What an item did, one part after the other, from its events. |
 | `engine/stages.py` | The stages of a pipeline, and how the items move through them, from what they did. |
 | `engine/record.py` | Writes and reads the record. |
 | `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
@@ -78,7 +81,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **A plug-in of minicomb says itself what it cannot work with,** in its method `check`. `engine/preflight.py` has only the rules about several plug-ins, so it stays small.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli/display.py`, `cli/run_page.py`, `cli/graph_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `history.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
+- **`cli/display.py`, `cli/run_page.py`, `cli/graph_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.

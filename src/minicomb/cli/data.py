@@ -11,7 +11,7 @@ from typing import Any
 from minicomb.cli.output import Phase, asked_for, count_left, kept_of, last_attempt, to_resume
 from minicomb.cli.text import MARKS, reason_of
 from minicomb.engine.events import ItemState, RunState, Spent
-from minicomb.engine.history import Part, Turn, spent_by_agent
+from minicomb.engine.parts import Part, Turn, spent_by_agent
 from minicomb.engine.record import Record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.stages import Stage, Stages

@@ -42,7 +42,7 @@ from minicomb.cli.output import (
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
 from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, typed
 from minicomb.engine.events import Event, RunState, fold
-from minicomb.engine.history import History
+from minicomb.engine.parts import Parts
 from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, has_work, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
@@ -516,7 +516,7 @@ def _show(options: argparse.Namespace) -> int:
     if options.item:
         options.item = _id(options.item)
         record.item(options.item, state)  # Raises an error for an unknown one.
-    parts = History(options.item, events).parts if options.item else []
+    parts = Parts(options.item, events).parts if options.item else []
     if options.json:
         now = time.time()
         if options.attempt:
@@ -566,7 +566,7 @@ def _finish(record: Record, item: str | None = None, *, graph: bool = False) -> 
     phase, events = _read(record)
     state = fold(events)
     if item:
-        print_all(*describe_item(record, phase, state, item, History(item, events).parts))
+        print_all(*describe_item(record, phase, state, item, Parts(item, events).parts))
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
     ids = [item] if item else asked_for(state)

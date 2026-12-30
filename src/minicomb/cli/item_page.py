@@ -31,7 +31,7 @@ from minicomb.cli.text import (
     wrap,
 )
 from minicomb.engine.events import ItemState
-from minicomb.engine.history import Part, Turn
+from minicomb.engine.parts import Part, Turn
 from minicomb.engine.shortfall import Shortfall
 
 

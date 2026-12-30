@@ -39,7 +39,7 @@ from minicomb.cli.text import (
     wrap,
 )
 from minicomb.engine.events import ItemState, RunState
-from minicomb.engine.history import Part, spent_by_agent
+from minicomb.engine.parts import Part, spent_by_agent
 from minicomb.engine.record import Command, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
