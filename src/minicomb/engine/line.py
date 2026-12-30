@@ -14,14 +14,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import posixpath
-import shutil
-from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from minicomb.engine import trees
+from minicomb.engine.commits import Commit, Commits
 from minicomb.engine.history import (
     Bring,
     Change,
@@ -49,17 +48,6 @@ from minicomb.workspace import Files, KeptFolder, Ran, Version, Workspace
 _MOST_COLLECTED = 4_000_000
 """How many bytes a line collects before it makes a commit of them."""
 
-_MOST_KEPT = 8_000_000
-"""How many bytes of files that were read or written an item keeps, so that they need not be brought again."""
-
-_MOST_LISTED = 50_000
-"""Of how many files an item keeps what is known about them, in all its commits together."""
-
-_SMALL = 64_000
-"""How large a file may be that is brought along when another one of its folder is read, in bytes."""
-
-_MOST_NEIGHBOURS = 200
-
 
 @dataclass(frozen=True)
 class Command:
@@ -75,171 +63,27 @@ class Command:
 type Run = Callable[[Workspace, Command], Awaitable[Ran]]
 
 
-class _Commit:
-    """A commit that is there, or one that will be made when somebody needs it."""
-
-    def __init__(self, id: CommitId, needs: Sequence[_Commit] = (), *, is_open: bool = False) -> None:
-        self.id = id
-        self.needs = [*needs]
-        """Which commits it is made from, the one that it changes first. Empty once it is there."""
-        self.changes: list[Change] = []
-        self.tree: Tree | None = None
-        """Its files, if they are known and it is not made yet."""
-        self.size = 0
-        """How many bytes its changes hold."""
-        self.is_open = is_open
-        """Whether more changes may be collected in it, because nobody has seen it yet."""
-        self.lock = asyncio.Lock()
-
-
-class _Kept[T]:
-    """The things used last, by a name, as many as fit."""
-
-    def __init__(self, most: int) -> None:
-        self._most = most
-        self._size = 0
-        self._things: OrderedDict[str, tuple[T, int]] = OrderedDict()
-
-    def get(self, name: str) -> T | None:
-        if name not in self._things:
-            return None
-        self._things.move_to_end(name)
-        return self._things[name][0]
-
-    def keep(self, name: str, thing: T, size: int) -> None:
-        if name not in self._things:
-            self._things[name] = thing, size
-            self._size += size
-        while self._size > self._most and len(self._things) > 1:
-            self._size -= self._things.popitem(last=False)[1][1]
-
-
+@dataclass(frozen=True)
 class _Item:
-    """What all lines of an item share: its history, and what is known of it on this computer."""
+    """What all lines of an item share."""
 
-    def __init__(self, history: History, secrets: Secrets, repeat: Repeat, run: Run) -> None:
-        self.history = history
-        self.secrets = secrets
-        self.repeat = repeat
-        self.run = run
-        self._trees = _Kept[Tree](_MOST_LISTED)
-        self._contents = _Kept[bytes](_MOST_KEPT)
-        """By their hash."""
-        self._folders: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        """The folders of which a small file was read."""
-
-    async def make(self, commit: _Commit) -> CommitId:
-        """See to it that a commit is there."""
-        commit.is_open = False
-        waiting = [commit]
-        while waiting:
-            last = waiting[-1]
-            if planned := next((need for need in last.needs if need.needs), None):
-                waiting.append(planned)
-                continue
-            async with last.lock:
-                if last.needs:
-                    await self.history.change(last.needs[0].id, tuple(last.changes), last.id)
-                    if last.tree is not None:
-                        self._trees.keep(last.id, last.tree, len(last.tree))
-                    last.needs, last.changes, last.tree = [], [], None
-            waiting.pop()
-        return commit.id
-
-    async def tree(self, commit: _Commit) -> Tree:
-        if (known := self._known(commit)) is not None:
-            return known
-        await self.make(commit)
-        async with commit.lock:
-            if (known := self._known(commit)) is not None:
-                return known
-            tree = {file.name: file for file in await self.history.files(commit.id)}
-            self._trees.keep(commit.id, tree, len(tree))
-        return tree
-
-    def _known(self, commit: _Commit) -> Tree | None:
-        return self._trees.get(commit.id) if commit.tree is None else commit.tree
-
-    async def content(self, commit: _Commit, file: File) -> bytes:
-        """The content of a file that this commit has. The first small file of a folder is read alone, and with the next
-        one come others from there, so a loop over many of them does not make a journey for each."""
-        if (known := self._contents.get(file.hash)) is not None:
-            return known
-        # An older one that has the same may be there already.
-        while commit.needs and (tree := self._known(commit.needs[0])) and tree.get(file.name) == file:
-            commit = commit.needs[0]
-        await self.make(commit)
-        folder = posixpath.dirname(file.name)
-        if file.size > _SMALL:
-            return await self.history.read(commit.id, file.name)
-        is_first = folder not in self._folders
-        async with self._folders[folder]:
-            if not is_first and self._contents.get(file.hash) is None:
-                await self._bring_neighbours(commit, file)
-            if (known := self._contents.get(file.hash)) is None:
-                known = await self.history.read(commit.id, file.name)
-                self.keep(file.hash, known)
-        return known
-
-    def keep(self, hash: str, content: bytes) -> None:
-        if len(content) <= _MOST_KEPT // 4:
-            self._contents.keep(hash, content, len(content))
-
-    async def _bring_neighbours(self, commit: _Commit, file: File) -> None:
-        folder = posixpath.dirname(file.name)
-        near = [
-            other
-            for name, other in (await self.tree(commit)).items()
-            if posixpath.dirname(name) == folder and other.link is None and other.size <= _SMALL
-            if _is_plain(name) and self._contents.get(other.hash) is None
-        ]
-        near.sort(key=lambda other: (other.name < file.name, other.name))  # A loop goes on from here.
-        del near[_MOST_NEIGHBOURS:]
-        while sum(other.size for other in near) > _MOST_KEPT // 4:
-            del near[len(near) // 2 :]
-        if len(near) < 2:
-            return
-        to = new_folder()
-        await self.history.fetch(commit.id, tuple(other.name for other in near), to)
-
-        def read() -> dict[str, bytes]:
-            found = {other.hash: (to / other.name).read_bytes() for other in near if (to / other.name).is_file()}
-            shutil.rmtree(to)
-            return found
-
-        for hash, content in (await in_thread(read)).items():
-            self.keep(hash, content)
-
-    async def only(self, commit: _Commit, *shown: Patterns) -> _Commit:
-        """A commit that has only what one of these lists covers of this one (A4)."""
-        tree = await self.tree(commit)
-        kept = {name: file for name, file in tree.items() if any(covers(some, name) for some in shown)}
-        if len(kept) == len(tree):
-            return commit
-        result = _Commit(new_id(), [commit])
-        gone = _as_few(tree.keys() - kept.keys(), kept)
-        if len(gone) <= 200 and all(map(_is_plain, gone)):
-            result.changes = [Remove(tuple(gone))]
-        else:
-            result.changes = [
-                Remove(None),
-                *(Copy(name, name, commit.id) for name in _as_few(kept, tree.keys() - kept)),
-            ]
-        result.tree = kept
-        return result
+    commits: Commits
+    secrets: Secrets
+    repeat: Repeat
+    run: Run
 
 
 class _Files:
     """The files of a commit, or of a line as it is now."""
 
-    def __init__(self, item: _Item, at: _Commit, shown: Sequence[Patterns] | None = None) -> None:
+    def __init__(self, item: _Item, at: Commit, shown: Sequence[Patterns] | None = None) -> None:
         self.item = item
         self.at = at
         """Which commit has the files. Take it from `now`, unless it is only to read them."""
         self.shown = shown
         """What a check says that it sees or writes, as seen from the top, or None if it says nothing."""
 
-    def now(self) -> _Commit:
+    def now(self) -> Commit:
         """The commit that has the files as they are now. Nothing is added to it any more."""
         self.at.is_open = False
         return self.at
@@ -250,45 +94,39 @@ class _Files:
     def fork(self) -> _Line:
         return _Line(self.item, self.now(), self.shown)
 
-    async def entries(self, folder: str, patterns: Patterns) -> list[File]:
-        tree = await self.item.tree(self.at)
-        _check_folder(tree, folder)
-
-        def find() -> list[File]:
-            return trees.covered(trees.inside(tree, folder), patterns)
-
-        return find() if len(tree) < 3000 else await in_thread(find)
-
     async def names(self, folder: str, patterns: Patterns) -> list[str]:
-        await self.check_asked(folder, names_in(patterns))
-        return [file.name for file in await self.entries(folder, patterns)]
+        return [file.name for file in await self._find(folder, patterns)]
 
     async def hashes(self, folder: str, patterns: Patterns) -> dict[str, str]:
-        await self.check_asked(folder, names_in(patterns))
-        return {file.name: file.hash for file in await self.entries(folder, patterns)}
+        return {file.name: file.hash for file in await self._find(folder, patterns)}
+
+    async def _find(self, folder: str, patterns: Patterns) -> list[File]:
+        tree = await self.item.commits.tree(self.at)
+        self.check_asked(tree, folder, names_in(patterns))
+        return await _covered(tree, folder, patterns)
 
     async def read(self, folder: str, name: str) -> bytes:
         at = self.at
-        tree = await self.item.tree(at)
+        tree = await self.item.commits.tree(at)
         real = _place(tree, folder, name, follow_last=True)
-        await self.check_asked(folder, [name])
+        self.check_asked(tree, folder, [name])
         if real not in tree:
             raise FileProblem(f"{name} is {'not a file' if _is_there(tree, real) else 'missing'}")
-        return await self.item.content(at, tree[real])
+        return await self.item.commits.content(at, tree[real])
 
     async def fetch(self, folder: str, patterns: Patterns) -> Path:
         at = self.now()
-        await self.check_asked(folder, names_in(patterns))
-        _check_folder(await self.item.tree(at), folder)
+        tree = await self.item.commits.tree(at)
+        self.check_asked(tree, folder, names_in(patterns))
+        _check_folder(tree, folder)
         to = new_folder()
-        await self.item.history.fetch(await self.item.make(at), patterns, to, folder)
+        await self.item.commits.history.fetch(await self.item.commits.make(at), patterns, to, folder)
         return to
 
-    async def check_asked(self, folder: str, names: Collection[str]) -> None:
+    def check_asked(self, tree: Tree, folder: str, names: Collection[str]) -> None:
         """Raise `MinicombError` when a check asks for a file by its name that it does not say that it sees (A4)."""
         if self.shown is None:
             return
-        tree = await self.item.tree(self.at)
         for name in names:
             place = posixpath.normpath(posixpath.join(folder, name))
             if place != "." and not any(overlap((place,), some) for some in self.shown) and not _is_there(tree, place):
@@ -301,7 +139,7 @@ class _Line(_Files):
     def __init__(
         self,
         item: _Item,
-        at: _Commit,
+        at: Commit,
         shown: Sequence[Patterns] | None = None,
         *,
         may_change: Patterns = None,
@@ -324,7 +162,7 @@ class _Line(_Files):
             return Write(real, content)
 
         await self._change(change, size=len(content))
-        self.item.keep(file.hash, content)
+        self.item.commits.keep(file.hash, content)
 
     async def copy(self, folder: str, source: str, to: str, *, of: Files, of_folder: str) -> None:
         if isinstance(of, KeptFolder):
@@ -332,11 +170,11 @@ class _Line(_Files):
             return
         assert isinstance(of, _Files)
         given = None if of is self else of.now()
-        theirs = await self.item.tree(given) if given else None
-        await of.check_asked(of_folder, [source])
+        theirs = await self.item.commits.tree(given) if given else None
 
         def change(tree: dict[str, File]) -> Change:
             all = tree if theirs is None else theirs
+            of.check_asked(all, of_folder, [source])
             what = _place(all, of_folder, source)
             found = trees.pick(all, what)
             target = _place(tree, folder, self.item.secrets.clean(to))
@@ -349,12 +187,12 @@ class _Line(_Files):
     async def bring(self, folder: str, source: Path, to: str) -> None:
         # Its content is needed now, because the pipeline may change the file when this has returned.
         async with self._lock:
-            tree = await self.item.tree(self.at)
+            tree = await self.item.commits.tree(self.at)
             target = _place(tree, folder, self.item.secrets.clean(to))
             _check_whole(folder, target, not source.is_dir())
-            after = _Commit(new_id(), [self.now()])
+            after = Commit(new_id(), [self.now()])
             after.changes = [Bring(source, target)]
-            await self._check_change(tree, await self.item.tree(after))
+            await self._check_change(tree, await self.item.commits.tree(after))
             self.at = after
 
     async def remove(self, folder: str, patterns: Patterns) -> None:
@@ -377,39 +215,39 @@ class _Line(_Files):
     ) -> Ran:
         return await self.item.run(Workspace(self, folder), Command(command, sees, writes, timeout_s, env))
 
-    async def land(self, base: _Commit, end: _Commit, only: Patterns, folder: str) -> Committed:
+    async def land(self, base: Commit, end: Commit, only: Patterns, folder: str) -> Committed:
         """Put what changed from `base` to `end` on top of this line."""
         # Calls that were started together have now all begun, so none of them starts from what another one landed (C7).
         await asyncio.sleep(0)
         async with self._lock:
-            onto = await self.item.make(self.now())
+            onto = await self.item.commits.make(self.now())
             if base.id == end.id:
                 return Committed(onto)
-            ids = [await self.item.make(commit) for commit in (base, end)]
-            done = await self.item.history.land(onto, *ids, new_id(), only=only, folder=folder)
+            ids = [await self.item.commits.make(commit) for commit in (base, end)]
+            done = await self.item.commits.history.land(onto, *ids, new_id(), only=only, folder=folder)
             if done.commit != onto:
-                self.at = _Commit(done.commit)
+                self.at = Commit(done.commit)
             return done
 
     async def _change(
-        self, change: Callable[[dict[str, File]], Change], *, needs: Sequence[_Commit] = (), size: int = 0
+        self, change: Callable[[dict[str, File]], Change], *, needs: Sequence[Commit] = (), size: int = 0
     ) -> None:
         """Collect a change. `change` does it to the files that the line has, or raises."""
         async with self._lock:
-            before = await self.item.tree(self.at)
+            before = await self.item.commits.tree(self.at)
             after = dict(before)
             done = change(after)
             if after == before:
                 return
             await self._check_change(before, after)
             if not self.at.is_open:
-                self.at = _Commit(new_id(), [self.at], is_open=True)
+                self.at = Commit(new_id(), [self.at], is_open=True)
             self.at.changes.append(done)
             self.at.needs += needs
             self.at.size += size
             self.at.tree = after
             if self.at.size > _MOST_COLLECTED:
-                await self.item.make(self.at)
+                await self.item.commits.make(self.at)
 
     async def _check_change(self, before: Tree, after: Tree) -> None:
         """Raise when the pipeline's own code changes what its step may not write (A3)."""
@@ -417,7 +255,7 @@ class _Line(_Files):
             return
         wrong = [
             name
-            for name, file in (await self.item.tree(self.base)).items()
+            for name, file in (await self.item.commits.tree(self.base)).items()
             if after.get(name) != before.get(name) and after.get(name) != file and not covers(self._may_change, name)
         ]
         if wrong:
@@ -433,7 +271,7 @@ class _Line(_Files):
 def main_workspace(history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run) -> Workspace:
     """The workspace of an item, which starts from the commit `at`. `run` does what its `run` is asked, and that of
     every workspace that comes from it, by calling `run_command` on a branch."""
-    return Workspace(_Line(_Item(history, secrets, repeat, run), _Commit(at)))
+    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run), Commit(at)))
 
 
 @contextmanager
@@ -469,7 +307,7 @@ async def branch(
     at, shown = source.now(), source.shown
     if sees is not None:
         shown = below(folder, sees), below(folder, () if writes is None else writes)
-        at = await source.item.only(at, *shown)
+        at = await source.item.commits.only(at, *shown)
     return Workspace(_Line(source.item, at, shown, may_change=below(folder, may_change)), folder)
 
 
@@ -481,32 +319,32 @@ async def land(mine: Workspace, ws: Workspace, *, only: Patterns = None) -> Comm
 
 async def land_commits(ws: Workspace, base: CommitId, end: CommitId, *, only: Patterns = None) -> Committed:
     """The same for a call that ended before, or for a turn of it."""
-    return await _line(ws).land(_Commit(base), _Commit(end), only, ws.folder)
+    return await _line(ws).land(Commit(base), Commit(end), only, ws.folder)
 
 
 async def commits(mine: Workspace) -> tuple[CommitId, CommitId]:
     """Where a branch began and where it stands. Both commits are there."""
     line = _line(mine)
     end = line.now()
-    return await line.item.make(line.base), await line.item.make(end)
+    return await line.item.commits.make(line.base), await line.item.commits.make(end)
 
 
 async def commit_of(files: Workspace | Version) -> CommitId:
     """The commit that has these files. It is there."""
     source = _files(files)
-    return await source.item.make(source.now())
+    return await source.item.commits.make(source.now())
 
 
 def version_at(ws: Workspace, commit: CommitId, folder: str = ".") -> Version:
     """A commit of the item that `ws` belongs to, as the pipeline sees it."""
-    return Version(_Files(_line(ws).item, _Commit(commit)), folder)
+    return Version(_Files(_line(ws).item, Commit(commit)), folder)
 
 
 async def entries(files: Workspace | Version, patterns: Patterns = None) -> Sequence[File]:
     """The files and links that the patterns cover, sorted, with names relative to the folder of `files`."""
     source = _source(files)
     if isinstance(source, _Files):
-        return await source.entries(files.folder, patterns)
+        return await _covered(await source.item.commits.tree(source.at), files.folder, patterns)
     top = source.path / files.folder
     return await in_thread(
         lambda: [File(name, *content_of(top / name)) for name in files_and_links(top) if covers(patterns, name)]
@@ -519,16 +357,16 @@ async def digest(files: Workspace | Version, patterns: Patterns = None) -> str:
 
 
 async def missing(ws: Workspace, patterns: Patterns, *, onto: Workspace | None = None) -> list[str]:
-    """The plain names among the patterns with which there is no file, and no folder with a file in it. A link counts if
-    what it leads to is there. With `onto`, that is where `ws` is about to land what the patterns cover, and the answer
-    is for afterwards (A6)."""
+    """The plain names among the patterns, as they are written there, with which there is no file, and no folder with a
+    file in it. A link counts if what it leads to is there. With `onto`, that is where `ws` is about to land what the
+    patterns cover, and the answer is for afterwards (A6)."""
     names = names_in(patterns)
     if not names:
         return []
     line, folder = _line(ws), ws.folder
-    tree = await line.item.tree(line.at)
+    tree = await line.item.commits.tree(line.at)
     if onto:
-        base, outer = await line.item.tree(line.base), await line.item.tree(_line(onto).at)
+        base, outer = await line.item.commits.tree(line.base), await line.item.commits.tree(_line(onto).at)
         tree = trees.land(outer, base, tree, patterns, folder).tree
 
     def is_there(name: str) -> bool:
@@ -537,7 +375,7 @@ async def missing(ws: Workspace, patterns: Patterns, *, onto: Workspace | None =
         except FileProblem:
             return False
 
-    return [name for name in names if not is_there(name)]
+    return [pattern for pattern in patterns or () if pattern.rstrip("/") in names and not is_there(pattern)]
 
 
 async def run_command(mine: Workspace, command: Command) -> Ran:
@@ -570,16 +408,16 @@ async def open_view(
     """A view of `ws` as it is now, for an agent or a command. Close it."""
     line = _line(ws)
     at = line.now()
-    await line.check_asked(ws.folder, names_in(sees))
+    line.check_asked(await line.item.commits.tree(at), ws.folder, names_in(sees))
     beside = {name: await _reading(files) for name, files in (reading or {}).items()}
     spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
-    return OpenView(line, at, spec, await line.item.history.open(await line.item.make(at), spec))
+    return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))
 
 
 class OpenView:
     """A view of a workspace, from one turn to the next. What a turn may write lands on the workspace."""
 
-    def __init__(self, line: _Line, at: _Commit, spec: ViewSpec, view: View) -> None:
+    def __init__(self, line: _Line, at: Commit, spec: ViewSpec, view: View) -> None:
         self._line = line
         self._spec = spec
         self._view = view
@@ -610,7 +448,7 @@ class OpenView:
         if self._is_used:
             await self.pause()
         self._base = now
-        if self._at != await self._line.item.make(now):
+        if self._at != await self._line.item.commits.make(now):
             await self._view.move(now.id)
             self._at = now.id
 
@@ -623,7 +461,7 @@ class OpenView:
     async def keep(self) -> Committed:
         """End the turn, and land what changed since `update`. The names are those of `View.commit`."""
         done = await self.pause()
-        await self._line.land(self._base, _Commit(done.commit), None, self._spec.folder)
+        await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
         return done
 
     async def close(self) -> None:
@@ -669,6 +507,16 @@ def _place(tree: Tree, folder: str, name: str, *, follow_last: bool = False) -> 
     return trees.real_name(tree, name, folder=folder, follow_last=follow_last)
 
 
+async def _covered(tree: Tree, folder: str, patterns: Patterns) -> list[File]:
+    """What the patterns cover in `folder`, sorted, with names relative to it."""
+    _check_folder(tree, folder)
+
+    def find() -> list[File]:
+        return trees.covered(trees.inside(tree, folder), patterns)
+
+    return find() if len(tree) < 3000 else await in_thread(find)
+
+
 def _check_folder(tree: Tree, folder: str) -> None:
     """Raise when `at` was given what is a file or a link by now, or is in one."""
     if any(place in tree for place in (*trees.around(folder), folder)):
@@ -683,14 +531,3 @@ def _check_whole(folder: str, target: str, is_file: bool) -> None:
 def _is_there(tree: Tree, place: str) -> bool:
     """Whether a file or a link has this name, or a folder with something in it."""
     return place in tree or any(name.startswith(f"{place}/") for name in tree)
-
-
-def _is_plain(name: str) -> bool:
-    """Whether this name is a pattern that covers nothing else."""
-    return "*" not in name and not name.startswith("!")
-
-
-def _as_few(names: Collection[str], others: Collection[str]) -> list[str]:
-    """The files and folders that together are exactly `names`, where `others` are all the rest."""
-    mixed = trees.folders_of(others)
-    return sorted({next((way for way in trees.around(name) if way not in mixed), name) for name in names})
