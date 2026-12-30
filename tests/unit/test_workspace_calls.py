@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from minicomb.engine.waiting import in_own_thread
 from minicomb.errors import FileProblem, MinicombError, Reject
+from minicomb.waiting import in_own_thread
 from minicomb.workspace import Workspace, all_awaited, kept_version, waiting
 
 

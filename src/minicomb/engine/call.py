@@ -34,12 +34,12 @@ from minicomb.engine.line import (
 )
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, RecordWriter, Session
-from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import Message
 from minicomb.settings import Settings
+from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
 type Reuse = Literal["always", "until_again", "never"]

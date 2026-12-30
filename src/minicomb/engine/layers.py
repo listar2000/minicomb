@@ -42,11 +42,11 @@ from minicomb.engine.history import (
 from minicomb.engine.plain import PlainCommits, Source
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
-from minicomb.engine.waiting import Repeat, in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns
 from minicomb.protocols import WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
+from minicomb.waiting import Repeat, in_thread, to_the_end
 
 PLACE = "/mc"
 """The folder on the machine that holds everything."""

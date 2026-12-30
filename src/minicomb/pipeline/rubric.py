@@ -13,11 +13,11 @@ from typing import Any
 
 from minicomb.engine.line import entries
 from minicomb.engine.shortfall import Shortfall
-from minicomb.engine.waiting import in_thread
 from minicomb.errors import FileProblem, MinicombError
 from minicomb.patterns import Patterns, below, checked, covers
 from minicomb.pipeline.agent import LLM, Agent
 from minicomb.pipeline.checks import CheckResult
+from minicomb.waiting import in_thread
 from minicomb.workspace import Workspace
 
 _CORRECTIONS = 3

@@ -38,11 +38,14 @@ def unpack(archive: BinaryIO, target: Path) -> None:
     """Make `target` equal the folder in `archive`.
 
     An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and the links, which
-    may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link.
+    may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link. A
+    link in the place of `target` is replaced, too.
 
     The folders in it keep their modes, except that the owner can always read and change them. If not, only root could
     copy or remove a workspace in which an agent made a folder read-only.
     """
+    if target.is_symlink():
+        target.unlink()
     target.mkdir(parents=True, exist_ok=True)
     for path in target.iterdir():
         if path.is_dir() and not path.is_symlink():
@@ -53,13 +56,13 @@ def unpack(archive: BinaryIO, target: Path) -> None:
     archive.seek(0)
     links: dict[Path, str] = {}
     with tarfile.open(fileobj=archive, mode="r:") as tar:
-        members = {member.name: member for member in tar}
+        members = {PurePosixPath(member.name): member for member in tar}
         for name, member in members.items():
-            if name.startswith("/") or ".." in PurePosixPath(name).parts:
+            content = members.get(PurePosixPath(member.linkname)) if member.islnk() else member
+            if name.is_absolute() or ".." in name.parts or not content:
                 raise MinicombError(f"The sandbox sent a file that lies outside the folder: {name}")
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            content = members[member.linkname] if member.islnk() else member
             if content.isdir():
                 path.mkdir(exist_ok=True)
                 if path != target:

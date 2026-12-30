@@ -20,9 +20,9 @@ from minicomb.engine.preflight import check_settings
 from minicomb.engine.record import Command, Record, RecordWriter
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
-from minicomb.engine.waiting import in_thread
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
 from minicomb.settings import DEFAULT, Settings
+from minicomb.waiting import in_thread
 
 
 def load_pipeline(reference: str) -> Step:

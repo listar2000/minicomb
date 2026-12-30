@@ -19,9 +19,9 @@ from minicomb.engine import trees
 from minicomb.engine.history import Bring, Change, CommitId, Committed, Copy, File, History, Remove, new_id
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
-from minicomb.engine.waiting import in_thread
 from minicomb.folders import files_and_links, new_folder
 from minicomb.patterns import Patterns, covers
+from minicomb.waiting import in_thread
 
 _MOST_KEPT = 8_000_000
 """How many bytes of files that were read or written an item keeps, so that they need not be brought again."""

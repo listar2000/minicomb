@@ -12,15 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import codecs
-import io
 import math
 import re
-import tempfile
 import time
-from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from pathlib import Path
 from typing import BinaryIO, Literal
 from uuid import uuid4
 
@@ -37,9 +33,10 @@ from sail.errors import (
 from sail.exec_process import AsyncExecProcess
 from sail.image import ImageDefinition
 
-from minicomb.archive import pack, unpack
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
-from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
+from minicomb.protocols import Sandbox, SandboxSpec
+from minicomb.shell import ShellSandbox
+from minicomb.waiting import to_the_end
 
 ROOT = "0:0"
 
@@ -86,14 +83,6 @@ close STDOUT;
 """Passes on one output of a command up to the mark of RUN, and keeps a copy of it until the next command starts. After
 each piece it prints a mark of its own, with the size of the output so far and the number of the mark, so that a gap is
 noticed. In Perl, which every Debian and Ubuntu has, because it starts about four times as fast as Python."""
-
-COMMAND = 'IFS= read -rd "" command; eval "$command"'
-"""Runs the command that it reads up to a NUL. What follows is the command's own input. Linux does not take a command of
-more than 128 KiB as an argument."""
-
-UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
-NO_FOLDER = 3
-PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
 
 MARK_SIZE = len("\0") + 32 + 16 + 16 + 3
 """How long a mark of KEEP is."""
@@ -211,7 +200,9 @@ def _shorten(said: str) -> str:
     return said if len(said) < 5000 else f"{said[:1000]}\n[...]\n{said[-4000:]}"
 
 
-class SailSandbox:
+class SailSandbox(ShellSandbox):
+    """It does not copy folders with Sail's client, which refuses to download one with a link that leads out of it."""
+
     def __init__(self, box: sail.Sailbox, env: Mapping[str, str], ends_at: float) -> None:
         self.id = box.sailbox_id
         self._box = box
@@ -220,51 +211,6 @@ class SailSandbox:
         self._ends_at = ends_at
         self._finished: list[str] = []
         """The marks of commands whose outputs the sandbox need not keep any longer."""
-
-    async def exec(
-        self,
-        command: str,
-        *,
-        cwd: str | None = None,
-        env: Mapping[str, str] | None = None,
-        stdin: str | None = None,
-        timeout_s: float | None = None,
-        on_output: Callable[[str], None] | None = None,
-    ) -> ExecResult:
-        if "\0" in command:
-            raise ValueError("A command cannot contain a NUL character.")
-        pieces: list[str] = []
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-
-        def receive(piece: bytes, final: bool = False) -> None:
-            if text := decoder.decode(piece, final):
-                pieces.append(text)
-                if on_output:
-                    on_output(text)
-
-        given = io.BytesIO(f"{command}\0{stdin or ''}".encode())
-        exit_code, stderr = await self._run(COMMAND, given, receive, cwd=cwd, env=env, timeout_s=timeout_s)
-        receive(b"", final=True)
-        return ExecResult(exit_code, "".join(pieces), stderr.decode(errors="replace"))
-
-    # Sail's client can copy folders too, but it refuses to download one with a link that leads out of it.
-
-    async def upload(self, source: Path, target: str) -> None:
-        with tempfile.TemporaryFile() as archive:
-            await _to_the_end(asyncio.to_thread(pack, source, archive))
-            exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
-        if exit_code:
-            raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
-
-    async def download(self, source: str, target: Path) -> None:
-        with tempfile.TemporaryFile() as archive:
-            exit_code, stderr = await self._run(PACK, io.BytesIO(), archive.write, argument=source)
-            if exit_code == NO_FOLDER:
-                raise FileProblem(f"The sandbox has no folder {source}.")
-            # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
-            if exit_code > 1:
-                raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
-            await _to_the_end(asyncio.to_thread(unpack, archive, target))
 
     async def save(self, folder: str, keep_s: float) -> str:
         """Sail keeps the whole disk, and so this does not only save `folder`."""
@@ -279,7 +225,7 @@ class SailSandbox:
         with _sail_errors():
             await self._box.terminate.aio()
 
-    async def _run(
+    async def run(
         self,
         script: str,
         given: BinaryIO,
@@ -290,7 +236,6 @@ class SailSandbox:
         env: Mapping[str, str] | None = None,
         timeout_s: float | None = None,
     ) -> tuple[int, bytes]:
-        """Run `script` in bash with the input `given`, and return its exit code and standard error."""
         mark = uuid4().hex
         errors = bytearray()
 
@@ -336,11 +281,11 @@ class SailSandbox:
                 exit_code = await command if done else 124
             except BaseException:
                 with suppress(Exception):
-                    await _to_the_end(self._kill(mark, starting, command))
+                    await to_the_end(self._kill(mark, starting, command))
                 raise
             else:
                 if not done:
-                    await _to_the_end(self._kill(mark, starting, command))
+                    await to_the_end(self._kill(mark, starting, command))
                 return exit_code, bytes(errors)
             finally:
                 command.cancel()
@@ -438,17 +383,3 @@ async def _feed(process: AsyncExecProcess, given: BinaryIO) -> None:
         while piece := await asyncio.to_thread(given.read, PIECE):
             await process.stdin.write(piece)
         await process.stdin.close()
-
-
-async def _to_the_end(work: Coroutine[None, None, None]) -> None:
-    """Wait for `work`, however often the call is cancelled meanwhile, so that nothing goes on after it."""
-    working = asyncio.ensure_future(work)
-    cancelled = None
-    while not working.done():
-        try:
-            await asyncio.wait({working})
-        except asyncio.CancelledError as error:
-            cancelled = error
-    if cancelled:
-        raise cancelled from working.exception()
-    await working

@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: &paths
       - .github/workflows/docker.yml
+      - src/minicomb/archive.py
       - src/minicomb/errors.py
       - src/minicomb/pipeline/harness.py
       - src/minicomb/plugins/endpoint.py
@@ -16,6 +17,7 @@ on:
       - src/minicomb/protocols.py
       - src/minicomb/providers.py
       - src/minicomb/settings.py
+      - src/minicomb/waiting.py
       - tests/live/conftest.py
       - tests/live/needs.py
       - tests/live/scripted_model.py
