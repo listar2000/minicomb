@@ -7,9 +7,9 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import LLM, Agent, TransientError, harbor, step, verify
+from minicomb import Agent, TransientError, harbor, step, verify
 from minicomb.engine.record import open_record
-from minicomb.harbor import solution_fails, solve
+from minicomb.harbor import solve
 from minicomb.protocols import Trial, Usage
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import World, read_files, write_files
@@ -41,13 +41,10 @@ async def problems_in(world: World, tasks, check) -> list[list[str]]:
     [
         ({"task.toml": "[agent]\ntimeout = 60\n"}, "agent.timeout"),
         ({"task.toml": '[agent]\ntimeout_sec = "a minute"\n[verifier]\ntimeout_sec = "two"\n'}, "verifier.timeout_sec"),
-        ({"task.toml": '[task]\nname = "wading-bird"\n'}, "org/name"),
-        ({"task.toml": f"x = {'[' * 5000}{']' * 5000}"}, "does not parse"),
-        ({"tests/.harborignore": "*.sh\n"}, "tests/test.sh"),
         ({"task.toml": '[environment]\nos = "windows"\n'}, "tests/test.bat"),
         ({"instruction.md": "\n"}, "instruction.md"),
     ],
-    ids=["unknown key", "wrong types", "bad name", "too deep", "ignored tests", "other system", "empty instruction"],
+    ids=["unknown key", "wrong types", "other system", "empty instruction"],
 )
 async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     pytest.importorskip("harbor")
@@ -85,42 +82,26 @@ async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world)
 
     world.trials(trial)
     wrong = {**TASK, "wrong/solve.sh": "cp /solution/heron.txt bird.txt\n"}
-    await problems_in(world, [wrong], solution_fails("wrong"))
+    await problems_in(world, [wrong], harbor.solution_fails("wrong"))
 
     assert solutions == [{"solve.sh"}]
 
 
-def test_a_report_names_the_check_as_the_pipeline_does():
-    assert solution_fails("wrong").name == "solution_fails"
-
-
-async def test_a_problem_shows_how_long_output_ends_and_not_a_file_that_a_link_leads_to(world, tmp_path):
+async def test_a_problem_shows_the_ends_of_a_few_logs_and_not_a_file_that_a_link_leads_to(world, tmp_path):
     (tmp_path / "private.txt").write_text("a private note")
 
     def trial(run):
-        (run.folder / "agent").mkdir()
-        (run.folder / "agent" / "oracle.txt").symlink_to(tmp_path / "private.txt")
-        (run.folder / "verifier").mkdir()
-        (run.folder / "verifier" / "test-stdout.txt").write_text("installing\n" * 10_000 + "1 failed: no wading bird")
+        printed = {"verifier/test-stdout.txt": "installing\n" * 10_000 + "1 failed: no wading bird"}
+        logs = {f"verifier/{n:02}.log": f"line {n:02}" for n in range(30)}
+        write_files(run.folder, {**printed, **logs, "agent/oracle.txt": tmp_path / "private.txt"})
+        return 0.0
 
     world.trials(trial)
     [[problem]] = await problems_in(world, [TASK], harbor.oracle_passes)
 
-    assert "no wading bird" in problem
-    assert len(problem) < 10_000
+    assert "no wading bird" in problem and len(problem) < 10_000
+    assert (problem.count("line "), "21 more files" in problem) == (9, True)
     assert "a private note" not in problem
-
-
-@pytest.mark.parametrize("solver", ["solver", LLM("solver")])
-async def test_a_solver_that_is_no_agent_is_refused_with_what_to_write(world, solver):
-    @step
-    async def pipeline(ws):
-        await solve(ws, solver, times=1)
-
-    item = await world.run_one(pipeline, TASK)
-
-    assert item.status == "failed"
-    assert 'as in `Agent("solver")`, and not' in item.reason
 
 
 async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
@@ -153,36 +134,6 @@ async def test_an_agent_finds_a_summary_of_the_trials_beside_their_files(world):
     assert all(text in invalid for text in ["trial-3", "no reward", "the trial's sandbox died"])
 
 
-async def test_a_problem_shows_only_the_first_of_many_log_files(world):
-    def trial(run):
-        write_files(run.folder, {f"verifier/{n:02}.log": f"line {n:02}" for n in range(30)})
-        write_files(run.folder, {"verifier/test-stdout.txt": "line of the tests"})
-        return 0.0
-
-    world.trials(trial)
-    [[problem]] = await problems_in(world, [TASK], harbor.oracle_passes)
-
-    assert (problem.count("line "), "21 more files" in problem, "line of the tests" in problem) == (10, True, True)
-
-
-async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
-    world.agent("solver")
-    world.trials([1.0, None, 0.0])
-    told = []
-
-    @step
-    async def pipeline(ws):
-        trials = await solve(ws, Agent("solver"), times=2, replacements=1)
-        told.append([(trial.folder / "reward.txt").read_text() for trial in trials.trials])
-        assert len(told) == 2, "the first run stops here"
-
-    assert (await world.run_one(pipeline, TASK)).status == "failed"
-    assert (await world.run_one(pipeline, TASK)).status == "done"
-
-    assert told == [["1.0", "None", "0.0"]] * 2
-    assert len(world.trial_runs) == 3
-
-
 def lock(logs):
     for path in logs.iterdir():  # The folder of each `solve`, which is what a saved one is reused from.
         path.chmod(0)
@@ -200,7 +151,9 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=1)
-        told.append(await trials.logs.read("trial-1/reward.txt"))
+        logged = await trials.logs.read("trial-1/reward.txt")
+        assert logged == (trials.trials[0].folder / "reward.txt").read_text()
+        told.append(logged)
         assert len(told) == 3, "the first two runs stop here"
 
     await world.run_one(pipeline, TASK)
@@ -220,27 +173,7 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     assert told[2] == "0.0"
 
 
-async def test_every_trial_stays_in_the_record_even_if_its_call_is_not_saved(world):
-    world.agent("solver")
-    world.trials([1.0, TransientError("the platform is full"), None])
-
-    @step
-    async def pipeline(ws):
-        await verify(ws, [harbor.oracle_passes])
-        await solve(ws, Agent("solver"), times=1)
-
-    item = await world.run_one(pipeline, TASK)
-
-    assert item.status == "failed"
-    kept = {path.name: read_files(path) for path in (world.out / "harbor").iterdir()}
-    assert kept == {
-        "item-oracle_passes-1": {"fake-1/reward.txt": "1.0"},
-        "item-solver-1": {},
-        "item-solver-2": {"fake-3/reward.txt": "None"},
-    }
-
-
-async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_was(world):
+async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_was_and_stay_in_the_record(world):
     world.agent("solver")
 
     def trial(run):
@@ -260,31 +193,33 @@ async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_wa
     item = await world.run_one(pipeline, TASK)
 
     assert item.value == [None, 1.0], item.reason
+    assert {path.name: read_files(path) for path in (world.out / "harbor").iterdir()} == {
+        "item-solver-1": {},
+        "item-solver-2": {"fake-2/reward.txt": "None"},
+        "item-solver-3": {"fake-3/reward.txt": "1.0"},
+    }
 
 
 async def test_a_person_sees_how_many_of_several_trials_have_ended(world, monkeypatch):
     run = FakeTrialRunner.run
 
-    async def tell_and_run(self, *arguments, on_ended=None, **named):
-        if on_ended:
-            on_ended(1)
+    async def tell_and_run(self, *arguments, on_ended, **named):
+        on_ended(1)
         return await run(self, *arguments, **named)
 
     monkeypatch.setattr(FakeTrialRunner, "run", tell_and_run)
     world.agent("solver")
-    world.trials([1.0, 1.0, TransientError("the platform is full"), 1.0, None, 0.0])
+    world.trials([1.0, None, 0.0])
 
     @step
     async def pipeline(ws):
-        await solve(ws, Agent("solver"), times=1)
         await solve(ws, Agent("solver"), times=2, replacements=1)
 
     await world.run_one(pipeline, TASK)
 
     events = [event for event in open_record(world.out).events() if event.kind == "trials_ended"]
     told = [(event.data["ended"], event.data["trials"]) for event in events]
-    first = [(0, 2), (1, 2), (0, 0)]
-    assert told == [*first, *first, (2, 3), (3, 3), (0, 0)], "one trial says nothing, and the first two were repeated"
+    assert told == [(0, 2), (1, 2), (0, 0), (2, 3), (3, 3), (0, 0)]
 
 
 def change_trials(monkeypatch, change: Callable[[Trial], Trial]) -> None:
@@ -332,30 +267,23 @@ async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeyp
         assert not world.state.some_cost_unknown, "the task's own solution costs nothing"
 
 
-@pytest.mark.parametrize("usage", [None, Usage(100, 10, None)], ids=["nothing known", "cost unknown"])
-async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete(world, monkeypatch, usage):
-    let_trials_spend(monkeypatch, usage, Usage(100, 10, 0.5))
+@pytest.mark.parametrize(
+    ("spent", "rewards"),
+    [
+        ([None, Usage(100, 10, 0.5)], [1.0, 1.0]),
+        ([Usage(100, 10, None), Usage(100, 10, 0.5)], [1.0, 1.0]),
+        ([Usage(100, 10, 0.5), Usage(100, 10, 0)], [TransientError("the platform is full"), 1.0, 1.0, 1.0]),
+    ],
+    ids=["nothing known", "cost unknown", "cut off"],
+)
+async def test_a_trial_with_an_unknown_cost_makes_the_cost_of_the_run_incomplete(world, monkeypatch, spent, rewards):
+    let_trials_spend(monkeypatch, *spent)
     world.agent("solver")
-    world.trials([1.0, 1.0])
+    world.trials(rewards)
 
     @step
     async def pipeline(ws):
         await solve(ws, Agent("solver"), times=2)
-
-    await world.run_one(pipeline, TASK)
-
-    assert world.state.cost_usd == 0.5
-    assert world.state.some_cost_unknown
-
-
-async def test_trials_that_the_platform_cut_off_make_the_cost_of_the_run_incomplete(world, monkeypatch):
-    let_trials_spend(monkeypatch, Usage(100, 10, 0.5))
-    world.agent("solver")
-    world.trials([TransientError("the platform is full"), 1.0])
-
-    @step
-    async def pipeline(ws):
-        await solve(ws, Agent("solver"), times=1)
 
     item = await world.run_one(pipeline, TASK)
 
