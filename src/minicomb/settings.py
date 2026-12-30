@@ -12,7 +12,7 @@ from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from types import NoneType, UnionType
-from typing import Any, get_args, get_type_hints
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from minicomb.errors import SettingsError, instead, misspelling_of
 from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
@@ -346,8 +346,9 @@ def _override(tables: dict[str, Any], key: str, value: str, registered: Mapping[
     *parents, last = key.split(".")
     if len(parents) > 1 and parents[0] in _NAMED:
         named = tables.setdefault(parents[0], {})
-        before = registered.get(parents[1], {}) if parents[0] == "provider" else named.get(DEFAULT, {})
-        named.setdefault(parents[1], deepcopy(before))
+        # Services share nothing, so none gets the keys or the options of another.
+        copied = {"provider": registered.get(parents[1], {}), "service": {}}.get(parents[0], named.get(DEFAULT, {}))
+        named.setdefault(parents[1], deepcopy(copied))
     table = tables
     for part in parents:
         if not isinstance(table.get(part), dict):
@@ -481,11 +482,38 @@ def made_of(kind: Any, table: Mapping[str, Any], where: str) -> Any:
     """`table` as an object of the dataclass `kind`, or as it is if `kind` is `dict[str, Any]`."""
     if not is_dataclass(kind):
         return dict(table)
-    given = _fields(kind, table, where, Path())
-    needed = [each.name for each in fields(kind) if each.default is MISSING and each.default_factory is MISSING]
-    if missing := [name for name in needed if name not in given]:
-        raise SettingsError(f"{where}: {missing[0]} is missing")
-    return kind(**given)
+    types, known = get_type_hints(kind), {each.name: each for each in fields(kind) if each.init}
+    for name, value in table.items():
+        if name not in known:
+            raise SettingsError(f'{where}: no such key "{name}"; {instead(name, known)}')
+        _check_option(value, types[name], f"{where}.{name}")
+    for name, each in known.items():
+        if name not in table and each.default is MISSING and each.default_factory is MISSING:
+            raise SettingsError(f"{where}: {name} is missing")
+    return kind(**table)
+
+
+def _check_option(value: Any, kind: Any, where: str) -> None:
+    """Check a value from TOML against a type that somebody else wrote."""
+    of, inner = get_origin(kind) or kind, get_args(kind)
+    if of in (Union, UnionType) and len(some := [each for each in inner if each is not NoneType]) == 1:
+        return _check_option(value, some[0], where)
+    if of is Any:
+        return
+    if of in (str, bool, int, float):
+        return _check_type(value, _FROM_TOML[of], where)
+    if of in (list, Sequence):
+        _check_type(value, (list,), where)
+        for n, each in enumerate(value):
+            _check_option(each, inner[0] if inner else Any, f"{where}[{n}]")
+    elif of in (dict, Mapping):
+        _check_type(value, (dict,), where)
+        for name, each in value.items():
+            _check_option(each, inner[1] if inner else Any, f"{where}.{name}")
+    else:
+        raise SettingsError(
+            f"{where}: minicomb cannot check this type; use str, bool, int, float, list, dict or Any in the class"
+        )
 
 
 def _check_type(value: Any, accepted: Collection[type], where: str) -> None:

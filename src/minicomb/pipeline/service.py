@@ -14,7 +14,7 @@ from pathlib import Path
 from types import get_original_bases
 from typing import Any, ClassVar, Protocol, Self, get_args, get_origin
 
-from minicomb.engine.codec import source_of
+from minicomb.engine.codec import source_of, versions_in
 from minicomb.engine.context import (
     emit,
     kept_folder,
@@ -30,7 +30,7 @@ from minicomb.engine.plugins import services
 from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.pipeline.sandbox import version_of
 from minicomb.settings import made_of
-from minicomb.workspace import NotAwaited, Version, Workspace, awaited, kept_version
+from minicomb.workspace import KeptFolder, NotAwaited, Version, Workspace, awaited, kept_version
 
 
 class Job:
@@ -45,7 +45,8 @@ class Job:
         self.kept: Version = kept_version(out)
         """The files of `out`, to return: the pipeline can read them, copy them or give them to an agent."""
         self.reusable = True
-        """Set it to False when the result says too little, and a later run makes the call again."""
+        """Set it to False when the result says too little, and a later run makes the call again. In a check, nothing
+        happens then: the check judges what it gets, and its verdict is saved with the loop or the `verify` around it."""
 
     def tell(self, line: str) -> None:
         """Show a line about how it goes, in place of the last one. The final one stays on the pages of the run."""
@@ -102,7 +103,7 @@ class Service[O](ABC):
         other = type(services.get(self.name, self))
         if (other.__module__, other.__qualname__) != (type(self).__module__, type(self).__qualname__):
             raise TypeError(f'{type(self).__name__} and {other.__name__} both have the name "{self.name}"')
-        self._source = source_of(type(self))
+        self.source = source_of(type(self))
         services[self.name] = self
 
     def check(self) -> None:  # noqa: B027 - Most services need none.
@@ -145,6 +146,9 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
     bound = signature(does.run).bind(None, *args, **kwargs)
     bound.apply_defaults()
     _, *given = bound.arguments.items()
+    if any(not isinstance(version.source, KeptFolder) for version in versions_in(dict(given))):
+        # It would be read from the machine of the item, which may be lost by then.
+        raise TypeError(f"{name} gets files only as its first argument; put all that it needs in that folder")
     reusable = True
 
     async def once(copy: Path) -> Any:
@@ -183,5 +187,5 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
         finally:
             emit("service_ended")
 
-    arguments = {"source": service._source, "files": sent, "arguments": dict(given)}
+    arguments = {"files": sent, "arguments": dict(given)}
     return await saved_call(name, None, arguments, body, sees=(), reuse=lambda _: "always" if reusable else "never")

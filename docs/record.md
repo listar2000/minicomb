@@ -24,7 +24,7 @@ A later run reads only `events.jsonl`, `history/`, `logs/` and `services/`. You 
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
 - **`harbor/`** is for [Harbor's web page](harbor.md#looking-into-trials). If you delete a folder in `logs/`, a resumed run makes its `solve` again.
-- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `otter-call-1/`. If you delete one, a resumed run makes the call again.
+- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `otter-call-1/`. If you delete one whose files the call returned, a resumed run makes the call again.
 
 **Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While Harbor or a service runs, its folders [may hold a key](harbor.md#looking-into-trials), also after a crash.
 
@@ -61,8 +61,8 @@ These calls are saved when they finish: `agent.work`, `verify`, `solve`, a [serv
 A saved call is reused if the files that it made are still there, and if everything it depends on is the same:
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
-- the source of the step, of the class of a service, or of the checks in a loop or a `verify`;
-- the harness, model and options of each agent it uses, the model and options of each LLM, and the options of each service.
+- the source of the step, or of the checks in a loop or a `verify`;
+- the harness, model and options of each agent it uses, the model and options of each LLM, and the options and the class of each service.
 
 No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `reply_timeout_s` of its solver. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
