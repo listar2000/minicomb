@@ -177,6 +177,9 @@ _LIMIT_S = 60
 _TURN = "MINICOMB_TURN"
 """The variable by which a process is known to belong to a turn, wherever it went."""
 
+_NO_FILES = "find . ! -type f ! -type d ! -type l"
+"""Finds pipes, sockets and devices, which a copy cannot have."""
+
 _END_TURN = f"""\
 mark=$(cat)
 while found=$(grep -lsF -- "$mark" /proc/[0-9]*/environ); [ -n "$found" ]; do
@@ -184,9 +187,9 @@ while found=$(grep -lsF -- "$mark" /proc/[0-9]*/environ); [ -n "$found" ]; do
   sleep 0.01
 done
 if [ -L {WORKSPACE} ] || [ ! -d {WORKSPACE} ]; then rm -rf {WORKSPACE}; mkdir {WORKSPACE}; fi
-cd {WORKSPACE} && find . ! -type f ! -type d ! -type l -print0 -delete | base64"""
+cd {WORKSPACE} && {_NO_FILES} -print0 | base64"""
 """It ends the processes that have the variable that standard input names, and never all that run, because a sandbox may
-share its processes with others. Then it removes and names what is no file, folder or link, which a copy cannot have."""
+share its processes with others. Then it names what is no file, folder or link."""
 
 
 class _View:
@@ -202,6 +205,9 @@ class _View:
         """The value of `_TURN` in this turn, or None before the first command of it."""
         self._beside: Source = self._commits.folder(), {}
         """What the turns before left beside the commit (W3)."""
+        self._no_files: set[str] = set()
+        """What this turn left that is no file, folder or link. It is noted before it is removed, because whoever asks
+        for the end of a turn may be cut off, and ask again."""
         self._answer: tuple[CommitId, Committed] | None = None
         self._lock = asyncio.Lock()
         self._is_closed = False
@@ -278,18 +284,22 @@ class _View:
             for name, file in self._beside[1].items()
             if name not in shown and name not in folders and not any(way in shown for way in trees.around(name))
         }
-        self._at, self._turn, self._beside = at, None, (self._beside[0], beside)
+        self._at, self._turn, self._beside, self._no_files = at, None, (self._beside[0], beside), set()
 
     async def _end_turn(self, id: CommitId) -> Committed:
         mark = f"{_TURN}={self._turn}"
         ended = await self._history.reach(lambda: self._sandbox.exec(_END_TURN, stdin=mark, timeout_s=_LIMIT_S))
         if ended.exit_code:
             raise MinicombError(f"what a turn left running could not be ended: {ended.stderr[-500:]}")
-        no_files = [os.fsdecode(name)[2:] for name in base64.b64decode(ended.stdout).split(b"\0")[:-1]]
+        self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(ended.stdout).split(b"\0")[:-1]}
+        if self._no_files:
+            await self._history.reach(
+                lambda: self._sandbox.exec(f"{_NO_FILES} -delete", cwd=WORKSPACE, timeout_s=_LIMIT_S)
+            )
         folder = self._commits.folder()
         try:
             await self._history.reach(lambda: self._sandbox.download(WORKSPACE, folder))
-            answer, beside = await in_thread(self._sort, folder, no_files, id)
+            answer, beside = await in_thread(self._sort, folder, id)
         except BaseException:
             await in_thread(shutil.rmtree, folder, ignore_errors=True)
             raise
@@ -297,7 +307,7 @@ class _View:
         await in_thread(shutil.rmtree, before, ignore_errors=True)
         return answer
 
-    def _sort(self, folder: Path, no_files: Sequence[str], id: CommitId) -> tuple[Committed, Tree]:
+    def _sort(self, folder: Path, id: CommitId) -> tuple[Committed, Tree]:
         """Make the commit of a turn that left these files (W1 to W7), and say what stays beside it."""
         turn, commit = self._commits.take_in(folder), self._commits.source(self._at)
         base, writes = trees.inside(commit[1], self._spec.folder), self._spec.writes
@@ -319,7 +329,8 @@ class _View:
             tree = dict(commit[1])
             trees.put(tree, self._spec.folder, result)
             self._commits.make(id, tree, [commit, turn])
-        names = [trees.names_of(some) for some in (changed, put_back, {*beside, *no_files})]
+        left_out = beside.keys() | (self._no_files - put_back)
+        names = [trees.names_of(some) for some in (changed, put_back, left_out)]
         return Committed(id if changed else self._at, *names), beside
 
     def _shown(self, tree: Tree) -> dict[str, File]:
