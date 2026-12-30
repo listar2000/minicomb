@@ -91,7 +91,7 @@ A run that is killed cannot stop its sandboxes. `show` lists them, and the next 
 
 `sys.exit` in a step or a check fails its item. In a task of your own that is neither, it ends the run, with that exit code, even while items still wait.
 
-A run that is killed leaves its private copies in the system's temporary folder, in folders called `minicomb-...`. Delete them yourself.
+A run that is killed leaves files in the temporary folder of your system, in folders called `minicomb-...`. Delete them yourself.
 
 A version of minicomb reads only records in its own format, whose number is in `run.json`. For any other, `run`, `watch` and `show` stop before they do anything, and name the version that wrote it.
 
