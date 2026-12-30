@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from uuid import uuid4
 
+from minicomb.archive import add
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
@@ -362,14 +363,8 @@ def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
 
     Unpacked in `target` itself, Docker would refuse links that lead out of it.
     """
-
-    def owned_by_root(member: tarfile.TarInfo) -> tarfile.TarInfo:
-        member.uid = member.gid = 0
-        member.uname = member.gname = ""
-        return member
-
     with tarfile.open(fileobj=archive, mode="w") as tar:
-        tar.add(source.resolve(), target.strip("/"), filter=owned_by_root)
+        add(tar, source.resolve(), target.strip("/"))
     archive.seek(0)
 
 

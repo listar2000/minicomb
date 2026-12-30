@@ -13,16 +13,25 @@ from minicomb.errors import MinicombError
 
 def pack(folder: Path, archive: BinaryIO) -> None:
     """Write everything in `folder` to `archive`, a tar file, as if it belonged to root."""
-
-    def as_root(member: tarfile.TarInfo) -> tarfile.TarInfo:
-        member.uid = member.gid = 0
-        member.uname = member.gname = ""
-        return member
-
     # Not every `tar` can read the names of Python's own default format.
     with tarfile.open(fileobj=archive, mode="w", format=tarfile.GNU_FORMAT) as tar:
         for path in folder.iterdir():
-            tar.add(path, path.name, filter=as_root)
+            add(tar, path, path.name)
+
+
+def add(tar: tarfile.TarFile, source: Path, name: str) -> None:
+    """Add a file or folder to an archive under this name, as if it belonged to root. If a file has several names, each
+    becomes a file of its own, because whoever changes one does not mean the others."""
+
+    def plain(member: tarfile.TarInfo) -> tarfile.TarInfo:
+        member.uid = member.gid = 0
+        member.uname = member.gname = ""
+        if member.islnk():
+            member.type, member.linkname = tarfile.REGTYPE, ""
+            member.size = (source / PurePosixPath(member.name).relative_to(name)).lstat().st_size
+        return member
+
+    tar.add(source, name, filter=plain)
 
 
 def unpack(archive: BinaryIO, target: Path) -> None:
