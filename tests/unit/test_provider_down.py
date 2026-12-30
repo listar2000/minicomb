@@ -242,10 +242,12 @@ async def test_several_items_that_fail_at_once_ask_each_model_once_and_the_next_
 
     @step
     async def pipeline(ws):
-        await all_four.wait()
-        asyncio.get_running_loop().call_later(0.05, soon.set)
-        asyncio.get_running_loop().call_later(0.1, later.set)
-        await LLM("editor" if await ws.exists("editor.md") else "judge").ask("Is it good?")
+        try:
+            await LLM("editor" if await ws.exists("editor.md") else "judge").ask("Is it good?")
+        finally:
+            await all_four.wait()
+            asyncio.get_running_loop().call_later(0.2, soon.set)
+            asyncio.get_running_loop().call_later(0.4, later.set)
 
     items = {"adder": {}, "bee": {}, "crab": {"editor.md": ""}, "dove": {"editor.md": ""}, "eel": {}}
 
