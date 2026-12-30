@@ -34,7 +34,7 @@ from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.checks import Check, check
 from minicomb.pipeline.sandbox import exact_copy, version_of
 from minicomb.protocols import Trial, Usage
-from minicomb.workspace import Version, Workspace, kept_version
+from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,9 @@ async def solve(
     trials, logs = await saved_call(
         "solve", None, arguments, body, sees=(), reuse=lambda ran: "always" if _valid(ran[0]) >= times else "never"
     )
-    return Trials(tuple(replace(trial, folder=logs.path / f"trial-{n}") for n, trial in enumerate(trials, 1)), logs)
+    assert isinstance(logs.source, KeptFolder)
+    folder = logs.source.path
+    return Trials(tuple(replace(trial, folder=folder / f"trial-{n}") for n, trial in enumerate(trials, 1)), logs)
 
 
 def _valid(trials: Sequence[Trial]) -> int:
