@@ -47,7 +47,7 @@ def random_step(chance: random.Random, depth: int = 0) -> Step:
         step["calls"] = [_random_call(chance, depth) for _ in range(count)]
         if depth == 0:
             step["crash"] = [round(chance.random(), 2) for _ in range(chance.choice([0, 0, 0, 1, 3]))]
-            step["lose"] = round(chance.random() * 2, 2) if chance.random() < 0.04 else None
+            step["lose"] = round(chance.random() * 2, 2) if chance.random() < 0.1 else None
     return step
 
 
