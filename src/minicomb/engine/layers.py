@@ -741,7 +741,7 @@ class _View:
 
     def __init__(self, history: Layers, at: CommitId, env: Mapping[str, str]) -> None:
         self.id = new_id()
-        self._history = history
+        self.history = history
         self._at = at
         self._env = env
         self._box = 1
@@ -761,20 +761,20 @@ class _View:
         if "\0" in command:
             raise ValueError("a command cannot contain a NUL character")
         given = {"cwd": cwd or WORKSPACE, "env": {**self._env, **(env or {})}, "timeout_s": timeout_s}
-        return await self._history.do(self._exec(f"{command}\0{stdin or ''}", given, on_output), is_stopped=True)
+        return await self.history.do(self._exec(f"{command}\0{stdin or ''}", given, on_output), is_stopped=True)
 
     async def _exec(self, stdin: str, given: Mapping[str, Any], on_output: Callable[[str], None] | None) -> ExecResult:
-        machine = await self._history.running()
+        machine = await self.history.running()
         box = self._box
         try:
             result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
         except SandboxEnded:
-            await self._history.lose()
+            await self.history.lose()
         except TransientError:
             await self._stop(box)  # This also finds out whether the machine is lost.
             raise
         except asyncio.CancelledError:
-            if not self._history.is_over:
+            if not self.history.is_over:
                 with suppress(MinicombError, TimeoutError):  # Otherwise it ends with its turn.
                     async with asyncio.timeout(KILL_LIMIT_S):
                         await self._stop(box)
@@ -786,7 +786,7 @@ class _View:
     async def _stop(self, box: int) -> None:
         """End a box. A command that is still on its way there does nothing."""
         self._leave(box)
-        await self._history.ask("stop", view=self.id, box=box)
+        await self.history.ask("stop", view=self.id, box=box)
 
     def _leave(self, box: int) -> None:
         self._box = max(self._box, box + 1)
@@ -795,9 +795,9 @@ class _View:
         async def commit() -> Committed:
             box = self._box
             self._leave(box)
-            said = await self._history.ask("commit", view=self.id, id=id, box=box, keys=self._history.secrets.forms)
+            said = await self.history.ask("commit", view=self.id, id=id, box=box, keys=self.history.secrets.forms)
             if said["commit"] != self._at:
-                self._history.learn_from(said, self._at)
+                self.history.learn_from(said, self._at)
             self._at = said["commit"]
             names = [
                 replace(trees.names_of(said[kind]["first"]), count=said[kind]["count"])
@@ -805,18 +805,18 @@ class _View:
             ]
             return Committed(self._at, *names)
 
-        return await self._history.once(id, commit)
+        return await self.history.once(id, commit)
 
     async def move(self, to: CommitId) -> None:
         box = self._box
         self._leave(box)
-        await self._history.do(self._history.ask("move", view=self.id, to=to, box=box))
+        await self.history.do(self.history.ask("move", view=self.id, to=to, box=box))
         self._at = to
 
     async def close(self) -> None:
-        if not self._is_closed and not self._history.is_over:
+        if not self._is_closed and not self.history.is_over:
             self._is_closed = True
-            await self._history.do(self._history.ask("close", view=self.id))
+            await self.history.do(self.history.ask("close", view=self.id))
 
 
 class _Machine:
