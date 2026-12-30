@@ -123,12 +123,12 @@ async def test_what_may_work_is_not_refused(text):
     await check(text)
 
 
-def test_an_own_harness_may_have_its_model_in_the_sandbox():
+async def test_an_own_harness_may_have_its_model_in_the_sandbox():
     agent = AgentSettings("writer", harness="my_package:Harness", model="some/model", provider="local")
     provider = ProviderSettings("local", use="proxy", url="http://localhost:8000/v1")
-    check_agent(agent, provider, Plugins(Settings()))
+    await check_agent(agent, provider, Plugins(Settings()))
     with pytest.raises(SettingsError, match="is not this machine"):
-        check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
+        await check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
 
 
 def judge(url: str, model: str) -> str:

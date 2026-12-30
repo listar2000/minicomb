@@ -93,6 +93,33 @@ def test_a_later_ctrl_c_ends_a_run_whose_pipeline_blocks_the_event_loop():
     assert open_record(Path("june")).state().ended_at is not None
 
 
+@pytest.mark.parametrize("options", [[], ["--dry"]])
+@pytest.mark.parametrize("hangs", ["info", "compose"])
+def test_a_docker_that_hangs_before_the_run_ends_with_minicomb(hangs, options, monkeypatch):
+    if hangs == "compose":
+        pytest.importorskip("harbor")
+    docker = Path("bin/docker")
+    docker.parent.mkdir()
+    docker.write_text(
+        f'#!/bin/sh\n[ "$1" = {hangs} ] || exec echo 4\necho $$ > pid.new && mv pid.new pid\nexec sleep 60\n'
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", str(docker.parent.absolute()), prepend=os.pathsep)
+    provider = '[provider.far]\nuse = "tests.support.fakes:FakeEndpoint"\n'
+    Path("minicomb.toml").write_text(f'{provider}[agent.solver]\nharness = "terminus-2"\nmodel = "far:some/model"\n')
+    if hangs == "info":
+        Path("minicomb.toml").write_text(f'{provider}[agent.writer]\nmodel = "far:some/model"\n')
+    write("asks", "    pass\n")
+    entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
+    run = subprocess.Popen([*entry, "run", "asks.py:pipe", "--out", "june", *options], stdout=subprocess.PIPE)
+    wait_for(Path("pid").exists)
+    run.terminate()  # It reaches minicomb alone, and Ctrl-C in a terminal would reach `docker` too.
+    run.communicate(timeout=5)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(Path("pid").read_text()), 0)
+    assert not Path("started").exists()
+
+
 def test_a_thread_that_hangs_is_named_and_ctrl_c_ends_it():
     write("hangs", "    await asyncio.wait_for(asyncio.to_thread(time.sleep, 60), 0.1)\n")
     run = start("hangs")

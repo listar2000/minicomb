@@ -15,7 +15,7 @@ from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, ve
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.parts import Part, Parts, Reply
+from minicomb.engine.parts import Did, Part, Parts, Reply
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
 from tests.support.world import World, score
@@ -363,3 +363,14 @@ async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(
         assert main(["show", str(world.out), "item"]) == 0
         lines[height] = len(capsys.readouterr().out.splitlines())
     assert lines[45] <= 45 < lines[100]
+
+
+def test_a_long_reply_is_cut_in_its_row_also_where_the_page_has_no_edge():
+    answer = json.dumps({"query": "wren " * 1000})
+    reply = Reply("writer", 0, ended_at=1, did=[Did("text", answer, 0)])
+    part = Part(1, 1, "draft", 0, ended_at=1, agent="writer", replies=[reply])
+    page = plain(item_page(ItemState("item", "done"), [part], 1, 100_000))
+    assert "wren wren" in page
+    assert "…" in page
+    assert max(map(len, page.splitlines())) < 1000
+    assert plain(part_page(ItemState("item"), part, 1, 100)).count("wren") == 1000

@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import signal
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
@@ -86,7 +85,7 @@ class HarborRunner:
             wrong = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
 
-    def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
+    async def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
         """Harbor itself checks the options of its agents."""
         if solver.harness not in (names := AgentFactory.registered_names()):
             raise SettingsError(f'Harbor has no agent "{solver.harness}"; {instead(solver.harness, names)}')
@@ -100,7 +99,7 @@ class HarborRunner:
             raise SettingsError(f"Harbor says: {error}") from error
         where = self._environment
         if where.type == "docker":
-            _check_compose()
+            await _check_compose()
         # Singularity shares the network of this machine, and what somebody's own files or code do is not known.
         may_be_here = where.type == "singularity" or where.import_path or where.extra_docker_compose
         if provider.is_here and not runs_here and not may_be_here:
@@ -170,16 +169,26 @@ class HarborRunner:
         return trials
 
 
-def _check_compose() -> None:
+async def _check_compose() -> None:
     """Raise `SettingsError` when Docker or its Compose is missing or does not answer."""
+    pipe = asyncio.subprocess.PIPE
     try:
-        asked = subprocess.run(["docker", "compose", "ls"], capture_output=True, text=True, timeout=_ANSWER_S)
+        process = await asyncio.create_subprocess_exec(
+            *("docker", "compose", "ls"), stdout=pipe, stderr=pipe, start_new_session=True
+        )
     except FileNotFoundError:
         raise SettingsError(f"{_COMPOSE}, and there is no `docker` command") from None
-    except subprocess.TimeoutExpired:
+    try:
+        async with asyncio.timeout(_ANSWER_S):
+            _, errors = await process.communicate()
+    except TimeoutError:
         raise SettingsError(f"{_COMPOSE}, which does not answer within {_ANSWER_S} seconds") from None
-    if asked.returncode:
-        said = asked.stderr.strip().partition("\n")[0].rstrip(".")
+    finally:
+        if process.returncode is None:
+            os.killpg(process.pid, signal.SIGKILL)  # The group, because `docker` starts Compose as another program.
+            await process.wait()
+    if process.returncode:
+        said = errors.decode(errors="replace").strip().partition("\n")[0].rstrip(".")
         raise SettingsError(f"{_COMPOSE}, which does not work here: {said}")
 
 
