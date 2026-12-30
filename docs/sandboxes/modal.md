@@ -14,4 +14,6 @@ With `network = false`, an agent's sandbox still reaches the service of its mode
 
 ## Docker inside a sandbox
 
-Docker works in each sandbox whose image has it, such as the packages `docker.io` and `docker-compose` of Debian 13 or newer. Nothing starts it by itself, so the agent runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
+Docker works in the sandbox that a check opens with [`open_sandbox`](../pipelines.md#running-commands), if its image has it, such as the packages `docker.io` and `docker-compose` of Debian 13 or newer. Nothing starts it by itself, so the check runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
+
+Docker does not work for an agent. All agents of an item share one machine, each in a container of its own, and a container that may start others could reach them.
