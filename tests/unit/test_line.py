@@ -8,7 +8,7 @@ import pytest
 
 from minicomb.engine import line
 from minicomb.engine.copies import Copies
-from minicomb.engine.history import new_id
+from minicomb.engine.history import Committed, new_id
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
@@ -32,7 +32,7 @@ class Counted:
 
 @pytest.fixture
 async def start(world, tmp_path):
-    """Makes a workspace with these files. Its history is `ws.line.item.history`."""
+    """Makes a workspace with these files. Its history is `ws.line.item.commits.history`."""
     histories = []
 
     async def run(ws, command):
@@ -78,17 +78,17 @@ async def test_a_hundred_writes_are_one_commit(start):
         assert await ws.read(f"many/{number}") == str(number)
     await ws.copy("many", "more")
     await ws.remove("many/7*")
-    assert ws.line.item.history.calls == ["files"], "until somebody needs the commit, there is none"
+    assert ws.line.item.commits.history.calls == ["files"], "until somebody needs the commit, there is none"
 
     assert (await ws.run("cat more/7; ls many | wc -l")).stdout == "789\n"
-    assert ws.line.item.history.calls.count("change") == 1
+    assert ws.line.item.commits.history.calls.count("change") == 1
 
 
 async def test_what_is_collected_is_written_when_it_gets_large(start):
     ws = await start({})
     for number in range(3):
         await ws.write(f"{number}", str(number) * 2_000_000)
-    assert "change" in ws.line.item.history.calls
+    assert "change" in ws.line.item.commits.history.calls
     assert await ws.read("0") == "0" * 2_000_000
 
 
@@ -148,16 +148,25 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
             pass
         believed = [*await line.entries(ws)]
         if choice.random() < 0.2:
-            assert believed == await ws.line.item.history.files(await line.commit_of(ws))
+            assert believed == await ws.line.item.commits.history.files(await line.commit_of(ws))
     at = await line.commit_of(ws)
-    assert believed == await ws.line.item.history.files(at)
-    assert await line.digest(ws, ("d/",)) == await ws.line.item.history.digest(at, ("d/",))
+    assert believed == await ws.line.item.commits.history.files(at)
+    assert await line.digest(ws, ("d/",)) == await ws.line.item.commits.history.digest(at, ("d/",))
     assert KEY not in str(believed)
     for version in versions:
-        files = await ws.line.item.history.files(await line.commit_of(version))
+        files = await ws.line.item.commits.history.files(await line.commit_of(version))
         assert files == [*await line.entries(version)]
         contents = [await version.read_bytes(file.name) for file in files if file.link is None]
         assert not any(KEY.encode() in content for content in contents)
+
+
+async def test_a_file_can_have_the_text_that_a_link_leads_to(start):
+    """The two have the same hash, and contents are found by theirs."""
+    ws = await start({"link": Path("a"), "a": "A", "d/link": Path("a")})
+    await ws.write("text", "a")
+    await ws.copy("link", "second")
+    assert (await ws.run("cat text second", sees=None)).stdout == "aA"
+    assert await ws.version.read("text") == "a"
 
 
 # Many small files
@@ -172,7 +181,7 @@ async def test_many_small_files_come_together(start, at_once):
     else:
         read = [await ws.read(name) for name in names]
     assert [f"many/{content}" for content in read] == names
-    assert len(ws.line.item.history.calls) <= 5
+    assert len(ws.line.item.commits.history.calls) <= 5
 
 
 async def test_a_file_whose_name_is_a_pattern_is_read_too(start):
@@ -297,6 +306,31 @@ async def test_calls_that_start_together_start_from_the_same_files(start):
     await asyncio.gather(*(call(name) for name in "bcd"), ws.write("e", "e"))
     assert seen == [["a"]] * 3
     assert await files_of(ws) == {"a": "1", "b": "b", "c": "c", "d": "d", "e": "e"}
+
+
+async def test_calls_that_are_reused_together_start_from_the_same_files_too(start):
+    """Reusing a call may take no time at all. If the next one then started from what it landed, it would have another
+    key, and its agent would work again."""
+    ws = await start({"a": "1"})
+    ended = []
+    for name in "bcd":
+        mine = await line.branch(ws)
+        await mine.write(name, name)
+        ended.append(await line.commits(mine))
+    history = ws.line.item.commits.history.history
+    land, seen = history.land, []
+
+    async def land_at_once(onto, base, end, id, **limits):
+        return Committed(end) if onto == base else await land(onto, base, end, id, **limits)
+
+    async def call(base, end):
+        seen.append(await line.digest(await line.branch(ws)))
+        await line.land_commits(ws, base, end)
+
+    history.land = land_at_once
+    await asyncio.gather(*(call(*commits) for commits in ended))
+    assert len(seen) == 3 and len(set(seen)) == 1
+    assert await ws.files() == ["a", "b", "c", "d"]
 
 
 async def test_writes_and_landings_at_once_all_count(start):
@@ -506,7 +540,7 @@ async def test_what_a_check_starts_from_is_in_the_history_too(start, sees):
     check = await line.branch(ws, sees=sees)
     expected = await ws.files(*sees) if sees else []
     assert await check.files() == expected
-    assert [file.name for file in await check.line.item.history.files(await line.commit_of(check))] == expected
+    assert [file.name for file in await check.line.item.commits.history.files(await line.commit_of(check))] == expected
 
 
 # Views
