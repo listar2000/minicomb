@@ -1,20 +1,25 @@
 """What tokens cost by public prices, for a service that does not say it.
 
 The prices are those of genai-prices, a package that knows how each company writes the names of its models. It finds
-some by how a name begins, and then `claude-opus-5.5-batch` would get the price of `claude-opus-5.5`. So the name that
-it found is compared with the one that was asked for.
+some by how a name begins, and then `claude-opus-5.5-batch` would get the price of `claude-opus-5.5`. So a price counts
+only if the package lists the model by exactly that name, or if the two names mean the same.
 """
 
 from __future__ import annotations
 
 import re
 from contextlib import suppress
+from typing import TYPE_CHECKING
 
 from minicomb.protocols import Usage
 
-_THINKING = re.compile(r"(\(.*\)|\[.*\]|-(minimal|low|medium|high|xhigh))$")
+if TYPE_CHECKING:
+    from genai_prices.types import MatchLogic
+
+_THINKING = re.compile(r"(\(.*\)|\[.*\]|@default|-(minimal|low|medium|high|xhigh))$")
 """What some services add to the ID of a model to say how it is asked, as in `gemini-4-neon-high`. It changes how many
-tokens the model writes, and not their price. `-max` is missing, because other models have it in their own name."""
+tokens the model writes, and not their price. Google has `@default` behind the models of other companies. `-max` is
+missing, because other models have it in their own name."""
 
 _SHORT = 1_000_000
 """A sum is priced as if each of its requests were this many times smaller, so that none counts as a long one."""
@@ -34,7 +39,8 @@ def price_of(usage: Usage, model: str, service: str = "") -> float | None:
     from genai_prices import Usage as Tokens
     from genai_prices import calc_price
 
-    if not (usage.input_tokens or usage.output_tokens):
+    counts = (usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens)
+    if not any(counts[:2]) or min(counts) < 0:
         return None  # Nobody knows the tokens either.
     part = _SHORT if usage.is_sum else 1
     cached = usage.cache_read_tokens + usage.cache_write_tokens
@@ -49,9 +55,21 @@ def price_of(usage: Usage, model: str, service: str = "") -> float | None:
     for name in [model] if is_amazon else _names(model):
         with suppress(LookupError):
             price = calc_price(tokens, model_ref=name, provider_id="aws" if is_amazon else None)
-            if _plain(name, is_amazon) == _plain(price.model.id, is_amazon):
+            if _lists(price.model.match, name) or _plain(name, is_amazon) == _plain(price.model.id, is_amazon):
                 return float(price.total_price) * part
     return None
+
+
+def _lists(clause: MatchLogic, name: str) -> bool:
+    """Whether the package has this very name for the model, as it has `gpt-5.2-codex` for `gpt-5.2`."""
+    from genai_prices.types import ClauseEquals, ClauseOr
+
+    match clause:
+        case ClauseOr(or_=clauses):
+            return any(_lists(one, name) for one in clauses)
+        case ClauseEquals(equals=known):
+            return known.lower() == name.lower()
+    return False
 
 
 def _plain(name: str, is_amazon: bool) -> str:
@@ -63,6 +81,10 @@ def _plain(name: str, is_amazon: bool) -> str:
 
 
 def _names(model: str) -> list[str]:
-    """The ID, and what is left of it without the company in front and without what `_THINKING` finds."""
-    names = [model, model.rpartition("/")[2]]
+    """The ID, and what is left of it without the company in front and without what `_THINKING` finds.
+
+    With a `~`, as in `~google/gemini-flash-latest`, OpenRouter chooses the model. What is left may then name another
+    model of the company.
+    """
+    names = [model] if "~" in model else [model, model.rpartition("/")[2]]
     return list(dict.fromkeys([*names, *(_THINKING.sub("", name) for name in names)]))
