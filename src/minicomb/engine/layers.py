@@ -22,7 +22,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Itera
 from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
-from functools import partial
 from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any, NoReturn
@@ -531,7 +530,7 @@ class Layers:
                 self._is_saved = True
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
-                    saved = await self._repeat(partial(machine.sandbox.save, PLACE, KEPT_S))
+                    saved = await self._repeat(machine.save)
                 except SandboxEnded:
                     await self.lose()
                 except MinicombError:  # The save before is still there, and the next commit tries again.
@@ -842,6 +841,10 @@ class _Machine:
         self._asking = 0
         self._last = time.monotonic()
         """When something last began or ended here."""
+        self._copies = 0
+        self._no_copy, self._no_save = asyncio.Event(), asyncio.Event()
+        self._no_copy.set()
+        self._no_save.set()
 
     def quiet_in(self) -> float:
         """In how many seconds it can be quiet at the earliest. Commands that are running in views do not count."""
@@ -856,14 +859,37 @@ class _Machine:
             self._asking -= 1
             self._last = time.monotonic()
 
+    @asynccontextmanager
+    async def _copying(self) -> AsyncIterator[None]:
+        while not self._no_save.is_set():
+            await self._no_save.wait()
+        self._copies += 1
+        self._no_copy.clear()
+        try:
+            with self._in_use():
+                yield
+        finally:
+            self._copies -= 1
+            if not self._copies:
+                self._no_copy.set()
+
     async def upload(self, source: Path, name: str) -> None:
         """Bring a folder there, as `name` in `stage/`."""
-        with self._in_use():
+        async with self._copying():
             await self.sandbox.upload(source, f"{PLACE}/stage/{name}")
 
     async def download(self, name: str, target: Path) -> None:
-        with self._in_use():
+        async with self._copying():
             await self.sandbox.download(f"{PLACE}/stage/{name}", target)
+
+    async def save(self) -> str:
+        """Save the history. No folder is on its way meanwhile, because at Sail a save cuts it off."""
+        self._no_save.clear()
+        try:
+            await self._no_copy.wait()
+            return await self.sandbox.save(PLACE, KEPT_S)
+        finally:
+            self._no_save.set()
 
     async def prepare(self, settings: str) -> dict[str, Any]:
         """Bring the helper there, and let it make the machine ready. Return its `commits`, its `first` one and the

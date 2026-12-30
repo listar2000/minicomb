@@ -5,7 +5,9 @@ import itertools
 import os
 import shutil
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -197,6 +199,28 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
     monkeypatch.setattr(layers, "MOST_UNSAVED_S", 0.5)
     await ask_for(2)
     assert len(saves) == 2
+
+
+async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path):
+    machine, running, together = view.history.machine, set(), []
+
+    def slow(kind: str, work: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+        async def run(*given: Any) -> Any:
+            running.add(kind)
+            await asyncio.sleep(0.2)
+            together.append({*running})
+            running.discard(kind)
+            return await work(*given)
+
+        return run
+
+    monkeypatch.setattr(machine, "save", slow("save", machine.save))
+    monkeypatch.setattr(machine, "download", slow("copy", machine.download))
+    for _ in range(4):
+        await view.exec("head -c 3000000 /dev/urandom > a; cp a b")
+        end = await view.commit(new_id())
+        await view.history.fetch(end.commit, None, tmp_path / end.commit)
+    assert {frozenset(kinds) for kinds in together} == {frozenset(["save"]), frozenset(["copy"])}
 
 
 async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):

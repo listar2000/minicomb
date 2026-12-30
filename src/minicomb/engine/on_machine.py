@@ -177,6 +177,7 @@ def make(
     if any(_hash(place) != hash for hash, place in unused.items()):
         raise Problem("lost", "a part of an upload got lost on its way")
     places = dict(unused)
+    last, tree = None, dict[str, Entry]()
     for commit in commits:
         files = {name: entry for name, entry in commit["changed"].items() if entry and entry[3] is None}
         # The first file with a content gets what was given, and the others copies, also when this is asked again.
@@ -197,8 +198,10 @@ def make(
                     _copy(source, copy, mode)
                     source = copy
                 sources[name] = source
-            _build(stage, commit["parent"], commit["changed"], sources)
+            tree = tree if last and last == commit["parent"] else _tree(commit["parent"])
+            _build(stage, commit["parent"], tree, commit["changed"], sources)
             _put_in_place(stage, commit["id"])
+            last, tree = commit["id"], _after(tree, commit["changed"])
     if first:
         _store(FIRST, first)
     for folder in folders:
@@ -227,9 +230,8 @@ def contents(files: Mapping[str, Sequence[str]]) -> dict[str, Any]:
 
 def lay_out(files: Mapping[str, Sequence[str]], folder: str) -> dict[str, Any]:
     """The same as files in a folder in `/mc/stage`, to be downloaded. Whoever asks removes it with `discard`."""
-    path = _new_folder(folder)
-    for hash, (commit, name) in files.items():
-        _link(f"{COMMITS}/{commit}/files/{name}", f"{path}/{hash}")
+    _discard(f"{STAGE}/{folder}")
+    _fill(f"{STAGE}/{folder}", {hash: f"{COMMITS}/{commit}/files/{name}" for hash, (commit, name) in files.items()}, {})
     return {}
 
 
@@ -246,59 +248,45 @@ def _tree(commit: str | None) -> Tree:
         about = _load(f"{COMMITS}/{commit}/about.json")
         steps.append(about["changed"])
         commit = about["parent"]
-    files: Index = {}
-    for changed in reversed(steps):
+    return _after({}, *reversed(steps))
+
+
+def _after(tree: Tree, *steps: Index) -> Tree:
+    """The files of `tree` after these changes."""
+    files: Index = {**tree}
+    for changed in steps:
         files.update(changed)
     return {name: entry for name, entry in files.items() if entry}
 
 
-def _build(stage: str, parent: str | None, changed: Index, sources: Mapping[str, str]) -> None:
-    """Make a commit in the folder `stage`. `sources` says where the contents of the changed files are. What is there
-    becomes a file of the commit, so nobody may change it any more."""
-    files = f"{stage}/files"
-    if parent:
-        _link_folder(f"{COMMITS}/{parent}/files", files)
-    else:
-        os.mkdir(files)
-    # The shortest first. So where a link gives way to a folder, it is gone before a name could lead through it.
-    for name in sorted(changed, key=len):
-        with contextlib.suppress(FileNotFoundError, IsADirectoryError):
-            os.unlink(f"{files}/{name}")
-    for folder in sorted(_folders_of(name for name, entry in changed.items() if not entry), key=len, reverse=True):
-        with contextlib.suppress(OSError):  # Something is in it, or it is not there.
-            os.rmdir(f"{files}/{folder}")
-    for folder in {os.path.dirname(name) for name, entry in changed.items() if entry}:
-        os.makedirs(f"{files}/{folder}", exist_ok=True)
-    for name, entry in changed.items():
-        if entry and entry[3] is not None:
-            os.symlink(entry[3], f"{files}/{name}")
-        elif entry:
-            _link(sources[name], f"{files}/{name}")
+def _build(stage: str, parent: str | None, before: Tree, changed: Index, sources: Mapping[str, str]) -> None:
+    """Make a commit in the folder `stage`, from the files `before` of its parent. `sources` says where the contents of
+    the changed files are. What is there becomes a file of the commit, so nobody may change it any more."""
+    same = {name: f"{COMMITS}/{parent}/files/{name}" for name in before if name not in changed}
+    new = {name: entry[3] for name, entry in changed.items() if entry}
+    links = {name: to for name, to in new.items() if to is not None}
+    _fill(f"{stage}/files", {**same, **{name: sources[name] for name in new.keys() - links}}, links)
     _store(f"{stage}/about.json", {"parent": parent, "changed": changed})
+
+
+def _fill(folder: str, files: Mapping[str, str], links: Mapping[str, str]) -> None:
+    """Make a folder with these files, each one more name of the file or link at that place, and with new links."""
+    for name in ("", *sorted(_folders_of((*files, *links)))):
+        os.mkdir(f"{folder}/{name}")
+    for name in sorted(files):  # One folder after the other is three times as fast.
+        try:
+            os.link(files[name], f"{folder}/{name}", follow_symlinks=False)
+        except OSError as error:
+            if error.errno != errno.EMLINK:
+                raise
+            _run(["cp", "-a", files[name], f"{folder}/{name}"])  # It has as many names as Linux allows.
+    for name, to in links.items():
+        os.symlink(to, f"{folder}/{name}")
 
 
 def _put_in_place(stage: str, id: str) -> None:
     with _locked("commits"):
         os.rename(stage, f"{COMMITS}/{id}")
-
-
-def _link_folder(source: str, to: str) -> None:
-    """Make a folder with the same files. They are only copied if one of them has as many names as Linux allows."""
-    try:
-        _run(["cp", "-a", "--link", source, to])
-    except RuntimeError:
-        _discard(to)
-        _run(["cp", "-a", source, to])
-
-
-def _link(source: str, to: str) -> None:
-    """One more name for a file or link, or a copy if it has as many as Linux allows."""
-    try:
-        os.link(source, to, follow_symlinks=False)
-    except OSError as error:
-        if error.errno != errno.EMLINK:
-            raise
-        _run(["cp", "-a", source, to])
 
 
 def _copy(source: str, to: str, mode: int) -> None:
@@ -417,7 +405,7 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -
     changed.update({top + name: None for name in gone if name not in outside and name not in kept})
     sources = {top + name: source for name, (_, source, _) in kept.items() if top + name in changed}
     if changed:
-        _build(stage, now["at"], changed, _own(sources, changed, f"{stage}/clean"))
+        _build(stage, now["at"], tree, changed, _own(sources, changed, f"{stage}/clean"))
         shutil.rmtree(f"{stage}/clean")
     answer = {
         "commit": id if changed else now["at"],
@@ -728,10 +716,7 @@ def _files_to_show(view: str, now: Mapping[str, Any]) -> str:
         return commit
     _discard(f"{path}/some")
     _sweep()
-    for folder in ("", *folders):
-        os.makedirs(f"{path}/some/{top}{folder}", exist_ok=True)
-    for name in shown:
-        _link(f"{commit}/{top}{name}", f"{path}/some/{top}{name}")
+    _fill(f"{path}/some", {top + name: f"{commit}/{top}{name}" for name in shown}, {})
     return f"{path}/some"
 
 
