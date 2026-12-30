@@ -72,7 +72,8 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
     ("harness", "told"), [("pi", "MODEL_PROVIDER=amazon-bedrock"), ("claude-code", "CLAUDE_CODE_USE_BEDROCK=1")]
 )
 async def test_on_bedrock_a_program_gets_the_region_and_the_key_where_it_looks_for_them(tmp_path, harness, told):
-    write_files(tmp_path, dict.fromkeys(("opt/pi/pi", "bin/claude"), "#!/bin/sh\nenv > ../environment\nexit 3\n"))
+    script = '#!/bin/sh\nenv > ../environment\necho "$@" > ../arguments\nexit 3\n'
+    write_files(tmp_path, dict.fromkeys(("opt/pi/pi", "bin/claude"), script))
     for program in ("opt/pi/pi", "bin/claude"):
         (tmp_path / program).chmod(0o755)
     (tmp_path / "workspace").mkdir()
@@ -87,6 +88,8 @@ async def test_on_bedrock_a_program_gets_the_region_and_the_key_where_it_looks_f
     environment = (tmp_path / "environment").read_text()
     assert {told, "AWS_BEARER_TOKEN_BEDROCK=sk-fake-123", "AWS_REGION=eu-west-1"} <= {*environment.splitlines()}
     assert "ANTHROPIC_AUTH_TOKEN" not in environment
+    arguments = (tmp_path / "arguments").read_text()
+    assert "--model" in arguments and "sk-fake-123" not in arguments, "anyone on the machine can list them"
 
 
 class Remembers(Program):

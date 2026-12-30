@@ -2,9 +2,15 @@
 
 import importlib
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
+from tests.support.world import write_files
+
+EXAMPLE = Path(__file__).parents[2] / "examples/business-sql"
 REQUEST = "Which branches took in the most money, best first?"
 DATABASE = """\
 -- Core Tables
@@ -72,6 +78,16 @@ THREE = [("open", 0.51), ("open", 0.50), ("open", 0.52)]
 )
 def test_the_grader_compares_rows(module, right, rows, in_order, verdict):
     assert module("grade").same(right, rows, in_order) is verdict
+
+
+@pytest.mark.parametrize(("query", "passes"), [("SELECT b FROM t", True), ("SELECT 1", False)])
+def test_a_query_has_to_be_right_on_both_copies(tmp_path, query, passes):
+    grader = (EXAMPLE / "grade.py").read_text().replace("/app/", f"{tmp_path}/")
+    copy = "CREATE TABLE t (b); INSERT INTO t VALUES ({});"
+    files = {"first.sql": copy.format(1), "second.sql": copy.format(2), "reference.sql": "SELECT b FROM t"}
+    write_files(tmp_path, {**files, "grade.py": grader, "query.sql": query})
+    graded = subprocess.run([sys.executable, tmp_path / "grade.py"], check=False, capture_output=True, text=True)
+    assert (graded.returncode == 0) is passes, graded.stderr
 
 
 def test_rows_stored_backwards_differ_in_nothing_else(module):

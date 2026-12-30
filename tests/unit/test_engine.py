@@ -572,6 +572,18 @@ def at_least(number):
     return is_long
 
 
+@step
+async def last_page(ws, versions):
+    return await versions[-1].read("page.md")
+
+
+async def of_two_versions(ws, number):
+    first, last = ws.fork(), ws.fork()
+    await first.write("page.md", "heron")
+    await last.write("page.md", ["owl", "kestrel"][number - 1])
+    return await last_page(ws, [first.version, last.version])
+
+
 async def passes(ws, check):
     return (await verify(ws, [check])).passed
 
@@ -585,8 +597,17 @@ async def passes(ws, check):
         (lambda ws, number: of_ten(ws, lambda value, by=number: value * by), 20),
         (lambda ws, number: passes(ws, Fits(times(number + 1))), False),
         (lambda ws, number: passes(ws, at_least(number)), False),
+        (of_two_versions, "kestrel"),
     ],
-    ids=["any arguments", "of one line", "a closure", "a default", "a closure in a check", "a default of a check"],
+    ids=[
+        "any arguments",
+        "of one line",
+        "a closure",
+        "a default",
+        "a closure in a check",
+        "a default of a check",
+        "the files of one of two versions",
+    ],
 )
 async def test_a_call_with_another_argument_is_made_again(world, use, expected):
     number = 1

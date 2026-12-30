@@ -127,6 +127,7 @@ def test_the_grader_takes_other_forms_of_the_truth_and_nothing_else(example, kin
     expected = {"truth": truth, "kind": kind, "facts": [["1"], ["2"]], "answer_chunks": ["2"]}
     assert grade.score(expected, {"answer": truth, "chunks": ["1", "2"]})["reward"] == 1
     assert grade.score(expected, {"answer": truth, "chunks": ["1"]})["reward"] == 0, "no cited chunk states the answer"
+    assert grade.score(expected, {"answer": wrong[0], "chunks": ["1", "2"]})["reward"] == 0
 
 
 @pytest.mark.parametrize(

@@ -98,6 +98,13 @@ async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp
     assert not list(images.iterdir())
 
 
+async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
+    docker(f"echo $1 >> '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
+    with pytest.raises(MinicombError, match="no bash"):
+        await DockerProvider().create(SandboxSpec(image="nest"))
+    assert "rm" in (tmp_path / "calls").read_text().split()
+
+
 async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker, tmp_path):
     images = tmp_path / "images"
     images.mkdir()

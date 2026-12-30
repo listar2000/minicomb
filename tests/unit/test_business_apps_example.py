@@ -1,6 +1,8 @@
 """The database of the example `business-apps`, and how its tasks are graded."""
 
 import json
+import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -62,9 +64,9 @@ def test_a_verifier_that_breaks_off_gives_no_reward(tmp_path, status, reward):
             database.execute("UPDATE claims SET status = ? WHERE id = 1", (status,))
     script = (EXAMPLE / "task/tests/test.sh").read_text()
     (tmp_path / "grade.py").write_text((EXAMPLE / "task/tests/grade.py").read_text())
-    for folder in ("/tests", "/srv/app", "/work", "/logs/verifier"):
-        script = script.replace(f"{folder}/", f"{tmp_path}/")
-    script = script.replace("python3", sys.executable)  # Last, because its path may have a folder `work` too.
+    here = dict.fromkeys(("/tests", "/srv/app", "/work", "/logs/verifier"), shlex.quote(str(tmp_path)))
+    here["python3"] = shlex.quote(sys.executable)
+    script = re.sub("|".join(here), lambda found: here[found[0]], script)
 
     subprocess.run(["bash", "-c", script], check=False, capture_output=True)
 

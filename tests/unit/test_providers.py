@@ -104,6 +104,10 @@ def test_a_provider_that_is_added_works_in_every_run_and_its_key_is_shown_nowher
     assert "AI_GATEWAY_API_KEY is missing" in page
     assert KEY not in (home / "providers.toml").read_text()
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
+    providers("add", "vercel", key="sk-the-first-one")
+    providers("add", "second", "--use", "vercel", key="sk-the-second-one")
+    keys = (home / ".env").read_text()
+    assert ("sk-the-first-one" in keys, "sk-the-second-one" in keys) == (True, True), "each account has its own"
 
 
 def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, providers, service, monkeypatch):

@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 SCRIPTED = re.compile(r"\bworld\.(agent|llm|trials)\(")
@@ -21,11 +22,11 @@ def git(*command: str) -> str:
     return subprocess.run(["git", *command], check=True, capture_output=True, text=True).stdout
 
 
-def tests_in(commit: str) -> set[str]:
+def tests_in(commit: str) -> Counter[str]:
     found = subprocess.run(
         ["git", "grep", "-hoE", r"^ *(async )?def test_\w+", commit, "--", "tests"], capture_output=True, text=True
     )
-    return set(re.findall(r"test_\w+", found.stdout))
+    return Counter(re.findall(r"test_\w+", found.stdout))  # Two files may each have one of the same name.
 
 
 def growth(base: str, *paths: str) -> int:
@@ -36,14 +37,15 @@ def growth(base: str, *paths: str) -> int:
 def main(base: str, body: str) -> int:
     body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)  # The template explains these lines in a comment.
     problems = []
-    for file in sorted(Path("tests").rglob("test_*.py")):
+    for file in sorted(Path("tests").rglob("*.py")):
         text = file.read_text()
         if "load_example" in text and SCRIPTED.search(text):
             problems.append(f"{file} scripts a model or trials for an example. Call the example's checks directly.")
 
     before, after = tests_in(base), tests_in("HEAD")
-    new, gone = sorted(after - before), before - after
-    if len(new) > len(gone) and (missing := [name for name in new if not re.search(rf"\b{name}\b", body)]):
+    new, gone = after - before, before - after
+    missing = [name for name in sorted(new) if not re.search(rf"\b{name}\b", body)]
+    if missing and new.total() > gone.total():
         problems.append("Name these new tests in the description, each with what would break without it:")
         problems += [f"  {name}" for name in missing]
     tests, code = growth(base, "tests"), growth(base, "src", "examples")
@@ -57,7 +59,7 @@ def main(base: str, body: str) -> int:
         )
         problems.append(f"ended, or why none was needed. Changed: {', '.join(changed.split())}")
 
-    print(f"Tests: {len(new)} added, {len(gone)} removed; lines: {tests:+} tests, {code:+} code")
+    print(f"Tests: {new.total()} added, {gone.total()} removed; lines: {tests:+} tests, {code:+} code")
     print("\n".join(problems))
     return bool(problems)
 

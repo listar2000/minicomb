@@ -159,7 +159,7 @@ for trial in folder.glob("task__*"):
 """
 
 
-@pytest.mark.parametrize("folder", ["agent", "steps/second/agent"])
+@pytest.mark.parametrize(("folder", "reward"), [("agent", 0), ("steps/second/agent", 1)])
 @pytest.mark.parametrize(
     ("replies", "is_cut_off"),
     [
@@ -191,9 +191,11 @@ for trial in folder.glob("task__*"):
         "no reply",
     ],
 )
-async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(run, folder, replies, is_cut_off):
-    for trial in await run(result({"reward": 0}) + pi_prints(*replies, folder=folder)):
-        assert trial.reward == (None if is_cut_off else 0)
+async def test_a_trial_that_the_service_of_the_solvers_model_cut_off_has_no_reward(
+    run, folder, reward, replies, is_cut_off
+):
+    for trial in await run(result({"reward": reward}) + pi_prints(*replies, folder=folder)):
+        assert trial.reward == (None if is_cut_off else reward)
         assert not is_cut_off or replies[-1] in trial.error
 
 
