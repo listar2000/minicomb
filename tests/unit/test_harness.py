@@ -85,8 +85,8 @@ async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_mode
     await world.run_one(pipeline)
 
     agents, other = (sandbox.spec for sandbox in world.sandboxes)
-    assert agents.setup.endswith("echo installed")
-    assert (agents.reachable, other.setup, other.reachable) == ("fake.invalid", "", None)
+    assert "echo installed" in agents.setup
+    assert (agents.reachable, other.setup, other.reachable) == (("fake.invalid",), "", ())
 
 
 @pytest.mark.parametrize(
