@@ -94,6 +94,29 @@ jobs:
           if grep -qE "$APPROVAL" <<< "$BODY"; then options+=(--approved); fi
           uv run python scripts/progress.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # On a machine with root, an item's history uses mounts, namespaces and iptables. The other jobs do not reach that. The
+  # machine of a job is thrown away, so the tests may do this to it. Without root or crun they fail, and are not skipped.
+  layers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Install crun, as minicomb does on a machine
+        run: |
+          .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
+          /usr/local/lib/minicomb/crun --version
+      - name: The core suite, the rules, and random work
+        run: |
+          sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -k layers \
+            tests/core tests/unit/test_layers.py tests/unit/test_interruptions.py
+
   core-suite:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

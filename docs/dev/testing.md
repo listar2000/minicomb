@@ -20,6 +20,14 @@ The core suite is our definition of done, so it only means something if nobody b
 
 A fake sandbox runs real commands on your computer, so each has a [box](../../tests/support/box.py), a process namespace of Linux, and pytest runs in one too. A test can end only what is in its box, and what it leaves behind ends with it. If your computer does not allow this, pytest says how to change that, and does not run. A Mac has no such boxes, so there the tests that leave a program behind are skipped.
 
+Each core test with a `world` runs once for each way to keep an item's history: `copies` on this computer, and `machine`, where a simple history stands for one on a machine. The third, `layers`, is the real one on a machine. It needs root, mounts file systems and changes the network, so run it only on a Linux machine that nobody needs afterwards:
+
+```sh
+sudo MINICOMB_THROWAWAY=1 .venv/bin/python -m pytest -k layers tests/core tests/unit/test_layers.py tests/unit/test_interruptions.py
+```
+
+The CI job `layers` does the same. A test that needs what only the fake sandbox has, and is not about the history, says so with `@on_fakes`.
+
 ## Live tests
 
 They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped.
