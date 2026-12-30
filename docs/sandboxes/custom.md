@@ -42,11 +42,11 @@ options = { size = "large" }
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. `options` are the arguments of the class, and the rest of the table arrives in `spec`.
 
-Start with both `False`. Then each view of an item's files is a sandbox of its own, and [the files are in the record](../record.md#where-the-files-are). With `mounts`, an item has one machine for all its views. That is faster, above all with many files, and it needs `saves` as well: without, an item whose machine is lost starts again from nothing.
+Start with both `False`. Then each agent and each command has a sandbox of its own, and [the files are in the record](../record.md#every-version-of-the-files). With `mounts`, an item has one sandbox for all of them, which is faster, above all with many files. That needs `saves` too, because otherwise an item starts again from nothing when its sandbox is lost.
 
 ## What takes the most care
 
-- **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox may end with it, but the files stay. So if your platform cannot end a single command for certain, start the sandbox again.
+- **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox may end with it, so the simplest way is to start the sandbox again with its files.
 - **Processes in the background.** `exec` returns when the command itself has ended, even if a server that it started still holds the output open.
 - **A sandbox that has ended.** Every method but `stop` then raises `SandboxEnded`. A platform may report this as an ordinary exit code, such as 137, so look.
 - **Copying.** Remove files that the source lacks, and keep modes and links. An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. If you copy with tar files, `pack` and `unpack` in [`archive.py`](../../src/minicomb/archive.py) do all this on your side.
