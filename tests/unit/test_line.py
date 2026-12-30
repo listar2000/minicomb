@@ -540,6 +540,7 @@ async def test_a_check_has_only_what_it_sees_or_writes(start):
     assert await check.files() == ["d/a", "e/x", "l"]
     assert (await check.run("find . -type f | sort", writes=None)).stdout == "./d/a\n./e/x\n"
     assert not await check.exists("d/new"), "that would be covered"
+    assert not await check.exists("app") and not await check.files("app/*"), "nobody hides it"
     whole = check.fork()
     await whole.copy(".", "z", of=check)
     assert await whole.files("z") == ["z/d/a", "z/e/x", "z/l"]

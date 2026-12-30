@@ -216,7 +216,7 @@ class Agent:
                     report = await run_checks(mine, until, writes=written)
                     found.append(report.problems)
                     stuck = patience and found[-patience:] == [report.problems] * patience
-                    if not report.passed and (used == last or stuck):
+                    if not report.passed and (used >= last or stuck):
                         reason = f"{self.name} left problems after attempt {used} of {last}: "
                         reason += "".join(report.problems[:1])
                         raise Reject(reason, problems=report.problems, version=mine.version)
