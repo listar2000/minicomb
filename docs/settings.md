@@ -61,6 +61,8 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 At Modal and Sail, all agents and commands of an item share the sandbox of `[sandbox.default]`, so make it larger if many work at once, or if they build something large. With Docker, each has a sandbox of its own.
 
+On your own computer, minicomb needs about 50 MB of memory, and half a megabyte more for each thousand files that a running item keeps: 35 items with 20,000 files each took 375 MB. A computer with 2 GB does not hold 35 items with 100,000 files each, so lower `at_once` for such folders. What a turn leaves outside its `writes`, such as the output of a build, does not count.
+
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
 
 `options` is passed to the plug-in. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
