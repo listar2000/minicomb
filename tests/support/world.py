@@ -32,7 +32,7 @@ import shutil
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 
@@ -52,9 +52,6 @@ from minicomb.settings import (
 )
 from tests.support import fakes, this_machine
 from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
-
-if TYPE_CHECKING:
-    from tests.support.this_machine import OneFolder
 
 on_fakes = pytest.mark.parametrize("world", ["copies"], indirect=True)
 """For a test that is not about the history and needs something that only the fake sandbox has."""
@@ -97,7 +94,7 @@ class World:
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
         """The settings' `pipeline` table."""
-        self.sandboxes: list[FakeSandbox | OneFolder] = []
+        self.sandboxes: list[FakeSandbox] = []
         """Every sandbox created so far."""
         self.sandbox_errors: list[Exception] = []
         """Raised, one for each, by the next sandboxes to be created."""
