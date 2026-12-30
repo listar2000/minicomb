@@ -46,7 +46,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from patterns import covers  # ty: ignore[unresolved-import]
+from patterns import covers  # ty: ignore[import-not-found]
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 """`/mc`. This file is in `helper/` there."""
@@ -558,8 +558,7 @@ def _own(sources: Mapping[str, str], changed: Index, copies: str) -> dict[str, s
         else:
             os.chown(source, 0, 0)
             os.chmod(source, mode)
-            for attribute in os.listxattr(source):
-                os.removexattr(source, attribute)
+            _forget_attributes(source)
     return own
 
 
@@ -578,6 +577,8 @@ def _leave_only(folder: str, names: Sequence[str]) -> None:
                 os.removexattr(entry.path, OPAQUE)
         elif name not in staying:
             os.unlink(entry.path)
+        else:  # If it was moved from a file of the commit, OverlayFS would go on taking the two for one file.
+            _forget_attributes(entry.path)
 
 
 def _shown(files: Tree, spec: Mapping[str, Any]) -> set[str]:
@@ -858,6 +859,11 @@ def _hash(path: str, keys: Sequence[bytes] = (), found: set[bytes] | None = None
                 found.update(key for key in keys if key in part)
                 end = part[len(part) - overlap :] if overlap else b""
     return hash.hexdigest()
+
+
+def _forget_attributes(path: str) -> None:
+    for attribute in os.listxattr(path, follow_symlinks=False):
+        os.removexattr(path, attribute, follow_symlinks=False)
 
 
 def _is_opaque(folder: str) -> bool:
