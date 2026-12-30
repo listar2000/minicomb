@@ -95,7 +95,7 @@ except Reject as rejection:
     await ws.copy("notes", of=rejection.version)
 ```
 
-A program that the agent starts, such as a server, ends with its turn. A turn that breaks off because a service failed uses up no attempt, and the agent goes on from there.
+A program that the agent starts, such as a server, ends with its turn. A turn that breaks off, because a service failed or a command of the agent killed its own program, uses up no attempt, and the agent goes on from there.
 
 `check_first=True` skips the agent if the files already pass. `patience=2` gives up after two attempts in a row with the same problems. `reading={"corpus": Path("corpus")}` puts a folder of your computer beside the workspace, at `/reading/corpus`, and tells the agent.
 
