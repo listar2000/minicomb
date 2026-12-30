@@ -12,6 +12,7 @@ import re
 import shlex
 import tarfile
 import tempfile
+import warnings
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -34,6 +35,9 @@ class Maker(Protocol):
 
     own_system: bool
     """Whether each view has a system of its own. A folder that stands for a sandbox does not."""
+
+    keeps: bool
+    """Whether a history that was closed can go on. Not without saves, if it is on a machine."""
 
     crash: Callable[[History], Awaitable[None]] | None
     """Kill what works for this history outside this process, in the middle of what it does. It has to go on by
@@ -223,8 +227,19 @@ class View:
 
     async def look(self) -> Tree:
         """What is in `/workspace` now."""
-        files, self.folders = unpack((await self.do("tar -cf - --hard-dereference . | base64 -w0")).stdout)
+        files, self.folders = unpack(await self.packed("."))
         return files
+
+    async def packed(self, folder: str) -> bytes:
+        """The folder as a tar file. A provider may lose a part of an output on the way, so this looks again then."""
+        pack = f"text=$(tar -C {folder} -cf - --hard-dereference . | base64 -w0); echo $text; echo $text | sha256sum"
+        for _ in range(5):
+            result = await self.do(pack)
+            text, _, hash = result.stdout.partition("\n")
+            if hashlib.sha256(f"{text}\n".encode()).hexdigest() == hash[:64]:
+                return base64.b64decode(text)
+            warnings.warn(f"of an output, {len(result.stdout)} characters arrived: {result}"[:300], stacklevel=2)
+        raise AssertionError(f"no whole output of {pack!r}")
 
     async def check(self) -> None:
         """Compare what the view shows."""
@@ -335,11 +350,11 @@ def both(found: Tree, expected: Tree) -> dict[str, tuple[object, object]]:
     return {name: (found.get(name), expected.get(name)) for name in sorted(model.differences(found, expected))}
 
 
-def unpack(text: str) -> tuple[Tree, set[str]]:
+def unpack(packed: bytes) -> tuple[Tree, set[str]]:
     """The files and the folders in a tar file."""
     files: Tree = {}
     folders = set()
-    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(text)), errors="surrogateescape") as archive:
+    with tarfile.open(fileobj=io.BytesIO(packed), errors="surrogateescape") as archive:
         for entry in archive:
             name = entry.name.removeprefix("./")
             if entry.isdir():

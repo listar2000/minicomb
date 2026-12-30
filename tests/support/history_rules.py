@@ -229,6 +229,17 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     await view.close()
 
 
+async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path):
+    """W2 and W3: programs like tar and cp take two names with the same inode for one file."""
+    view = await shared.open(await commit_of(shared, D, tmp_path))
+    await view.do("mv d/a moved")
+    await view.end_turn()
+    await view.do("[ ! d/a -ef moved ] && echo -n two > moved")
+    await view.end_turn()
+    assert view.model.beside == tree({"moved": "two"})
+    await view.close()
+
+
 @pytest.mark.parametrize(("left", "evidence"), [("r", "r"), ("r", "r/x"), ("r/x", "r"), ("r/x", "r/y"), (ODD, ODD)])
 async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_path, left, evidence):
     """W8."""
@@ -252,7 +263,7 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
     view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
     mark = f"left-{new_id()}"
-    await other.do(left_running("echo $((++i)) > ticks", "in the background"))
+    await other.do(left_running("echo >> ticks", "in the background"))
     for number, how in enumerate(LEFT):
         act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
         await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
@@ -288,7 +299,7 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
             assert await shared.history.files(told.commit) == files, "the commit went on changing"
             assert seen["b"] == File(b"2")
             assert {file.name for file in files} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
-        ticks = (await other.do("cat ticks; sleep 0.3; cat ticks")).stdout.split()
+        ticks = (await other.do("wc -l < ticks; sleep 0.3; wc -l < ticks")).stdout.split()
         assert len(set(ticks)) == 2, "a process of another view ended"
         assert not stranger.done(), "a process that belongs to no view ended"
     finally:
@@ -725,13 +736,37 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     await item.history.close()
 
 
+async def test_a_machine_that_is_lost_at_once_takes_nothing_with_it(maker, tmp_path):
+    """F7: no save has them yet."""
+    if maker.lose is None:
+        pytest.skip("this history has no machine that can be lost")
+    item = Item(await maker.make(tmp_path / "record"))
+    made = [await item.begin(tree(D))]
+    made += [await item.change(made[0], Write("c", b"3")), await item.change(made[0], Remove(("d/a",)))]
+    await item.open(made[1])
+    await maker.lose(item.history)
+    await item.history.close()
+    item.history = await maker.make(tmp_path / "record")
+    assert all(await item.history.has(made))
+    for commit in made:
+        await item.check(commit)
+        await (await item.open(commit)).close()
+    await item.history.close()
+
+
 async def test_every_commit_gets_into_a_save(maker, tmp_path):
     """F2: also one that was made while another save was running."""
+    if not maker.keeps:
+        pytest.skip("the history ends with its machine, because its provider cannot save")
     item = Item(await maker.make(tmp_path / "record"))
     view = await item.open(await item.begin(tree({"a": "1"})), writes=None)
-    for number in range(8):
-        await view.do(f"echo {number} > n{number}")
-        await view.end_turn()
+    await view.do("echo 1 > b")
+    at = await view.end_turn()
+    for number in range(20):  # Without a look at what came of them, so that they come fast.
+        id = new_id()
+        await item.history.change(at, [Write(f"n{number}", b"1")], id)
+        item.trees[id] = item.trees[at] | tree({f"n{number}": "1"})
+        at = id
     await item.history.close()
     made, item.history = list(item.trees), await maker.make(tmp_path / "record")
     assert all(await item.history.has(made))

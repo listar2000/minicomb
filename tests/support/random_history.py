@@ -294,8 +294,9 @@ class Work:
         self.story.append(f"open {base[:4]} with {spec}")
         view = await self.item.open(base, **spec, reading=reading)
         if reading:
-            result = await view.do("tar -C /reading/other -cf - --hard-dereference . | base64 -w0")
-            assert unpack(result.stdout)[0] == self.item.trees[other], "S6: /reading is not the commit"
+            assert unpack(await view.packed("/reading/other"))[0] == self.item.trees[other], (
+                "S6: /reading is not the commit"
+            )
         for turn in call["turns"]:
             await self._turn(view, turn)
         await view.close()
