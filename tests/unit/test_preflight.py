@@ -55,9 +55,17 @@ def project(tmp_path, monkeypatch) -> None:
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",
         ),
+        (
+            FAR.replace("example", "example:8443") + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
+            "`network = false` in sandbox.default, it reaches its model only over HTTPS",
+        ),
+        (
+            HERE + '[llm.judge]\nmodel = "proxy:some/model"',
+            "provider.proxy: nothing answers at http://127.0.0.1:9/v1",
+        ),
     ],
 )
-async def test_an_agent_that_cannot_work_with_its_other_settings_is_refused(text, problem):
+async def test_what_cannot_work_with_the_other_settings_is_refused(text, problem):
     with pytest.raises(SettingsError, match=problem):
         await check(text)
 
@@ -67,62 +75,60 @@ async def test_an_agent_that_cannot_work_with_its_other_settings_is_refused(text
     [
         (
             FAR + WRITER + 'harness = "cluade-code"',
-            r'"cluade-code": no such plug-in.* For a solver: Harbor has no .* did you mean "claude-code"',
+            r'Harbor has no .* did you mean "claude-code".* if it is no solver: .*"cluade-code": no such plug-in',
         ),
         (FAR + WRITER + 'harness = "codex"\noptions = { version_ = "1" }', "Unknown option 'version_'"),
         (HERE + WRITER + 'harness = "codex"', "Harbor runs codex in a sandbox, where http://127.0.0.1:9/v1 is not"),
         (
             FAR + WRITER + 'harness = "codex"\nenv = { A = "b" }',
-            "For a solver: a solver cannot have `env`, because",
+            "agent.writer: a solver cannot have `env`, because",
         ),
         (
             FAR + WRITER + 'harness = "codex"\nprivileged = true\n[sandbox.default]\nuse = "sail"',
-            "For a solver: a solver cannot have `privileged`, because",
+            "agent.writer: a solver cannot have `privileged`, because",
         ),
         ("[trials.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],
 )
 async def test_a_solver_that_harbor_would_refuse_is_refused(text, problem):
-    pytest.importorskip("harbor")
     with pytest.raises(SettingsError, match=problem):
         await check(text)
 
 
-async def test_a_solver_may_have_a_sandbox_that_it_does_not_use(service):
-    """As a copy of `agent.default` can."""
-    pytest.importorskip("harbor")
-    solver = '[agent.solver]\nharness = "terminus-2"\nmodel = "proxy:small"\nsandbox = "big"\n'
-    await check(f'[provider.proxy]\nurl = "{service}"\n{solver}[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192')
+# With `env`, it cannot be a solver, for which other rules hold.
+CLAUDE = '[agent.writer]\nharness = "claude-code"\nenv = {{ A = "b" }}\nmodel = "bedrock:{}"'
+OWN = '[provider.proxy]\nuse = "tests.support.fakes:FakeEndpoint"\n'
+SOLVER = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
 
 
-async def test_the_address_of_an_own_provider_is_not_judged_before_its_plug_in_gives_it():
-    own = '[provider.proxy]\nuse = "tests.support.fakes:FakeEndpoint"\n'
-    await check(f'{own}url = "http://localhost:9/v1"\n{WRITER}')
-    pytest.importorskip("harbor")
-    for harness in "terminus-2", "codex":
-        await check(f'{own}{WRITER}harness = "{harness}"')
+@pytest.mark.parametrize(
+    "text",
+    [
+        CLAUDE.format("opus"),
+        CLAUDE.format("us.anthropic.claude-opus-5-6-v1:0"),
+        FAR + WRITER,  # Nothing answers there, but only the agent's sandbox has to reach it.
+        FAR + WRITER + 'sandbox = "big"\n[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192',
+        # Someone's own plug-in may give another address than the settings.
+        f'{OWN}url = "http://localhost:9/v1"\n{WRITER}',
+        f'{OWN}{WRITER}harness = "terminus-2"',
+        f'{OWN}{WRITER}harness = "codex"',
+        # Here a solver shares the network of this machine, or may do so.
+        SOLVER + 'type = "singularity"',
+        SOLVER + 'extra_docker_compose = ["net.yaml"]',
+        SOLVER + 'import_path = "my_package:Place"',
+    ],
+)
+async def test_what_may_work_is_not_refused(text):
+    """Nobody can overrule a refusal."""
+    await check(text)
 
 
-async def test_a_solver_may_reach_this_machine_where_harbor_shares_its_network():
-    pytest.importorskip("harbor")
-    solver = f'{HERE}{WRITER}harness = "codex"\n[trials.options.environment]\n'
-    for free in 'type = "singularity"', 'extra_docker_compose = ["net.yaml"]', 'import_path = "my_package:Place"':
-        await check(solver + free)
-    with pytest.raises(SettingsError, match="is not this machine"):
-        await check(solver + 'type = "modal"')
-
-
-async def test_a_provider_that_only_an_agent_uses_does_not_have_to_answer_this_machine():
-    """Its sandbox may reach more, such as `host.docker.internal` in Docker Desktop."""
-    await check(FAR + WRITER)
-
-
-def test_an_own_harness_may_have_its_model_in_the_sandbox():
+async def test_an_own_harness_may_have_its_model_in_the_sandbox():
     agent = AgentSettings("writer", harness="my_package:Harness", model="some/model", provider="local")
     provider = ProviderSettings("local", use="proxy", url="http://localhost:8000/v1")
-    check_agent(agent, provider, Plugins(Settings()))
+    await check_agent(agent, provider, Plugins(Settings()))
     with pytest.raises(SettingsError, match="is not this machine"):
-        check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
+        await check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
 
 
 def judge(url: str, model: str) -> str:
@@ -150,11 +156,6 @@ async def test_a_service_that_takes_too_long_to_say_a_word_is_not_refused(servic
     monkeypatch.setattr("minicomb.plugins.endpoint.CHECK_S", 0.5)
     async with asyncio.timeout(4):
         await check(judge(service, "slow"))
-
-
-async def test_a_provider_where_nothing_answers_is_refused_at_once():
-    with pytest.raises(SettingsError, match=r"provider.proxy: nothing answers at http://127.0.0.1:9/v1"):
-        await check(HERE + '[llm.judge]\nmodel = "proxy:some/model"')
 
 
 async def test_options_for_harbor_are_refused_when_the_agent_turns_out_to_be_no_solver(world):

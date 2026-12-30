@@ -29,7 +29,7 @@ It asks, in this order:
 2. **Is it safe?** No keys, nothing from a source that is not public, no sandbox left running, no path that escapes a workspace.
 3. **Does it belong?** Do the [boundaries](architecture.md#boundaries) hold? Could a pipeline do this itself? Is there an option, class or layer that has no use today?
 4. **Is it as simple as it can be?** What could be deleted? Is there a second way to do something that already has one?
-5. **Are the tests worth having?** Do they follow [testing](testing.md)? Has the core suite been bent?
+5. **Are the tests worth having?** Do they follow [testing](testing.md)? Pick one of the new tests that the description names, break what it is there for, and see that it fails and no other does. Has the core suite been bent?
 6. **Does it read well?** Glossary words, plain sentences, docs changed together with behaviour.
 
 A finding names the file and line, says what goes wrong and when, and suggests a fix if there is a clear one. It is one of two kinds:
@@ -50,7 +50,7 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 | `checks` | Formatting, linting, types, unit tests or the package build fail, or the title has the wrong form. |
 | `core` | A core test fails. |
 | `layers` | A core test or a rule of an item's history fails on a real machine. |
-| `core-suite` | An existing core test or fake was changed without the maintainer's approval. |
+| `core-suite` | An existing core test or fake was changed without the maintainer's approval, or the description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
 | `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
 When a check fails, find out why. Do not rerun it hoping for a pass. A test that sometimes fails is a bug.
@@ -72,6 +72,8 @@ These need the maintainer's approval first:
 - a new dependency;
 - a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
 - anything that spends money.
+
+Correcting a mistake in the docs, also in this guide or `AGENTS.md`, needs no approval when it changes no rule.
 
 If `main` is broken, fixing or reverting comes before all other work.
 
