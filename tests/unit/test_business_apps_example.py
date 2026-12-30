@@ -60,10 +60,11 @@ def test_a_verifier_that_breaks_off_gives_no_reward(tmp_path, status, reward):
         with sqlite3.connect(tmp_path / name) as database:
             database.executescript(SCHEMA + DATA)
             database.execute("UPDATE claims SET status = ? WHERE id = 1", (status,))
-    script = (EXAMPLE / "task/tests/test.sh").read_text().replace("python3", sys.executable)
+    script = (EXAMPLE / "task/tests/test.sh").read_text()
     (tmp_path / "grade.py").write_text((EXAMPLE / "task/tests/grade.py").read_text())
     for folder in ("/tests", "/srv/app", "/work", "/logs/verifier"):
         script = script.replace(f"{folder}/", f"{tmp_path}/")
+    script = script.replace("python3", sys.executable)  # Last, because its path may have a folder `work` too.
 
     subprocess.run(["bash", "-c", script], check=False, capture_output=True)
 

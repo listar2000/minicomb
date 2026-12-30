@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from minicomb import Agent, Check, CheckResult, check, json_matches, step, verify
+from minicomb import Agent, Check, CheckResult, MinicombError, check, json_matches, step, verify
 from tests.support.world import World
 
 
@@ -222,3 +222,22 @@ async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_ow
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.status == "failed" and "in has_title" in item.reason, item.reason
+
+
+async def test_what_is_written_after_the_end_of_a_check_is_refused(world):
+    kept = []
+
+    @check(writes="found.md")
+    async def finds(ws):
+        kept.append(ws)
+        await ws.write("found.md", "Two birds.")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [finds])
+        with pytest.raises(MinicombError, match="has ended"):
+            await kept[0].write("found.md", "Three birds.")
+        return await ws.read("found.md")
+
+    item = await world.run_one(pipeline)
+    assert item.value == "Two birds.", item.reason
