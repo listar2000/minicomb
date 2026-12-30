@@ -26,7 +26,9 @@ DAY = time.strftime("%Y-%m-%d", time.localtime(TOMORROW))
 
 @step
 async def one_page(ws):
+    await ws.write("draft.md", "Rain?")
     await Agent("writer").work(ws, "Write page.md.")
+    await ws.remove("draft.md")
 
 
 @pytest.fixture
