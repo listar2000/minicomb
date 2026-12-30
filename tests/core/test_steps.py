@@ -194,18 +194,18 @@ async def test_calls_still_running_when_a_step_ends_are_cancelled(world):
 
 
 @pytest.mark.parametrize(
-    ("unsavable", "name"),
-    [(lambda ws: {"rain"}, "set"), (lambda ws: ws.fork(), "Workspace")],
+    ("unsavable", "told"),
+    [(lambda ws: {"rain"}, "set"), (lambda ws: ws.fork(), "workspace.*version")],
     ids=["set", "workspace"],
 )
 @pytest.mark.parametrize("where", ["argument", "value"])
-async def test_a_type_that_cannot_be_saved_is_an_error_that_names_it(world, where, unsavable, name):
+async def test_a_type_that_cannot_be_saved_is_an_error_that_names_it(world, where, unsavable, told):
     @step
     async def count(ws, words=None):
         return unsavable(ws) if where == "value" else None
 
     async def use(ws):
-        with pytest.raises(TypeError, match=name):
+        with pytest.raises(TypeError, match=told):
             await count(ws, **({"words": unsavable(ws)} if where == "argument" else {}))
 
     await world.in_step(use)
