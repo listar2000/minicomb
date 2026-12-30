@@ -132,6 +132,15 @@ async def test_a_command_that_comes_after_its_turn_does_nothing(view):
             await machine.ask(do, view=view.id, box=1, **given)
 
 
+async def test_asking_for_a_commit_again_gives_the_same_answer(view):
+    """F6."""
+    await view.exec("touch a")
+    end = await view.commit(id := new_id())
+    await view.exec("touch b")
+    assert await view.commit(id) == end
+    assert (await view.commit(new_id())).changed.first == ("b",)
+
+
 async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
     """F1 and F7. The first try waits for the disk, its connection breaks, and it is asked again."""
     machine, held = await view.history.views.running(), tmp_path / "held"
@@ -605,30 +614,36 @@ async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypa
     await asyncio.wait({made})
 
 
-async def test_what_was_made_here_during_a_save_stays_here(tmp_path, monkeypatch):
-    """F7. The machine had it before the save ended, but not when it began."""
+async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
+    """F2 and F7. A turn that ends then gets another save, and what was made here stays here until one has it."""
     start = Starts(tmp_path)
     history = start()
     first = await history.begin(None, new_id())
     view = await history.open(first, ViewSpec(writes=None))
-    save, is_saving, may_end = this_machine.OneFolder.save, asyncio.Event(), asyncio.Event()
+    save, saves = this_machine.OneFolder.save, asyncio.Queue()
 
     async def slow(*given: Any) -> str:
         saved = await save(*given)
-        is_saving.set()
+        saves.put_nowait(may_end := asyncio.Event())
         await may_end.wait()
         return saved
 
+    async def turn() -> str:
+        await view.exec("echo >> a")
+        return (await view.commit(new_id())).commit
+
     monkeypatch.setattr(this_machine.OneFolder, "save", slow)
-    await view.exec("echo 1 > a")
-    turn = (await view.commit(new_id())).commit
-    await is_saving.wait()
+    turns = [await turn()]
+    may_end = await saves.get()
+    turns.append(await turn())
+    may_end.set()
+    may_end = await saves.get()
     await history.change(first, [Write("b", b"2")], here := new_id())
     await history.open(here, ViewSpec())
     may_end.set()
     await history.close()
     history = start()
-    assert await history.has([turn, here]) == [True, True]
+    assert await history.has([*turns, here]) == [True] * 3
     assert await history.read(here, "b") == b"2"
     await history.close()
 
