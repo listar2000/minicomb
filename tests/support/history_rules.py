@@ -450,6 +450,17 @@ async def test_what_comes_from_this_computer(shared, tmp_path):
         await shared.history.begin(tmp_path / "named", new_id())
 
 
+async def test_a_folder_of_this_computer_may_be_a_link_to_one(shared, tmp_path):
+    """Such as an item in a folder with a choice of items, or the newest version of something to read."""
+    lay_out(tree({"a": "1"}), tmp_path / "folder")
+    (link := tmp_path / "link").symlink_to("folder")
+    first = await shared.history.begin(link, new_id())
+    assert [*await shared.history.tree(first)] == ["a"]
+    view = await shared.history.open(first, ViewSpec(reading={"all": link}))
+    assert (await view.exec("cat /reading/all/a")).stdout == "1"
+    await view.close()
+
+
 # Landing
 
 

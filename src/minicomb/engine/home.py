@@ -383,7 +383,7 @@ class History:
             await self._views.bring(missing)
 
     def _begin(self, files: Path | None, id: CommitId, before: CommitId | None) -> CommitId:
-        new = self._take_in(files)
+        new = self._take_in(files and files.resolve())
         if before and self._store.tree(before) == new:
             return before
         self._store.make(id, None, new)
@@ -445,6 +445,7 @@ class History:
         if isinstance(files, Reading):
             return files
 
+        files = files.resolve()
         id = await in_thread(_looks_of, files, self._run)
         if not (await self._have([id]))[0]:
             await in_thread(lambda: self._store.make(id, None, self._take_in(files)))
