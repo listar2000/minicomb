@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.kept import Kept, Save, SavedCall
+from minicomb.engine.kept import Kept, SavedCall
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
@@ -103,10 +103,6 @@ class Record:
     def history(self, id: str) -> Path:
         """The folder with those commits of an item that are on this computer, for `engine/plain.py`."""
         return self.path / "items" / id / _HISTORY
-
-    def save(self, id: str) -> Save | None:
-        """The last save of an item's history, or None if it has none, as when its history lies in the record."""
-        return self.state().items[id].kept.save
 
 
 def open_record(path: Path) -> Record:

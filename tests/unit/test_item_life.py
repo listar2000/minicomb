@@ -37,7 +37,7 @@ def writer(turn):
 
 
 def change_save(world, **change):
-    save = open_record(world.out).save("item")
+    save = open_record(world.out).item("item").kept.save
     add_event(world.out, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change})
 
 

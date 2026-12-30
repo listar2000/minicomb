@@ -58,13 +58,13 @@ def _find(record: Record, id: str, version: str) -> CommitId:
 
 
 async def _fetch_from_save(record: Record, id: str, commit: CommitId, to: Path, left: set[str]) -> None:
-    short, save = commit[:7], record.save(id)
+    short, save = commit[:7], record.item(id).kept.save
     while save and time.time() < save.until:
         try:
             if await _try(save, commit, to, left):
                 return
         except SaveGone:
-            before, save = save, record.save(id)
+            before, save = save, record.item(id).kept.save
             if save != before:  # A run that goes on has made a newer one meanwhile.
                 continue
             raise MinicombError(

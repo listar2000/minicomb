@@ -120,5 +120,5 @@ async def leave_nothing(provider: SandboxProvider) -> None:
         for id in machines:
             await provider.stop(id)
     for id in ("heron", "owl"):
-        if save := record.save(id):
+        if save := record.item(id).kept.save:
             await provider.forget(save.id)

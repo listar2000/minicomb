@@ -32,7 +32,7 @@ async def run(pipeline: Step, folder: Path) -> None:
         outcome = json.loads((folder / "items/item/outcome.json").read_text())
         assert outcome["status"] == "done", outcome["reason"]
     finally:  # Otherwise Sail would keep these gigabytes for a month, and pytest for a while.
-        if save := open_record(folder).save("item"):
+        if save := open_record(folder).item("item").kept.save:
             await SailProvider().forget(save.id)
         shutil.rmtree(folder)
 
