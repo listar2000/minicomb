@@ -1,6 +1,6 @@
 # Writing
 
-For docs, comments, commit messages and pull requests, and for messages to the people we work with.
+For docs, comments, commit messages, pull requests and release notes, and for messages to the people we work with.
 
 Write the way you would explain it to a colleague who has not seen the code. Use ordinary words and whole sentences. Then cut what they don't need.
 
@@ -20,3 +20,9 @@ A doc has one home for each fact. Link to it rather than repeating it. What is s
 The area is a module or folder, such as `agent`, `cli`, `docs` or `modal`. The summary starts with a lowercase verb in the imperative, has no final period, and the whole title is under 70 characters. For example: `agent: stop a loop when the same problems repeat`.
 
 The body says why, and how the change meets that need, for a reader who has the diff. Two short paragraphs are usually enough. If it needs more, it may be two changes. A pull request is squashed into one commit, whose title is the pull request's title.
+
+## Release notes
+
+They are in `docs/releases/`, one file for each version. Say what changed since the last version, and what you did not test. Keep it short.
+
+Any release may break things, and the README says so. List a change that breaks something like any other, in a line that says how it is now. Leave out how to come from an earlier version, and what still works from there.
