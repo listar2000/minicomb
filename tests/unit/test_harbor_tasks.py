@@ -42,11 +42,12 @@ async def problems_in(world: World, tasks, check) -> list[list[str]]:
         ({"task.toml": "[agent]\ntimeout = 60\n"}, "agent.timeout"),
         ({"task.toml": '[agent]\ntimeout_sec = "a minute"\n[verifier]\ntimeout_sec = "two"\n'}, "verifier.timeout_sec"),
         ({"task.toml": '[task]\nname = "wading-bird"\n'}, "org/name"),
+        ({"task.toml": f"x = {'[' * 5000}{']' * 5000}"}, "does not parse"),
         ({"tests/.harborignore": "*.sh\n"}, "tests/test.sh"),
         ({"task.toml": '[environment]\nos = "windows"\n'}, "tests/test.bat"),
         ({"instruction.md": "\n"}, "instruction.md"),
     ],
-    ids=["unknown key", "wrong types", "bad name", "ignored tests", "other system", "empty instruction"],
+    ids=["unknown key", "wrong types", "bad name", "too deep", "ignored tests", "other system", "empty instruction"],
 )
 async def test_valid_finds_what_harbor_ignores_or_refuses(world, change, told):
     pytest.importorskip("harbor")
