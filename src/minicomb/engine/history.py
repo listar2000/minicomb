@@ -98,7 +98,7 @@ class Part(Spent):
 
 
 type _Key = tuple[str, str | int | None]
-"""A step, and a call or a turn in it. The events of v0.1.0 say neither, so there each step does one thing at a time."""
+"""A step, and a call or a turn in it."""
 
 
 class History:
@@ -156,9 +156,6 @@ class History:
                 self._run += 1
                 self._ended = False
             case "item_ended":
-                for part in self._parts:  # Two turns in one step share a key in v0.1.0, so one may still be open.
-                    if part.ended_at is None:
-                        _end(part, event.at)
                 self._ended = True
             case "step_started":
                 self._steps.pop(step.rpartition("/")[0], None)
@@ -178,7 +175,7 @@ class History:
             case "turn_started" | "solve_started":
                 if not part or part.is_turn:
                     part = self._begin(event, data["agent"])
-                self._turns[step, event.turn] = Turn(data["agent"], event.at, data.get("model", ""))
+                self._turns[step, event.turn] = Turn(data["agent"], event.at, data["model"])
                 part.turns.append(self._turns[step, event.turn])
             case "text" | "tool" | "retry_started" if turn:
                 _add(turn, event)
@@ -204,10 +201,9 @@ class History:
                 self._begin(event)
             case "checks_ended" if part:
                 del self._open[here]
-                self._turns.pop((step, None), None)  # In v0.1.0, no event said that a turn had ended.
                 _end(part, event.at)
                 part.passed, part.problems = data["passed"], tuple(data["problems"])
-                part.results = tuple(data.get("results", ()))
+                part.results = tuple(data["results"])
             case "call_saved":
                 for other in self._parts:  # After `--redo`, a call can get the name of one that was deleted.
                     other.saved = "" if other.saved == data["folder"] else other.saved
