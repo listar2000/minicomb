@@ -432,12 +432,13 @@ def goes_on(state: RunState) -> list[Text]:
     says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
     if counts:
         says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}"
-        says += " until you name a step to make again, with --redo STEP." if not count and "done" in kept else "."
+        until = ", also after a change of the pipeline, until you name a step to make again, with --redo STEP."
+        says += until if not count and "done" in kept else "."
     lines = [Text(says)]
     if replaced := state.plan.replaced:
         lines.append(Text(f"Done before, and without results until done again: {_some(replaced)}."))
         steps = sorted(set().union(*(state.items[id].kept.not_saved() for id in replaced)))
-        lines.append(Text(f"Made again, and then what depends on it: {_some(steps)}."))
+        lines.append(Text(f"Made again, and then what depends on it or was changed since: {_some(steps)}."))
     if changed := state.plan.changed:
         which = "The folder of {} has" if len(changed) == 1 else "The folders of {} have"
         lines.append(Text(f"{which.format(_some(changed))} changed since then."))

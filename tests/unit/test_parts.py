@@ -502,15 +502,16 @@ async def test_a_step_that_a_later_run_only_finds_again_is_no_part_of_it_unless_
 
 
 def test_what_was_found_stands_below_a_row_when_it_does_not_fit_beside_it():
-    parts = [Part(n, 1, "pipe", 0, 1, passed=False, problems=(text,)) for n, text in ((1, "a" * 50), (2, "short"))]
+    found = "a" * 50, "short\nlong"
+    parts = [Part(n, 1, "pipe", 0, 1, passed=False, problems=(text,)) for n, text in enumerate(found, 1)]
     item = ItemState("a", "rejected")
     beside = [
-        bool(re.search("  (a+|short)$", line)) for line in plain(item_page(item, parts, 0, 100)).splitlines()[3:5]
+        bool(re.search("  (a+|short …)$", line)) for line in plain(item_page(item, parts, 0, 100)).splitlines()[3:5]
     ]
     assert beside == [True, True]
     first, below, second = plain(item_page(item, parts, 0, 60)).splitlines()[3:6]
     assert (first.split()[-1], below) == ("0:01", "    " + "a" * 50)
-    assert second.endswith("   short")
+    assert second.endswith("   short …"), "the page of the attempt has the rest"
 
 
 def test_columns_that_leave_no_room_make_no_empty_lines():

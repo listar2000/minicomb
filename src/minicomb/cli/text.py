@@ -155,9 +155,10 @@ def without_setting_up(tool: str) -> str:
 
 
 def name_of(problem: str) -> str:
-    """What a problem is called in a list of several: its criterion, or if no rubric found it, all of it."""
+    """What a problem is called in a list of several: its criterion, or if no rubric found it, its first line."""
     short = Shortfall.read(problem)
-    return clean(_title(short) if short else problem)
+    first, _, more = problem.strip().partition("\n")
+    return clean(_title(short) if short else f"{first} …" if more else first)
 
 
 def finding(problem: str) -> tuple[str, str]:

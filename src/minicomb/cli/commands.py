@@ -385,7 +385,8 @@ def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_j
     """See how a run, an item or an attempt went.
 
     With an ITEM, you see each of its attempts, what stopped it, what it returned and where its files are. With an
-    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found.
+    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found, or how the
+    trials of a solver ended and where their files are.
 
     \b
     For example:

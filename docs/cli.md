@@ -23,8 +23,10 @@ Running the same command again resumes the run. It says first how many items run
 ```text
 This run goes on with 3 items. 5 done and 1 rejected stay as they are.
 Done before, and without results until done again: heron.
-Made again, and then what depends on it: review.
+Made again, and then what depends on it or was changed since: review.
 ```
+
+Which other calls that makes again is only known when the item gets to them. It depends on [what each of them uses](record.md#resuming).
 
 A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`. An item that ended [stays as it is](record.md#resuming) when its folder changes. The run says so, and ends with the command that runs it again.
 
@@ -236,7 +238,7 @@ Get its files:
   minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
 ```
 
-Below what an agent did are the files that its turn added, changed and deleted, and those that were put back or not kept because its `writes` does not cover them. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
+Below what an agent did are the files that its turn added, changed and deleted, and those that were put back or not kept because its `writes` does not cover them. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, the page only has how the trials ended, and `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials). Most solvers leave there what they did, in `*/agent/trajectory.json`, and `*/verifier/test-stdout.txt` has what the tests printed.
 
 ## As JSON
 

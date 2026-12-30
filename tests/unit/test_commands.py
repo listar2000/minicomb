@@ -271,8 +271,8 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
     assert main(command) == 1, "newt is still rejected"
     first, _, resumed = capsys.readouterr().out.partition("\n")
-    left = "1 done and 1 rejected stay as they are until you name a step to make again, with --redo STEP."
-    assert first == f"There is nothing left to run. {left}"
+    left = "1 done and 1 rejected stay as they are, also after a change of the pipeline, until you name a step"
+    assert first == f"There is nothing left to run. {left} to make again, with --redo STEP."
     assert "✓ 1 done   ✗ 1 rejected" in resumed
     assert "too shy" in resumed, "it is why the exit code is 1"
     assert "0:00  heron" not in resumed, "that was in the first run"
@@ -298,8 +298,9 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
     assert f"\n{plan}\n\n" in said("--dry")
     assert "with 1 item. 1 rejected stays as it is." in said("--dry", "--only", "newt", "--only", "owl")
     assert "with 2 items. 1 done stays as it is." in said("--dry", "--again", "rejected")
-    assert "There is nothing left to run. 1 done stays as it is until" in said("--dry", "--only", "heron")
-    replaced = "Done before, and without results until done again: heron.\nMade again, and then what depends on it"
+    assert "There is nothing left to run. 1 done stays as it is, also" in said("--dry", "--only", "heron")
+    replaced = "Done before, and without results until done again: heron."
+    replaced += "\nMade again, and then what depends on it or was changed since"
     assert f"with 1 item.\n{replaced}: look, pipe, sing.\n" in said("--dry", "--only", "heron", "--redo", "pipe")
     assert f"{replaced}: look.\n" in said("--dry", "--only", "heron", "--redo", "look")
     assert list(open_record(Path("june")).state().items) == ["heron", "newt"], "--dry started nothing"

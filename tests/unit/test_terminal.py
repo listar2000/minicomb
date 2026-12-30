@@ -404,7 +404,8 @@ def test_what_a_resumed_run_does_stays_above_the_drawing():
     with _draw(screen, [Event("run_started", 0, data=started), ended, Event("run_ended", 3)]) as show:
         show(Event("run_started", 9, data={**started, "items": [], "changed": ["a\x1b[2J"]}))
 
-    says = "There is nothing left to run. 1 done stays as it is until you name a step to make again, with --redo STEP."
+    says = "There is nothing left to run. 1 done stays as it is, also after a change of the pipeline, until you name a "
+    says += "step to make again, with --redo STEP."
     assert screen.file.getvalue().startswith(f"{says}\nThe folder of a has changed since then.\n")
 
 
