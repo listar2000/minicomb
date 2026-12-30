@@ -30,9 +30,11 @@ SAVED = ("commits", "safe.json", "first.json", "settings.json")
 
 
 def is_ready() -> bool:
-    """Whether this machine may be used, and has what a history needs."""
-    if os.environ.get("MINICOMB_THROWAWAY") != "1" or os.geteuid():
+    """Whether this machine may be used. Then it has what a history needs, so that no test is skipped unnoticed."""
+    if os.environ.get("MINICOMB_THROWAWAY") != "1":
         return False
+    if os.geteuid():
+        raise RuntimeError("MINICOMB_THROWAWAY=1 needs root")
     if not Path("/usr/local/lib/minicomb/crun").exists():
         subprocess.run(["bash", "-c", layers.SETUP], check=True)
     return True
