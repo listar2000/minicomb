@@ -15,7 +15,7 @@ branch → pull request → CI and reviewer → fixes → both pass → GitHub m
 5. Open the pull request with the template. Fill in every section, and keep it short.
 6. Ask for a review from an agent that has not worked on the change. Give it the pull request's number and the [reviewer's instructions](../../.agents/skills/review-branch/SKILL.md), and nothing else. Do not explain or defend the change: if the diff and its description don't make sense alone, that is a finding.
 
-All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. Mark it ready (`gh pr ready N`) before you merge it. The reviewer can be an agent of your own team, wherever it runs.
+All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. Mark it ready (`gh pr ready N`) before you merge it. The reviewer can be an agent of your own team, wherever it runs. Prefer a model from another company than the author's, because it notices other things.
 
 Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If you and the reviewer still disagree after two rounds, ask the maintainer.
 
