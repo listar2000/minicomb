@@ -25,7 +25,7 @@ class Shelf:
         return self.files[name]
 
     async def write(self, folder, name, content):
-        self.files[name] = content
+        self.files[name] = content.encode() if isinstance(content, str) else content
 
     async def copy(self, folder, source, to, *, of, of_folder):
         self.files[to] = of.files[source]
