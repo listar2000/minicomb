@@ -10,16 +10,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from minicomb.engine import layers
-from minicomb.errors import FileProblem, SandboxEnded, SaveGone
+from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder
-from minicomb.protocols import ExecResult, SandboxSpec
+from minicomb.protocols import ExecResult, SandboxSpec, TurnEvent
+from tests.support import fakes
 from tests.support.box import Box
 
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
@@ -30,7 +33,8 @@ def is_ready() -> bool:
     """Whether this machine may be used, and has what a history needs."""
     if os.environ.get("MINICOMB_THROWAWAY") != "1" or os.geteuid():
         return False
-    subprocess.run(["bash", "-c", layers.SETUP], check=True)
+    if not Path("/usr/local/lib/minicomb/crun").exists():
+        subprocess.run(["bash", "-c", layers.SETUP], check=True)
     return True
 
 
@@ -55,6 +59,8 @@ class ThisMachine:
     async def stop(self, id: str) -> None:
         if sandbox := self._running.pop(id, None):
             await sandbox.stop()
+        else:  # It ended with the process that had started it.
+            await asyncio.to_thread(shutil.rmtree, self._folder / id, ignore_errors=True)
 
     async def forget(self, saved: str) -> None:
         await asyncio.to_thread(shutil.rmtree, self._folder / "saves" / saved, ignore_errors=True)
@@ -66,10 +72,10 @@ class OneFolder:
     def __init__(self, folder: Path, saves: Path, env: Mapping[str, str]) -> None:
         self.id = folder.name
         self.place = folder / "mc"
+        self.stopped = False
         self._saves = saves
         self._env = env
         self._box = Box()
-        self._has_ended = False
 
     async def exec(
         self,
@@ -140,16 +146,20 @@ class OneFolder:
         raise NotImplementedError("its provider has `mounts`")
 
     async def stop(self) -> None:
-        self._has_ended = True
-        self._box.end()
+        self.lose()
         await asyncio.to_thread(shutil.rmtree, self.place.parent, ignore_errors=True)
+
+    def lose(self) -> None:
+        """End it without a warning, as a platform may."""
+        self.stopped = True
+        self._box.end()
 
     def _at(self, folder: str) -> Path:
         assert folder == "/mc" or folder.startswith("/mc/")
         return self.place / folder[len("/mc/") :]
 
     def _check(self) -> None:
-        if self._has_ended:
+        if self.stopped:
             raise SandboxEnded("the machine has ended")
 
 
@@ -163,3 +173,59 @@ async def _read(output: asyncio.StreamReader, *receivers: Callable[[str], object
 async def _run(*command: str) -> None:
     process = await asyncio.create_subprocess_exec(*command, stderr=subprocess.DEVNULL)
     await process.wait()
+
+
+# For the worlds of the tests. `World.settings` names these two.
+
+
+class WorldMachines(ThisMachine):
+    """The machines of the world of a test, which can break them."""
+
+    def __init__(self, **options: Any) -> None:
+        self._world = fakes.current
+        super().__init__(self._world.folder / "machines")
+
+    async def create(self, spec: SandboxSpec) -> OneFolder:
+        await asyncio.sleep(0)
+        if self._world.sandbox_errors:
+            raise self._world.sandbox_errors.pop(0)
+        sandbox = await super().create(spec)
+        self._world.sandboxes.append(sandbox)
+        return sandbox
+
+
+class Harness(fakes.FakeHarness):
+    """The script of an agent edits the files in the box of the turn. A box shows them only to its own processes, so
+    the way there leads through one of those."""
+
+    run = f"readlink /proc/self/ns/mnt\n{fakes.FakeHarness.run}"
+
+    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+        files, model, *folders = [await anext(output) for _ in range(5)]
+        process = next(path.parents[1] for path in Path("/proc").glob("[0-9]*/ns/mnt") if _leads_to(path, files))
+        view = re.search(r"/views/(\w+)", (process / "mountinfo").read_text())
+        assert view
+        box = self._world.folder / "boxes" / view[1]
+        box.parent.mkdir(exist_ok=True)
+        box.unlink(missing_ok=True)
+        box.symlink_to(process / "root")
+
+        async def lines() -> AsyncIterator[str]:
+            for line in (model, *(f"{box}{folder}" for folder in folders)):
+                yield line
+            async for line in output:
+                yield line
+
+        try:
+            async for event in super().read(lines()):
+                yield event
+        except OSError as error:
+            if any(sandbox.stopped for sandbox in self._world.sandboxes):  # And with it the files of the box.
+                raise TransientError("the machine has ended") from error
+            raise
+
+
+def _leads_to(link: Path, target: str) -> bool:
+    with contextlib.suppress(OSError):  # Processes come and go.
+        return os.readlink(link) == target
+    return False

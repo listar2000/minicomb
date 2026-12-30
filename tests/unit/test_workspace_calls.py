@@ -61,7 +61,7 @@ def ws():
 )
 def test_a_call_that_nobody_awaited_is_no_value(ws, use):
     with pytest.raises(
-        (TypeError, AttributeError), match=r"`await` is missing before read\('a'\) at test_workspace.py"
+        (TypeError, AttributeError), match=r"`await` is missing before read\('a'\) at test_workspace_calls.py"
     ):
         use(ws.read("a"))
 
@@ -81,7 +81,10 @@ async def test_what_was_never_awaited_is_named_at_the_end(ws):
         await ws.read("a")
         await asyncio.gather(*(ws.write(name, "x") for name in "cd"))
 
-    with pytest.raises(MinicombError, match=r"write\('e'\) at test_workspace.py:\d+, write_json\('f'\)"), all_awaited():
+    with (
+        pytest.raises(MinicombError, match=r"write\('e'\) at test_workspace_calls.py:\d+, write_json\('f'\)"),
+        all_awaited(),
+    ):
         ws.write("e", "x")
         ws.write_json("f", 1)
     assert "e" not in ws.line.files

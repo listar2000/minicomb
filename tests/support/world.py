@@ -30,7 +30,7 @@ import asyncio
 import json
 import shutil
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -53,6 +53,7 @@ from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, Tr
 
 if TYPE_CHECKING:
     from tests.support.machine import FakeMachine
+    from tests.support.this_machine import OneFolder
 
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
@@ -84,12 +85,13 @@ class World:
         self.out = folder / "record"
         self.items = folder / "items"
         self.history = "copies"
-        """`machine` if whoever made this world has put `tests.support.machine` in place."""
+        """`machine` if whoever made this world has put `tests.support.machine` in place, and `layers` if its items are
+        to have real machines, which only a computer that nobody needs afterwards can be."""
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
         """The settings' `pipeline` table."""
-        self.sandboxes: list[FakeSandbox] = []
+        self.sandboxes: list[FakeSandbox | OneFolder] = []
         """Every sandbox created so far."""
         self.sandbox_errors: list[Exception] = []
         """Raised, one for each, by the next sandboxes to be created."""
@@ -122,7 +124,7 @@ class World:
         """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
         `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
-        table = {"harness": "tests.support.fakes:FakeHarness", "model": f"{name}/1", "provider": "fake", **settings}
+        table = {"harness": "", "model": f"{name}/1", "provider": "fake", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
 
     def llm(self, name: str, script: Script, **settings: Any) -> None:
@@ -137,6 +139,9 @@ class World:
     @property
     def settings(self) -> Settings:
         fake = "tests.support.fakes:Fake"
+        machine = "tests.support.this_machine:"
+        harness = f"{machine}Harness" if self.history == "layers" else f"{fake}Harness"
+        sandbox = f"{machine}WorldMachines" if self.history == "layers" else f"{fake}SandboxProvider"
         providers = [
             ProviderSettings(alias, use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)
             for alias in ("fake", "elsewhere")
@@ -144,12 +149,12 @@ class World:
         return Settings(
             run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
             agents={
-                "default": AgentSettings(harness=f"{fake}Harness", model="default/1", provider="fake"),
-                **self._agents,
+                "default": AgentSettings(harness=harness, model="default/1", provider="fake"),
+                **{name: replace(agent, harness=agent.harness or harness) for name, agent in self._agents.items()},
             },
             llms=self._llms,
             providers={provider.name: provider for provider in providers},
-            sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
+            sandboxes={"default": SandboxSettings(use=sandbox, cpus=1, lifetime_s=600)},
             trials=TrialSettings(use=f"{fake}TrialRunner"),
             pipeline=self.arguments,
         )

@@ -19,6 +19,7 @@ from minicomb.engine.context import save_turn, saved_call
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.harbor import solve
+from tests.support import this_machine
 from tests.support.machine import history_for
 from tests.support.world import KEY, World, write_files
 
@@ -189,9 +190,13 @@ def note_what_is_there(world):
     item = world.out / "items/item"
     machine = item / "machine.json"
     save = json.loads(machine.read_text())["save"] if machine.exists() else None
-    home = f"home-{hashlib.sha256(str(item / 'history').encode()).hexdigest()}"
-    saves = [world.folder / "saves" / name for name in (home, save and save["id"]) if name]
-    held = {commit for path in saves if path.exists() for commit in json.loads(path.read_text())}
+    if world.history == "layers":
+        saves = [world.folder / "machines/saves" / save["id"] / "safe.json"] if save else []
+        held = {path.name for path in (item / "history").glob("[!.]*")}
+    else:
+        home = f"home-{hashlib.sha256(str(item / 'history').encode()).hexdigest()}"
+        saves, held = [world.folder / "saves" / name for name in (home, save and save["id"]) if name], set()
+    held |= {commit for path in saves if path.exists() for commit in json.loads(path.read_text())}
     there = {}
     for call in Record(world.out).saved_calls("item"):
         left = call if world.history == "copies" else call.left_with(held)
@@ -250,7 +255,7 @@ def check_work(world):
 
 
 @pytest.mark.timeout(3600)
-@pytest.mark.parametrize("history", ["copies", "machine"])
+@pytest.mark.parametrize("history", ["copies", "machine", *(["layers"] if this_machine.is_ready() else [])])
 def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history, monkeypatch):
     """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""
     if history == "machine":
@@ -277,7 +282,7 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     while broken < breaks:
         items += 1
         world = new_world(items)
-        while not has_ended(world):
+        while not has_ended(world) or open_record(world.out).machines():  # The next run stops a machine that is left.
             go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s))
         broken += check_work(world)
         assert world.outcomes()["item"] == whole, (seed, items)
