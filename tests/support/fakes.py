@@ -12,9 +12,10 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import signal
 import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -35,6 +36,7 @@ from minicomb.protocols import (
     Usage,
 )
 from minicomb.settings import AgentSettings
+from tests.support import box
 
 if TYPE_CHECKING:
     from tests.support.world import World
@@ -112,7 +114,7 @@ class FakeSandbox:
     In a command, an absolute path is read from that root when its first folder exists there, so
     `bash /site/build.sh` works. Inside a script file it is not, so scripts in tests use relative paths.
 
-    It ends only processes that it started and that still run.
+    Its processes are in a box of their own. A command that takes too long, or that is cancelled, ends all of them.
     """
 
     def __init__(self, spec: SandboxSpec, root: Path) -> None:
@@ -120,6 +122,7 @@ class FakeSandbox:
         self.spec = spec
         self.stopped = False
         self._root = root
+        self._box: box.Box | None = None
         self._running: set[asyncio.subprocess.Process] = set()
 
     async def exec(
@@ -137,31 +140,37 @@ class FakeSandbox:
             raise current.command_errors.pop(0)
         folders = {WORKSPACE[1:], READING[1:], MEMORY[1:], *(path.name for path in self._root.iterdir())}
         names = "|".join(re.escape(name) for name in folders)
-        process = await asyncio.create_subprocess_exec(
-            "bash",
-            "-c",
-            re.sub(rf"(?<![\w./-])/(?=({names})\b)", f"{self._root}/", command),
-            cwd=self._local(cwd or "/"),
-            env={"PATH": os.environ["PATH"], "HOME": str(self._root), **self.spec.env, **(env or {})},
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        assert process.stdin and process.stdout and process.stderr
-        self._running.add(process)
-        output = asyncio.gather(_collect(process.stdout, on_output), _collect(process.stderr, None))
+        folder = self._local(cwd or "/")
+        program = ["bash", "-c", re.sub(rf"(?<![\w./-])/(?=({names})\b)", f"{self._root}/", command)]
+        if box.IS_POSSIBLE:
+            self._box = self._box or box.Box()
+            program = self._box.join(folder, *program)
         try:
+            process = await asyncio.create_subprocess_exec(
+                *program,
+                cwd=folder,
+                env={"PATH": os.environ["PATH"], "HOME": str(self._root), **self.spec.env, **(env or {})},
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+            self._running.add(process)
+            assert process.stdin and process.stdout and process.stderr
+            output = asyncio.gather(_collect(process.stdout, on_output), _collect(process.stderr, None))
             process.stdin.write((stdin or "").encode())
             process.stdin.close()
-            exit_code = await asyncio.wait_for(process.wait(), timeout_s)
-        except TimeoutError:
-            exit_code = 124
-        finally:
-            _kill(process)
-            self._running.discard(process)
-        stdout, stderr = await output
-        await process.wait()
+            try:
+                exit_code = await asyncio.wait_for(process.wait(), timeout_s)
+            except TimeoutError:
+                exit_code = 124
+                self._end_all()
+            stdout, stderr = await output
+            await process.wait()
+        except BaseException:
+            self._end_all()
+            raise
+        self._running.discard(process)
         self._check_running()
         return ExecResult(exit_code, stdout, stderr)
 
@@ -179,15 +188,30 @@ class FakeSandbox:
     async def save(self, folder: str, keep_s: float) -> str:
         raise NotImplementedError("its provider says that it cannot save")
 
+    async def restart(self) -> None:
+        """End everything that runs in it, and keep its files."""
+        self._check_running()
+        self._end_all()
+
     async def stop(self) -> None:
         self.stopped = True
+        self._end_all()
         shutil.rmtree(self._root, ignore_errors=True)
 
     def lose(self) -> None:
         """End it without a warning, as a platform may."""
         self.stopped = True
-        for process in self._running:
-            _kill(process)
+        self._end_all()
+
+    def _end_all(self) -> None:
+        for process in self._running:  # On a Mac, this is all that can be ended.
+            if process.returncode is None:
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
+        self._running.clear()
+        if self._box:
+            self._box.end()
+            self._box = None
 
     def _local(self, path: str) -> Path:
         return self._root / path.lstrip("/")
@@ -195,13 +219,6 @@ class FakeSandbox:
     def _check_running(self) -> None:
         if self.stopped:
             raise TransientError("this sandbox has ended")
-
-
-def _kill(process: asyncio.subprocess.Process) -> None:
-    """Kill a command that still runs. Of one that has ended, somebody else's process may have the ID by now."""
-    if process.returncode is None:
-        # Not only its process group, because a command may put what it starts into another one.
-        subprocess.run(["pkill", "-KILL", "--session", str(process.pid)], check=False)
 
 
 async def _collect(stream: asyncio.StreamReader, on_output: Callable[[str], None] | None) -> str:
