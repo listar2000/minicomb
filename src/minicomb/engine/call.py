@@ -238,7 +238,7 @@ class Call:
                 if isinstance(result, Reject):
                     raise result
                 if self.saved.base and self.saved.end:
-                    await land_commits(ws, self.saved.base, self.saved.end, only=only)
+                    self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
         before = self._given_now()

@@ -100,6 +100,8 @@ async def test_a_turn_that_a_service_broke_off_goes_on_with_the_files_it_left(wo
     assert item.files == {"one.md": "By try 1", "two.md": "By try 2", "three.md": "By try 3"}, item.reason
     first, *others = [turn.message for turn in world.turns("writer")]
     assert all(first in message and message != first for message in others), "it hears that this is not the first try"
+    _, version = open_record(world.out).versions("item")
+    assert version.files["added"] == {"count": 3, "first": ["one.md", "three.md", "two.md"]}, "of all three tries"
 
 
 async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):
@@ -186,7 +188,11 @@ async def test_problems_that_would_fill_the_chat_are_in_a_file_that_the_agent_ca
     assert told == [(True, "First is wrong."), (True, "Second is wrong.")], item.reason
 
 
-async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one_more(world):
+@pytest.mark.parametrize(
+    ("raised_to", "patience", "reason", "turns"),
+    [(1, None, "after attempt 1 of 1", 2), (3, 1, "after attempt 1 of 3", 2), (2, None, "after attempt 2 of 2", 3)],
+)
+async def test_a_loop_cut_off_after_its_last_turn_ends_as_without_the_break(world, raised_to, patience, reason, turns):
     broken = True
 
     @check
@@ -198,16 +204,19 @@ async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one
 
     @step
     async def pipeline(ws):
-        return (await Agent("writer").work(ws, "Write letter.md.", until=[signed], attempts=1)).attempts
+        return (await Agent("writer").work(ws, "Write letter.md.", until=[signed], patience=patience)).attempts
 
     world.agent("writer", lambda turn: turn.write("letter.md", "Dear Ben, " + turn.read("ending.md")))
+    world.limits["attempts"] = 1
     items = {"signed": {"ending.md": "love, Ada"}, "unsigned": {"ending.md": "love"}}
     await world.run(pipeline, items)
     broken = False
+    world.limits["attempts"] = raised_to
     outcomes = await world.run(pipeline, items)
 
     assert (outcomes["signed"].value, outcomes["unsigned"].status) == (1, "rejected"), outcomes
-    assert (len(world.turns("writer")), len(world.sandboxes)) == (3, 3), "only the unsigned letter needed the agent"
+    assert reason in outcomes["unsigned"].reason
+    assert len(world.turns("writer")) == turns
 
 
 async def test_files_that_passed_without_another_turn_still_depend_on_the_agent_that_made_them(world):

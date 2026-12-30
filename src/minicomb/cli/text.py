@@ -49,6 +49,12 @@ def listed(names: Mapping[str, Any], most: int = 5) -> str:
     return ", ".join(map(clean, first)) + (f" and {more} more" if more else "")
 
 
+def inner_step(step: str) -> str:
+    """A step without the pipeline's own, which is around all of them."""
+    outer, _, inner = step.partition("/")
+    return inner or outer
+
+
 def duration(seconds: float) -> str:
     minutes, seconds = divmod(max(int(seconds), 0), 60)
     hours, minutes = divmod(minutes, 60)

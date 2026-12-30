@@ -1,9 +1,9 @@
 """A history that is on one machine, with all views of the item.
 
-A commit there is a layer of OverlayFS: the files that differ from the commit before. A view stacks the layers of its
-commit and one more for what it changes, so it opens at once, however large the workspace is. `on_machine.py` does what
-has to be done there, one process for each question. This module knows which files a commit has, so it decides here what
-a change or a landing makes. Contents come to this computer only when somebody reads them.
+A commit there is a folder with all its files. Those that did not change are the same files as in the commit before, so
+it costs little. A view shows a commit through OverlayFS, so it opens at once, however large the workspace is.
+`on_machine.py` does what has to be done there, one process for each question. This module knows which files a commit
+has, so it decides here what a change or a landing makes. Contents come to this computer only when somebody reads them.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Itera
 from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
-from functools import partial
 from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any, NoReturn
@@ -182,7 +181,6 @@ class Layers:
         self._trees: dict[CommitId, Tree] = {}
         self._contents = new_folder()
         """What came from the machine, each content under its hash."""
-        self._readings: dict[str, CommitId] = {}
 
     @property
     def machine(self) -> Sandbox | None:
@@ -283,23 +281,20 @@ class Layers:
                     return await home.land(onto, base, end, id, only=only, folder=folder)
             outer, before, inner = [await self._tree(each) for each in (onto, base, end)]
             landing = await in_thread(trees.land, outer, before, inner, only, folder)
-            names = [trees.names_of(some) for some in (landing.changed, landing.put_back, landing.left_out)]
-            if not landing.changed:
-                return Committed(onto, *names)
+            if not landing.kinds["changed"]:
+                return trees.committed(onto, landing.kinds)
             if onto == base and landing.tree == inner:
-                return Committed(end, *names)
+                return trees.committed(end, landing.kinds)
             await self._commit(id, onto, landing.tree, {onto: outer, end: inner}, [])
-            return Committed(id, *names)
+            return trees.committed(id, landing.kinds)
 
         return await self.once(id, land)
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
         async def open() -> _View:
             await self.running()
-            reading = {}
-            for name, files in spec.reading.items():
-                there = files if isinstance(files, Reading) else Reading(await self._reading(files))
-                reading[name] = there.commit, there.folder
+            readings = await asyncio.gather(*map(self._reading, spec.reading.values()))
+            reading = {name: (it.commit, it.folder) for name, it in zip(spec.reading, readings, strict=True)}
             shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
             # The rest is for the helper, and for what the provider itself runs there.
             memory_mb = self._spec("default").memory_mb * 7 // 8
@@ -322,6 +317,22 @@ class Layers:
         if not self._closed.is_set():
             self._closed.set()
             await to_the_end(self._end())
+
+    async def fetch_from_save(self, commit: CommitId, to: Path) -> bool:
+        """For somebody who only wants the files of a commit: put them into the folder `to`, with a machine that is
+        there just for this. Return False if the save does not have the commit, and raise `SaveGone` if there is no
+        such save."""
+        machine, state = await self._new_machine(self._spec("default"), self._saved)
+        try:
+            if commit not in state["commits"]:
+                return False
+            said = await self._reach(machine, lambda: machine.ask("list_files", commit=commit))
+            files = trees.fetched(_tree_of(said["files"]), None, ".")
+            await self._bring(machine, commit, files)
+            await in_thread(self._lay_out, files, to)
+            return True
+        finally:
+            await to_the_end(self._stop(machine))
 
     # Doing things on a machine that may get lost
 
@@ -424,36 +435,39 @@ class Layers:
         return self._machine
 
     async def _start(self) -> None:
-        """Start the machine, from the save if there is one, and give it the commits that are on this computer."""
         try:
             async with self._at_home:
-                spec = self._spec("default")
-                try:
-                    machine, state = await self._new_machine(spec, self._saved)
-                except SaveGone:
-                    self._saved = None
-                    machine, state = await self._new_machine(spec, None)
-                try:
-                    if state["settings"] != await in_thread(_settings_of, spec):
-                        machine, state = await self._change_machine(machine, spec, state["first"])
-                    self._commits = {*state["commits"]}
-                    if state["first"] and state["first"]["id"] in self._commits:
-                        self._first = state["first"]
-                    await self._hand_over(machine)
-                except BaseException:
-                    await to_the_end(self._stop(machine))
-                    raise
-                self._machine = machine
+                self._machine = await self._repeat(self._ready)
             if self._saved is None or not self._is_saved:
                 self._save_soon()
         finally:
             self._starting = None
 
+    async def _ready(self) -> _Machine:
+        """A machine with the whole history, from the save if there is one, and with the commits that are on this
+        computer. If it ends on the way, this starts again with another one, because nobody has worked on it yet."""
+        spec = self._spec("default")
+        try:
+            machine, state = await self._new_machine(spec, self._saved)
+        except SaveGone:
+            self._saved = None
+            machine, state = await self._new_machine(spec, None)
+        try:
+            if state["settings"] != await in_thread(_settings_of, spec):
+                machine, state = await self._change_machine(machine, spec, state["first"])
+            self._commits = {*state["commits"]}
+            if state["first"] and state["first"]["id"] in self._commits:
+                self._first = state["first"]
+            await self._hand_over(machine)
+        except BaseException:
+            await to_the_end(self._stop(machine))
+            raise
+        return machine
+
     async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, dict[str, Any]]:
         """A machine that is ready, and what it says about the history that it has."""
         settings = await in_thread(_settings_of, spec)
-
-        async def create() -> tuple[_Machine, dict[str, Any]]:
+        try:
             sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
             self._on_machine(sandbox.id, True)
             machine = _Machine(sandbox)
@@ -462,9 +476,6 @@ class Layers:
             except BaseException:
                 await to_the_end(self._stop(machine))
                 raise
-
-        try:
-            return await self._repeat(create)
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
 
@@ -534,7 +545,7 @@ class Layers:
                 self._is_saved = True
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
-                    saved = await self._repeat(partial(machine.sandbox.save, PLACE, KEPT_S))
+                    saved = await self._repeat(machine.save)
                 except SandboxEnded:
                     await self.lose()
                 except MinicombError:  # The save before is still there, and the next commit tries again.
@@ -561,15 +572,18 @@ class Layers:
             self._first = first
         return id
 
-    async def _reading(self, folder: Path) -> CommitId:
-        """A commit with the files of a folder of this computer. Its ID says what is in it, so there is only one."""
-        looks = await in_thread(_looks_of, folder)
-        if looks not in self._readings:
+    async def _reading(self, files: Reading | Path) -> Reading:
+        """For a folder of this computer, a commit with its files. Its ID says what is in it, so there is only one."""
+        if isinstance(files, Reading):
+            return files
+
+        async def make() -> Reading:
             async with self._work() as work:
-                source, digest = await in_thread(self._take_in, folder, work / "new")
+                source, digest = await in_thread(self._take_in, files, work / "new")
                 await self._commit(digest[:32], None, source[1], {}, [source])
-            self._readings[looks] = digest[:32]
-        return self._readings[looks]
+            return Reading(digest[:32])
+
+        return await self.once(await in_thread(_looks_of, files), make)
 
     def _take_in(self, files: Path | None, copy: Path) -> tuple[Source, str]:
         """A copy of a folder without keys, and its digest."""
@@ -667,8 +681,7 @@ class Layers:
             steps.insert(0, changed)
         tree = self._trees.get(at)
         if tree is None:
-            files = (await self.ask("list_files", commit=at))["files"]
-            tree = {name: file for name, entry in files.items() if (file := _file(name, entry))}
+            tree = _tree_of((await self.ask("list_files", commit=at))["files"])
         if steps:
             tree = await in_thread(_after, tree, steps)
         self._remember(id, tree)
@@ -814,11 +827,11 @@ class _View:
             if said["commit"] != self._at:
                 self.history.learn_from(said, self._at)
             self._at = said["commit"]
-            names = [
+            changed, added, deleted, put_back, left_out = (
                 replace(trees.names_of(said[kind]["first"]), count=said[kind]["count"])
-                for kind in ("changed", "put_back", "left_out")
-            ]
-            return Committed(self._at, *names)
+                for kind in ("changed", "added", "deleted", "put_back", "left_out")
+            )
+            return Committed(self._at, changed, added, deleted, put_back, left_out)
 
         return await self.history.once(id, commit)
 
@@ -842,6 +855,10 @@ class _Machine:
         self._asking = 0
         self._last = time.monotonic()
         """When something last began or ended here."""
+        self._copies = 0
+        self._no_copy, self._no_save = asyncio.Event(), asyncio.Event()
+        self._no_copy.set()
+        self._no_save.set()
 
     def quiet_in(self) -> float:
         """In how many seconds it can be quiet at the earliest. Commands that are running in views do not count."""
@@ -856,14 +873,37 @@ class _Machine:
             self._asking -= 1
             self._last = time.monotonic()
 
+    @asynccontextmanager
+    async def _copying(self) -> AsyncIterator[None]:
+        while not self._no_save.is_set():
+            await self._no_save.wait()
+        self._copies += 1
+        self._no_copy.clear()
+        try:
+            with self._in_use():
+                yield
+        finally:
+            self._copies -= 1
+            if not self._copies:
+                self._no_copy.set()
+
     async def upload(self, source: Path, name: str) -> None:
         """Bring a folder there, as `name` in `stage/`."""
-        with self._in_use():
+        async with self._copying():
             await self.sandbox.upload(source, f"{PLACE}/stage/{name}")
 
     async def download(self, name: str, target: Path) -> None:
-        with self._in_use():
+        async with self._copying():
             await self.sandbox.download(f"{PLACE}/stage/{name}", target)
+
+    async def save(self) -> str:
+        """Save the history. No folder is on its way meanwhile, because at Sail a save cuts it off."""
+        self._no_save.clear()
+        try:
+            await self._no_copy.wait()
+            return await self.sandbox.save(PLACE, KEPT_S)
+        finally:
+            self._no_save.set()
 
     async def prepare(self, settings: str) -> dict[str, Any]:
         """Bring the helper there, and let it make the machine ready. Return its `commits`, its `first` one and the
@@ -947,6 +987,11 @@ def _entry(file: File | None) -> list[Any] | None:
 
 def _file(name: str, entry: Sequence[Any] | None) -> File | None:
     return File(name, size=entry[1], hash=entry[0], executable=entry[2], link=entry[3]) if entry else None
+
+
+def _tree_of(files: Mapping[str, Sequence[Any]]) -> Tree:
+    """The files of a commit, as the machine lists them."""
+    return {name: file for name, entry in files.items() if (file := _file(name, entry))}
 
 
 def _after(tree: Tree, steps: Iterable[Delta]) -> Tree:

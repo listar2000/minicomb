@@ -42,6 +42,7 @@ from minicomb.cli.output import (
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
 from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, typed
 from minicomb.engine.events import Event, RunState, fold
+from minicomb.engine.fetch import fetch
 from minicomb.engine.parts import Parts
 from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, items_to_run, load_pipeline, run_pipeline
@@ -131,6 +132,21 @@ _COMMANDS = {
             "show runs/june --json",
         ),
     ),
+    "fetch": _Command(
+        usage="fetch RECORD ITEM VERSION --to FOLDER",
+        summary="bring back the files of an item as they were",
+        about="Put the files of one version of an item into a folder on this computer. The page of the item lists its "
+        "versions. If the sandbox provider keeps the files, a sandbox starts for this and is stopped afterwards.",
+        arguments={
+            "RECORD": _RECORD,
+            "ITEM": _ITEM,
+            "VERSION": "its ID, or the beginning of it",
+        },
+        needed=3,
+        options={"--to FOLDER": "a new folder, or an empty one"},
+        exit_code="0, or 2 if there is no such version or its files are gone",
+        examples=("fetch runs/june heron 3f2a91c --to heron-before",),
+    ),
     "providers": _Command(
         usage="providers [add NAME [--url URL]]",
         summary="see or add the services that have the models",
@@ -175,7 +191,8 @@ def main(arguments: Sequence[str]) -> int:
             print_all(*_help(_COMMANDS[name]))
             return 0
         options = _parse(name, _COMMANDS[name], rest)
-        return {"run": _run, "watch": _watch, "show": _show, "providers": _providers}[name](options)
+        does = {"run": _run, "watch": _watch, "show": _show, "fetch": _fetch, "providers": _providers}
+        return does[name](options)
     except MinicombError as error:
         print_error(str(error))
         return 2
@@ -453,7 +470,7 @@ def _say(text: str) -> None:
 
 def _open(command: str, options: argparse.Namespace) -> Record:
     """The record that was named. For an item in its place, raise an error with the command that was probably meant."""
-    if options.graph and options.item:
+    if vars(options).get("graph") and options.item:
         raise SettingsError("--graph draws a whole run, so it takes no item")
     path = Path(os.path.abspath(options.record))  # Without `..`, because a folder around it may be a record.
     item, *attempt = [options.item, *filter(None, [vars(options).get("attempt")])]
@@ -535,6 +552,37 @@ def _show(options: argparse.Namespace) -> int:
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if options.graph else None))
     return 0
+
+
+def _fetch(options: argparse.Namespace) -> int:
+    if options.to is None:
+        raise SettingsError("--to FOLDER is missing. It names a new folder for the files, such as --to heron-before.")
+    record, id, to = _open("fetch", options), _id(options.item), Path(options.to)
+    if begun := record.command:  # The key of the sandbox provider is where the run found it.
+        load_keys((Path(begun.folder) / _settings_file(begun)).parent)
+    load_keys(Path())
+
+    async def work() -> list[str]:
+        task = asyncio.current_task()
+        assert task
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # However many come, the sandbox is stopped.
+            asyncio.get_running_loop().add_signal_handler(number, task.cancel)
+        return await fetch(record, id, options.version, to)
+
+    try:
+        left = asyncio.run(work())
+    except asyncio.CancelledError:
+        return 1
+    print_all(f"The files of {id} are in {path_here(to)}/")
+    for sandbox in left:
+        print_note(f"the sandbox {sandbox} could not be stopped; it stops by itself within an hour")
+    return 0
+
+
+def _settings_file(command: Command) -> str:
+    """The settings of a run, as its command names them."""
+    named = [*command.arguments]
+    return named[named.index("--settings") + 1] if "--settings" in named else "minicomb.toml"
 
 
 def _providers(options: argparse.Namespace) -> int:

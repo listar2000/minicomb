@@ -109,13 +109,18 @@ def halves(text: str) -> tuple[str, str]:
     return text[: len(text) // 2], text[len(text) // 2 :]
 
 
+LATE_S = 0.2
+"""How long after the end of a command its sandbox still reads what it printed."""
+
+
 class FakeSandbox:
     """A temporary folder that stands for a sandbox's root. Commands run in it as local bash processes.
 
     In a command, an absolute path is read from that root when its first folder exists there, so
     `bash /site/build.sh` works. Inside a script file it is not, so scripts in tests use relative paths.
 
-    Its processes are in a box of their own. A command that takes too long, or that is cancelled, ends all of them.
+    It is as harsh as the protocol allows. A command that takes too long, or that is cancelled, ends all that runs in
+    the sandbox. What a program prints after the command that started it has ended is lost, and may end the program.
     """
 
     def __init__(self, spec: SandboxSpec, root: Path) -> None:
@@ -167,13 +172,17 @@ class FakeSandbox:
             output = asyncio.gather(_collect(process.stdout, on_output), _collect(process.stderr, None))
             process.stdin.write((stdin or "").encode())
             process.stdin.close()
+            exit_code = None
             try:
-                exit_code = await asyncio.wait_for(process.wait(), timeout_s)
+                async with asyncio.timeout(timeout_s):
+                    while (exit_code := process.returncode) is None:  # Its `wait` also waits for all of its output.
+                        await asyncio.sleep(0.002)
             except TimeoutError:
                 exit_code = 124
                 self._end_all()
+            await asyncio.wait([output], timeout=LATE_S)
+            process._transport.close()  # Nothing else closes it while a program in the background holds the output.
             stdout, stderr = await output
-            await process.wait()
         except BaseException:
             self._end_all()
             raise

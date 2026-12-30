@@ -175,7 +175,7 @@ async def no_copy_is_left(ws: Workspace):
 
 
 @check
-def every_requirement_has_a_test(ws: Workspace):
+def every_requirement_has_a_test(ws):
     requirements = ws.json("feature.json")["requirements"]
     coverage = ws.json("tests/coverage.json")
     for test, keys in coverage.items():
@@ -210,13 +210,13 @@ async def start_fails(ws: Workspace):
 
 
 @check
-def needs_nothing_private(ws: Workspace):
+def needs_nothing_private(ws):
     if needs := ws.json("review.json")["needs_private_symbol"]:
         raise Reject(f"tests: {needs[0]['test']} can only be tested with the private {needs[0]['symbol']}")
 
 
 @check
-def statement_only_grows(ws: Workspace, before: str):
+def statement_only_grows(ws, before: str):
     """The reviewer may add an example, but not change what the statement says."""
     after = ws.read("instruction.md")
     for line in before.splitlines():
@@ -225,7 +225,7 @@ def statement_only_grows(ws: Workspace, before: str):
 
 
 @check
-def judges_each(ws: Workspace, file: str, key: str, names: list[str]):
+def judges_each(ws, file: str, key: str, names: list[str]):
     """In `audit.json` the `key` is `trial`, and in `failures.json` it is `test`."""
     judged = [found[key] for found in ws.json(file)[f"{key}s"]]
     if sorted(judged) != sorted(names):

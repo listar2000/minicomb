@@ -440,7 +440,6 @@ async def pipeline(ws):
     assert "1 failed" in ran.stdout and time.monotonic() - before < 10, ran
 
 
-@pytest.mark.xfail(strict=True, reason="It says `StopIteration interacts badly with generators`, and names no check.")
 async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):
     """`next(...)` for the line that has a title is an easy slip. Any other error names the check."""
 
