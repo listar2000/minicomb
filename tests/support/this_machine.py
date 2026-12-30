@@ -19,7 +19,7 @@ from typing import Any
 from uuid import uuid4
 
 from minicomb.engine import layers
-from minicomb.errors import FileProblem, SandboxEnded, SaveGone
+from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder
 from minicomb.protocols import ExecResult, SandboxSpec, TurnEvent
 from tests.support import fakes
@@ -58,6 +58,8 @@ class ThisMachine:
     async def stop(self, id: str) -> None:
         if sandbox := self._running.pop(id, None):
             await sandbox.stop()
+        else:  # It ended with the process that had started it.
+            await asyncio.to_thread(shutil.rmtree, self._folder / id, ignore_errors=True)
 
     async def forget(self, saved: str) -> None:
         await asyncio.to_thread(shutil.rmtree, self._folder / "saves" / saved, ignore_errors=True)
@@ -213,8 +215,13 @@ class Harness(fakes.FakeHarness):
             async for line in output:
                 yield line
 
-        async for event in super().read(lines()):
-            yield event
+        try:
+            async for event in super().read(lines()):
+                yield event
+        except OSError as error:
+            if any(sandbox.stopped for sandbox in self._world.sandboxes):  # And with it the files of the box.
+                raise TransientError("the machine has ended") from error
+            raise
 
 
 def _leads_to(link: Path, target: str) -> bool:
