@@ -138,7 +138,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     assert sorted((part.passed, part.problems) for part in parts[:2]) == [(False, ("there is no page",)), (True, ())]
     assert [did(part) for part in parts[2:5]] == [[("editor", [("text", said)])] for said in ("RAIN", "WIND", "SNOW")]
     assert len({part.tokens for part in parts[2:5]}) == 1, "each has only its own"
-    assert [part.replies[0].trials for part in parts[5:]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
+    assert [part.replies[0].told for part in parts[5:]] == ["1 of 2 trials passed"] * 2
     assert all(part.ended_at for part in parts)
 
 
@@ -318,7 +318,7 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     assert "Write about rain." in kept["messages"].read_text()
 
     assert show("2")[1].keys() == {"messages"}, "an LLM has no session"
-    assert [path.is_dir() for name, path in show("3")[1].items() if name == "trials"] == [True]
+    assert [path.is_dir() for name, path in show("3")[1].items() if name == "service"] == [True]
 
     used = r"writer/1 \(writer\), judge/1 \(judge\), solver/1 \(solver\)\n"
     assert main(["show", str(world.out)]) == 0
@@ -522,8 +522,8 @@ def test_columns_that_leave_no_room_make_no_empty_lines():
     assert "✓ a   row 1   " in plain(part_page(ItemState("a", "done"), part, 0, 60)), "nothing was found, so no gap"
 
 
-def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
-    noop = Reply("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
+def test_what_a_service_told_a_check_does_not_look_like_the_result_of_an_attempt():
+    noop = Reply("noop_fails", 1, ended_at=2, told="0 of 1 trials passed")
     writer = Reply("writer", 0, "some/model", ended_at=1, tokens=2000, cost_usd=0.01)
     part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, replies=[writer, noop], passed=True)
     item = ItemState("a", "done")
@@ -533,7 +533,7 @@ def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
     assert "noop_fails   0:01" in lines, "it uses no model"
 
     solve = Part(1, 1, "pipe", 0, 2, agent="solver", replies=[dataclasses.replace(noop, agent="solver")])
-    assert "0 of 1 trial passed" in plain(item_page(item, [solve], 2, 80))
+    assert "0 of 1 trials passed" in plain(item_page(item, [solve], 2, 80))
 
 
 @pytest.mark.parametrize("verdict", ['{"clear": {"points": 5}}', '```json\n{"clear": {"points": 5}}\n```\n'])

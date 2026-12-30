@@ -72,7 +72,7 @@ When a call has finished, the record has its result. If the run stops, the same 
 | A `work`, `verify`, `solve` or [service](services.md) that had finished, or a `ws.run` that had succeeded | It is reused. |
 | A loop, after some attempts | It goes on with the files of the last one, in a new session. |
 | An agent in the middle of an attempt | That attempt is made again. |
-| A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. |
+| A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. A `solve` runs only the trials that are missing. |
 | Your own code in a step | It runs again. |
 
 The machine itself can also get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version and at most about two minutes later. The item then starts again on a new machine by itself. What was newer than the save is made again too.

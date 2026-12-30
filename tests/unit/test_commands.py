@@ -623,7 +623,9 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
 
 def test_dry_names_each_setting_as_set_takes_it(capsys):
     write("names", "    pass\n")
-    Path("minicomb.toml").write_text('[trials.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n')
+    Path("minicomb.toml").write_text(
+        '[service.harbor.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n'
+    )
     command = ["run", "names.py:pipe", "--dry"]
     assert main(command) == 0
     before = capsys.readouterr().out
@@ -631,11 +633,11 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     assert "image" not in before, "there is no table for a sandbox"
     assert pairs == ['options.environment.type = "modal"', "options.environment.kwargs.idle_s = 60"]
     Path("minicomb.toml").unlink()
-    again = [part for pair in pairs for part in ("--set", f"trials.{pair.replace(' ', '')}")]
+    again = [part for pair in pairs for part in ("--set", f"service.harbor.{pair.replace(' ', '')}")]
     assert main([*command, *again]) == 0
     assert capsys.readouterr().out == before
 
-    kwargs = '[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n'
+    kwargs = '[service.harbor.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n'
     Path("minicomb.toml").write_text(f"{kwargs}[sandbox.default]\ncpus = 4\n")
     assert main(command) == 0
     said = capsys.readouterr().out

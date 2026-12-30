@@ -101,28 +101,31 @@ def test_what_an_item_shows_belongs_to_one_of_the_replies_that_go_on_in_a_step()
     def retry(call: str, reply: int) -> Event:
         return of(call, reply, "retry_started", retry=1, retries=3, wait_s=5, error=f"{call} broke off")
 
-    def trials(call: str, reply: int, ended: int) -> Event:
-        return of(call, reply, "trials_ended", ended=ended, trials=4)
+    def tells(call: str, reply: int, text: str) -> Event:
+        return of(call, reply, "service_told", text=text)
 
     state = fold([*started("a"), event("step_started", "a", "pipe")])
     item = state.items["a"]
     for events, shown in [
-        ([*attempt("heron", 1, 2), *attempt("owl", 2, 1)], ("owl", 1, "I am owl.", None, 0)),
-        ([retry("heron.work", 1)], ("heron", 2, "", "heron.work broke off", 0)),
-        ([of(None, 3, "reply_started", agent="namer")], ("heron", 2, "", "heron.work broke off", 0)),
-        ([retry("owl.work", 2)], ("owl", 1, "", "owl.work broke off", 0)),
-        ([of("owl.work", 2, "retry_ended")], ("heron", 2, "", "heron.work broke off", 0)),
-        ([of("heron.work", 1, "retry_ended")], ("namer", 0, "", None, 0)),
-        ([of(None, 3, "reply_ended", agent="namer")], ("owl", 1, "", None, 0)),
-        ([event("checks_ended", "a", "pipe", call="owl.work", passed=True, problems=[])], ("heron", 2, "", None, 0)),
-        ([of("solve", 4, "solve_started", agent="lynx")], ("lynx", 0, "", None, 0)),
-        ([of("solve#2", 5, "solve_started", agent="newt"), trials("solve#2", 5, 1)], ("newt", 0, "", None, 1)),
-        ([trials("solve", 4, 3)], ("lynx", 0, "", None, 3)),
-        ([event("call_stopped", "a", "pipe", call="solve", name="solve")], ("newt", 0, "", None, 1)),
+        ([*attempt("heron", 1, 2), *attempt("owl", 2, 1)], ("owl", 1, "I am owl.", None, "")),
+        ([retry("heron.work", 1)], ("heron", 2, "", "heron.work broke off", "")),
+        ([of(None, 3, "reply_started", agent="namer")], ("heron", 2, "", "heron.work broke off", "")),
+        ([retry("owl.work", 2)], ("owl", 1, "", "owl.work broke off", "")),
+        ([of("owl.work", 2, "retry_ended")], ("heron", 2, "", "heron.work broke off", "")),
+        ([of("heron.work", 1, "retry_ended")], ("namer", 0, "", None, "")),
+        ([of(None, 3, "reply_ended", agent="namer")], ("owl", 1, "", None, "")),
+        ([event("checks_ended", "a", "pipe", call="owl.work", passed=True, problems=[])], ("heron", 2, "", None, "")),
+        ([of("solve", 4, "service_started", agent="lynx")], ("lynx", 0, "", None, "")),
+        (
+            [of("solve#2", 5, "service_started", agent="newt"), tells("solve#2", 5, "1 ended")],
+            ("newt", 0, "", None, "1 ended"),
+        ),
+        ([tells("solve", 4, "3 ended")], ("lynx", 0, "", None, "3 ended")),
+        ([event("call_stopped", "a", "pipe", call="solve", name="solve")], ("newt", 0, "", None, "1 ended")),
     ]:
         for each in events:
             state.apply(each)
-        assert (item.agent, item.attempt, item.text, item.retrying, item.trials_ended) == shown
+        assert (item.agent, item.attempt, item.text, item.retrying, item.told) == shown
 
 
 async def test_a_real_loop_says_who_works_also_while_a_reply_is_retried(world):
@@ -188,19 +191,24 @@ async def test_nothing_is_left_of_a_loop_that_the_pipeline_saw_end_with_an_error
     assert item.value == ["", False, 0], item.reason
 
 
-def test_an_item_shows_the_trials_that_still_run():
+def test_an_item_shows_what_a_service_told_while_it_works():
     state = fold([*started("a"), event("step_started", "a", "pipe")])
     item = state.items["a"]
-
-    def trials(ended: int, of: int) -> Event:
-        return event("trials_ended", "a", "pipe", ended=ended, trials=of)
+    begins = event("service_started", "a", "pipe", agent="render", model="")
+    ends = event("service_ended", "a", "pipe")
 
     shown = []
-    for change in [trials(0, 2), trials(2, 2), trials(0, 0), trials(1, 3), event("step_ended", "a", "pipe")]:
+    for change in [begins, event("service_told", "a", "pipe", text="page 1"), ends, begins, ends]:
         state.apply(change)
-        shown.append((item.trials_ended, item.trials))
+        shown.append((item.agent, item.told, item.waits_outside))
 
-    assert shown == [(0, 2), (2, 2), (0, 0), (1, 3), (0, 0)]
+    assert shown == [
+        ("render", "", True),
+        ("render", "page 1", True),
+        ("", "", False),
+        ("render", "", True),
+        ("", "", False),
+    ]
 
 
 def test_a_tool_is_a_line_of_its_own_in_the_text():
@@ -274,8 +282,8 @@ HERON, OWL = (event("checks_started", "a", "pipe", call=f"{agent}.work") for age
         ([*attempt("pipe"), *CHECKS, event("reply_started", "a", "pipe", agent="judge")], Place("pipe", "judge", 2, 3)),
         ([*attempt("pipe"), *CHECKS, PASSED], Place("pipe")),
         ([*attempt("pipe"), *CHECKS, FAILED], Place("pipe")),
-        ([event("solve_started", "a", "pipe", agent="solver")], Place("pipe", "solver")),
-        ([event("solve_started", "a", "pipe", agent="s"), event("solve_ended", "a", "pipe", agent="s")], Place("pipe")),
+        ([event("service_started", "a", "pipe", agent="solver")], Place("pipe", "solver")),
+        ([event("service_started", "a", "pipe", agent="s"), event("service_ended", "a", "pipe")], Place("pipe")),
         ([event("reply_started", "a", "pipe", agent="namer")], Place("pipe", "namer")),
         ([event("reply_started", "a", "pipe", agent="namer"), ends("pipe", "failed", "namer")], Place("pipe")),
         ([*TWO, OWL, HERON], Place("pipe", "", 2, 3, checking=True)),

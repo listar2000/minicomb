@@ -1,8 +1,8 @@
 # Harbor
 
-The trial runner `harbor` runs and grades Harbor tasks with [Harbor](https://www.harborframework.com). This page is for anyone who measures tasks with [`solve`](pipelines.md#harbor-tasks) or the checks beside it.
+The [service](services.md) `harbor` runs and grades Harbor tasks with [Harbor](https://www.harborframework.com). This page is for anyone who measures tasks with [`solve`](pipelines.md#harbor-tasks) or the checks beside it.
 
-Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support.
+Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support. It is built like any service of your own: [`harbor.py`](../src/minicomb/harbor.py) uses what every pipeline can use.
 
 ## Your first task
 
@@ -15,6 +15,7 @@ Save the pipeline as `tasks.py` in an empty folder, and beside it these settings
 model = "vercel:your/model"
 
 [agent.solver]
+service = "harbor"
 harness = "terminus-2"
 model = "vercel:your/model"
 ```
@@ -36,7 +37,7 @@ To run many at once, let the agents and the trials work at Modal instead. Add th
 [sandbox.default]
 use = "modal"
 
-[trials.options]
+[service.harbor.options]
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
@@ -49,11 +50,11 @@ A task is a folder with `task.toml`, `instruction.md`, `environment/Dockerfile`,
 
 The check `valid` wants these five files, no link that leads out of the task, and a `task.toml` that Harbor accepts and in which it knows every key. It runs nothing.
 
-`trials.trials`, from [`solve`](pipelines.md#harbor-tasks), has the trials. Each has its `reward`, and is `valid` if there is one and `passed` if that is at least 1. If there is none, `error` says why. `folder` is where its files are, and `usage` has the tokens and the cost of the solver.
+`trials.trials`, from [`solve`](pipelines.md#harbor-tasks), has the trials. Each has its `reward`, and is `valid` if there is one and `passed` if that is at least 1. If there is none, `error` says why. `folder` is where its files are in `trials.logs`, such as `trial-1`, and `usage` has the tokens and the cost of the solver.
 
 ## Options
 
-`[trials.options]` is Harbor's own [job configuration](https://docs.harborframework.com/jobs/configs), and minicomb passes it on as it is. Only the tasks, the agents, the number of trials and the folder for the results are not yours to set, because `solve` decides them. A key that Harbor does not know is an error. Write paths in full, because Harbor does not run in the folder of your settings.
+`[service.harbor.options]` is Harbor's own [job configuration](https://docs.harborframework.com/jobs/configs), and minicomb passes it on as it is. Only the tasks, the agents, the number of trials and the folder for the results are not yours to set, because `solve` decides them. A key that Harbor does not know is an error. Write paths in full, because Harbor does not run in the folder of your settings.
 
 `environment.type` says where the trials run, and `[sandbox]` does not count for them. Without it, that is `docker` on your machine, with [Docker Compose](#your-first-task). It has room for about 30 trials at once, because each has a network of its own. Harbor lists [the others](https://docs.harborframework.com/sandboxes/pre-integrated-sandboxes). When Modal cannot build a task's image, minicomb adds the end of the build log to the trial's `error`, so that an agent can repair the Dockerfile.
 
@@ -68,11 +69,10 @@ Harbor stops its sandboxes, also when you cancel a run. It can miss one that Mod
 Harbor gets the key of the solver's provider, and only a few of your environment variables, such as `PATH`, `HOME` and `DOCKER_HOST`. `pass_env` names what else it needs, such as the key of the service where the trials run:
 
 ```toml
-[trials]
-use = "harbor"
+[service.harbor]
 pass_env = ["DAYTONA_API_KEY"]
 
-[trials.options]
+[service.harbor.options]
 environment = { type = "daytona" }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
@@ -85,7 +85,7 @@ Minicomb [replaces the values](settings.md#keys-for-an-agent) of these variables
 
 ## Solvers
 
-A solver runs in an agent of Harbor, not in one of minicomb's [harnesses](harnesses/README.md), so it needs a table of its own that names one. [Settings](settings.md#solvers) says what each key means there.
+A solver runs in an agent of Harbor, not in one of minicomb's [harnesses](harnesses/README.md), so it needs a table of its own that names one and says `service = "harbor"`. [Settings](settings.md#solvers) says what each key means there.
 
 `terminus-2` runs on your machine and works in the task's sandbox from there, for which Harbor installs `tmux` in it. Most other Harbor agents, such as `claude-code`, are installed in that sandbox and need the key there, so the solver could read it. With `docker`, the key is then also in the list of processes of your machine while a command of the agent runs.
 
@@ -97,6 +97,7 @@ url = "https://ai-gateway.vercel.sh"
 key_env = "AI_GATEWAY_API_KEY"
 
 [agent.solver]
+service = "harbor"
 harness = "claude-code"
 model = "for-claude:your/model"
 ```
@@ -147,14 +148,20 @@ async def solution_is_good(ws):
 Harbor writes in the record while it works. Its own web page shows every trial, also one that a check such as `oracle_passes` ran, and one of a run that you stopped:
 
 ```sh
-uvx harbor view runs/june/harbor
+uvx harbor view runs/june/services/harbor/otter-solver-1/jobs
 ```
 
-There you see what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log. [The page of the row](cli.md#the-page-of-an-attempt) names the folder of a `solve`.
+Each call of `solve` or of such a check has a folder of its own in `services/harbor/`. There you see what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log. [The page of the row](cli.md#the-page-of-an-attempt) names the folder of a `solve`.
 
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 
-Keys in these files are replaced when Harbor has ended. If Harbor was cut off, because you stopped the run or the item failed or ran out of time, a key may be left and nothing tells you. So look for keys then before you pass the record on.
+## When a run is interrupted
+
+The trials that have ended are kept, and the same command runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you gave the solver's provider another address, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
+
+When only minicomb was killed, its Harbor goes on. The next run waits for it, and uses what it made.
+
+Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off, because you stopped the run or the item failed or ran out of time, a key may be left and nothing tells you. So look for keys then before you pass the record on.
 
 ## Cost
 

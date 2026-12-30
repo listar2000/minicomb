@@ -49,7 +49,6 @@ from minicomb.settings import (
     RunSettings,
     SandboxSettings,
     Settings,
-    TrialSettings,
 )
 from tests.support import fakes, this_machine
 from tests.support.fakes import AgentReply, FakeEndpoint, FakeSandbox, Script, TrialRun, play
@@ -132,6 +131,7 @@ class World:
         """Say what an agent does. `settings` are fields of its `AgentSettings`. A harness knows only the model, so
         `<name>/` has to stay in front of it."""
         self._scripts[name] = script or []
+        settings = {"service": "harbor", **settings} if name in ("solver", "attacker") else settings
         table = {"harness": "", "model": f"{name}/1", "provider": "fake", **settings}
         self._agents[name] = AgentSettings(name=name, **table)
 
@@ -166,7 +166,6 @@ class World:
             llms=self._llms,
             providers={provider.name: provider for provider in providers},
             sandboxes={"default": SandboxSettings(use=sandbox, cpus=1, lifetime_s=600)},
-            trials=TrialSettings(use=f"{fake}TrialRunner"),
             pipeline=self.arguments,
         )
 

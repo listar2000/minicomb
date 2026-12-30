@@ -152,7 +152,7 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     assert (seen["writer"]["phase"], seen["writer"]["ended_at"], seen["trial"]["resume"]) == ("live", None, None)
     assert writing["place"] == at | {"agent": "writer", "attempts": 2}
     assert asking["place"] == at | {"agent": "editor", "attempt": 0, "attempts": 0}
-    assert (waiting["trials"], waiting["trials_ended"], waiting["waits_for_trials"]) == (2, 1, True)
+    assert (waiting["told"], waiting["waits_outside"]) == ("1 of 2 trials ended", True)
 
     run, item = show(), show("heron")
     assert (run["phase"], run["resume"]) == ("ended", None), "nothing is left"
@@ -162,8 +162,8 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     assert item["history"][0]["results"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
     (reply,) = item["history"][-1]["replies"]
-    assert reply["trials"] == {"passed": 2, "valid": 2, "trials": 2}
-    assert [Path(folder).is_dir() for folder in show("heron", "6")["kept"]["trials"]] == [True]
+    assert reply["told"] == "2 of 2 trials passed"
+    assert [Path(folder).is_dir() for folder in show("heron", "6")["kept"]["service"]] == [True]
 
     capsys.readouterr()
     assert main(["show", str(world.out), "heron", "1"]) == 0
@@ -188,7 +188,7 @@ async def test_an_item_that_waits_for_trials_is_not_quiet_when_an_llm_is_asked_b
     def look(request):
         (heron,) = show()["items"]
         page = live_page(open_record(world.out).state(), time.time() + 1000, 80, 24)
-        seen.append((heron["agent"], heron["waits_for_trials"], any("quiet" in line.plain for line in page)))
+        seen.append((heron["agent"], heron["waits_outside"], any("quiet" in line.plain for line in page)))
         return "Herons."
 
     async def name_it():
@@ -200,6 +200,7 @@ async def test_an_item_that_waits_for_trials_is_not_quiet_when_an_llm_is_asked_b
     async def pipeline(ws):
         await asyncio.gather(solve(ws, Agent("solver"), times=2), name_it())
 
+    world.agent("solver")
     world.trials(trial)
     world.llm("namer", look)
     item = await world.run_one(pipeline)

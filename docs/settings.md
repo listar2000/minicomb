@@ -55,10 +55,7 @@ key_env = "PROXY_KEY"
 pass_env = ["RENDER_KEY"]
 options = { url = "https://render.example.com" }
 
-[trials]
-use = "harbor"
-
-[trials.options]
+[service.harbor.options]  # where the trials of Harbor tasks run
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
@@ -67,7 +64,7 @@ At Modal and Sail, all agents and commands of an item [share the sandbox](under-
 
 On your own computer, minicomb needs about 50 MB of memory, and half a megabyte more for each thousand files that a running item keeps. So 35 items with 20,000 files each take about 400 MB. Lower `at_once` for much larger folders.
 
-A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]`, `[agent.default]` and `[trials]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
+A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]` and `[agent.default]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
 
 `options` is passed to the plug-in. For a [service](services.md), it holds what its class asks for. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
 
@@ -99,13 +96,13 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 - **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it may have another image, size or network, but Docker has to answer and to have as many CPUs. A table that only `open_sandbox` names may differ in everything.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. If the service's list leaves a doubt, minicomb asks the model for a word.
 - **A service:** its options lack one that it needs or have one that it does not know, a key that it needs is not in `pass_env`, or the service itself refuses them.
-- **Harbor:** `[trials]` has an option that Harbor does not know, the extra `harbor` is missing, or an agent that only Harbor has needs Docker Compose and it does not work.
+- **An agent that a service runs:** the pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or Docker Compose does not work.
 
 What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-items---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
 
 ## Solvers
 
-Harbor runs the agent that you give to `solve`, so some keys of its table mean something else:
+[Harbor](harbor.md) runs the agent that you give to `solve`. So its table says `service = "harbor"`, and some other keys mean something else:
 
 | Key | For a solver |
 | --- | --- |
@@ -113,8 +110,8 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `harness` | A Harbor agent: its name, such as `terminus-2`, or `package.module:Class`. |
 | `reply_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
-| `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
-| `env`, `pass_env`, `privileged` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
+| `sandbox` | Not used. The task describes its environment, and `[service.harbor]` says where it runs. |
+| `env`, `pass_env`, `privileged` | An error, because Harbor makes the sandbox. `[service.harbor]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
 [Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
 

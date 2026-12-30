@@ -27,7 +27,7 @@ SOURCE = "main" if ".dev" in _VERSION else f"v{_VERSION}"
 _NAMED = ("agent", "llm", "provider", "sandbox", "service")
 """The tables that hold one table for each name."""
 
-_TABLES = ("run", "pipeline", *_NAMED, "trials")
+_TABLES = ("run", "pipeline", *_NAMED)
 
 _BUILT_IN = {
     "harness": {
@@ -40,7 +40,6 @@ _BUILT_IN = {
         "modal": "minicomb.plugins.sandboxes.modal:ModalProvider",
         "sail": "minicomb.plugins.sandboxes.sail:SailProvider",
     },
-    "trials": {"harbor": "minicomb.plugins.trials.harbor:HarborRunner"},
 }
 
 _EXTRAS = ("modal", "sail", "harbor")
@@ -112,9 +111,12 @@ class AgentSettings:
     reply_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer reply is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
-    """The own settings of the harness's program. For a solver, the arguments of the Harbor agent."""
+    """The own settings of the harness's program."""
+    service: str = ""
+    """The service that runs this agent, such as `harbor`. The other keys then mean what that service says, and it has
+    no sandbox here."""
     pass_env: Sequence[str] = ()
-    """The environment variables that its sandbox gets, such as the key of a service. Neither `default` nor a solver can
+    """The environment variables that its sandbox gets, such as the key of a service. `default` cannot
     have any."""
     env: Mapping[str, str] = field(default_factory=dict)
     """Variables for its sandbox that are no secret, such as a region."""
@@ -140,14 +142,6 @@ class ServiceSettings:
 
 
 @dataclass(frozen=True)
-class TrialSettings:
-    use: str = "harbor"
-    options: Mapping[str, Any] = field(default_factory=dict)
-    pass_env: Sequence[str] = ()
-    """The environment variables that the trial runner gets, such as the key of the service where the trials run."""
-
-
-@dataclass(frozen=True)
 class Settings:
     run: RunSettings = RunSettings()
     agents: Mapping[str, AgentSettings] = field(default_factory=dict)
@@ -156,7 +150,6 @@ class Settings:
     """Those that an agent or an LLM uses."""
     sandboxes: Mapping[str, SandboxSettings] = field(default_factory=dict)
     services: Mapping[str, ServiceSettings] = field(default_factory=dict)
-    trials: TrialSettings = TrialSettings()
     pipeline: Mapping[str, Any] = field(default_factory=dict)
     """Keyword arguments for the pipeline."""
 
@@ -238,12 +231,12 @@ def misspelt(path: Path, overrides: Iterable[str]) -> list[tuple[str, str]]:
 
 
 def built_in(kind: str) -> Collection[str]:
-    """The names of minicomb's own plug-ins. `kind` is `harness`, `provider`, `sandbox` or `trials`."""
+    """The names of minicomb's own plug-ins. `kind` is `harness`, `provider` or `sandbox`."""
     return _BUILT_IN[kind].keys()
 
 
 def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
-    """Make the plug-in that `use` names. `kind` is `harness`, `provider`, `sandbox` or `trials`.
+    """Make the plug-in that `use` names. `kind` is `harness`, `provider` or `sandbox`.
 
     Raise `SettingsError` when the name is unknown, listing the built-in names, when the options do not fit, or when the
     plug-in cannot be imported or made. The error never shows the option `key`.
@@ -397,10 +390,6 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         _check_variables(service.pass_env, f"{source}: service.{name}.pass_env")
         if "env" in service.options:  # The record keeps the options as they are, and this could be a key.
             raise SettingsError(f"{source}: service.{name}.options.env: name the variables in its pass_env instead")
-    trials = one(TrialSettings, "trials")
-    _check_variables(trials.pass_env, f"{source}: trials.pass_env")
-    if "env" in trials.options:  # The record keeps the options as they are, and this could be a key.
-        raise SettingsError(f"{source}: trials.options.env: name the variables in pass_env in [trials] instead")
     return Settings(
         run=one(RunSettings, "run"),
         agents={name: _with_alias(agent, f"{source}: agent.{name}") for name, agent in agents.items()},
@@ -408,7 +397,6 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         providers=_to_providers(tables, source),
         sandboxes=sandboxes,
         services=services,
-        trials=trials,
         pipeline=tables.get("pipeline", {}),
     )
 

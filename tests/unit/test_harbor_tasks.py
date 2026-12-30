@@ -9,10 +9,10 @@ import pytest
 
 from minicomb import LLM, Agent, TransientError, harbor, step, verify
 from minicomb.engine.record import open_record
-from minicomb.harbor import solution_fails, solve
-from minicomb.protocols import Trial, Usage
+from minicomb.harbor import Trial, solution_fails, solve
+from minicomb.protocols import Usage
 from tests.support.fakes import FakeTrialRunner
-from tests.support.world import World, read_files, write_files
+from tests.support.world import World, write_files
 
 TASK = {
     "task.toml": 'schema_version = "1.4"\n',
@@ -173,7 +173,7 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     @step
     async def pipeline(ws):
         trials = await solve(ws, Agent("solver"), times=2, replacements=1)
-        told.append([(trial.folder / "reward.txt").read_text() for trial in trials.trials])
+        told.append([await trials.logs.read(f"{trial.folder}/reward.txt") for trial in trials.trials])
         assert len(told) == 2, "the first run stops here"
 
     assert (await world.run_one(pipeline, TASK)).status == "failed"
@@ -208,11 +208,12 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     world.out = world.out.rename(world.out.with_name("moved"))
     await world.run_one(pipeline, TASK)
 
-    assert kept.keys() == {"harbor/item-solver-1/fake-1/reward.txt", "logs/item-solver-1/trial-1/reward.txt"}
+    folder = "services/harbor/item-solver-1"
+    assert kept.keys() == {f"{folder}/jobs/from-1/fake-1/reward.txt", f"{folder}/trial-1/reward.txt"}
     assert len({*kept.values()}) == 1, "two names of one file"
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    lose(world.out / "logs")
+    lose(world.out / "services/harbor")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 
@@ -232,34 +233,12 @@ async def test_every_trial_stays_in_the_record_even_if_its_call_is_not_saved(wor
     item = await world.run_one(pipeline, TASK)
 
     assert item.status == "failed"
-    kept = {path.name: read_files(path) for path in (world.out / "harbor").iterdir()}
+    folder = world.out / "services/harbor"
+    kept = {path.relative_to(folder).as_posix(): path.read_text() for path in folder.glob("*/jobs/**/reward.txt")}
     assert kept == {
-        "item-oracle_passes-1": {"fake-1/reward.txt": "1.0"},
-        "item-solver-1": {},
-        "item-solver-2": {"fake-3/reward.txt": "None"},
+        "item-call-1/jobs/from-1/fake-1/reward.txt": "1.0",
+        "item-solver-1/jobs/from-1/fake-3/reward.txt": "None",
     }
-
-
-async def test_trials_that_the_platform_spoiled_run_again_with_the_task_as_it_was(world):
-    world.agent("solver")
-
-    def trial(run):
-        clean = not (run.task / "left-behind.log").exists()
-        (run.task / "left-behind.log").write_text("A trial runner may write here.")
-        if run.number == 1:
-            raise TransientError("the platform is full")
-        return 1.0 if clean and run.number > 2 else None
-
-    world.trials(trial)
-
-    @step
-    async def pipeline(ws):
-        trials = await solve(ws, Agent("solver"), times=1, replacements=1)
-        return [trial.reward for trial in trials.trials]
-
-    item = await world.run_one(pipeline, TASK)
-
-    assert item.value == [None, 1.0], item.reason
 
 
 async def test_a_person_sees_how_many_of_several_trials_have_ended(world, monkeypatch):
@@ -281,10 +260,10 @@ async def test_a_person_sees_how_many_of_several_trials_have_ended(world, monkey
 
     await world.run_one(pipeline, TASK)
 
-    events = [event for event in open_record(world.out).events() if event.kind == "trials_ended"]
-    told = [(event.data["ended"], event.data["trials"]) for event in events]
-    first = [(0, 2), (1, 2), (0, 0)]
-    assert told == [*first, *first, (2, 3), (3, 3), (0, 0)], "one trial says nothing, and the first two were repeated"
+    told = [event.data["text"] for event in open_record(world.out).events() if event.kind == "service_told"]
+    assert told[:2] == ["1 of 1 trials ended", "1 of 1 trials passed"]
+    assert told[2:4] == ["1 of 2 trials ended"] * 2, "the first two were repeated"
+    assert told[4:] == ["1 of 1 trials passed, 1 invalid", "3 of 3 trials ended", "1 of 2 trials passed, 1 invalid"]
 
 
 def change_trials(monkeypatch, change: Callable[[Trial], Trial]) -> None:

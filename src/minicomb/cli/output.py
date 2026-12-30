@@ -46,7 +46,7 @@ from minicomb.engine.parts import Part, Parts, spent_by_agent
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Command, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
-from minicomb.settings import SandboxSettings, Settings, TrialSettings
+from minicomb.settings import SandboxSettings, Settings
 
 type Phase = Literal["live", "ended", "died"]
 """How a run stands. One that died did not write its end."""
@@ -123,8 +123,6 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
     ):
         for key, table in named.items():
             tables[f"{kind}.{key}"] = _values(table)
-    if settings.trials != TrialSettings():
-        tables["trials"] = _values(settings.trials)
 
     width = min(_console().width, READABLE)
     room = width - max(map(len, tables)) - 3
@@ -341,7 +339,7 @@ def numbered(history: Parts, number: str) -> Part:
 
 def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]]:
     """What the record keeps of a part: what minicomb told the agents of its call and what they replied, their sessions,
-    and what a service or the trials of a `solve` wrote."""
+    and what services wrote."""
     calls = record.path / "items" / history.id / CALLS
     kept = []
     if part.call:
@@ -350,8 +348,7 @@ def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]
         ]
         for folder in [calls / other.saved for other in same if other.saved]:
             kept += [("messages", folder / "messages.json"), ("sessions", folder / "sessions")]
-    for folder in [folder for reply in part.replies for folder in reply.folders]:
-        kept.append(("service" if folder.startswith("services/") else "trials", record.path / folder))
+    kept += [("service", record.path / folder) for reply in part.replies for folder in reply.folders]
     return [(name, path) for name, path in kept if path.exists()]
 
 
