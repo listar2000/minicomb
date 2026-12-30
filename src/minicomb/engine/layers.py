@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -100,16 +101,15 @@ class Layers:
         *,
         provider: SandboxProvider,
         spec: Callable[[str], SandboxSpec],
-        saved: str | None,
+        saved: tuple[str, str] | None,
         on_machine: Callable[[str, bool], None],
-        on_saved: Callable[[str, float], None],
+        on_saved: Callable[[str, str, float], None],
     ) -> None:
         self.home = home
         self._provider = provider
         self._spec = spec
-        self._saved = saved
-        self._noted, self._settings = home.store.folder / "settings", ""
-        """Where the last save is noted with the settings of its machine, and those of the machine that runs."""
+        self._saved, self._settings = saved, ""
+        """The last save with a hash of the settings of its machine, and that of the machine that runs."""
         self._on_machine = on_machine
         self._on_saved = on_saved
         self._context = copy_context()
@@ -142,7 +142,7 @@ class Layers:
         await self.home.reach(lambda: self._bring(machine, files, self.home.brought))
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
-        view = _View(self, at, spec)
+        view = _View(self, spec)
         reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
         shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
         # The rest is for the helper, and for what the provider itself runs there.
@@ -263,8 +263,8 @@ class Layers:
         self._settings = await in_thread(_settings_of, spec)
         if self._saved:
             try:
-                machine, safe = await self._new_machine(spec, self._saved)
-                if self.home.reads_only or self._noted.read_text() == self._saved + self._settings:
+                machine, safe = await self._new_machine(spec, self._saved[0])
+                if self.home.reads_only or self._saved[1] == self._settings:
                     self._commits, self._safe = {*safe}, safe
                     return machine
                 try:  # The history goes on with a machine that has the new ones (F9).
@@ -330,12 +330,11 @@ class Layers:
                     self._is_saved = False
                     return
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
-                self._noted.write_text(saved + self._settings)  # Before the record names it, so that both fit (F9).
-                self._on_saved(saved, seconds)
-                older, self._saved, self._safe = self._saved, saved, safe
+                self._on_saved(saved, self._settings, seconds)
+                older, self._saved, self._safe = self._saved, (saved, self._settings), safe
                 if older:
                     with suppress(MinicombError):  # It ends by itself after KEPT_S.
-                        await self._provider.forget(older)
+                        await self._provider.forget(older[0])
         except Exception as error:  # Nobody waits for this, and without saves, a loss would cost everything.
             await self.home.lose(error)
         finally:
@@ -356,11 +355,10 @@ async def _work(store: Store) -> AsyncIterator[Path]:
 class _View:
     """A view on the machine, where `id` is its name."""
 
-    def __init__(self, layers: Layers, at: CommitId, spec: ViewSpec) -> None:
+    def __init__(self, layers: Layers, spec: ViewSpec) -> None:
         self.id = new_id()
         self._layers = layers
         self._home = layers.home
-        self._at = at
         self._spec = spec
         self._box = 1
         """The number of the box in which commands run now. Each turn has a new one."""
@@ -422,7 +420,6 @@ class _View:
             if said["made"]:
                 await in_thread(self._home.store.add, id, said["made"])
                 self._layers.note(id)
-            self._at = done.commit
             return done
 
     async def move(self, to: CommitId) -> None:
@@ -434,7 +431,6 @@ class _View:
             box = self._box
             self._leave(box)
             await self._layers.ask_about([to], "move", view=self.id, to=to, box=box)
-            self._at = to
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
@@ -584,4 +580,5 @@ def _settings_of(spec: SandboxSpec) -> str:
     """What a machine cannot change once it is there. Its lifetime begins anew with each."""
     build = spec.build and [(name, *content_of(spec.build / name)) for name in files_and_links(spec.build)]
     hosts = None if spec.network else sorted(spec.reachable)
-    return json.dumps([spec.image, build, spec.setup, spec.cpus, spec.memory_mb, spec.network, hosts])
+    settings = [spec.image, build, spec.setup, spec.cpus, spec.memory_mb, spec.network, hosts]
+    return hashlib.sha256(json.dumps(settings).encode()).hexdigest()

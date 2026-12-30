@@ -15,8 +15,8 @@ type EventKind = Literal[
     "item_started",  # it comes again when the item starts again after `machine_lost`
     "machine_runs",  # id: str, of a sandbox, use: str and options, of its provider
     "machine_stopped",  # id: str
-    "machine_saved",  # save: str, use: str and options, of the provider that has it, until: float, when it expires, and
-    # seconds: float, how long it took; what the machine had to do then may have waited
+    "machine_saved",  # save: str, settings: str, a hash of those of its machine, use: str and options, of its provider,
+    # until: float, when it expires, and seconds: float, how long it took; what the machine had to do may have waited
     "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
     "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and turns
     # that need them, so they are made again

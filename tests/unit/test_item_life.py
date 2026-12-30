@@ -41,7 +41,8 @@ def writer(turn):
 
 def change_save(world, **change):
     save = open_record(world.out).item("item").kept.save
-    add_event(world.out, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change})
+    about = {"save": save.id, "settings": save.settings, "until": save.until, **save.machine._asdict(), **change}
+    add_event(world.out, "machine_saved", **about)
 
 
 async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world):
@@ -88,6 +89,8 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
 
     assert item.status == "done", item.reason
     assert stopped == ["left"]
+    started = [event.data["id"] for event in open_record(world.out).events() if event.kind == "machine_runs"]
+    assert len(started) == 1 + 2 + 1, "F9: with the same settings, the machine from the save is the only one"
     assert open_record(world.out).state().machines.keys() == {"item"}
     assert main(["show", str(world.out), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": {"stuck": use}}

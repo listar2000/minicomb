@@ -53,8 +53,8 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **W3.** A file outside `writes` that is new stays in this view for its next turns. It never gets into a commit, and after each turn `left_out` names all that is there. New means that the view did not show it. If the commit has a hidden file of that name, nothing tells the agent, and the hidden file stays as it is.
 - **W4.** If a file that `writes` covers and one that it does not cover cannot both be there, because one is where the other needs a folder, the one outside `writes` stays as the commit has it. The other is not in the commit, and `left_out` names it.
 - **W5.** Links are kept as links, wherever they lead. Pipes, sockets and devices never get into a commit, and `left_out` names them.
-- **W6.** Of a file's mode, only whether its owner can execute it is kept. The time of its last change is kept too, for programs like `make`, but a file that differs only in that has not changed. Two names of one file (hard links) become two files, so in a new view no change of one name changes another. An empty folder may come and go, so nothing may depend on one.
-- **W7.** A turn that changed nothing makes no new commit.
+- **W6.** Of a file's mode, only whether its owner can execute it is kept, and not who the owner is. The time of its last change is kept too, for programs like `make`, but a file that differs only in that has not changed. Two names of one file (hard links) become two files, so in a new view no change of one name changes another. An empty folder may come and go, so nothing may depend on one.
+- **W7.** A turn that changed nothing, or in which no command ran, makes no new commit.
 - **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts. A file that the view then shows otherwise than the turn left it, also one that was put back or written again as it was, has the time of the move there, as after a checkout with Git, so that a build in the view notices it.
 - **W9.** A key that minicomb knows never gets into a commit, on no way. In a content, and in what a link leads to, it is replaced, as it is in the record, and the next turn finds the replaced text. No file gets another name. So one whose name holds a key, or the name of a folder on the way to it, stays in the view as in W3, and `left_out` names it without the key. If the pipeline's own code gives a file or the folder of a view such a name, or brings a file with one, that raises `FileProblem`.
 - **W10.** The commands of a turn run in one box. `commit` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that turn ends with it, and no other command of the turn that was still running counts as a success. The files stay, and the next command starts a new box.
@@ -72,7 +72,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 ## Commits, lines and landing
 
 - **C1.** A commit never changes, whatever a view does with its files, or anybody with the files on this computer that it came from or was fetched to. Any commit of an item can be opened again while the item runs, also those of calls that were rejected.
-- **C2.** An ID is random, and the program chooses it before the commit is made. The same ID never means two things, also not after a machine was lost.
+- **C2.** An ID is random, and the program chooses it before the commit is made. Only that of a folder to read is made from how the folder looks, so that a run takes it in once. The same ID never means two things, also not after a machine was lost.
 - **C3.** Two commits with the same names, contents, links and executable files have the same digest, however they came about.
 - **C4.** Landing puts exactly the files that differ between the base of a line and its end, and that may land (A2), on top of the outer line. All other files stay as others left them, also those in the same folder.
 - **C5.** If one of these files is different in the outer line than in both the base and the end, or if it would be where another one needs a folder, landing raises and changes nothing.
@@ -101,7 +101,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
-- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. If it is not certain which settings a save had, it moves too. The record names every machine that is not yet stopped, so that none is forgotten.
+- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten.
 
 ## What the interface never assumes
 
@@ -111,3 +111,16 @@ These keep other places for views possible. Only two are built: one machine for 
 - **N2.** A file is never close by: every call on the workspace is awaited, and nobody gets a path on a machine.
 - **N3.** How a commit is stored is known only to the implementation.
 - **N4.** A commit can come from somewhere else, with its ID, and land in the same way.
+
+## Before you change the store
+
+These hold for `store.py`, `home.py`, `line.py`, `copies.py`, `layers.py` and `on_machine.py`. A mistake in one of them costs or mixes files, and random tests seldom find it, so read your change once for each.
+
+- **Nothing that can still be written shares its file with a kept content.** That includes a loop device in a privileged view, a file that somebody gave to `copy`, and on a Mac another name for the same file.
+- **A content is found by its hash alone.** So two contents that a view shows differently need different hashes, like a link and a file with the same text.
+- **Whatever names something comes after it.** A commit is written after its contents, a save names it only if its parent is there too, and nothing is deleted before the record names what replaces it.
+- **Anything can be cut off after any line, and is then asked for again.** So a question to the machine writes down what it is going to do before it does it, and its answer is kept.
+- **A turn is compared with what its view showed it**, which is not always the commit that the view has moved to.
+- **What is not certain counts as the worse case.** A machine whose settings nobody knows is replaced, and a file that may be new to a build has a new time.
+
+Then let the [live test](testing.md#live-tests) `test_history.py` do random work on real machines, on several and for ten minutes each, while helpers and machines are killed. `MINICOMB_SEED` gives it other work each time.

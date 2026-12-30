@@ -30,7 +30,7 @@ from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
 from tests.support.makers import Machines, repeat
 from tests.support.random_history import work_at_random
-from tests.support.twice import KEY
+from tests.support.twice import KEY, change
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="module"),
@@ -157,7 +157,7 @@ async def test_an_upload_that_went_wrong_is_done_again_and_does_not_stay_on_the_
             raise TransientError("the connection broke")
 
     monkeypatch.setattr(machine.sandbox, "upload", breaking)
-    await view.history.change(at, [Write("big", bytes(2 << 20))], big := new_id())
+    big = await change(view.history, at, Write("big", bytes(2 << 20)))
     assert (await (await view.history.open(big, ViewSpec())).exec("wc -c < big")).stdout == f"{2 << 20}\n"
     await asyncio.sleep(1)  # What is discarded is deleted in the background.
     left = await machine.sandbox.exec("cd /mc/; find . -path ./data -prune -o -size +1M -print")
@@ -170,13 +170,13 @@ async def test_a_file_may_hold_what_a_link_leads_to(view, tmp_path):
     (files / "a").write_text("/etc/hostname")
     (files / "b").symlink_to("/etc/hostname")
     (files / "large").write_bytes(b"x" * 1_500_000)
-    await view.history.change((await view.commit(new_id())).commit, [Bring(files, ".")], commit := new_id())
+    commit = await change(view.history, (await view.commit(new_id())).commit, Bring(files, "."))
     assert (await (await view.history.open(commit, ViewSpec())).exec("cat a")).stdout == "/etc/hostname"
 
 
 async def test_what_stays_beside_a_commit_can_change_without_changing_a_commit(view, tmp_path):
     """C1. The commit has a file `d` that the view does not see, so the `d/x` of the turn stays beside it (W4)."""
-    await view.history.change((await view.commit(new_id())).commit, [Write("d", b"1")], at := new_id())
+    at = await change(view.history, (await view.commit(new_id())).commit, Write("d", b"1"))
     other = await view.history.open(at, ViewSpec(sees=(), writes=("d/*", "z")))
     await other.exec("mkdir d; echo 1 > d/x; cp d/x z")
     await other.commit(new_id())
@@ -194,10 +194,9 @@ async def test_a_build_notices_a_file_that_the_turn_changed_and_changed_back(vie
 
 async def test_a_build_still_notices_a_new_content_after_a_move_to_a_commit_that_has_it_too(view):
     """W8. The second of these commits has its own time for `a`, which is before the build."""
-    history, first, ends = view.history, new_id(), [new_id(), new_id()]
-    await history.change(await history.begin(None, new_id()), [Write("a", b"1")], first)
-    for end in ends:
-        await history.change(first, [Write("a", b"2")], end)
+    history = view.history
+    first = await change(history, await history.begin(None, new_id()), Write("a", b"1"))
+    ends = [await change(history, first, Write("a", b"2")) for _ in range(2)]
     other = await history.open(first, ViewSpec())
     await other.exec("cp a built")
     for end in ends:
@@ -206,14 +205,44 @@ async def test_a_build_still_notices_a_new_content_after_a_move_to_a_commit_that
     assert not (await other.exec("[ a -nt built ]")).exit_code
 
 
+async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twice(view):
+    """Because the helper was killed on the way, which is what `shows` tells the next one."""
+    history = view.history
+    first = await change(history, await history.begin(None, new_id()), Write("a", b"1"))
+    end = await change(history, first, Write("a", b"2"))
+    other = await history.open(first, ViewSpec())
+    await other.exec("cp a built")
+    await other.commit(new_id())
+    await other.move(end)
+    await other.exec("true")
+    await other.commit(new_id())
+    about = Path(history.views.machine.place) / "views" / other.id / "view.json"
+    about.write_text(json.dumps({**json.loads(about.read_text()), "shows": None}))
+    assert not (await other.exec("[ a -nt built ]")).exit_code
+
+
+async def test_what_gave_way_to_a_commit_does_not_come_back_after_a_turn_in_which_nothing_ran(view):
+    """W8."""
+    history, first = view.history, (await view.commit(new_id())).commit
+    theirs = await change(history, first, Write("a", b"theirs"))
+    other = await history.open(first, ViewSpec())
+    await other.exec("echo mine > a")
+    left_out = [(await other.commit(new_id())).left_out.first]
+    for to in (theirs, first):
+        await other.move(to)
+        left_out.append((await other.commit(new_id())).left_out.first)
+    assert left_out == [("a",), (), ()]
+    assert (await other.exec("ls")).stdout == ""
+
+
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
     place = Path(history.views.machine.place)
     with open(place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
         helper.write("\nadd = MC.add\nMC.add = lambda *commit: (add(*commit), time.sleep(1))\n")
-    await history.change(at, [Write("a", b"1")], first := new_id())
-    await history.change(first, [Write("a", b"2")], second := new_id())
+    first = await change(history, at, Write("a", b"1"))
+    second = await change(history, first, Write("a", b"2"))
     opening = asyncio.create_task(history.open(second, ViewSpec()))
     while len([*(place / "commits").iterdir()]) == 1:
         await asyncio.sleep(0.01)
@@ -250,26 +279,11 @@ async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, m
     monkeypatch.setattr(sandbox, "upload", upload)
     monkeypatch.setattr(sandbox, "exec", breaking)
     at, large = (await view.commit(new_id())).commit, [Write(name, name.encode() * (1 << 20)) for name in ("a", "b")]
-    await history.change(at, large, both := new_id())
+    both = await change(history, at, *large)
     try:
         assert (await (await history.open(both, ViewSpec())).exec("ls")).stdout == "a\nb\n"
     finally:
         await first[0]
-
-
-async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
-    """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
-    await view.exec("echo 1 > a; echo 1 > b")
-    first = await view.commit(new_id())
-    place = Path(view.history.views.machine.place) / "views" / view.id
-    done = json.loads((place / "view.json").read_text())["answers"][first.commit]
-    decision = {"id": first.commit, "done": done, "beside": []}
-    (place / "decision.json").write_text(json.dumps(decision))
-    await view.exec("echo 2 > a; rm b")
-    second = await view.commit(new_id())
-    assert set(second.changed.first) == {"a", "b"}
-    assert await view.history.read(second.commit, "a") == b"2\n"
-    assert not (place / "decision.json").exists()
 
 
 KILLED_AT = """
@@ -319,7 +333,8 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         helper.write(KILLED_AT)
 
     async def work(killed: int, step: int) -> tuple[list[Any], bool]:
-        """Three turns. The operation number `killed` is killed at a step. Say what came of it, and if there was one."""
+        """Four turns, of which nothing runs in one. The operation number `killed` is killed at a step. Say what came of
+        it, and if there was one."""
         seen, number, asked = [], itertools.count(), []
 
         def doing(do: str, key: str) -> None:
@@ -353,9 +368,10 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         end = await commit()
         landed = new_id()
         doing("take", landed)
-        await history.change(end, [Write("keep", b"4"), Write("other", b"4")], landed)
+        await change(history, end, Write("keep", b"4"), Write("other", b"4"), id=landed)
         doing("move", view.id)
         await view.move(landed)
+        await commit()
         await run("cat d/* s other keep gone/x; ls; echo 5 > d/c; rm d/a")
         await commit()
         doing("close", view.id)
@@ -376,7 +392,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
             if not was_killed:
                 return step
 
-    steps = await asyncio.gather(*map(every_step, range(10)))
+    steps = await asyncio.gather(*map(every_step, range(11)))
     assert min(steps) >= 6, "this tests nothing"
     await history.close()
 
@@ -643,7 +659,7 @@ class Starts:
         self.record = folder / "record"
         self.provider = this_machine.ThisMachine(folder / "machines")
         self.running: set[str] = set()
-        self.saves: list[str] = []
+        self.saves: list[tuple[str, str]] = []
         self.losses: list[str] = []
 
     def __call__(self) -> History:
@@ -656,7 +672,7 @@ class Starts:
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
-            on_saved=lambda saved, *_: self.saves.append(saved),
+            on_saved=lambda save, settings, _: self.saves.append((save, settings)),
             on_lost=self.losses.append,
         )
 
@@ -672,14 +688,14 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     for number in range(5):
         await view.exec(f"echo {number} > b; head -c 2000000 /dev/zero | tr '\\0' {number} > large-file")
         commits.append((await view.commit(new_id())).commit)
-    digests = [await history.digest(commit) for commit in commits]
+    files = [await history.tree(commit) for commit in commits]
     await history.close()
     start.memory_mb += 1
     history = start()
     assert await history.begin(tmp_path / "given", new_id()) == commits[0]
     assert all(await history.has(commits))
     assert len(start.running) == 1
-    assert [await history.digest(commit) for commit in commits] == digests
+    assert [await history.tree(commit) for commit in commits] == files
     assert (await history.read(commits[2], "large-file"))[:3] == b"111"
     again = await history.open(commits[4], ViewSpec())
     assert (await again.exec("cat b; tail -c 2 large-file")).stdout == "3\n33"
@@ -692,7 +708,7 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     assert [*await history.tree((await view.commit(new_id())).commit)] == ["a", "b", "large-file", "c"]
     await history.close()
     assert not start.running
-    assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1]]
+    assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1][0]]
 
 
 async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
@@ -712,7 +728,7 @@ async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
                 await view.commit(new_id())
         finally:
             await history.close()
-        await start.provider.forget(start.saves[-1])
+        await start.provider.forget(start.saves[-1][0])
 
 
 async def test_a_content_is_gone_also_if_a_link_leads_to_the_same_text(tmp_path, monkeypatch):
@@ -787,7 +803,7 @@ async def test_contents_stay_here_when_a_save_could_not_be_noted(tmp_path, monke
     start = Starts(tmp_path)
     history = start()
     first = await history.begin(None, new_id())
-    await history.change(first, [Write("a", b"1")], second := new_id())
+    second = await change(history, first, Write("a", b"1"))
     view = await history.open(second, ViewSpec(writes=None))
     await view.exec("touch b")
     with monkeypatch.context() as patch:
@@ -824,7 +840,7 @@ async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
     turns.append(await turn())
     may_end.set()
     may_end = await saves.get()
-    await history.change(first, [Write("b", b"2")], here := new_id())
+    here = await change(history, first, Write("b", b"2"))
     await history.open(here, ViewSpec())
     may_end.set()
     await history.close()
@@ -842,7 +858,7 @@ async def test_nothing_counts_that_was_being_written_when_a_save_began(tmp_path)
     await view.exec("echo 1 > a")
     turn = (await view.commit(new_id())).commit
     await history.close()
-    (tmp_path / "machines/saves" / start.saves[-1] / "data" / name_of(hashlib.sha256(b"2\n").hexdigest())).touch()
+    (tmp_path / "machines/saves" / start.saves[-1][0] / "data" / name_of(hashlib.sha256(b"2\n").hexdigest())).touch()
     view = await (history := start()).open(turn, ViewSpec(writes=None))
     await view.exec("echo 2 > a")
     turn = (await view.commit(new_id())).commit

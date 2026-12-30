@@ -234,7 +234,7 @@ def test_an_item_says_that_a_sandbox_starts_while_it_has_nothing_else_to_show():
     where = "  writer in draft, attempt 1/3"
     assert says() == ("    a sandbox starts", f"{where}   a sandbox starts")
     docker = Machine("docker", {})
-    assert says(kept=Kept(save=Save("s1", docker, 1)))[0] == "    a sandbox starts from the last save"
+    assert says(kept=Kept(save=Save("s1", "", docker, 1)))[0] == "    a sandbox starts from the last save"
     assert says(kept=Kept(machines={"m1": docker}))[0] == "    no output yet"
     assert says(text="I see.") == ("    I see.", where), "that of another agent starts"
 

@@ -122,7 +122,7 @@ def covered(tree: Tree, patterns: Patterns) -> list[File]:
 
 
 def digest_of(files: Iterable[File]) -> str:
-    """A hash of these files, which are sorted by name: of their names, contents, links and modes."""
+    """A hash of these files, which are sorted by name: of their names, contents, links and modes (C3)."""
     hash = hashlib.sha256()
     for file in files:
         kind = b"l" if file.link is not None else b"x" if file.executable else b"f"
@@ -181,14 +181,10 @@ def sort_turn(
     return Turn(kept | new, beside, put_back, beside.keys() | (set(no_files) - put_back))
 
 
-def beside_of(shown: Collection[str], beside: Tree) -> dict[str, File]:
-    """What can stay beside what a view shows now (W8)."""
-    folders = folders_of(shown)
-    return {
-        name: file
-        for name, file in beside.items()
-        if name not in shown and name not in folders and not any(way in shown for way in around(name))
-    }
+def fitting_beside(shown: Collection[str], beside: Iterable[str]) -> list[str]:
+    """Which of these names can stay beside what a view shows now (W8)."""
+    taken = {*shown, *folders_of(shown)}
+    return [name for name in beside if name not in taken and not any(way in shown for way in around(name))]
 
 
 def kinds_of(changed: set[str], before: Tree, after: Tree) -> dict[str, Collection[str]]:
