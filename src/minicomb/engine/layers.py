@@ -206,7 +206,7 @@ class Layers:
                 new[id] = store.commit(id)
                 parent, changed = store.read(id)
                 waiting += [parent] if parent else []
-                contents |= {file.hash: file for file in changed.values() if file and store.place(file.hash).exists()}
+                contents |= {f.hash: f for f in changed.values() if f and f.link is None and not store.lacks(f)}
         return new, contents
 
     async def _give(self, machine: _Machine, commits: Mapping[CommitId, str], contents: Mapping[str, File]) -> None:

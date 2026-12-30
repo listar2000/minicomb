@@ -360,7 +360,7 @@ class History:
 
     def _whole(self, commits: Collection[CommitId], held: Collection[CommitId]) -> list[bool]:
         """Which of these commits have all their contents, here or with one of those that are `held`."""
-        elsewhere = {file for id in held if self._store.has(id) for file in self._changed(id)}
+        elsewhere = {hash for id in held if self._store.has(id) for hash in self._store.contents(id)}
         known: dict[CommitId | None, bool] = {None: True}
         for commit in commits:
             line: list[tuple[CommitId, CommitId | None, bool]] = []
@@ -377,10 +377,6 @@ class History:
             for at, before, is_whole in reversed(line):
                 known[at] = is_whole and known[before]
         return [known[commit] for commit in commits]
-
-    def _changed(self, id: CommitId) -> list[str]:
-        """The hashes of the contents that came with a commit."""
-        return [file.hash for file in self._store.read(id)[1].values() if file]
 
     async def _bring(self, files: Iterable[File]) -> None:
         if missing := await in_thread(self._home.missing, files):

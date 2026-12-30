@@ -222,7 +222,7 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
 
 
 async def test_a_file_can_have_the_text_that_a_link_leads_to(start):
-    """The two have the same hash, and contents are found by theirs."""
+    """Contents are found by their hashes, and the two have different ones."""
     ws = await start({"link": Path("a"), "a": "A", "d/link": Path("a")})
     await ws.write("text", "a")
     await ws.copy("link", "second")

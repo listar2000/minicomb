@@ -319,7 +319,7 @@ def as_files(files: Tree) -> list[real.File]:
     for name, what in sorted(files.items()):
         if isinstance(what, Link):
             target = model.as_bytes(what.to)
-            listed.append(real.File(name, len(target), hashlib.sha256(target).hexdigest(), link=what.to))
+            listed.append(real.File(name, len(target), f"link {hashlib.sha256(target).hexdigest()}", link=what.to))
         elif isinstance(what, File):
             size, hash = len(what.content), hashlib.sha256(what.content).hexdigest()
             listed.append(real.File(name, size, hash, what.executable))

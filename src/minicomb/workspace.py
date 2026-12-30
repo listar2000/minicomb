@@ -228,7 +228,7 @@ class Workspace:
 
     @awaited
     async def hashes(self, *patterns: str) -> dict[str, str]:
-        """The SHA-256 of each file `files` lists. That of a link is of where it leads."""
+        """The SHA-256 of each file `files` lists. A link has `link `, and then that of where it leads."""
         return {**await self.line.hashes(self.folder, _several(patterns))}
 
     @awaited

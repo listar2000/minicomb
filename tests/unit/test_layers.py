@@ -17,7 +17,7 @@ import pytest_asyncio
 
 import minicomb
 from minicomb.engine import layers
-from minicomb.engine.history import ViewSpec, Write, new_id
+from minicomb.engine.history import Bring, ViewSpec, Write, new_id
 from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
@@ -161,6 +161,16 @@ async def test_an_upload_that_went_wrong_is_done_again_and_does_not_stay_on_the_
     await asyncio.sleep(1)  # What is discarded is deleted in the background.
     left = await machine.sandbox.exec("cd /mc/; find . -path ./data -prune -o -size +1M -print")
     assert not left.stdout
+
+
+async def test_a_file_may_hold_what_a_link_leads_to(view, tmp_path):
+    """C1. Together, these files are too large to go along with the question."""
+    (files := tmp_path / "files").mkdir()
+    (files / "a").write_text("/etc/hostname")
+    (files / "b").symlink_to("/etc/hostname")
+    (files / "large").write_bytes(b"x" * 1_500_000)
+    await view.history.change((await view.commit(new_id())).commit, [Bring(files, ".")], commit := new_id())
+    assert (await (await view.history.open(commit, ViewSpec())).exec("cat a")).stdout == "/etc/hostname"
 
 
 async def test_what_stays_beside_a_commit_can_change_without_changing_a_commit(view, tmp_path):
@@ -664,6 +674,26 @@ async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
         finally:
             await history.close()
         await start.provider.forget(start.saves[-1])
+
+
+async def test_a_content_is_gone_also_if_a_link_leads_to_the_same_text(tmp_path, monkeypatch):
+    """F1 and R3."""
+    start = Starts(tmp_path)
+    history = start()
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("ln -s v1 link")
+    saved = (await view.commit(new_id())).commit
+    await history.close()
+    history = start()
+    view = await history.open(saved, ViewSpec(writes=None))
+    await view.exec("echo -n v1 > file")
+    monkeypatch.setattr(layers, "QUIET_S", 100)
+    lost = (await view.commit(new_id())).commit
+    history.views.machine.lose()
+    await history.close()
+    history = start()
+    assert await history.has([saved, lost]) == [True, False]
+    await history.close()
 
 
 @pytest.mark.parametrize("asked", ["prepare", "contents"])

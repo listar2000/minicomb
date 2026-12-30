@@ -122,7 +122,7 @@ def prepare() -> dict[str, Any]:
     save, those are the ones that were complete when the save began."""
     _check_tools()
     safe = _load(SAFE) or []
-    used = {str(MC.place(file.hash)) for id in safe for file in MC.read(id)[1].values() if file}
+    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
     known = {f"{COMMITS}/{id}.json" for id in safe}
     # The others may not be whole.
     for path in (VIEWS, RUN, WORK, UPLOADS, *({*_paths(DATA), *_paths(COMMITS)} - used - known)):
