@@ -9,7 +9,7 @@ import shutil
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from itertools import count
@@ -132,6 +132,8 @@ class Call:
     is_step: bool = False
     saves_inner: bool = True
     """Whether the calls in it are saved. If not, they are a part of this one."""
+    given: Mapping[str, Any] = field(default_factory=dict)
+    """The arguments of a step by name, which it may not change."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
     saved: SavedCall | None = None
@@ -150,6 +152,7 @@ class Call:
     sessions: dict[object, Session] = field(default_factory=dict)
     """Each chat with an agent, as its harness keeps it."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    _versions_given: list[Version] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
     task: asyncio.Task[Any] | None = None
     tasks: WeakKeyDictionary[asyncio.Task[Any], int] = field(default_factory=WeakKeyDictionary)
@@ -238,14 +241,18 @@ class Call:
                     await land_commits(ws, self.saved.base, self.saved.end, only=only)
                 return result
 
+        before = self._given_now()
         try:
             async with self.running():
                 value = await body(mine, start)
         except Reject as rejection:
             if self._is_whole():
-                await self._save_rejection(rejection)
+                self._check_given(before)
+                if (saved := await self._save_rejection(rejection)) is not rejection:
+                    raise saved from rejection
             raise
         if self._is_whole() and (how_long := reuse(value)) != "never":
+            self._check_given(before)
             changed = await commits(mine) if mine else None
             await self._save("done", value, changed=changed, until_again=how_long == "until_again")
             value = self._as_saved(value)
@@ -276,7 +283,7 @@ class Call:
         return decode(saved.result, load)
 
     def _as_saved(self, value: Any) -> Any:
-        """`value` as a later run gets it, which is without keys, so that both do the same with it."""
+        """A value or a `Reject` as a later run gets it, which is without keys, so that both do the same with it."""
         assert self.saved
         result = self.run.record.secrets.clean(self.saved.result)
         if result != self.saved.result:
@@ -284,20 +291,23 @@ class Call:
                 return self._load(replace(self.saved, result=result))
         return value
 
-    @contextmanager
-    def arguments_unchanged(self, given: Mapping[str, Any]) -> Iterator[None]:
-        """Raise `MinicombError` when what is done meanwhile changes one of the arguments `given`, and this call is
-        saved: a run that reuses it would go on with the argument as it was."""
+    def _given_now(self) -> dict[str, str]:
+        """`given` as text, to notice when a step changes it."""
 
-        def written() -> dict[str, str]:
-            return {name: json.dumps(encode(value, lambda _: None), sort_keys=True) for name, value in given.items()}
+        def number(version: Version) -> int:
+            if version not in self._versions_given:
+                self._versions_given.append(version)
+            return self._versions_given.index(version)
 
-        before = written()
-        yield
-        if self._is_whole() and (changed := [name for name, now in written().items() if now != before[name]]):
+        return {name: json.dumps(encode(value, number), sort_keys=True) for name, value in self.given.items()}
+
+    def _check_given(self, before: Mapping[str, str]) -> None:
+        """Raise `MinicombError` when an argument changed during a step that is saved as one: a run that reuses it would
+        go on with the argument as it was."""
+        if changed := [name for name, now in self._given_now().items() if now != before[name]]:
             raise MinicombError(
-                f"{self.name} changed its argument `{changed[0]}`, which a later run that reuses this step would not "
-                "do; return the new value instead"
+                f"`{changed[0]}` changed while {self.name} ran, and a later run that reuses this step would not change "
+                "it; return the new value instead"
             )
 
     def check_value(self, value: Any) -> None:
@@ -326,9 +336,13 @@ class Call:
             self.turns.append(Turn(*await commits(mine), attempts, text))
             await self._save("cut off")
 
-    async def _save_rejection(self, rejection: Reject) -> None:
-        with suppress(TypeError):  # A class of the pipeline's own can hold something that minicomb cannot save.
+    async def _save_rejection(self, rejection: Reject) -> Reject:
+        """Save it, and return what a later run gets."""
+        try:
             await self._save("rejected", rejection, until_again=True)
+        except TypeError:  # A class of the pipeline's own can hold something that minicomb cannot save.
+            return rejection
+        return self._as_saved(rejection)
 
     async def _save(
         self,
