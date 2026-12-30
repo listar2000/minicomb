@@ -15,6 +15,8 @@ branch → pull request → CI and reviewer → fixes → both pass → author m
 5. Open the pull request with the template. Fill in every section, and keep it short.
 6. Ask for a review from an agent that has not worked on the change. Give it the pull request's number and the [reviewer's instructions](../../.agents/skills/review-branch/SKILL.md), and nothing else. Do not explain or defend the change: if the diff and its description don't make sense alone, that is a finding.
 
+One review is enough. It can come from an agent that you start yourself, wherever you work, and once it is on the pull request nobody reviews the change again.
+
 Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If you and the reviewer still disagree after two rounds, ask the maintainer.
 
 ## The reviewer
@@ -37,7 +39,9 @@ A finding names the file and line, says what goes wrong and when, and suggests a
 
 A reviewer who finds nothing says so. Do not make up findings to look thorough, and do not block on taste.
 
-The reviewer posts one comment with its findings, and then sets the commit status `review` on the head commit: `success` if nothing is blocking, otherwise `failure`. The status belongs to that commit, so a new push needs another look.
+The reviewer posts its findings with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since.
+
+All agents use the maintainer's account, so GitHub cannot tell the reviewer from the author. Never write the review of your own change: it is the only one that the change gets.
 
 ## CI
 
@@ -47,7 +51,7 @@ The reviewer posts one comment with its findings, and then sets the commit statu
 | `core` | A core test fails. |
 | `layers` | A core test or a rule of an item's history fails on a real machine. |
 | `core-suite` | An existing core test or fake was changed without the maintainer's approval. |
-| `review` | The reviewer found something blocking. It is missing until the reviewer is done. |
+| `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
 When a check fails, find out why. Do not rerun it hoping for a pass. A test that sometimes fails is a bug.
 
@@ -55,7 +59,11 @@ When a check fails, find out why. Do not rerun it hoping for a pass. A test that
 
 The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
 
-When merging, leave links and comments that only concern the author's tools out of the commit message (`gh pr merge --squash --body-file FILE`), but keep an approval line, because CI on `main` reads it.
+When merging, leave links and comments that only concern the author's tools out of the commit message, but keep an approval line, because CI on `main` reads it:
+
+```sh
+gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
+```
 
 These need the maintainer's approval first:
 
@@ -66,3 +74,9 @@ These need the maintainer's approval first:
 - anything that spends money or publishes a release.
 
 If `main` is broken, fixing or reverting comes before all other work.
+
+## A change in many parts
+
+Make small pull requests to `main`, each with its own review, for as long as `main` works after every one of them. Only when it would not, make them to a branch of their own. They get the same review and the same CI there. Merge `main` into that branch often.
+
+The last pull request brings the branch to `main`. What was reviewed on the way is not reviewed again: its reviewer only looks for what came without a review, such as the way a conflict with `main` was solved.

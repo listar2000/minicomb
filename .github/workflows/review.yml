@@ -1,0 +1,42 @@
+name: Review
+
+# Passes when the newest review of a pull request is about its latest commit and found nothing blocking. The reviewer
+# posts it with GitHub's reviews, and only its first line is read here. docs/dev/review.md says who reviews, and how.
+#
+# It cannot tell the reviewer from the author, because all agents use the maintainer's account.
+
+on:
+  # A plain comment does not start this. GitHub runs its workflows for `main`, not for the pull request.
+  pull_request_review:
+    types: [submitted, edited]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The newest review is of the latest commit and found nothing blocking
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWS: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews?per_page=100
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Anyone can review a public pull request, so only reviews from the maintainer's account count.
+          newest=$(gh api --paginate "$REVIEWS" --jq '.[]
+            | select(.author_association == "OWNER") | .body | split("\n")[0] | select(startswith("**Review of "))' |
+            tail -n 1)
+          echo "Latest commit: $HEAD"
+          echo "Newest review: ${newest:-none}"
+          [[ "$newest" =~ ^"**Review of "([0-9a-f]{7,40})": no blocking findings**" ]]
+          [[ "$HEAD" == "${BASH_REMATCH[1]}"* ]]
