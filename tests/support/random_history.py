@@ -209,7 +209,7 @@ class Work:
         crashing = asyncio.create_task(self._crash(step.get("crash") or []))
         working = asyncio.create_task(self._step(self.main, step))
         try:
-            if self.maker.lose and step.get("lose") is not None:
+            if step.get("lose") is not None:
                 await asyncio.wait([working], timeout=step["lose"])
                 if not working.done():
                     return await self._lose(working)
