@@ -44,7 +44,7 @@ A name stands for a file, or for a folder with everything in it. In a pattern, `
 
 `ws.at("task")` is the same files, seen from a subfolder. Copying to a name replaces what is there, also a whole folder.
 
-Python code that needs real files gets a copy of them on your computer. Never call `os.chdir`, because all items of a run share the current folder:
+Python code that needs real files gets a copy of them on your computer, which is there until the step ends. Never call `os.chdir`, because all items of a run share the current folder:
 
 ```python
 folder = await ws.fetch("data/")
