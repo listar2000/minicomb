@@ -16,11 +16,11 @@ import hashlib
 import posixpath
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from minicomb.engine import trees
-from minicomb.engine.commits import Commit, Commits
+from minicomb.engine.commits import Commit, Commits, Held, hold
 from minicomb.engine.history import (
     Bring,
     Change,
@@ -186,6 +186,18 @@ class _Line(_Files):
 
     async def bring(self, folder: str, source: Path, to: str) -> None:
         # Its content is needed now, because the pipeline may change the file when this has returned.
+        if held := await in_thread(hold, source, self.item.secrets, _MOST_COLLECTED):
+
+            def change(tree: dict[str, File]) -> Held:
+                target = _place(tree, folder, self.item.secrets.clean(to))
+                _check_whole(folder, target, isinstance(held.what, File))
+                trees.put(tree, target, held.what)
+                return replace(held, to=target)
+
+            await self._change(change, size=sum(map(len, held.contents.values())))
+            for hash, content in held.contents.items():
+                self.item.commits.keep(hash, content)
+            return
         async with self._lock:
             tree = await self.item.commits.tree(self.at)
             target = _place(tree, folder, self.item.secrets.clean(to))
@@ -230,7 +242,7 @@ class _Line(_Files):
             return done
 
     async def _change(
-        self, change: Callable[[dict[str, File]], Change], *, needs: Sequence[Commit] = (), size: int = 0
+        self, change: Callable[[dict[str, File]], Change | Held], *, needs: Sequence[Commit] = (), size: int = 0
     ) -> None:
         """Collect a change. `change` does it to the files that the line has, or raises."""
         async with self._lock:
