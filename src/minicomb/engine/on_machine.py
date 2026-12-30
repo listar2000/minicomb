@@ -257,8 +257,16 @@ def move(view: str, to: str, box: int) -> dict[str, Any]:
     with _locked(view):
         _end_turn(view, box)
         now = _load(f"{VIEWS}/{view}/view.json")
-        _store(f"{VIEWS}/{view}/view.json", {**now, "at": to, "is_laid_out": False})
+        _store(f"{VIEWS}/{view}/view.json", _moved(now, to))
     return {}
+
+
+def _moved(now: Mapping[str, Any], to: str) -> dict[str, Any]:
+    """What is in `view.json` when the view shows another commit next. What was beside the last one gives way (W8)."""
+    beside = now["beside"]
+    if beside:  # Else nobody has to look through a large commit.
+        beside = trees.fitting_beside(_shown(trees.inside(MC.tree(to), now["folder"]), now), beside)
+    return {**now, "at": to, "beside": beside, "is_laid_out": False}
 
 
 def close(view: str) -> dict[str, Any]:
@@ -289,15 +297,14 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
 
 
 def _sort(view: str, now: Mapping[str, Any], id: str, secrets: Secrets) -> dict[str, Any]:
-    """Make a commit of what the turn left, and return what becomes of `view.json`: the commit that the view is `at` and
-    that its turn `left`, which files have to look new to a build because they were `put_back`, what stays `beside` the
-    commit, and the answer."""
+    """Make a commit of what the turn left, and return what is in `view.json` then: also the commit that it `left`, what
+    was `put_back`, so that it looks new to a build, and what stays `beside` the commit."""
+    if not now["is_laid_out"]:  # No command ran, so nothing changed.
+        done = trees.committed(now["at"], {"left_out": now["beside"]})
+        return {**now, "answers": {id: secrets.clean(asdict(done))}}
     up, writes = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"])
     before = trees.inside(MC.tree(now["at"]), now["folder"])
     shown = _shown(before, now)
-    if not now["is_laid_out"]:  # No command ran, so nothing changed.
-        done = trees.committed(now["at"], {"left_out": trees.fitting_beside(shown, now["beside"])})
-        return {**now, "answers": {id: secrets.clean(asdict(done))}}
     made, others, gone = _changes(up, shown)
     # What stays beside the commit may change again, and a kept content must not.
     fitting = trees.sort_turn(before, shown, writes, {name: File(name, 0, "") for name in made}, (), secrets).files
@@ -314,8 +321,8 @@ def _sort(view: str, now: Mapping[str, Any], id: str, secrets: Secrets) -> dict[
     at = id if changed else now["at"]
     kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
     as_before = made & (before.keys() - changed.keys())  # But something may have been built from it meanwhile.
-    rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back, *as_before], "is_laid_out": False}
-    return {**now, "at": at, "left": at, "answers": {id: secrets.clean(asdict(trees.committed(at, kinds)))}, **rest}
+    rest = {"left": at, "put_back": [*turn.put_back, *as_before], "beside": [*turn.left_out]}
+    return _moved({**now, **rest, "answers": {id: secrets.clean(asdict(trees.committed(at, kinds)))}}, at)
 
 
 def _changes(folder: str, shown: Collection[str]) -> tuple[set[str], list[str], set[str]]:
@@ -538,11 +545,12 @@ def _lay_out(view: str) -> None:
         return
     old, new, left = (_shown(trees.inside(MC.tree(now[at]), now["folder"]), now) for at in ("shows", "at", "left"))
     if now["left"]:  # A build in the view has to notice each content that the last turn did not leave so.
-        as_left = {name: (file.hash, file.time) for name, file in left.items()}
+        # If a try to do this was cut off, nobody knows which time a file had.
+        as_left = {name: (file.hash, file.time) for name, file in left.items() if now["shows"]}
         same = {name for name, file in new.items() if as_left.get(name) == (file.hash, file.time)}
         others = new.keys() - same | new.keys() & {*now["put_back"]}
         new |= {name: replace(new[name], time=time.time_ns()) for name in others}
-    _leave_only(f"{path}/workspace/up", trees.fitting_beside(new, now["beside"]))
+    _leave_only(f"{path}/workspace/up", now["beside"])
     _store(f"{path}/view.json", {**now, "shows": None})  # Until this has come to its end.
     if not now["shows"]:
         shutil.rmtree(folder, ignore_errors=True)

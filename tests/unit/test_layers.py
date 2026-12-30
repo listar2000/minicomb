@@ -206,6 +206,36 @@ async def test_a_build_still_notices_a_new_content_after_a_move_to_a_commit_that
     assert not (await other.exec("[ a -nt built ]")).exit_code
 
 
+async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twice(view):
+    """Because the helper was killed on the way, which is what `shows` tells the next one."""
+    history, (first, end) = view.history, (new_id(), new_id())
+    await history.change(await history.begin(None, new_id()), [Write("a", b"1")], first)
+    await history.change(first, [Write("a", b"2")], end)
+    other = await history.open(first, ViewSpec())
+    await other.exec("cp a built")
+    await other.commit(new_id())
+    await other.move(end)
+    await other.exec("true")
+    await other.commit(new_id())
+    about = Path(history.views.machine.place) / "views" / other.id / "view.json"
+    about.write_text(json.dumps({**json.loads(about.read_text()), "shows": None}))
+    assert not (await other.exec("[ a -nt built ]")).exit_code
+
+
+async def test_what_gave_way_to_a_commit_does_not_come_back_after_a_turn_in_which_nothing_ran(view):
+    history, (first, theirs) = view.history, (new_id(), new_id())
+    await history.change(await history.begin(None, new_id()), [], first)
+    await history.change(first, [Write("a", b"theirs")], theirs)
+    other = await history.open(first, ViewSpec())
+    await other.exec("echo mine > a")
+    left_out = [(await other.commit(new_id())).left_out.first]
+    for to in (theirs, first):
+        await other.move(to)
+        left_out.append((await other.commit(new_id())).left_out.first)
+    assert left_out == [("a",), (), ()]
+    assert (await other.exec("ls")).stdout == ""
+
+
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
