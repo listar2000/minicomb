@@ -9,8 +9,8 @@ import shutil
 import sysconfig
 import time
 import traceback
-from collections.abc import Callable, Coroutine
-from contextlib import suppress
+from collections.abc import Callable, Coroutine, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,7 @@ from minicomb.engine.codec import versions_in
 from minicomb.engine.context import on_made, repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
-from minicomb.engine.history import KEPT_S, File, History, new_id
+from minicomb.engine.history import KEPT_S, CommitId, File, History, new_id
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, Machine, Save, readable
@@ -154,6 +154,23 @@ class _Item:
         item, plugins, table = self._item, self._run.plugins, self._run.settings.sandbox(DEFAULT)
         provider, machine = plugins.get("sandbox", DEFAULT), Machine(table.use, table.options)
 
+        @contextmanager
+        def start(save: str | None) -> Iterator[None]:
+            self._run.publish("machine_starting", item.id, save=save)
+            told: str | None = "it was stopped"
+            try:
+                yield
+                told = None
+            except Exception as error:
+                told = str(error)
+                raise
+            finally:
+                self._run.publish("machine_started", item.id, error=told)
+
+        def note_save(save: str, _: Sequence[CommitId], seconds: float) -> None:
+            item.note_save(Save(save, machine, time.time() + KEPT_S))
+            self._run.publish("machine_saved", item.id, save=save, seconds=seconds)
+
         def lose() -> None:
             if not life.over.is_set():
                 self._run.publish("machine_lost", item.id)
@@ -167,7 +184,8 @@ class _Item:
             repeat=repeating(Call(self._run, life)),
             saved=item.save.id if item.save else None,
             on_machine=lambda id, runs: item.note_machine(id, machine if runs else None),
-            on_saved=lambda save, _: item.note_save(Save(save, machine, time.time() + KEPT_S)),
+            on_start=start,
+            on_saved=note_save,
             on_lost=lose,
         )
 

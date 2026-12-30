@@ -153,7 +153,7 @@ class Line(Files, Protocol):
         """The files as they are now."""
         ...
 
-    async def write(self, folder: str, name: str, content: bytes) -> None: ...
+    async def write(self, folder: str, name: str, content: str | bytes) -> None: ...
 
     async def copy(self, folder: str, source: str, to: str, *, of: Files, of_folder: str) -> None: ...
 
@@ -208,13 +208,13 @@ class Workspace:
     @awaited
     async def write(self, name: str, content: str | bytes) -> None:
         """Write a file, making its folders."""
-        await self.line.write(self.folder, name, _encoded(name, content) if isinstance(content, str) else content)
+        await self.line.write(self.folder, name, content)
 
     @awaited
     async def write_json(self, name: str, value: Any) -> None:
         """Write a value as `json` reads it. Raise `ValueError` for not-a-number and infinity, which JSON lacks."""
         content = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-        await self.line.write(self.folder, name, _encoded(name, content))
+        await self.line.write(self.folder, name, content)
 
     @awaited
     async def files(self, *patterns: str) -> list[str]:
@@ -441,14 +441,6 @@ def _plain(argument: Any) -> Any:
 
 def _several(patterns: Sequence[str]) -> Patterns:
     return checked(patterns) if patterns else None
-
-
-def _encoded(name: str, text: str) -> bytes:
-    try:
-        return text.encode()
-    except UnicodeEncodeError as error:  # Models write half an emoji in JSON.
-        half = text[error.start]
-        raise FileProblem(f"{name} cannot be written, because {half!r} in its text is no whole character") from None
 
 
 def _place(folder: str, name: str) -> str:

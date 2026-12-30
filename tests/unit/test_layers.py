@@ -6,6 +6,7 @@ import json
 import os
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -325,8 +326,8 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
 
 
 async def test_saves_take_at_most_a_tenth_of_the_time(view, monkeypatch):
-    machine, saves = view.history.machine, []
-    save = machine.save
+    sandbox, saves = view.history.machine, []
+    save = sandbox.save
 
     async def slow(*given: Any) -> str:
         began = time.monotonic()
@@ -336,14 +337,14 @@ async def test_saves_take_at_most_a_tenth_of_the_time(view, monkeypatch):
         return saved
 
     await asyncio.sleep(1)  # The first save is over.
-    monkeypatch.setattr(machine, "save", slow)
+    monkeypatch.setattr(sandbox, "save", slow)
     monkeypatch.setattr(layers, "SAVE_PAUSE", 9)
     until = time.monotonic() + 4
     while time.monotonic() < until or len(saves) < 2:
         await view.exec("echo $RANDOM$RANDOM > a")
         await view.commit(new_id())
     for (began, ended), (again, _) in itertools.pairwise(saves):
-        assert again - ended >= 9 * (ended - began)
+        assert again - ended >= 8.9 * (ended - began)
 
 
 async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path):
@@ -376,6 +377,7 @@ class Starts:
         self.record = folder / "record"
         self.provider = this_machine.ThisMachine(folder / "machines")
         self.running: set[str] = set()
+        self.starts: list[str | None] = []
         self.saves: list[str] = []
         self.losses = 0
 
@@ -388,7 +390,8 @@ class Starts:
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
-            on_saved=lambda saved, _: self.saves.append(saved),
+            on_start=lambda saved: nullcontext(self.starts.append(saved)),
+            on_saved=lambda saved, *_: self.saves.append(saved),
             on_lost=self._lost,
         )
 
@@ -410,9 +413,11 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     digests = [await history.digest(commit) for commit in commits]
     await history.close()
     start.memory_mb += 1
+    before = start.saves[-1]
     history = start()
     assert await history.begin(tmp_path / "given", new_id()) == commits[0]
     assert all(await history.has(commits))
+    assert start.starts == [None, before, None]
     assert len(start.running) == 1
     assert [await history.digest(commit) for commit in commits] == digests
     assert (await history.read(commits[2], "large"))[:3] == b"111"

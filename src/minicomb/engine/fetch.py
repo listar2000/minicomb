@@ -10,6 +10,7 @@ import asyncio
 import shutil
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 from minicomb.engine import plain
@@ -96,6 +97,7 @@ async def _try(save: Save, commit: CommitId, to: Path, left: set[str]) -> bool:
         repeat=_repeat,
         saved=save.id,
         on_machine=lambda id, runs: left.add(id) if runs else left.discard(id),
+        on_start=lambda _: nullcontext(),
         on_saved=lambda *_: None,
         on_lost=lambda: None,
     )
