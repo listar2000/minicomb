@@ -271,7 +271,7 @@ async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_rea
     [folder] = world.out.glob("services/harbor/*/jobs/*/trial")
     folder.chmod(0o700)
     assert item.status == "failed"
-    assert f"{folder.parent} may still hold a key" in item.reason
+    assert f"{folder.parents[2]} may still hold a key" in item.reason
 
 
 async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, telling, monkeypatch):
