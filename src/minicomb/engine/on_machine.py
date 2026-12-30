@@ -6,14 +6,17 @@ a part of it got lost. Any call may be killed at any moment and made again: what
 `rename`.
 
     /mc/commits/<id>/       one commit, which never changes
-        files/              all its files, each one more name of the same file in the commit before if it is the same
-        about.json          its parent, and what it changed
+        own/                the files that it changed
+        about.json          its parent, and a list of what it changed
     /mc/safe.json           the commits that were complete when the last save began
-    /mc/views/<id>/         one view: `up` and `system` have what was changed in `/workspace` and elsewhere
+    /mc/views/<id>/         one view
+        workspace/files/    what it shows of its commit, each file one more name of the one in `own`
+        workspace/up/       what its turn changed
+        system/up/          what it changed outside of the workspace
     /mc/run/, /mc/stage/    locks, and what is being made
 
-A view stands on the files of its commit, or on a folder with just those of them that it shows. OverlayFS never writes
-to what is under a view, and nothing else here writes to a file that is in a commit.
+So making a commit costs as much as it changes, and showing one as much as there is to see. OverlayFS never writes to
+what is under a view, and nothing else here writes to a file that is in a commit.
 
 The commands of a turn run in a box, a container that `crun` makes. When the turn ends, the box ends with everything in
 it. Nothing here looks for processes.
@@ -24,8 +27,8 @@ from __future__ import annotations
 import base64
 import bisect
 import contextlib
-import errno
 import fcntl
+import functools
 import hashlib
 import heapq
 import itertools
@@ -135,7 +138,8 @@ def _prepare_networks() -> None:
 def _try_box() -> None:
     """Start the box of an empty view and end it, so that a machine where that fails is refused at once."""
     view = uuid.uuid4().hex
-    _make_view(view, {"folder": ".", "reading": {}, "memory_mb": 64, "files": _new_folder("no-files")})
+    shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}}
+    _make_view(view, {**shown, "memory_mb": 64})
     _start(view, 1)
     close(view)
 
@@ -177,7 +181,6 @@ def make(
     if any(_hash(place) != hash for hash, place in unused.items()):
         raise Problem("lost", "a part of an upload got lost on its way")
     places = dict(unused)
-    last, tree = None, dict[str, Entry]()
     for commit in commits:
         files = {name: entry for name, entry in commit["changed"].items() if entry and entry[3] is None}
         # The first file with a content gets what was given, and the others copies, also when this is asked again.
@@ -189,7 +192,7 @@ def make(
             stage, sources = _new_folder(commit["id"]), {}
             for name, entry in files.items():
                 there, mode = commit["sources"].get(name), 0o755 if entry[2] else 0o644
-                source = f"{COMMITS}/{there[0]}/files/{there[1]}" if there else places[entry[0]]
+                source = _place(*there) if there else places[entry[0]]
                 if name in given_to:
                     os.chmod(source, mode)
                 # A file has the same name in all commits. If it had two in one, a change of one would change the other.
@@ -198,10 +201,8 @@ def make(
                     _copy(source, copy, mode)
                     source = copy
                 sources[name] = source
-            tree = tree if last and last == commit["parent"] else _tree(commit["parent"])
-            _build(stage, commit["parent"], tree, commit["changed"], sources)
+            _build(stage, commit["parent"], commit["changed"], sources)
             _put_in_place(stage, commit["id"])
-            last, tree = commit["id"], _after(tree, commit["changed"])
     if first:
         _store(FIRST, first)
     for folder in folders:
@@ -216,14 +217,14 @@ def list_files(commit: str) -> dict[str, Any]:
 
 def everything() -> dict[str, Any]:
     """All commits, each with its parent and what it changed."""
-    return {"commits": {id: _load(f"{COMMITS}/{id}/about.json") for id in _ids(COMMITS)}}
+    return {"commits": {id: _about(id) for id in _ids(COMMITS)}}
 
 
 def contents(files: Mapping[str, Sequence[str]]) -> dict[str, Any]:
     """The contents with these hashes, each of which a file of a commit has."""
     found = {}
     for hash, (commit, name) in files.items():
-        with open(f"{COMMITS}/{commit}/files/{name}", "rb") as file:
+        with open(_place(commit, name), "rb") as file:
             found[hash] = base64.b64encode(file.read()).decode()
     return {"contents": found}
 
@@ -231,7 +232,7 @@ def contents(files: Mapping[str, Sequence[str]]) -> dict[str, Any]:
 def lay_out(files: Mapping[str, Sequence[str]], folder: str) -> dict[str, Any]:
     """The same as files in a folder in `/mc/stage`, to be downloaded. Whoever asks removes it with `discard`."""
     _discard(f"{STAGE}/{folder}")
-    _fill(f"{STAGE}/{folder}", {hash: f"{COMMITS}/{commit}/files/{name}" for hash, (commit, name) in files.items()}, {})
+    _fill(f"{STAGE}/{folder}", {hash: _place(*there) for hash, there in files.items()}, {})
     return {}
 
 
@@ -241,31 +242,48 @@ def discard(folder: str) -> dict[str, Any]:
     return {}
 
 
+@functools.lru_cache(None)
+def _about(commit: str) -> dict[str, Any]:
+    return _load(f"{COMMITS}/{commit}/about.json")
+
+
+def _line(commit: str | None) -> list[str]:
+    """This commit and those that it came from, the oldest first."""
+    line = []
+    while commit:
+        line.append(commit)
+        commit = _about(commit)["parent"]
+    return line[::-1]
+
+
 def _tree(commit: str | None) -> Tree:
     """All files of a commit."""
-    steps = []
-    while commit:
-        about = _load(f"{COMMITS}/{commit}/about.json")
-        steps.append(about["changed"])
-        commit = about["parent"]
-    return _after({}, *reversed(steps))
-
-
-def _after(tree: Tree, *steps: Index) -> Tree:
-    """The files of `tree` after these changes."""
-    files: Index = {**tree}
-    for changed in steps:
-        files.update(changed)
+    files: Index = {}
+    for each in _line(commit):
+        files.update(_about(each)["changed"])
     return {name: entry for name, entry in files.items() if entry}
 
 
-def _build(stage: str, parent: str | None, before: Tree, changed: Index, sources: Mapping[str, str]) -> None:
-    """Make a commit in the folder `stage`, from the files `before` of its parent. `sources` says where the contents of
-    the changed files are. What is there becomes a file of the commit, so nobody may change it any more."""
-    same = {name: f"{COMMITS}/{parent}/files/{name}" for name in before if name not in changed}
+@functools.lru_cache(None)
+def _owners(commit: str | None) -> dict[str, str]:
+    """Which commit changed each file last."""
+    owners: dict[str, str] = {}
+    for each in _line(commit):
+        owners.update(dict.fromkeys(_about(each)["changed"], each))
+    return owners
+
+
+def _place(commit: str | None, name: str) -> str:
+    """Where a file of a commit is."""
+    return f"{COMMITS}/{_owners(commit)[name]}/own/{name}"
+
+
+def _build(stage: str, parent: str | None, changed: Index, sources: Mapping[str, str]) -> None:
+    """Make a commit in the folder `stage`. `sources` says where the contents of the changed files are. What is there
+    becomes a file of the commit, so nobody may change it any more."""
     new = {name: entry[3] for name, entry in changed.items() if entry}
     links = {name: to for name, to in new.items() if to is not None}
-    _fill(f"{stage}/files", {**same, **{name: sources[name] for name in new.keys() - links}}, links)
+    _fill(f"{stage}/own", {name: sources[name] for name in new.keys() - links}, links)
     _store(f"{stage}/about.json", {"parent": parent, "changed": changed})
 
 
@@ -274,12 +292,7 @@ def _fill(folder: str, files: Mapping[str, str], links: Mapping[str, str]) -> No
     for name in ("", *sorted(_folders_of((*files, *links)))):
         os.mkdir(f"{folder}/{name}")
     for name in sorted(files):  # One folder after the other is three times as fast.
-        try:
-            os.link(files[name], f"{folder}/{name}", follow_symlinks=False)
-        except OSError as error:
-            if error.errno != errno.EMLINK:
-                raise
-            _run(["cp", "-a", files[name], f"{folder}/{name}"])  # It has as many names as Linux allows.
+        os.link(files[name], f"{folder}/{name}", follow_symlinks=False)
     for name, to in links.items():
         os.symlink(to, f"{folder}/{name}")
 
@@ -316,21 +329,29 @@ def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
         if not os.path.exists(f"{VIEWS}/{view}"):
             for commit, folder in ((spec["at"], spec["folder"]), *spec["reading"].values()):
                 _check_folder(commit, folder)
-            _make_view(view, {**spec, "files": None})
+            _make_view(view, spec)
     return {}
 
 
 def _make_view(view: str, spec: Mapping[str, Any]) -> None:
     stage = _new_folder(view)
     for folder in ("workspace", "system", *(f"reading/{name}" for name in spec["reading"])):
-        for part in ("up", "all", "shown"):
+        for part in ("up", "all"):
             os.makedirs(f"{stage}/{folder}/{part}")
+    for name, (commit, folder) in spec["reading"].items():
+        _fill(f"{stage}/reading/{name}/files", _files_in(commit, folder), {})
     for hidden in filter(os.path.exists, HIDDEN):
         os.makedirs(os.path.dirname(f"{stage}/system/up{hidden}"), exist_ok=True)
         os.mknod(f"{stage}/system/up{hidden}", stat.S_IFCHR, 0)
     _new_network(view)
-    _store(f"{stage}/view.json", {**spec, "over": 0, "answers": {}})
+    _store(f"{stage}/view.json", {**spec, "is_laid_out": False, "over": 0, "answers": {}})
     os.rename(stage, f"{VIEWS}/{view}")
+
+
+def _files_in(commit: str | None, folder: str) -> dict[str, str]:
+    """Where each file in a folder of a commit is, by its name in that folder."""
+    top = "" if folder == "." else f"{folder}/"
+    return {name[len(top) :]: _place(commit, name) for name in _tree(commit) if name.startswith(top)}
 
 
 def move(view: str, to: str, box: int) -> dict[str, Any]:
@@ -340,7 +361,7 @@ def move(view: str, to: str, box: int) -> dict[str, Any]:
         _finish_commit(view)
         now = _load(f"{VIEWS}/{view}/view.json")
         _check_folder(to, now["folder"])
-        _store(f"{VIEWS}/{view}/view.json", {**now, "at": to, "files": None})
+        _store(f"{VIEWS}/{view}/view.json", {**now, "at": to, "is_laid_out": False})
     return {}
 
 
@@ -373,11 +394,11 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
 def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -> None:
     """Sort what the turn left, and write down what becomes of it. Until that is written, nothing is changed that a
     second try would not find as it was."""
-    folder, top = f"{VIEWS}/{view}/workspace/up", "" if now["folder"] == "." else f"{now['folder']}/"
+    up, top = f"{VIEWS}/{view}/workspace/up", "" if now["folder"] == "." else f"{now['folder']}/"
     tree = _tree(now["at"])
     before = {name[len(top) :]: entry for name, entry in tree.items() if name.startswith(top)}
     shown, writes = _shown(before, now), _patterns(now["writes"])
-    files, others, gone = _changes(f"{folder}/{top}", shown)
+    files, others, gone = _changes(up, shown)
     outside = {name for name in before if not covers(writes, name)}
     outside_folders = _folders_of(outside)
 
@@ -387,7 +408,7 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -
     left_out = [name for name in others if not (name in outside and name in shown)]
     kept: dict[str, tuple[Entry, str, str]] = {}
     for name, status in files.items():
-        source = f"{folder}/{top}{name}"
+        source = f"{up}/{name}"
         if name in outside and name in shown:
             if _is_changed(source, status, before[name]):
                 put_back.append(name)
@@ -405,7 +426,7 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -
     changed.update({top + name: None for name in gone if name not in outside and name not in kept})
     sources = {top + name: source for name, (_, source, _) in kept.items() if top + name in changed}
     if changed:
-        _build(stage, now["at"], tree, changed, _own(sources, changed, f"{stage}/clean"))
+        _build(stage, now["at"], changed, _own(sources, changed, f"{stage}/clean"))
         shutil.rmtree(f"{stage}/clean")
     answer = {
         "commit": id if changed else now["at"],
@@ -414,7 +435,7 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -
         "left_out": _names(left_out),
         "files": changed if len(changed) <= MANY else None,
     }
-    decision = {"id": id, "answer": answer, "beside": [top + name for name in left_out]}
+    decision = {"id": id, "answer": answer, "beside": left_out}
     _store(f"{VIEWS}/{view}/decision.json", decision)
 
 
@@ -429,7 +450,7 @@ def _finish_commit(view: str) -> None:
         _put_in_place(f"{STAGE}/{id}", id)
     _leave_only(f"{path}/workspace/up", decision["beside"])
     now = _load(f"{path}/view.json")
-    _store(f"{path}/view.json", {**now, "at": answer["commit"], "files": None, "answers": {id: answer}})
+    _store(f"{path}/view.json", {**now, "at": answer["commit"], "is_laid_out": False, "answers": {id: answer}})
     os.unlink(f"{path}/decision.json")
     _discard(f"{STAGE}/{id}")
     _sweep()
@@ -616,19 +637,17 @@ def _start(view: str, box: int) -> None:
     path = f"{VIEWS}/{view}"
     _run([*CRUN, "delete", "--force", view])  # The one before, or what is left of this one if it ended by itself.
     now = _load(f"{path}/view.json")
-    files = now["files"] or _files_to_show(view, now)
-    _store(f"{path}/view.json", {**now, "over": box - 1, "files": files})
-    shown = {"workspace": (files, now["folder"])}
-    for name, (commit, folder) in now["reading"].items():
-        shown[f"reading/{name}"] = f"{COMMITS}/{commit}/files", folder
-    commands = [_overlay(f"{path}/system", "/")]
-    for name, (files, folder) in shown.items():
-        os.makedirs(f"{path}/{name}/up/{folder}", exist_ok=True)
-        commands += [_overlay(f"{path}/{name}", files)]
-        commands += [["mount", "--bind", f"{path}/{name}/all/{folder}", f"{path}/{name}/shown"]]
+    if not now["is_laid_out"]:
+        _lay_out(f"{path}/workspace", now)
+    _store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True})
+    shown = ["workspace", *(f"reading/{name}" for name in now["reading"])]
+    commands = [
+        _overlay(f"{path}/system", "/"),
+        *(_overlay(f"{path}/{name}", f"{path}/{name}/files") for name in shown),
+    ]
     commands += [[*CRUN, "run", "--detach", f"--bundle={path}", view]]
     with open(f"{path}/config.json", "w") as file:
-        json.dump(_config(view, now, {f"/{name}": f"{path}/{name}/shown" for name in shown}), file)
+        json.dump(_config(view, now, {f"/{name}": f"{path}/{name}/all" for name in shown}), file)
     # The mounts are in a mount namespace that only the box has, so they end with it.
     _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
 
@@ -699,25 +718,14 @@ def _process(command: Sequence[str], cwd: str, env: Mapping[str, str]) -> dict[s
     }
 
 
-def _files_to_show(view: str, now: Mapping[str, Any]) -> str:
-    """The folder that a view stands on: the files of its commit, or if it hides some, the others. What earlier turns
-    left beside the commit gives way to its files."""
-    path, files, top = (
-        f"{VIEWS}/{view}/workspace",
-        _tree(now["at"]),
-        "" if now["folder"] == "." else f"{now['folder']}/",
-    )
-    names = {name[len(top) :] for name in files if name.startswith(top)}
-    shown = _shown(names, now)
-    folders = _folders_of(shown)
-    _make_room(f"{path}/up/{top}", shown, folders)
-    commit = f"{COMMITS}/{now['at']}/files"
-    if len(shown) == len(names):
-        return commit
-    _discard(f"{path}/some")
+def _lay_out(workspace: str, now: Mapping[str, Any]) -> None:
+    """Put what a view shows of its commit under its workspace. What earlier turns left beside the commit gives way."""
+    files = _files_in(now["at"], now["folder"])
+    shown = _shown(files, now)
+    _make_room(f"{workspace}/up", shown, _folders_of(shown))
+    _discard(f"{workspace}/files")
     _sweep()
-    _fill(f"{path}/some", {top + name: f"{commit}/{top}{name}" for name in shown}, {})
-    return f"{path}/some"
+    _fill(f"{workspace}/files", {name: files[name] for name in shown}, {})
 
 
 def _make_room(folder: str, shown: Collection[str], folders: Collection[str]) -> None:
