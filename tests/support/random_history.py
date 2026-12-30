@@ -109,7 +109,8 @@ def some_change(chance: random.Random, there: Tree, others: Mapping[CommitId, Tr
     kind = chance.choice(["write", "write", "copy", "copy from", "bring", "remove"])
     name = some_name(chance, there)
     if kind == "write":
-        return Write(name, chance.choice([b"", b"%d" % _seed(chance), f"{KEY}!".encode()]))
+        links = [model.as_bytes(what.to) for what in there.values() if isinstance(what, Link)]
+        return Write(name, chance.choice([b"", b"%d" % _seed(chance), f"{KEY}!".encode(), *links[:2]]))
     if kind == "remove":
         return Remove(some_patterns(chance, there, 2))
     if kind == "bring":
@@ -129,10 +130,12 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     # Nothing can be written through the last one.
     targets += [f"{KEY}/x", *(["/workspace/a", "/tmp", "..", "."] if own_system else [])]
     target = quoted(chance.choice(targets), "")
+    link = quoted(chance.choice([what.to for what in there.values() if isinstance(what, Link)] or targets), "")
     write = f"[ -p {one} ] || echo {text}"  # To write into a pipe would wait for a reader.
     acts = [
         f"{room}; {write} > {one}",
         f"{room}; {write} > {one}",
+        f"{room}; [ -p {one} ] || printf %s {link} > {one}",  # A link and a file with the same text are not equal.
         f"{write} >> {one}",
         f"rm -rf {one}",
         f"rm -rf {one}; {room}; echo {text} > {one}",
@@ -323,7 +326,8 @@ class Work:
             await view.do("".join(commands[half:]))
         mine = await view.end_turn()
         if turn["evidence"] is not None and view.model.evidence:
-            await view.move(await self._evidence(view, mine, random.Random(turn["evidence"])))
+            chance = random.Random(turn["evidence"])
+            await view.move(await self._evidence(view, mine, chance), ends_at_once=chance.random() < 0.3)
 
     async def _cut(self, view: View, how: str | None) -> None:
         """W10: end the box in the middle of the turn. The files stay as they are."""

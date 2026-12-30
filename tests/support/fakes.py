@@ -188,9 +188,11 @@ class FakeSandbox:
             await asyncio.wait([output], timeout=LATE_S)
             process._transport.close()  # Nothing else closes it while a program in the background holds the output.
             stdout, stderr = await output
-        except BaseException:
+        except BaseException as error:
             if process:
                 self._cut_off(process)
+            if isinstance(error, OSError):  # Its folder may be gone.
+                self._check_running()
             raise
         self._running.discard(process)
         self._check_running()
