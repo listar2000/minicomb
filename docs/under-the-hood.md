@@ -21,7 +21,7 @@ async def chapter(ws, topic):
 
 ![Your computer runs the pipeline, the item's machine holds the files and the agents, and a save is a copy at the provider](images/three-places.svg)
 
-Your Python code runs on your computer: the steps, and the checks that you write. Agents and commands work in a sandbox at Modal or Sail, which we call the item's **machine**. Each item has one, for all its agents. The files stay there, and only their names, sizes and hashes come to your computer. What is in a file comes when your code reads it. Only [Harbor's trials](harbor.md) and [`open_sandbox`](pipelines.md#running-commands) use sandboxes of their own. ([With Docker](#with-docker), all of this is on your computer.)
+Your Python code runs on your computer: the steps, and the checks that you write. Agents and commands work in a sandbox at Modal or Sail, which we call the item's **machine**. Each item has one, for all its agents. The files stay there, and only their names, sizes and hashes come to your computer. What is in a file comes when your code reads it. Only [Harbor's trials](harbor.md) and [`open_sandbox`](pipelines.md#running-commands) use sandboxes of their own, and a [service](services.md) works wherever its author wants. ([With Docker](#with-docker), all of this is on your computer.)
 
 **So for you:**
 
@@ -69,9 +69,10 @@ When a call has finished, the record has its result. If the run stops, the same 
 
 | What was going on | When the run goes on |
 | --- | --- |
-| A `work`, `verify` or `solve` that had finished, or a `ws.run` that had succeeded | It is reused. |
+| A `work`, `verify`, `solve` or [service](services.md) that had finished, or a `ws.run` that had succeeded | It is reused. |
 | A loop, after some attempts | It goes on with the files of the last one, in a new session. |
 | An agent in the middle of an attempt | That attempt is made again. |
+| A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. |
 | Your own code in a step | It runs again. |
 
 The machine itself can also get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version and at most about two minutes later. The item then starts again on a new machine by itself. What was newer than the save is made again too.

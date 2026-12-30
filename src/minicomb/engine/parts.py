@@ -38,6 +38,8 @@ class Reply(Spent):
     """Why it has no whole reply."""
     trials: Mapping[str, int] | None = None
     """How many trials it has and how many `ended`, or once all have, how many `passed` and how many are `valid`."""
+    told: str = ""
+    """What a service said last about how it went."""
     folders: list[str] = field(default_factory=list)
     """Where in the record its trials are."""
     files: Mapping[str, Any] | None = None
@@ -210,7 +212,7 @@ class Parts:
                     self.found.append(Part(0, self._run, step, *times, event.call, part.agent))
             case "attempt_started":
                 self._begin(event, data["agent"], data["attempt"], data["attempts"])
-            case "reply_started" | "solve_started":
+            case "reply_started" | "solve_started" | "service_started":
                 if not part or part.is_reply:
                     part = self._begin(event, data["agent"])
                 self._replies[step, event.reply] = Reply(
@@ -223,19 +225,21 @@ class Parts:
                 reply.files = data
             case "committed" if not event.call and data["put_back"]["count"]:
                 self.put_back[step] = data["put_back"]
-            case "trials_started" if reply:
+            case "trials_started" | "service_files" if reply:
                 reply.folders.append(data["folder"])
             case "trials_ended" if reply and data["trials"]:
                 reply.trials = data
+            case "service_told" if reply:
+                reply.told = data["text"]
             case "usage":
                 for spent in filter(None, (part, reply)):
                     spent.add(spent_in(data))
-            case "reply_ended" | "solve_ended" if reply:
+            case "reply_ended" | "solve_ended" | "service_ended" if reply:
                 del self._replies[step, event.reply]
                 reply.ended_at = event.at
                 if event.kind == "solve_ended":
                     reply.trials = {name: data[name] for name in ("passed", "valid", "trials")}
-                else:
+                elif event.kind == "reply_ended":
                     reply.error = data["error"]
                 if part and part.is_reply:
                     _end(part, event.at)

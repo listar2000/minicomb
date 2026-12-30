@@ -8,11 +8,11 @@ import operator
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import MISSING, dataclass, field, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from types import NoneType, UnionType
-from typing import Any, get_args, get_type_hints
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from minicomb.errors import SettingsError, instead, misspelling_of
 from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
@@ -24,7 +24,7 @@ _VERSION = version("minicomb")
 SOURCE = "main" if ".dev" in _VERSION else f"v{_VERSION}"
 """The branch or the tag of this version in minicomb's repository."""
 
-_NAMED = ("agent", "llm", "provider", "sandbox")
+_NAMED = ("agent", "llm", "provider", "sandbox", "service")
 """The tables that hold one table for each name."""
 
 _TABLES = ("run", "pipeline", *_NAMED, "trials")
@@ -132,6 +132,14 @@ class LLMSettings:
 
 
 @dataclass(frozen=True)
+class ServiceSettings:
+    name: str = DEFAULT
+    options: Mapping[str, Any] = field(default_factory=dict)
+    pass_env: Sequence[str] = ()
+    """The environment variables that it finds in `self.env`, such as its key."""
+
+
+@dataclass(frozen=True)
 class TrialSettings:
     use: str = "harbor"
     options: Mapping[str, Any] = field(default_factory=dict)
@@ -147,9 +155,13 @@ class Settings:
     providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
     """Those that an agent or an LLM uses."""
     sandboxes: Mapping[str, SandboxSettings] = field(default_factory=dict)
+    services: Mapping[str, ServiceSettings] = field(default_factory=dict)
     trials: TrialSettings = TrialSettings()
     pipeline: Mapping[str, Any] = field(default_factory=dict)
     """Keyword arguments for the pipeline."""
+
+    def service(self, name: str) -> ServiceSettings:
+        return self.services.get(name, ServiceSettings(name))
 
     def agent(self, name: str) -> AgentSettings:
         """The settings of `name`, or of `default` under that name. Raise `SettingsError` when neither exists, or when
@@ -334,8 +346,9 @@ def _override(tables: dict[str, Any], key: str, value: str, registered: Mapping[
     *parents, last = key.split(".")
     if len(parents) > 1 and parents[0] in _NAMED:
         named = tables.setdefault(parents[0], {})
-        before = registered.get(parents[1], {}) if parents[0] == "provider" else named.get(DEFAULT, {})
-        named.setdefault(parents[1], deepcopy(before))
+        # Services share nothing, so none gets the keys or the options of another.
+        copied = {"provider": registered.get(parents[1], {}), "service": {}}.get(parents[0], named.get(DEFAULT, {}))
+        named.setdefault(parents[1], deepcopy(copied))
     table = tables
     for part in parents:
         if not isinstance(table.get(part), dict):
@@ -380,6 +393,11 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
                 f"{source}: agent.{name}.pass_env: keys go only to an agent that the settings name; give that agent a "
                 "table of its own, such as [agent.writer], with pass_env in it"
             )
+    services = _each(ServiceSettings, tables, "service", source, folder)
+    for name, service in services.items():
+        _check_variables(service.pass_env, f"{source}: service.{name}.pass_env")
+        if "env" in service.options:  # The record keeps the options as they are, and this could be a key.
+            raise SettingsError(f"{source}: service.{name}.options.env: name the variables in its pass_env instead")
     trials = one(TrialSettings, "trials")
     _check_variables(trials.pass_env, f"{source}: trials.pass_env")
     if "env" in trials.options:  # The record keeps the options as they are, and this could be a key.
@@ -390,6 +408,7 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         llms={name: _with_alias(llm, f"{source}: llm.{name}") for name, llm in llms.items()},
         providers=_to_providers(tables, source),
         sandboxes=sandboxes,
+        services=services,
         trials=trials,
         pipeline=tables.get("pipeline", {}),
     )
@@ -457,6 +476,44 @@ def _fields(kind: type, table: Mapping[str, Any], where: str, folder: Path) -> d
                 raise SettingsError(f"{where}.{key}: must be {limit} {number}")
         arguments[key] = folder / value if Path in wanted else value
     return arguments
+
+
+def made_of(kind: Any, table: Mapping[str, Any], where: str) -> Any:
+    """`table` as an object of the dataclass `kind`, or as it is if `kind` is `dict[str, Any]`."""
+    if not is_dataclass(kind):
+        return dict(table)
+    types, known = get_type_hints(kind), {each.name: each for each in fields(kind) if each.init}
+    for name, value in table.items():
+        if name not in known:
+            raise SettingsError(f'{where}: no such key "{name}"; {instead(name, known)}')
+        _check_option(value, types[name], f"{where}.{name}")
+    for name, each in known.items():
+        if name not in table and each.default is MISSING and each.default_factory is MISSING:
+            raise SettingsError(f"{where}: {name} is missing")
+    return kind(**table)
+
+
+def _check_option(value: Any, kind: Any, where: str) -> None:
+    """Check a value from TOML against a type that somebody else wrote."""
+    of, inner = get_origin(kind) or kind, get_args(kind)
+    if of in (Union, UnionType) and len(some := [each for each in inner if each is not NoneType]) == 1:
+        return _check_option(value, some[0], where)
+    if of is Any:
+        return
+    if of in (str, bool, int, float):
+        return _check_type(value, _FROM_TOML[of], where)
+    if of in (list, Sequence):
+        _check_type(value, (list,), where)
+        for n, each in enumerate(value):
+            _check_option(each, inner[0] if inner else Any, f"{where}[{n}]")
+    elif of in (dict, Mapping):
+        _check_type(value, (dict,), where)
+        for name, each in value.items():
+            _check_option(each, inner[1] if inner else Any, f"{where}.{name}")
+    else:
+        raise SettingsError(
+            f"{where}: minicomb cannot check this type; use str, bool, int, float, list, dict or Any in the class"
+        )
 
 
 def _check_type(value: Any, accepted: Collection[type], where: str) -> None:

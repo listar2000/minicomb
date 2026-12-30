@@ -108,7 +108,7 @@ What a [check](#check) `writes` for the agent to read, such as a build log ([che
 
 ## Failed
 
-Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting, or a service that stayed down. **Not** [rejected](#rejected).
+Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting, or something outside minicomb that stayed down. **Not** [rejected](#rejected).
 
 ## Fork
 
@@ -121,6 +121,10 @@ The program that lets a [model](#model) work in a [sandbox](#sandbox), such as C
 ## History
 
 All [commits](#commit) of an [item](#item) ([history](dev/history.md)).
+
+## Job
+
+One call of a [service](#service), as its class sees it: the files that it got, and a folder for what it makes.
 
 ## Judge
 
@@ -136,7 +140,7 @@ The [commits](#commit) of one call, which [land](#land) together when it has fin
 
 ## Live test
 
-A test that uses a real service and spends money.
+A test that uses a real provider or platform and spends money.
 
 ## LLM
 
@@ -156,7 +160,7 @@ An AI model, by the ID that its [provider](#provider) has for it. The settings w
 
 ## Part
 
-What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify` or a `solve`. They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
+What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve` or a [service](#service). They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
 
 ## Pattern
 
@@ -172,7 +176,7 @@ A class that connects minicomb to something outside it: a [harness](#harness), [
 
 ## Problem
 
-One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wrong with the files. **Not** an error, which is a fault in code or a service.
+One sentence, from a [check](#check) or a [rubric](#rubric), saying what is wrong with the files. **Not** an error, which is a fault in the code or outside minicomb.
 
 ## Protocol
 
@@ -180,7 +184,7 @@ A Python `Protocol` class that a [plug-in](#plug-in) implements. The public clas
 
 ## Provider
 
-A service that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock or a proxy, under the name that the [settings](#settings) give it ([providers](providers/README.md)). **Not** a [sandbox provider](#sandbox-provider).
+A company or a server that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock or a proxy, under the name that the [settings](#settings) give it ([providers](providers/README.md)). **Not** a [sandbox provider](#sandbox-provider), or a [service](#service).
 
 ## Quiet
 
@@ -239,6 +243,10 @@ A finished call kept in the [record](#record). Resuming reuses it if nothing it 
 ## Scratch
 
 Files of a [step](#step) that it does not `write`, and that end with it ([steps](pipelines.md#steps)).
+
+## Service
+
+Work that a [pipeline](#pipeline) has done outside its [sandboxes](#sandbox), on a copy of one folder ([write a service](services.md)). It is a subclass of `Service`, and the pipeline calls an object of it by name. **Not** a [plug-in](#plug-in), which a pipeline never names, or a [provider](#provider), which has models.
 
 ## Settings
 

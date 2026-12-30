@@ -9,6 +9,7 @@ runs/june/
 ├── results/<id>/         what the pipeline made, for each item that is done
 ├── harbor/               what Harbor wrote about each trial, if there were any
 ├── logs/                 what the `logs` of each `solve` show, if there were any
+├── services/<name>/      what each call of a service wrote, if there were any
 └── items/<id>/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
@@ -17,14 +18,15 @@ runs/june/
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-A later run reads only `events.jsonl`, `history/` and `logs/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say.
+A later run reads only `events.jsonl`, `history/`, `logs/` and `services/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say.
 
 - **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
 - **`harbor/`** is for [Harbor's web page](harbor.md#looking-into-trials). If you delete a folder in `logs/`, a resumed run makes its `solve` again.
+- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `otter-call-1/`. If you delete one whose files the call returned, a resumed run makes the call again.
 
-**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While Harbor runs, its folders [may hold a key](harbor.md#looking-into-trials).
+**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While Harbor or a service runs, its folders [may hold a key](harbor.md#looking-into-trials), also after a crash.
 
 **A record is as trusted as code,** because resuming imports the modules that it names, and `fetch` the sandbox provider. Do not use one from someone whose code you would not run. A version of minicomb reads only records in its own format. For any other, it stops and names the version that wrote it.
 
@@ -54,17 +56,19 @@ The record always has the names, sizes and hashes of the files of each version. 
 
 Running a command again with the same `--out` resumes the run. An item that is done or rejected stays as it is, also when you have changed the pipeline, the settings or its folder. The others start again and reuse their saved calls.
 
-These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.run` that ended with exit code 0, and any step that calls none of the first three and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again on a rerun.
+These calls are saved when they finish: `agent.work`, `verify`, `solve`, a [service](services.md), a `ws.run` that ended with exit code 0, and any step that calls none of the first four and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again on a rerun.
 
 A saved call is reused if the files that it made are still there, and if everything it depends on is the same:
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
-- the harness, model and options of each agent it uses, and the model and options of each LLM.
+- the harness, model and options of each agent it uses, the model and options of each LLM, and the options and the class of each service.
 
 No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `reply_timeout_s` of its solver. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
 A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, a new session starts with them and has the attempts that were left.
+
+A service that was cut off starts anew, or [goes on with what it had written](services.md#when-it-is-interrupted) if it can.
 
 Two options make more again:
 

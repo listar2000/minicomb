@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from itertools import count
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
@@ -237,8 +237,9 @@ class Call:
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
             self.steps |= {*self.saved.steps}
-            start = self.replies[-1]
-            await land_commits(mine, start.base, start.commit)
+            if self.replies:
+                start = self.replies[-1]
+                await land_commits(mine, start.base, start.commit)
         elif self.saved:
             try:
                 result = self._load(self.saved)
@@ -339,7 +340,7 @@ class Call:
                 ) from error
 
     def _versions(self, uses: Iterable[str]) -> dict[str, str | None]:
-        return {table: _version(self.run.settings, table) for table in sorted(uses)}
+        return {table: _version(self.run.plugins, table) for table in sorted(uses)}
 
     def _is_whole(self) -> bool:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
@@ -350,6 +351,18 @@ class Call:
         if self.key:
             self.replies.append(SavedReply(*commits(mine), attempts, text))
             await self._save("cut off")
+
+    async def save_start(self, value: Any) -> None:
+        """Save what the same call needs to go on if it is cut off after this, or None if it has to start anew."""
+        if self.key:
+            await self._save("cut off", value)
+
+    def started(self) -> Any:
+        """What `save_start` saved last, also in an earlier run, or None."""
+        if self.saved and self.saved.outcome == "cut off" and not self.replies:
+            with suppress(LookupError):
+                return self._load(self.saved)
+        return None
 
     async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
         """Save it, and return what a later run gets."""
@@ -492,11 +505,11 @@ class Call:
             return
         if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
             self._write_rest(text)
-        if kind in ("reply_started", "solve_started"):
+        if kind in ("reply_started", "solve_started", "service_started"):
             text = self._new_text(next(self.run.replies))
             _text.set(text)
         self.publish(kind, reply=text.reply, **data)
-        if kind in ("reply_ended", "solve_ended"):
+        if kind in ("reply_ended", "solve_ended", "service_ended"):
             _text.set(self._new_text())
 
     def emit_commit(self, made: Committed) -> None:
@@ -541,12 +554,16 @@ def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _version(settings: Settings, table: str) -> str | None:
+def _version(plugins: Plugins, table: str) -> str | None:
     """A hash of what a saved call depends on in a table such as `agent.writer`, or None if there is none for it."""
     kind, _, name = table.partition(".")
     try:
-        used = settings.agent(name) if kind == "agent" else settings.llm(name)
-    except SettingsError:
+        if kind == "service":
+            service = plugins.get("service", name)
+            options = service.options
+            return _hash([service._source, asdict(options) if is_dataclass(options) else options])
+        used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
+    except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
     return _hash([getattr(used, "harness", None), used.model, used.options])
 

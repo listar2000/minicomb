@@ -157,7 +157,7 @@ Try it again:
   minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
-The first table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Outside a loop, a row is a reply, a `verify` or a `solve`. A step in which nothing of this happened has no number. Time and cost include the judges.
+The first table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Outside a loop, a row is a reply, a `verify`, a `solve` or a [service](services.md). A step in which nothing of this happened has no number. Time and cost include the judges.
 
 The second table has the [versions](glossary.md#version) of the item's files: who or what made each one, and what it added (`+`), changed (`~`) and deleted (`-`). A line such as `painter lands` says when the files of a call came on top of what others had finished beside it. A column `follows` appears if a version does not follow the one above it.
 
@@ -198,7 +198,7 @@ Get its files:
   minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
 ```
 
-`messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials).
+`messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials), and for a service, `service` is that with what it wrote.
 
 ## As JSON
 

@@ -222,6 +222,10 @@ A careful judge finds some small fault in almost everything, so with one point, 
 
 `agent.session(ws)` and `llm.session()` open a session that you drive with `await session.say(...)`. An agent's session takes `sees` and `writes` too, and the workspace has its files after each reply. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
 
+## Services
+
+A service does work outside the item's sandboxes, on a copy of one folder, such as `pictures = await render(ws.at("site"), width=800)`. Its result is saved like that of other calls. [Write a service](services.md) says how to make one.
+
 ## Harbor tasks
 
 `minicomb.harbor` has checks for tasks, as in `until=[valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]`. `valid` only reads the files, so put it first. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks.

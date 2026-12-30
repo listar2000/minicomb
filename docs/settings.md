@@ -8,7 +8,7 @@ A pipeline names its agents, LLMs and sandboxes. The settings say what each name
 agent.default.model = "vercel:your/model"
 ```
 
-`vercel` is a [provider](providers/README.md), a service that has models. You register it once on your machine. What you can choose, and what each choice needs, is in the guides to [providers](providers/README.md), [harnesses](harnesses/README.md) and [sandboxes](sandboxes/README.md).
+`vercel` is a [provider](providers/README.md), which has models. You register it once on your machine. What you can choose, and what each choice needs, is in the guides to [providers](providers/README.md), [harnesses](harnesses/README.md) and [sandboxes](sandboxes/README.md).
 
 This file has all the tables. Leave out what you do not need:
 
@@ -51,6 +51,10 @@ options = { reasoning = { effort = "high" } }  # goes into each request to the m
 url = "https://plans.example.com/v1"
 key_env = "PROXY_KEY"
 
+[service.render]       # a service that the pipeline has
+pass_env = ["RENDER_KEY"]
+options = { url = "https://render.example.com" }
+
 [trials]
 use = "harbor"
 
@@ -65,7 +69,7 @@ On your own computer, minicomb needs about 50 MB of memory, and half a megabyte 
 
 A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]`, `[agent.default]` and `[trials]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
 
-`options` is passed to the plug-in. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
+`options` is passed to the plug-in. For a [service](services.md), it holds what its class asks for. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
 
 `--set agent.judge.model=vercel:some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`, and if they have one with much the same name, `run` asks whether you meant that. In a sandbox table, overriding `image` or `build` replaces the other one.
 
@@ -94,6 +98,7 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company.
 - **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, an agent's table has to say the same as `[sandbox.default]`, because they are one sandbox. With Docker, it may have another image, size or network, but Docker has to answer and to have as many CPUs. A table that only `open_sandbox` names may differ in everything.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. If the service's list leaves a doubt, minicomb asks the model for a word.
+- **A service:** its options lack one that it needs or have one that it does not know, a key that it needs is not in `pass_env`, or the service itself refuses them.
 - **Harbor:** `[trials]` has an option that Harbor does not know, the extra `harbor` is missing, or an agent that only Harbor has needs Docker Compose and it does not work.
 
 What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-items---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.

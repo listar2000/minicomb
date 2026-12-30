@@ -57,7 +57,7 @@ def history_data(record: Record, item: ItemState, history: Parts, now: float) ->
 
 def attempt_data(record: Record, history: Parts, part: Part) -> dict[str, Any]:
     """An attempt with all that its agents did."""
-    kept: dict[str, list[Path]] = {"messages": [], "sessions": [], "trials": []}
+    kept: dict[str, list[Path]] = {"messages": [], "sessions": [], "service": [], "trials": []}
     for name, path in kept_of(record, history, part):
         kept[name].append(path)
     return {"item": history.id, **_plain(part), "kept": _plain(kept)}

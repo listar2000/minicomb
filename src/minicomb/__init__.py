@@ -6,6 +6,7 @@ from minicomb.pipeline.agent import LLM, Agent, Session, Work
 from minicomb.pipeline.checks import Check, CheckResult, Report, check, json_matches, verify
 from minicomb.pipeline.rubric import Rubric
 from minicomb.pipeline.sandbox import open_sandbox
+from minicomb.pipeline.service import Job, Service
 from minicomb.workspace import Ran, Version, Workspace
 
 __all__ = [
@@ -14,11 +15,13 @@ __all__ = [
     "Check",
     "CheckResult",
     "FileProblem",
+    "Job",
     "MinicombError",
     "Ran",
     "Reject",
     "Report",
     "Rubric",
+    "Service",
     "Session",
     "SettingsError",
     "Step",

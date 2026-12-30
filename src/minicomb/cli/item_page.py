@@ -163,6 +163,7 @@ def _found(part: Part) -> Text:
         return Text(in_short(part.problems) + (f"; {', '.join(skipped)} not run" if skipped else ""))
     # Those of a check, such as `oracle_passes`, are what it found out, and not how the attempt went.
     said = [_trials(reply.trials) for reply in part.replies if reply.trials and part.is_reply]
+    said += [reply.told for reply in part.replies if reply.told and part.is_reply]
     if part.passed:
         said.append("passed")
     elif part.outcome and part.number:
@@ -226,6 +227,8 @@ def _reply(reply: Reply, now: float, width: int, *, is_verdict: bool = False) ->
     """What an agent did. A judge ends with its verdict, which is JSON for minicomb. The page has all of it below."""
     lines = _who(reply, now, width)
     lines += [Text(f"  {line}", "dim") for line in paragraphs(reply.message, width - 2)]
+    if reply.told:
+        lines.append(Text(f"  {clean(reply.told)}"))
     if reply.trials:
         lines.append(Text(f"  {_trials(reply.trials)}"))
     lines += _did(reply, now, width, is_verdict=is_verdict)

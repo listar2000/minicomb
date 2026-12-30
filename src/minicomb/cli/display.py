@@ -146,7 +146,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         print("  ".join(parts).rstrip(), flush=True)
 
     def tell(item: ItemState, now: float, *, is_news: bool = True) -> None:
-        change = item.status, tuple(item.steps), item.attempt, item.retries, item.trials, item.trials_ended
+        change = item.status, tuple(item.steps), item.attempt, item.retries, item.trials, item.trials_ended, item.told
         if printed.get(item.id) != change:
             what = _what(state, item, now)
             if (what and is_news) or item.id not in printed:
