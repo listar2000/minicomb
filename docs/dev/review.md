@@ -10,12 +10,12 @@ branch → pull request → CI and reviewer → fixes → both pass → author m
 
 1. Branch from the latest `main`. Name the branch `<area>/<what-it-does>`.
 2. Make one change. If you find something else to fix, note it, or make another pull request.
-3. Before you open the pull request, run the formatter, the linter, the type checker and [all tests](testing.md). Read your own diff once as if someone else wrote it.
+3. Before you ask for a review, run the formatter, the linter, the type checker and [all tests](testing.md). Read your own diff once as if someone else wrote it.
 4. Search the diff and the messages for keys. Include only what was written for this repository or is already public.
 5. Open the pull request with the template. Fill in every section, and keep it short.
 6. Ask for a review from an agent that has not worked on the change. Give it the pull request's number and the [reviewer's instructions](../../.agents/skills/review-branch/SKILL.md), and nothing else. Do not explain or defend the change: if the diff and its description don't make sense alone, that is a finding.
 
-All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. The reviewer can be an agent of your own team, wherever it runs.
+All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. Mark it ready (`gh pr ready N`) before you merge it. The reviewer can be an agent of your own team, wherever it runs.
 
 Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If you and the reviewer still disagree after two rounds, ask the maintainer.
 
@@ -59,7 +59,7 @@ When a check fails, find out why. Do not rerun it hoping for a pass. A test that
 
 The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
 
-When merging, leave links and comments that only concern the author's tools out of the commit message, but keep an approval line, because CI on `main` reads it:
+When merging, leave links and comments that only concern the author's tools out of the commit message, but keep an approval line, so that `main` shows who approved:
 
 ```sh
 gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
