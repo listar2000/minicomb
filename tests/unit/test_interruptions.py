@@ -282,7 +282,7 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     while broken < breaks:
         items += 1
         world = new_world(items)
-        while not has_ended(world):
+        while not has_ended(world) or open_record(world.out).machines():  # The next run stops a machine that is left.
             go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s))
         broken += check_work(world)
         assert world.outcomes()["item"] == whole, (seed, items)

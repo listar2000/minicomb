@@ -93,11 +93,13 @@ def grade(example, monkeypatch):
     return importlib.import_module("grade")
 
 
-def author(turn, request=REQUEST, memo=MEMO, penalty=-6):
-    turn.write("task/instruction.md", request)
-    turn.write("task/environment/files/claims.csv", LEDGER)
-    turn.write("task/solution/deliverables/memo.md", memo)
-    turn.write("task/tests/rubric.json", rubric(penalty))
+def draft(request=REQUEST, memo=MEMO, penalty=-6):
+    return {
+        "task/instruction.md": request,
+        "task/environment/files/claims.csv": LEDGER,
+        "task/solution/deliverables/memo.md": memo,
+        "task/tests/rubric.json": rubric(penalty),
+    }
 
 
 async def test_office_work_goes_from_a_document_to_a_proven_task(world, example, grade, monkeypatch):
@@ -118,15 +120,15 @@ async def test_office_work_goes_from_a_document_to_a_proven_task(world, example,
     world.llm("writer", ["Check the refunds against the ledger."])
 
     def write(turn):
-        author(turn)
-        turn.write("task/environment/files/Board_resolution.md", "Refunds need two signatures.")  # a "solution"? No.
-        turn.write("task/solution/notes.txt", "Mind the south branch.")
-        first_chat = turn.chat == 1
-        turn.write("task/tests/grade.py", "print(1)" if first_chat and turn.number == 1 else GRADER)
-        if first_chat and turn.number == 2:
-            author(turn, request=REQUEST.replace("matters", "is graded"), penalty=6)
-        if first_chat and turn.number == 3:
-            author(turn, request=REQUEST + "I expect 2,000.75.", memo=MEMO.replace("2,000.75", "2,100.75"))
+        files = draft()
+        if (turn.chat, turn.number) == (1, 1):
+            files = draft(request=REQUEST.replace("matters", "is graded"), penalty=6)
+            files |= {"task/tests/grade.py": "print(1)", f"task/environment/files/{ITEM['seed']}": "Nothing."}
+        if (turn.chat, turn.number) == (1, 2):
+            files = draft(request=REQUEST + "I expect 2,000.75.", memo=MEMO.replace("2,000.75", "2,100.75"))
+        files["task/environment/files/Board_resolution.md"] = "Refunds need two signatures."  # a "solution"? No.
+        for name, text in files.items():
+            turn.write(name, text)
 
     def judge(turn):
         points = 2 if len(world.turns("judge")) == 1 else 4
@@ -141,7 +143,7 @@ async def test_office_work_goes_from_a_document_to_a_proven_task(world, example,
     def attack(turn):
         assert not turn.exists("task/solution") and not turn.exists("text/deliverables")
         if "how.md" in turn.message:
-            repaired = len(world.turns("author")) > 6
+            repaired = len(world.turns("author")) > 5
             turn.write(
                 "handed_in/memo.md",
                 "Working note. The refund is $2,000.75, 60 percent." + " north branch" * (not repaired),
@@ -167,17 +169,17 @@ async def test_office_work_goes_from_a_document_to_a_proven_task(world, example,
     assert item.status == "done", (item.reason, item.problems)
     assert item.value == {"deliverables": ["memo.md"], "pass_rate": pytest.approx(2 / 3)}
     after = [turn.message for turn in world.turns("author")][1:]
-    assert len(after) == 6
-    assert "grade.py was changed" in after[0]
-    for told in ("says 'graded'", "has no penalty"):
-        assert told in after[1]
+    assert len(after) == 5
+    for told in ("says 'graded'", "has no penalty", "task/tests/grade.py", ITEM["seed"]):
+        assert told in after[0]
     for told in ("total is not found in the golden deliverables", "says 2,000.75"):
-        assert told in after[2]
-    assert "Too easy." in after[3]
-    assert after[4].count("wrong_answer") == 2 and "Off by ten." in after[4]
-    assert "gives 100% of the points to work that does not serve the purpose" in after[5]
-    assert "Only the figures." in after[5]
-    assert "task/solution/notes.txt" not in item.files
+        assert told in after[1]
+    assert "Too easy." in after[2]
+    assert after[3].count("wrong_answer") == 2 and "Off by ten." in after[3]
+    assert "gives 100% of the points to work that does not serve the purpose" in after[4]
+    assert "Only the figures." in after[4]
+    assert item.files["task/tests/grade.py"] == GRADER
+    assert item.files[f"task/environment/files/{ITEM['seed']}"] == SEED
     assert tomllib.loads(item.files["task/task.toml"])["verifier"]["env"] == {
         "JUDGE": "openai/grader/1",
         "OPENAI_BASE_URL": "https://models.example/v1",
@@ -235,10 +237,10 @@ async def test_a_document_has_to_be_there_and_to_fit(world, example):
 async def test_the_gate_refuses(world, example, changed, told):
     @step
     async def gate(ws):
-        example.lay_out(ws, ITEM["seed"], MODEL_THAT_GRADES)
-        author(SimpleNamespace(write=ws.write))
-        for name, text in changed.items():
-            ws.remove(name) if text is None else ws.write(name, text)
+        await example.lay_out(ws, ITEM["seed"], MODEL_THAT_GRADES)
+        for name, text in (draft() | changed).items():
+            if text is not None:
+                await ws.write(name, text)
         checks = [example.two_to_five_references.bind(seed=ITEM["seed"]), example.request_reads_like_one]
         checks += [example.rubric_is_weighted.bind(facts=1 / 3), example.every_file_opens]
         problems = (await verify(ws, [tuple(checks)])).problems

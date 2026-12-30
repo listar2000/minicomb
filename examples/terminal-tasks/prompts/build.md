@@ -2,7 +2,7 @@
 
 Build the terminal task that `spec.md` describes, in `task/`. An AI agent will solve it, and it sees only the instruction and the container.
 
-Some files are ready, and you must not change them: `spec.md`, `task/SOURCE.md`, `task/task.toml` with the limits, and `task/tests/test.sh`, which runs your tests and writes the reward, 1 if all of them pass. `task/environment/Dockerfile` is a beginning, so extend it.
+Some files are ready: `task/SOURCE.md`, `task/task.toml` with the limits, and `task/tests/test.sh`, which runs your tests and writes the reward, 1 if all of them pass. `task/environment/Dockerfile` is a beginning, so extend it.
 
 Write in this order:
 
@@ -13,7 +13,7 @@ Write in this order:
 
 Your own machine has the same Ubuntu, and you are root. So try things before you stop: put the files where the Dockerfile would put them, see the problem, run the tests and see them fail, run your solution, and see them pass. After your turn, a new container is built, once with your solution and once with one that does nothing, and you hear what happened.
 
-If what you hear asks for more than `spec.md` has, change the task and leave `spec.md` as it is. This message may end with what a judge found in `spec.md`. Settle each point: say it in the instruction, let the machine show it, or do not test it.
+If what you hear asks for more than `spec.md` has, change the task. This message may end with what a judge found in `spec.md`. Settle each point: say it in the instruction, let the machine show it, or do not test it.
 
 ## The container
 
