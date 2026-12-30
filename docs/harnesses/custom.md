@@ -57,9 +57,10 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 
 ## What minicomb does for you
 
-- **The program.** It runs `install` once for each image and keeps the result, starts `run` for each turn, and stops it when the turn takes too long.
+- **The program.** It runs `install` once for each image and keeps the result, starts `run` for each turn, and stops it when the turn takes too long. When a turn ends, no process of it stays.
 - **The chat.** It puts `$MEMORY` back when a turn fails, so that the chat forgets that turn.
-- **The files.** It puts the workspace in `/workspace` before each turn, and copies it back afterwards. It runs the checks, and sends the problems as the next message. A very long list of them is in the folder `/problems`, and what the pipeline passes as `reading` is in `/reading`, so let the agent read files outside its working folder.
+- **The files.** What the agent `sees` is in `/workspace`, and minicomb keeps what it `writes` after each turn. It runs the checks, and sends the problems as the next message. A very long list of them is in the folder `/problems`, and what the pipeline passes as `reading` is in `/reading`, so let the agent read files outside its working folder.
+- **Other agents.** Several of an item may work in one sandbox at once, but each finds only its own files, processes, ports and temporary files. So your scripts may use any port or folder.
 - **The settings.** It hands `run` the agent's model and `options`, and the address and key of its provider. For a program that knows some services by itself, `$MODEL_PROVIDER` is `vercel` or `bedrock`, and `$MODEL_REGION` the region of `bedrock`.
 - **The keys.** The variables that [`pass_env`](../settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
 - **The network.** The host of `$MODEL_URL` can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).

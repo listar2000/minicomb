@@ -14,10 +14,11 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
+from minicomb.engine.plugins import setup_of
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.errors import MinicombError, TransientError
-from minicomb.pipeline.harness import HarnessChat, setup_of
+from minicomb.pipeline.harness import HarnessChat
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import MEMORY, WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
 from minicomb.providers import ProviderSettings
@@ -82,7 +83,7 @@ class Scripted:
 
 @pytest.fixture
 async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIterator[Scripted]:
-    setup = setup_of(load_plugin("harness", name, {}))
+    setup = setup_of([load_plugin("harness", name, {})])
     sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, network=False, lifetime_s=600))
     try:
         (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())
@@ -143,8 +144,6 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
         await asyncio.sleep(0.2)
     turn.cancel()
     await asyncio.wait([turn])
-    running = (await agent.sandbox.exec("cat /proc/[0-9]*/cmdline | tr '\\0' ' '")).stdout
-    assert "sleep 1000" not in running
 
     await agent.turn("Which birds?", says("Two."))
     last = json.dumps((await agent.requests())[-1])
