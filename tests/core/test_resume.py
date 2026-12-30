@@ -10,7 +10,7 @@ import sys
 from asyncio import gather
 from dataclasses import dataclass
 
-from minicomb import LLM, Agent, Reject, Workspace, check, step, verify
+from minicomb import LLM, Agent, Reject, Version, check, step, verify
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
 from tests.support.fakes import FakeHarness
@@ -29,11 +29,11 @@ class Bug:
 
 
 def research_then_write(bug=None):
-    @step(makes="facts.md")
+    @step(writes="facts.md")
     async def research(ws):
         await Agent("scout").work(ws, "Collect facts in facts.md.")
 
-    @step(makes="page.md")
+    @step(writes="page.md")
     async def write(ws):
         await Agent("writer").work(ws, "Write page.md.")
 
@@ -57,6 +57,10 @@ from pathlib import Path
 from {__name__} import research_then_write, scout
 from tests.support.world import World
 
+if sys.argv[2] == "machine":
+    import minicomb.engine.item
+    from tests.support.machine import history_for
+    minicomb.engine.item.history_for = history_for
 world = World(Path(sys.argv[1]))
 world.agent("scout", scout)
 world.agent("writer", lambda turn: os._exit(7))
@@ -66,7 +70,8 @@ asyncio.run(world.run_one(research_then_write()))
 
 async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
-    killed = subprocess.run([sys.executable, "-c", KILLED_RUN, str(world.folder)], env=environment, timeout=20)
+    command = [sys.executable, "-c", KILLED_RUN, world.folder, world.history]
+    killed = subprocess.run(command, env=environment, timeout=20)
     assert killed.returncode == 7, "the process died while the writer worked"
     assert not open_record(world.out).live
     with (world.out / "events.jsonl").open("a") as events:
@@ -119,7 +124,7 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     @step
     async def pipeline(ws):
         logs = ws.fork()
-        logs.write("one.log", now["log"])
+        await logs.write("one.log", now["log"])
         await Agent("writer").work(ws, now["prompt"], until=[now["good"]], reading={"logs": logs})
         await now["measure"](ws, now["unit"])
         raise ValueError("a bug that nobody repairs, so the item runs every time")
@@ -164,6 +169,59 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     assert await calls_with(topic="Snow") == (9, 5)
 
 
+async def test_a_call_does_not_depend_on_files_that_it_says_it_does_not_see(world):
+    now = {}
+
+    @check(sees="page.md")
+    def finished(ws):
+        ws.read("page.md")
+
+    @check
+    def sees_everything(ws):
+        ws.read("page.md")
+
+    @step
+    async def pipeline(ws):
+        await ws.write("log.md", now["log"])
+        await ws.write("topic.md", now["topic"])
+        for name, good in [("narrow", finished), ("wide", sees_everything)]:
+            await Agent(name).work(ws.fork(), "Write page.md.", sees="topic.md", writes="page.md", until=[good])
+        raise ValueError("a bug that nobody repairs, so the item runs every time")
+
+    async def turns_with(**change):
+        now.update(change)
+        await world.run_one(pipeline)
+        return len(world.turns("narrow")), len(world.turns("wide"))
+
+    for name in ("narrow", "wide"):
+        world.agent(name, lambda turn: turn.write("page.md", "Page."))
+    assert await turns_with(log="One.", topic="Rain") == (1, 1)
+    assert await turns_with() == (1, 1)
+    assert await turns_with(log="Two.") == (1, 2), "a check that may read everything may judge otherwise now"
+    assert await turns_with(topic="Snow") == (2, 3)
+
+
+async def test_a_command_that_succeeded_is_not_run_again(world):
+    bug = Bug()
+    log = world.folder / "commands.log"
+
+    @step
+    async def pipeline(ws):
+        build = "echo build >> $LOG; echo $RANDOM$RANDOM$RANDOM > built.txt"
+        assert (await ws.run(build, writes="built.txt", env={"LOG": str(log)})).exit_code == 0
+        assert (await ws.run("echo test >> $LOG; exit 1", env={"LOG": str(log)})).exit_code == 1
+        await Agent("writer").work(ws, "Write page.md.")
+        bug.strike()
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Page."))
+    await world.run_one(pipeline)
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    assert sorted(log.read_text().split()) == ["build", "test", "test"]
+    assert len(world.turns("writer")) == 1, "a build differs each time, and everything after it depends on it"
+
+
 async def test_the_same_call_made_twice_is_two_calls(world):
     bug = Bug()
     drafts = []
@@ -176,7 +234,7 @@ async def test_the_same_call_made_twice_is_two_calls(world):
     async def pipeline(ws):
         forks = [ws.fork() for _ in range(3)]
         await gather(*(draft(fork) for fork in forks))
-        drafts.append([fork.read("draft.md") for fork in forks])
+        drafts.append([await fork.read("draft.md") for fork in forks])
         bug.strike()
 
     world.agent("writer", lambda turn: turn.write("draft.md", f"Draft {turn.chat}"))
@@ -202,7 +260,7 @@ async def test_a_rejection_that_was_caught_is_raised_again(world):
         try:
             await Agent("poet").work(ws, "Write a poem in draft.md.", until=[rhymes], attempts=2)
         except Reject as rejection:
-            ws.adopt(rejection.workspace, "draft.md")
+            await ws.copy("draft.md", of=rejection.version)
             problems = list(rejection.problems)
         bug.strike()
         return problems
@@ -294,7 +352,7 @@ async def test_redo_starts_the_items_that_called_the_step_again_even_when_done(w
     @step
     async def pipeline(ws):
         await research(ws)
-        if ws.exists("wanted"):
+        if await ws.exists("wanted"):
             await write(ws)
 
     world.agent("scout", scout)
@@ -332,7 +390,7 @@ async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
     @step
     async def pipeline(ws):
         await verify(ws, [linked])
-        if ws.exists("ticket"):
+        if await ws.exists("ticket"):
             await visit(ws)
         else:
             (await verify(ws, [published])).require()
@@ -352,7 +410,7 @@ async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
 @dataclass(frozen=True)
 class Draft:
     size: float
-    files: Workspace
+    files: Version
 
 
 async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(world):
@@ -366,8 +424,8 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
     async def measure(ws, writer, rule, sizes):
         await writer.chat(ws).say("Write measured.md.")
         fork = ws.fork()
-        fork.write("draft.md", "Draft.")
-        return "cm", [Draft(size, fork) for size in sizes]
+        await fork.write("draft.md", "Draft.")
+        return "cm", [Draft(size, fork.version) for size in sizes]
 
     @step
     async def pipeline(ws):
@@ -376,7 +434,7 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
         assert isinstance(measured, tuple)
         unit, (first, second) = measured
         assert unit == "cm" and isinstance(second, Draft)
-        return [first.size, second.size, second.files.files(), ws.files()]
+        return [first.size, second.size, await second.files.files(), await ws.files()]
 
     world.agent("writer", lambda turn: turn.write("measured.md", "Yes."))
     await world.run_one(pipeline)
@@ -400,7 +458,7 @@ async def test_verify_and_solve_are_saved_too(world):
         report = await verify(ws, [tidy])
         trials = await solve(ws, Agent("solver"), times=2)
         bug.strike()
-        return [report.problems[0], trials.pass_rate, trials.logs.read("trial-2/reward.txt")]
+        return [report.problems[0], trials.pass_rate, await trials.logs.read("trial-2/reward.txt")]
 
     world.agent("solver")
     world.trials([1, 1, 1, 0])
