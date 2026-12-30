@@ -96,7 +96,7 @@ class Service[O](ABC):
         if "__init__" in cls.__dict__:
             raise TypeError(f"{cls.__name__} cannot have an `__init__`: the settings are not known yet; use `check`")
         _, *taken = signature(cls.run).parameters.values()
-        if "run" in cls.__dict__ and (not taken or taken[0].kind not in _BY_PLACE):
+        if not taken or taken[0].kind not in _BY_PLACE:
             raise TypeError(f"`run` of {cls.__name__} needs a name for the job, as in `async def run(self, job)`")
         kinds = [get_args(base)[0] for base in get_original_bases(cls) if get_origin(base) is Service]
         if not kinds and not hasattr(cls, "_kind"):
