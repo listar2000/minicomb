@@ -7,7 +7,9 @@ row says what comes out in plain words, so it checks the model of the rules as w
 from __future__ import annotations
 
 import asyncio
+import shlex
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,10 +17,10 @@ import pytest
 import pytest_asyncio
 
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write, new_id
-from minicomb.errors import FileProblem
+from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
-from tests.support.twice import KEY, Item, Maker, View, lay_out, look_at, tree
+from tests.support.twice import KEY, LEFT, Item, Maker, View, cut_off, lay_out, left_running, look_at, tree
 
 type Files = Mapping[str, str | File | Link]
 
@@ -244,21 +246,74 @@ async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_
     await view.close()
 
 
-async def test_a_turn_ends_with_its_processes(shared, tmp_path):
-    """W1 and C1: a process that goes on writing changes neither the commit nor what the next turn finds."""
+@pytest.mark.parametrize("way", ["commit", "move", "close", "too long", "cancelled"])
+async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way):
+    """W10: what a turn left running changes neither the commit nor what the next turn finds, and all else goes on."""
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
-    view = await shared.open(at, writes=("d/",))
-    # They end by themselves after a while, in case nobody ends them.
-    loop = "while [ $SECONDS -lt 20 ]; do i=$((i+1)); for f in d/a d/n$((i%50)) b c; do echo $i > $f; done; done"
-    await view.do(f"({loop}) > /dev/null 2>&1 & (setsid bash -c '{loop}' &) > /dev/null 2>&1; sleep 0.3")
-    told = await view.view.commit(new_id())
-    first = await shared.history.files(told.commit)
-    seen = await view.look()
-    await asyncio.sleep(0.3)
-    assert await shared.history.files(told.commit) == first, "the commit went on changing"
-    assert await view.look() == seen, "a process outlived its turn"
-    assert seen["b"] == File(b"2")
-    assert {file.name for file in first} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
+    view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
+    mark = f"left-{new_id()}"
+    await other.do(left_running("echo $((++i)) > ticks", "in the background"))
+    for number, how in enumerate(LEFT):
+        act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
+        await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
+    before = await view.look()
+    await view.do("sleep 0.3")
+    now = await view.look()
+    assert all(before[name] != now[name] for name in map("c{}".format, range(len(LEFT)))), "this tests nothing"
+    stranger = asyncio.create_task(maker.outside(shared.history, "exec sleep 60"))
+    try:
+        await asyncio.sleep(0.2)
+        match way:
+            case "commit":
+                told = await view.view.commit(new_id())
+                files = await shared.history.files(told.commit)
+            case "move":
+                await view.view.move(at)
+            case "close":
+                await view.close()
+            case "too long":
+                assert (await view.view.exec("sleep 60", timeout_s=0.5)).exit_code == 124
+            case "cancelled":
+                await cut_off(view.view.exec("sleep 60"), after=0.5)
+        # Many looks, because one that forks without pause is easy to miss.
+        looks = f"for n in {{1..30}}; do ps -e -o args; done | grep '[l]{mark[1:]}'; true"
+        left = await maker.outside(shared.history, f"bash -c {shlex.quote(looks)}")
+        assert not left, "a process outlived its box"
+        if way != "close":
+            seen = await view.look()
+            await asyncio.sleep(0.3)
+            assert await view.look() == seen, "a process outlived its box"
+            assert {"d/a", "b"} <= seen.keys(), "the files did not stay"
+        if way == "commit":
+            assert await shared.history.files(told.commit) == files, "the commit went on changing"
+            assert seen["b"] == File(b"2")
+            assert {file.name for file in files} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
+        ticks = (await other.do("cat ticks; sleep 0.3; cat ticks")).stdout.split()
+        assert len(set(ticks)) == 2, "a process of another view ended"
+        assert not stranger.done(), "a process that belongs to no view ended"
+    finally:
+        await cut_off(stranger)
+    await view.close()
+    await other.close()
+
+
+@pytest.mark.parametrize("way", ["too long", "cancelled"])
+async def test_a_command_that_is_cut_off_ends_the_others_of_its_turn(shared, tmp_path, way):
+    """W10. How the others end is left open, but not that they succeed."""
+    view = await shared.open(await commit_of(shared, {}, tmp_path), writes=None)
+    await view.do("echo 1 > a")
+    other = asyncio.create_task(view.view.exec("echo 2 > b; sleep 60"))
+    await view.do("until [ -s b ]; do sleep 0.05; done")
+    slow = view.view.exec("echo 3 > c; sleep 60", timeout_s=1 if way == "too long" else None)
+    if way == "too long":
+        assert (await slow).exit_code == 124
+    else:
+        await cut_off(slow, after=1)
+    with suppress(TransientError):
+        assert (await asyncio.wait_for(other, 10)).exit_code != 0
+    await view.do("echo 4 > d")
+    assert await view.look() == tree({"a": "1\n", "b": "2\n", "c": "3\n", "d": "4\n"})
+    await view.end_turn()
     await view.close()
 
 
@@ -726,7 +781,7 @@ async def test_a_view_keeps_its_system_until_it_is_closed(maker, shared, tmp_pat
     await later.close()
 
 
-async def test_the_commands_of_one_view_meet(maker, shared, tmp_path):
+async def test_the_commands_of_one_turn_meet(maker, shared, tmp_path):
     """S7."""
     needs_a_system(maker)
     view = await shared.open(await commit_of(shared, {"a": "1"}, tmp_path), writes=None)

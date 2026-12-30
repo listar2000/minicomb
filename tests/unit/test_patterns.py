@@ -43,6 +43,7 @@ def test_patterns_mean_what_the_rules_say():
             assert patterns.leads_to(one, folder) or not into, f"{one} covers {into}"
         outside = patterns.below("x/a", one)
         assert {name for name in NAMES if patterns.covers(outside, f"x/a/{name}")} == ours, one
+        assert not any(patterns.covers(outside, name) for name in ("y", "x/b", "x/ab", "y/x/a/b")), one
         if patterns.within(one, other) is None:
             # Who names a file that a pattern covers does not mean a folder of that name.
             plain = {name for name in patterns.names_in(one) if model.covers(other, name)}
