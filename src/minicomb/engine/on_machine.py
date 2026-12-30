@@ -302,7 +302,8 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> 
     left = {name: file for name, file in shown.items() if name not in gone}
     for name in made - kept:  # Of what only this view has, nobody needs to know the content.
         left[name] = File(name, *(content_of(Path(up, name)) if name in shown else (0, "")))
-    left.update(MC.take_in(Path(up), secrets, sorted(kept)))
+    # In a privileged view, a device that the turn left, such as one of `losetup`, may still write to its files.
+    left.update(MC.take_in(Path(up), secrets, sorted(kept), is_in_use=now["privileged"]))
     turn = trees.sort_turn(before, shown, writes, left, others, secrets)
     changed = trees.difference(before, turn.files)
     if changed:

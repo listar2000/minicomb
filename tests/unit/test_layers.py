@@ -459,6 +459,17 @@ async def test_a_privileged_view_can_do_what_docker_needs(view):
     assert not Path(f"/sys/fs/cgroup/mc/{free.id}").exists()
 
 
+async def test_a_device_that_a_privileged_view_leaves_does_not_change_a_commit(view):
+    """C1. Linux has one list of such devices, so they do not end with a box."""
+    free = await view.history.open((await view.commit(new_id())).commit, ViewSpec(writes=None, privileged=True))
+    device = "mknod /dev/loop7 b 7 7; "
+    await free.exec(f"{device} truncate -s 1M image; losetup /dev/loop7 image")
+    commit = (await free.commit(new_id())).commit
+    await free.exec(f"{device} echo changed > /dev/loop7; sync; losetup -d /dev/loop7")
+    other = await view.history.open(commit, ViewSpec())
+    assert (await other.exec("head -c 7 image | tr -d '\\0'")).stdout == ""
+
+
 async def test_a_command_may_kill_every_other_process_of_its_box(view):
     """S7."""
     ended = await view.exec("sleep 100 & pkill sleep; kill -9 -1; sleep 1; echo goes on", timeout_s=20)
