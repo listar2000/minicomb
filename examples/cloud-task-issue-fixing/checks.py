@@ -11,6 +11,8 @@ from minicomb import Agent, Check, Rubric, Workspace, check, json_matches, verif
 from minicomb.harbor import noop_fails, oracle_passes, solution_fails, valid
 
 EMULATORS = Path(__file__).parent / "emulators"
+TASK_FORMAT = "1.4"
+"""The version of Harbor's task format that every task has."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ def hygiene(ws: Workspace, timeout_s: int, emulator: str) -> Iterator[str]:
     except tomllib.TOMLDecodeError as error:
         yield f"task/task.toml: {error}"
         return
+    if (version := config.get("schema_version")) != TASK_FORMAT:
+        yield f"task/task.toml: schema_version must be {TASK_FORMAT!r}, the format of environment.md; found {version!r}"
     name = _table(config, "task").get("name")
     if not isinstance(name, str) or not name.strip():
         yield (
