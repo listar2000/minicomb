@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import stat
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -565,6 +566,85 @@ WAYS = {
 }
 
 
+async def test_of_a_mode_only_whether_it_is_executable_is_kept(shared, tmp_path):
+    """W6, for files from this computer and for those that a turn left."""
+    lay_out(tree({"a": "1", "b": RUN, "c": "2"}), tmp_path / "given")
+    (tmp_path / "given" / "a").chmod(0o600)
+    (tmp_path / "given" / "b").chmod(0o711)
+    at = await shared.change(next(iter(shared.trees)), Bring(tmp_path / "given", "."))
+    view = await shared.open(at, writes=("d", "e"))
+    await view.do("echo 1 > d; chmod 604 d; echo 1 > e; chmod 4750 e; chmod 666 c")
+    end = await view.end_turn()
+    modes = "644 a\n755 b\n644 c\n644 d\n755 e\n"
+    later = await shared.open(end)
+    assert (await later.do("stat -c '%a %n' *")).stdout == modes
+    await view.close()
+    await later.close()
+    to = tmp_path / "to"
+    to.mkdir()
+    await shared.history.fetch(end, None, to)
+    assert "".join(f"{stat.S_IMODE(path.stat().st_mode):o} {path.name}\n" for path in sorted(to.iterdir())) == modes
+
+
+def build(out: str = "out") -> str:
+    """What `make` does: it compares times."""
+    return f"if [ a -nt {out} ]; then cat a > {out}; fi; cat {out}"
+
+
+@pytest.mark.parametrize("by", ["a turn", "a change"])
+async def test_a_build_notices_that_an_older_content_is_back(shared, tmp_path, by):
+    """W6, also where equal contents are kept only once."""
+    view = await shared.open(await commit_of(shared, {"a": "0"}, tmp_path / "given"), writes=None)
+    for content in "12":
+        assert (await view.do(f"echo -n {content} > a; {build()}")).stdout == content
+        await view.end_turn()
+    if by == "a turn":
+        await view.do("echo -n 1 > a")
+        await view.end_turn()
+    else:
+        await view.move(await shared.change(view.commit, Write("a", b"1")))
+    for each in (view, await shared.open(view.commit, writes=None)):
+        assert (await each.do(build())).stdout == "1"
+        await each.close()
+
+
+@pytest.mark.parametrize("out", ["out", "/memory/out"])
+@pytest.mark.parametrize("by", ["another view", "being put back", "a move in the turn"])
+async def test_a_build_notices_what_its_view_did_not_write(shared, tmp_path, by, out):
+    """W8: what it built from another content stays in the view, and may be newer than what comes."""
+    at, make = await commit_of(shared, {"a": "0"}, tmp_path / "given"), f"mkdir -p /memory; {build(out)}"
+    other, view = await shared.open(at, writes=None), await shared.open(at)
+    await other.do("echo -n 1 > a")
+    end = await other.end_turn()
+    if by == "another view":
+        assert (await view.do(make)).stdout == "0"
+        await view.end_turn()
+        await view.move(end)
+        assert (await view.do(make)).stdout == "1"
+    else:
+        assert (await view.do(f"echo -n 5 > a; {make}")).stdout == "5"
+        await (view.end_turn() if by == "being put back" else view.view.move(at))
+        assert (await view.do(make)).stdout == "0"
+    await other.close()
+    await view.close()
+
+
+async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
+    """W8: so that nothing is built again without need, also when only its mode changed."""
+    at = await commit_of(shared, {"a": "0"}, tmp_path / "given")
+    other, view = await shared.open(at, writes=None), await shared.open(at)
+    await other.do("chmod +x a; echo 1 > b")
+    end = await other.end_turn()
+    looks = [(await view.do("stat -c %y a")).stdout]
+    for to in (at, end):
+        await view.view.commit(new_id())
+        await view.view.move(to)
+        looks.append((await view.do("stat -c %y a")).stdout)
+    assert len(set(looks)) == 1, looks
+    await other.close()
+    await view.close()
+
+
 @pytest.mark.parametrize("way", WAYS)
 async def test_what_a_turn_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path, way):
     """C1 and S4, however commits and views share what is the same in them."""
@@ -819,9 +899,8 @@ async def _a_round(item: Item, view: View, number: int) -> None:
 
 async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     """F1, F4 and F7."""
-    if maker.lose is None:
-        pytest.skip("this history has no machine that can be lost")
-    item = Item(await maker.make(tmp_path / "record"))
+    lost = asyncio.Event()
+    item = Item(await maker.make(tmp_path / "record", on_lost=lambda why: lost.set()))
     first = await item.begin(tree({"a": "1"}))
     made_here = await item.change(first, Write("b", b"2"))
     view = await item.open(made_here, writes=None)
@@ -830,13 +909,14 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
         await view.end_turn()
     waiting = [asyncio.create_task(view.view.exec("sleep 60"))]
     await asyncio.sleep(0.2)
-    saved = await maker.lose(item.history)
-    waiting += [asyncio.create_task(each) for each in (item.history.read(view.commit, "a"), view.view.commit(new_id()))]
-    done, _ = await asyncio.wait(waiting, timeout=3)
+    save_began = await maker.lose(item.history)
+    waiting += [asyncio.create_task(view.view.commit(new_id()))]
+    await asyncio.wait_for(lost.wait(), 60)
+    waiting += [asyncio.create_task(item.history.read(view.commit, "a"))]
+    done, _ = await asyncio.wait(waiting, timeout=1)
     assert not done, f"F4: a call on a lost machine gave an answer: {done}"
-    await asyncio.wait_for(item.history.close(), 10)
-    for task in waiting:
-        task.cancel()
+    waiting[0].cancel()  # The others are carried to their end, so they hear only of the closing.
+    await asyncio.wait_for(item.history.close(), 30)
     ended = await asyncio.wait_for(asyncio.gather(*waiting, return_exceptions=True), 10)
     assert all(isinstance(each, asyncio.CancelledError) for each in ended), ended
 
@@ -844,7 +924,7 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     assert await item.begin(tree({"a": "1"})) == first
     here = dict(zip(item.trees, await item.history.has(list(item.trees)), strict=True))
     assert here[first] and here[made_here], "F7: what was made on this computer is gone"
-    assert all(here[commit] for commit in saved if commit in here), "a commit that the save held is gone"
+    assert all(here[commit] for commit, at in item.seen.items() if at < save_began - 1), "F1: a saved commit is gone"
     for commit in (commit for commit, is_there in here.items() if is_there):
         await item.check(commit)
         again = await item.open(commit, writes=None)
@@ -856,8 +936,6 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
 
 async def test_a_machine_that_is_lost_at_once_takes_nothing_with_it(maker, tmp_path):
     """F7: no save has them yet."""
-    if maker.lose is None:
-        pytest.skip("this history has no machine that can be lost")
     item = Item(await maker.make(tmp_path / "record"))
     made = [await item.begin(tree(D))]
     made += [await item.change(made[0], Write("c", b"3")), await item.change(made[0], Remove(("d/a",)))]
