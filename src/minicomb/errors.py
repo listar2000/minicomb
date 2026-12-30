@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from minicomb.workspace import Workspace
+    from minicomb.workspace import Version
 
 
 class MinicombError(Exception):
@@ -18,16 +18,16 @@ class MinicombError(Exception):
 class Reject(MinicombError):
     """Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
 
-    `problems` are the problems still open, if checks found any. `workspace` holds the last attempt's files when
-    a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
+    `problems` are the problems still open, if checks found any. `version` has the files of the last attempt when a loop
+    ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
     """
 
-    def __init__(self, reason: str, *, problems: Sequence[str] = (), workspace: Workspace | None = None) -> None:
+    def __init__(self, reason: str, *, problems: Sequence[str] = (), version: Version | None = None) -> None:
         # `str`, because `raise Reject(error)` is an easy slip.
         self.reason = str(reason)
         super().__init__(self.reason)
         self.problems = tuple(map(str, problems))
-        self.workspace = workspace
+        self.version = version
 
 
 class FileProblem(Reject):
@@ -54,7 +54,8 @@ class SettingsError(MinicombError):
 
 
 class WorkspaceBusy(MinicombError):
-    """Two calls tried to change one workspace, or a folder in it, at the same time. Give each its own fork."""
+    """Two calls that run at the same time may change the same file, or did. Say with `writes` what each of them writes,
+    or give each its own fork."""
 
 
 def closest(name: str, known: Iterable[str]) -> str | None:
