@@ -198,21 +198,28 @@ class View:
     async def check(self) -> None:
         """Compare what the view shows."""
         before = self.folders
-        found, expected = await self.look(), self.model.shown()
+        found = await self.look()
         for name in self.writers.keys() & found.keys() & self.model.beside.keys():
-            self.model.beside[name] = expected[name] = check_written(self.writers[name], found[name])
+            self.model.beside[name] = check_written(self.writers[name], found[name])
         self.writers = {}
-        for name, what in list(self.model.beside.items()):
-            # The rules leave open whether the next turn finds a pipe, and a key in a file that is in no commit.
-            if isinstance(what, Pipe) and name not in found:
-                del self.model.beside[name], expected[name]
-            elif found.get(name) == cleaned({name: what}).get(name):
-                self.model.beside[name] = expected[name] = found[name]
+        self._leave_open(found)
+        expected = self.model.shown()
         assert found == expected, f"the view differs in (found, expected): {both(found, expected)}"
         known = before | {folder for name in found for folder in model.around(name)}
         patterns = (self.model.sees, self.model.writes, self.model.evidence)
         leaked = {f for f in self.folders - known if not any(model.covers(each, f) for each in patterns)}
         assert not leaked, f"the view gives away the names of folders that it does not show: {leaked}"
+
+    def _leave_open(self, found: Tree) -> None:
+        """The rules do not say whether the next turn finds a pipe, or a key in a file that is in no commit."""
+        for name, what in list(self.model.beside.items()):
+            ((without_key, cleaned_what),) = model.without(KEY.encode(), {name: what}).items()
+            here = name if name in found else without_key
+            if here in found and found[here] in (what, cleaned_what):
+                del self.model.beside[name]
+                self.model.beside[here] = found[here]
+            elif isinstance(what, Pipe) and here not in found:
+                del self.model.beside[name]
 
     async def end_turn(self) -> CommitId:
         """End the turn and compare the commit, the names, and what the next turn finds."""
@@ -225,9 +232,12 @@ class View:
         told = await self.view.commit(id)
         for name, line in written.items():  # Only now is it certain how far the process got.
             left[name] = check_written(line, File(await self.item.history.read(told.commit, top + name)))
+        showed, tidy = self.model.shown(), cleaned(left)
         expected = self.model.end_turn(left)
         del self.item.trees[id], self.item.uncertain[id]
-        compare_all_names(told, expected)
+        # The rules do not say whether a file changed that is the same again once its key is replaced.
+        open = {shown_name(name) for name, what in tidy.items() if showed.get(name) == what != left.get(name)}
+        compare_all_names(told, expected, open)
         assert told.commit == (id if expected.changed else before)
         self.item.trees[told.commit] = expected.commit
         await self.item.check(told.commit)
@@ -258,9 +268,13 @@ def as_files(files: Tree) -> list[real.File]:
     return listed
 
 
-def compare_all_names(told: real.Committed, expected: model.Turn) -> None:
-    for kind in ("changed", "put_back", "left_out"):
-        compare_names(kind, getattr(told, kind), getattr(expected, kind))
+def compare_all_names(told: real.Committed, expected: model.Turn, open: Collection[str] = ()) -> None:
+    """`open` are names that a turn may or may not say that it put back or left out."""
+    compare_names("changed", told.changed, expected.changed)
+    for kind in ("put_back", "left_out"):
+        names: real.Names = getattr(told, kind)
+        certain = [name for name in getattr(expected, kind) if shown_name(name) not in open]
+        compare_names(kind, names, certain + [name for name in names.first if name in open])
 
 
 def check_written(line: bytes, what: File | Link | Pipe) -> File | Link | Pipe:
@@ -281,8 +295,9 @@ def compare_names(kind: str, told: real.Names, expected: Collection[str]) -> Non
 
 
 def shown_name(name: str) -> str:
-    """With one `�` for all that cannot be shown, however many of them an implementation takes."""
-    return re.sub("�+", "�", model.as_bytes(name).decode(errors="replace"))
+    """With one `�` for all that cannot be shown, however many of them an implementation takes, and without a key, which
+    only a commit has to replace."""
+    return re.sub("�+", "�", model.as_bytes(name).decode(errors="replace")).replace(KEY, "[secret]")
 
 
 def both(found: Tree, expected: Tree) -> dict[str, tuple[object, object]]:

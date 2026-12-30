@@ -132,6 +132,11 @@ class Sandbox(Protocol):
         provider has `saves`."""
         ...
 
+    async def restart(self) -> None:
+        """End everything that runs in the sandbox, and keep its files. Its `lifetime_s` may start again. Only called
+        when the provider has no `mounts`."""
+        ...
+
     async def stop(self) -> None:
         """Remove the sandbox. Stopping twice is fine."""
         ...

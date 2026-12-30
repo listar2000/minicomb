@@ -226,6 +226,20 @@ async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_
     assert told.endswith('exec sleep "$0" 77\n')
 
 
+async def test_a_restart_ends_the_container_at_once_and_tells_when_there_is_none(docker, tmp_path):
+    docker(f"""
+        echo "$*" >> '{tmp_path}/calls'
+        [[ -e '{tmp_path}/nest' ]] || {{ echo 'No such container: nest' >&2; exit 1; }}
+    """)
+    (tmp_path / "nest").touch()
+    sandbox = DockerSandbox("nest", SandboxSpec())
+    await sandbox.restart()
+    assert (tmp_path / "calls").read_text() == "restart -t 0 nest\n"
+    (tmp_path / "nest").unlink()
+    with pytest.raises(SandboxEnded, match="No such container"):
+        await sandbox.restart()
+
+
 @pytest.mark.parametrize("env", [{"MY-BIRD": "wren"}, {"UID": "7"}, {"SONG": "x" * 200_000}])
 async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env):
     docker(RUN_HERE)
