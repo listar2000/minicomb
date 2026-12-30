@@ -32,7 +32,7 @@ class Counted:
 
 @pytest.fixture
 async def start(world, tmp_path):
-    """Makes a workspace with these files. Its history is `ws.line.item.history`."""
+    """Makes a workspace with these files. Its history is `ws.line.item.commits.history`."""
     histories = []
 
     async def run(ws, command):
@@ -78,17 +78,17 @@ async def test_a_hundred_writes_are_one_commit(start):
         assert await ws.read(f"many/{number}") == str(number)
     await ws.copy("many", "more")
     await ws.remove("many/7*")
-    assert ws.line.item.history.calls == ["files"], "until somebody needs the commit, there is none"
+    assert ws.line.item.commits.history.calls == ["files"], "until somebody needs the commit, there is none"
 
     assert (await ws.run("cat more/7; ls many | wc -l")).stdout == "789\n"
-    assert ws.line.item.history.calls.count("change") == 1
+    assert ws.line.item.commits.history.calls.count("change") == 1
 
 
 async def test_what_is_collected_is_written_when_it_gets_large(start):
     ws = await start({})
     for number in range(3):
         await ws.write(f"{number}", str(number) * 2_000_000)
-    assert "change" in ws.line.item.history.calls
+    assert "change" in ws.line.item.commits.history.calls
     assert await ws.read("0") == "0" * 2_000_000
 
 
@@ -148,13 +148,13 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
             pass
         believed = [*await line.entries(ws)]
         if choice.random() < 0.2:
-            assert believed == await ws.line.item.history.files(await line.commit_of(ws))
+            assert believed == await ws.line.item.commits.history.files(await line.commit_of(ws))
     at = await line.commit_of(ws)
-    assert believed == await ws.line.item.history.files(at)
-    assert await line.digest(ws, ("d/",)) == await ws.line.item.history.digest(at, ("d/",))
+    assert believed == await ws.line.item.commits.history.files(at)
+    assert await line.digest(ws, ("d/",)) == await ws.line.item.commits.history.digest(at, ("d/",))
     assert KEY not in str(believed)
     for version in versions:
-        files = await ws.line.item.history.files(await line.commit_of(version))
+        files = await ws.line.item.commits.history.files(await line.commit_of(version))
         assert files == [*await line.entries(version)]
         contents = [await version.read_bytes(file.name) for file in files if file.link is None]
         assert not any(KEY.encode() in content for content in contents)
@@ -172,7 +172,7 @@ async def test_many_small_files_come_together(start, at_once):
     else:
         read = [await ws.read(name) for name in names]
     assert [f"many/{content}" for content in read] == names
-    assert len(ws.line.item.history.calls) <= 5
+    assert len(ws.line.item.commits.history.calls) <= 5
 
 
 async def test_a_file_whose_name_is_a_pattern_is_read_too(start):
@@ -506,7 +506,7 @@ async def test_what_a_check_starts_from_is_in_the_history_too(start, sees):
     check = await line.branch(ws, sees=sees)
     expected = await ws.files(*sees) if sees else []
     assert await check.files() == expected
-    assert [file.name for file in await check.line.item.history.files(await line.commit_of(check))] == expected
+    assert [file.name for file in await check.line.item.commits.history.files(await line.commit_of(check))] == expected
 
 
 # Views
