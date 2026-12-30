@@ -122,6 +122,8 @@ class Layers:
         self._ending = asyncio.Event()
         self._commits: set[CommitId] = set()
         """Those that the machine has, with all contents."""
+        self._uploads: list[str] = []
+        """Those of `_give` that the machine may still have something of."""
         self._safe: Collection[CommitId] = ()
         """Those that the last save has."""
 
@@ -183,7 +185,7 @@ class Layers:
         read = self.home.store.place
         blobs = await in_thread(lambda: [base64.b64encode(read(hash).read_bytes()).decode() for hash in contents])
         if new:
-            arguments["new"] = {"commits": new, "blobs": blobs, "uploaded": None}
+            arguments["new"] = {"commits": new, "blobs": blobs, "uploads": []}
         said = await self.ask(do, **arguments)
         self._commits |= new.keys()
         return said
@@ -194,28 +196,27 @@ class Layers:
         self._save_soon()
 
     def _unknown(self, commits: Collection[CommitId]) -> tuple[dict[CommitId, str], dict[str, File]]:
-        """What the machine does not have of these commits and of those that they came from, the oldest first, and the
-        files whose contents are here, by their hashes. The other contents were made in views, so the machine has
-        them."""
-        store = self.home.store
+        """What the machine does not have of these commits and of those that they came from, and the files whose
+        contents are here, by their hashes. The other contents were made in views, so the machine has them."""
+        store, waiting = self.home.store, [*commits]
         new, contents = dict[CommitId, str](), dict[str, File]()
-        for commit in commits:
-            line, at = list[CommitId](), commit
-            while at and at not in self._commits and at not in new:
-                line.append(at)
-                at, changed = store.read(at)
+        while waiting:
+            if (id := waiting.pop()) not in self._commits and id not in new:
+                new[id] = store.commit(id)
+                parent, changed = store.read(id)
+                waiting += [parent] if parent else []
                 contents |= {file.hash: file for file in changed.values() if file and store.place(file.hash).exists()}
-            new |= {id: store.commit(id) for id in reversed(line)}
         return new, contents
 
     async def _give(self, machine: _Machine, commits: Mapping[CommitId, str], contents: Mapping[str, File]) -> None:
         needed = (await machine.ask("lacks", hashes=[*contents]))["hashes"]
-        there = new_id()
+        self._uploads.append(new_id())
         async with _work(self.home.store) as work:
             files = {hash: contents[hash] for hash in needed}
             await in_thread(partial(self.home.lay_out, files, work, is_read_only=True))
-            await machine.upload(work, there)
-        await machine.ask("take", commits=commits, blobs=[], uploaded=there)
+            await machine.upload(work, self._uploads[-1])
+        await machine.ask("take", commits=commits, blobs=[], uploads=self._uploads)
+        self._uploads.clear()
 
     async def _bring(self, machine: _Machine, files: Collection[File], store: Store) -> None:
         hashes = sorted({file.hash for file in files})
@@ -320,7 +321,7 @@ class Layers:
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
                 self._is_saved = True
-                safe = (await self.ask("name_safe"))["commits"]
+                safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
                 try:
                     saved, seconds = await self.home.repeat(machine.save)
                 except SandboxEnded:

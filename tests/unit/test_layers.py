@@ -122,12 +122,14 @@ async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
     slow.write_text(f"#!/bin/bash\ntouch {held}\nwhile [ -e {held} ]; do sleep 0.01; done\n")
     slow.chmod(0o755)
     path = {"PATH": f"{slow.parent}:{os.environ['PATH']}"}
-    first = asyncio.create_task(machine.sandbox.exec(layers.HELPER, stdin=layers._request("name_safe", {}), env=path))
+    first = asyncio.create_task(
+        machine.sandbox.exec(layers.HELPER, stdin=layers._request("name_safe", {"commits": []}), env=path)
+    )
     while not held.exists():
         await asyncio.sleep(0.01)
     await view.exec("touch a")
     made = (await view.commit(new_id())).commit
-    second = asyncio.create_task(machine.ask("name_safe"))
+    second = asyncio.create_task(machine.ask("name_safe", commits=[made]))
     await asyncio.wait([second], timeout=2)  # It may wait for the first.
     while not first.done():
         held.unlink(missing_ok=True)
@@ -167,6 +169,15 @@ async def test_what_stays_beside_a_commit_can_change_without_changing_a_commit(v
     assert (await other.exec("echo 2 >> d/x; cat z")).stdout == "1\n"
 
 
+async def test_a_build_notices_a_file_that_the_turn_changed_and_changed_back(view):
+    """W8. The turn left `a` newer than what it built, and the next one finds it older."""
+    await view.exec("echo 1 > a")
+    await view.commit(new_id())
+    await view.exec("echo 2 > a; cp a /tmp/built; sleep 0.05; echo 1 > a")
+    await view.commit(new_id())
+    assert not (await view.exec("[ a -nt /tmp/built ]")).exit_code
+
+
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
@@ -178,12 +189,15 @@ async def test_no_save_has_a_commit_without_the_one_before_it(view):
     opening = asyncio.create_task(history.open(second, ViewSpec()))
     while len([*(place / "commits").iterdir()]) == 1:
         await asyncio.sleep(0.01)
-    safe = (await history.views.ask("name_safe"))["commits"]
+    history.views._save_soon()
+    await history.views._saving
+    safe = json.loads((place / "safe.json").read_text())
     await opening
     assert first in safe or second not in safe
 
 
-async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, monkeypatch):
+@pytest.mark.parametrize("ends", ["during the next try", "during its upload"])
+async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, monkeypatch, ends):
     """F6. The connection breaks, and the machine goes on with what it was asked."""
     history, sandbox = view.history, (await view.history.views.running()).sandbox
     with open(sandbox.place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
@@ -197,6 +211,15 @@ async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, m
             raise TransientError("the connection broke")
         return await execute(command, stdin=stdin, **given)
 
+    async def upload(source: Path, target: str) -> None:
+        if first and ends == "during its upload":  # What `tar` then says is no `TransientError`.
+            (folder := Path(target.replace("/mc", str(sandbox.place)))).mkdir(parents=True)
+            await first[0]
+            assert folder.exists()
+        await real_upload(source, target)
+
+    real_upload = sandbox.upload
+    monkeypatch.setattr(sandbox, "upload", upload)
     monkeypatch.setattr(sandbox, "exec", breaking)
     at, large = (await view.commit(new_id())).commit, [Write(name, name.encode() * (1 << 20)) for name in ("a", "b")]
     await history.change(at, large, both := new_id())

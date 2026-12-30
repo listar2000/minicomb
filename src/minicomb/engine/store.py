@@ -27,9 +27,11 @@ from minicomb.engine.trees import CommitId, File, Tree, around, folders_of, new_
 from minicomb.folders import files_and_links, pieces_of
 
 _MOST_LISTED = 1_000_000
-"""Of how many files the trees used last stay in memory, for all stores together. That is about 450 MB."""
+"""Of how many files the trees used last stay in memory, for all stores together. That is up to 700 MB."""
 _trees: dict[tuple[Path, CommitId], Tree] = {}
 _trees_lock = threading.Lock()
+_making = threading.Lock()
+"""Only one tree is made at a time, because an unfinished one needs memory too."""
 
 
 class Store:
@@ -53,9 +55,6 @@ class Store:
             shutil.rmtree(folder, ignore_errors=True)
 
     # Commits
-
-    def commits(self) -> list[CommitId]:
-        return [path.stem for path in (self.folder / "commits").iterdir()]
 
     def has(self, id: CommitId) -> bool:
         return (self.folder / "commits" / f"{id}.json").exists()
@@ -92,22 +91,25 @@ class Store:
         """All files of a commit."""
         if not id:
             return {}
-        with _trees_lock:  # Only one is made at a time, because an unfinished one needs memory too.
-            waiting, at = [], id
-            while at and (self.folder, at) not in _trees:
-                at, changed = self.read(at)
-                waiting.append(changed)
-            tree = _trees[self.folder, at] if at else {}
-            if waiting:
-                files: dict[str, File | None] = {**tree}
-                for changed in reversed(waiting):
-                    files.update(changed)
-                tree = {name: file for name, file in files.items() if file}
+        if (tree := _trees.get((self.folder, id))) is None:
+            with _making:
+                tree = self._make_tree(id)
+        with _trees_lock:
             _trees.pop((self.folder, id), None)
             _trees[self.folder, id] = tree  # The last one is the one used last.
             while len(_trees) > 1 and sum(map(len, _trees.values())) > _MOST_LISTED:
                 del _trees[next(iter(_trees))]
         return tree
+
+    def _make_tree(self, id: CommitId) -> Tree:
+        waiting, at, tree = [], id, None
+        while at and (tree := _trees.get((self.folder, at))) is None:
+            at, changed = self.read(at)
+            waiting.append(changed)
+        files: dict[str, File | None] = {**(tree or {})}
+        for changed in reversed(waiting):
+            files.update(changed)
+        return {name: file for name, file in files.items() if file}
 
     def close(self) -> None:
         """Nobody reads its trees any more."""
@@ -172,11 +174,12 @@ class Store:
 
     def forget(self, commits: Iterable[CommitId]) -> None:
         """Delete the contents that belong to these commits, because they are somewhere else too."""
+        there = {*os.listdir(self.folder / "data")}  # Most contents have never been here.
         for id in commits:
-            for file in self.read(id)[1].values() if self.has(id) else ():
-                if file and file.link is None:
-                    with contextlib.suppress(FileNotFoundError):
-                        self.place(file.hash).unlink()
+            for file in self.read(id)[1].values() if there and self.has(id) else ():
+                if file and file.link is None and (name := name_of(file.hash)) in there:
+                    there.remove(name)
+                    os.unlink(self.folder / "data" / name)
 
 
 def name_of(hash: str) -> str:

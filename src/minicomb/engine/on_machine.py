@@ -167,10 +167,11 @@ def _rule(table: str, chain: str, *rule: str) -> None:
         _run([*command, "-A", chain, *rule])
 
 
-def name_safe() -> dict[str, Any]:
-    """Call this before each save. What it returns is what a machine made from the save will have."""
-    with _locked("safe"):  # Whoever asks again waits, so that the last list is the longest.
-        commits = MC.commits()
+def name_safe(commits: Sequence[str]) -> dict[str, Any]:
+    """Call this before each save, with commits that are all here, each with those that it came from. What it returns is
+    what a machine made from the save will have."""
+    with _locked("safe"):  # Whoever asks late takes none away.
+        commits = [*{*commits, *(_load(SAFE) or [])}]
         _run(["sync", "--file-system", TOP])
         _store(SAFE, commits)
         _run(["sync", SAFE, TOP])
@@ -180,22 +181,22 @@ def name_safe() -> dict[str, Any]:
 # Commits and contents
 
 
-def take(commits: Mapping[str, str], blobs: Sequence[str], uploaded: str | None) -> dict[str, Any]:
+def take(commits: Mapping[str, str], blobs: Sequence[str], uploads: Sequence[str]) -> dict[str, Any]:
     """Take commits that were made elsewhere, as `Store.add` does. Those of their contents that are not here yet are in
-    `blobs`, or in the folder `uploaded` of `/mc/uploads`. Only one upload is on its way at a time."""
+    `blobs`, or in the last of these folders of `/mc/uploads`. The others are of tries that broke off."""
     with MC.work() as work, contextlib.suppress(FileNotFoundError):  # An earlier try may have ended meanwhile.
         for number, content in enumerate(blobs):
             (work / str(number)).write_bytes(base64.b64decode(content))
-        for path in [*_paths(str(work)), *(_paths(f"{UPLOADS}/{uploaded}") if uploaded else [])]:
+        for path in itertools.chain(_paths(str(work)), *(_paths(f"{UPLOADS}/{name}") for name in uploads[-1:])):
             MC.keep(Path(path), content_of(Path(path)).hash)
     files = (file for commit in commits.values() for file in from_json(json.loads(commit)["changed"]).values())
     if not all(MC.place(file.hash).exists() for file in files if file and file.link is None):
         raise Problem("lost", "a part of an upload got lost on its way")
     for id, commit in commits.items():
         MC.add(id, commit)
-    if uploaded:
-        _discard(UPLOADS)  # Also what is left of others that broke off.
-        _sweep()
+    for name in uploads:
+        _discard(f"{UPLOADS}/{name}")
+    _sweep()
     return {}
 
 
@@ -308,7 +309,8 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> 
         MC.make(id, now["at"], trees.under(now["folder"], changed))
     kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
     done = asdict(trees.committed(id if changed else now["at"], kinds))
-    rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back]}
+    as_before = made & (before.keys() - changed.keys())  # But something may have been built from it meanwhile.
+    rest = {"beside": [*turn.left_out], "put_back": [*turn.put_back, *as_before]}
     _store(f"{VIEWS}/{view}/decision.json", {"id": id, "done": done, **rest})
 
 
@@ -702,7 +704,7 @@ def _about_disk() -> str:
     """Why nothing more fits, for a person, with the largest file or folder that an agent made."""
     du = subprocess.run(["du", "-xka0", "--max-depth=5", TOP], capture_output=True, check=False)
     made = [(int(size), name) for size, name in re.findall(rb"(\d+)\t[^\0]*/up/([^/\0]+)\0", du.stdout)]
-    files = itertools.chain(*(MC.read(id)[1].values() for id in MC.commits()))
+    files = itertools.chain(*(MC.read(Path(path).stem)[1].values() for path in _paths(COMMITS)))
     made += [(file.size >> 10, os.fsencode(file.name)) for file in files if file]
     size, name = max(made, default=(0, b""))
     total = shutil.disk_usage(TOP).total
