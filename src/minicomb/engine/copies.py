@@ -13,6 +13,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import suppress
 from dataclasses import replace
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from minicomb.engine.home import Home, aside
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Tree
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
-from minicomb.folders import new_folder
+from minicomb.folders import files_and_links, new_folder
 from minicomb.protocols import READING, WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
 
@@ -102,9 +103,9 @@ _NO_FILES = "find . ! -type f ! -type d ! -type l"
 _LOOK = f"""\
 date +%s%N | grep -E '^[0-9]{{19}}$' || echo $(($(date +%s) + 1))000000000
 if [ -L {WORKSPACE} ] || [ ! -d {WORKSPACE} ]; then rm -rf {WORKSPACE}; mkdir {WORKSPACE}; fi
-cd {WORKSPACE} && {_NO_FILES} -print0 | base64"""
-"""Prints the time, which some images only know in seconds, and then these. A turn may have removed the folder, or put a
-link there."""
+cd {WORKSPACE} && {_NO_FILES} -print0 | base64 && echo - && find . -type f -printf '%T@ %P\\0' 2> /dev/null | base64"""
+"""Prints the time, which some images only know in seconds, then these, and then when each file changed. A turn may have
+removed the folder, or put a link there."""
 
 
 class _View:
@@ -161,8 +162,14 @@ class _View:
                 await self._upload(self._files, WORKSPACE)
                 self._has_begun = True
         variables = {**self._spec.env, **(env or {})}
-        run = self._sandbox.exec(
-            command, cwd=cwd or WORKSPACE, env=variables, stdin=stdin, timeout_s=timeout_s, on_output=on_output
+        run = partial(
+            self._sandbox.exec,
+            command,
+            cwd=cwd or WORKSPACE,
+            env=variables,
+            stdin=stdin,
+            timeout_s=timeout_s,
+            on_output=on_output,
         )
         began = time.monotonic()
         try:
@@ -225,10 +232,10 @@ class _View:
                 files[name] = replace(file, time=was.time if was and was.hash == file.hash else self._ended)
         return files, beside
 
-    async def _count(self, run: Awaitable[ExecResult]) -> ExecResult:
+    async def _count(self, run: Callable[[], Awaitable[ExecResult]]) -> ExecResult:
         self._running += 1
         try:
-            return await run
+            return await run()
         finally:
             self._running -= 1
 
@@ -256,21 +263,25 @@ class _View:
         found = await self._home.reach(lambda: self._sandbox.exec(_LOOK, timeout_s=_LIMIT_S))
         if found.exit_code:
             raise MinicombError(f"what a turn left in {WORKSPACE} could not be listed: {found.stderr[-500:]}")
-        ended, names = found.stdout.split("\n", 1)
+        ended, rest = found.stdout.split("\n", 1)
+        names, printed = (os.fsdecode(base64.b64decode(part)).split("\0")[:-1] for part in rest.split("-\n"))
         self._ended = int(ended)
-        self._no_files |= {os.fsdecode(name)[2:] for name in base64.b64decode(names).split(b"\0")[:-1]}
+        self._no_files |= {name[2:] for name in names}
+        times = {name: int(Decimal(time) * 10**9) for time, name in (line.split(" ", 1) for line in printed)}
         if self._no_files:
             await self._home.reach(
                 lambda: self._sandbox.exec(f"{_NO_FILES} -delete", cwd=WORKSPACE, timeout_s=_LIMIT_S)
             )
         with aside() as folder:
             await self._home.reach(lambda: self._sandbox.download(WORKSPACE, folder / "all"))
-            return await in_thread(self._sort, folder / "all", id)
+            return await in_thread(self._sort, folder / "all", times, id)
 
-    def _sort(self, all: Path, id: CommitId) -> Committed:
+    def _sort(self, all: Path, times: Mapping[str, int], id: CommitId) -> Committed:
         """Make the commit of a turn that left these files."""
         own, secrets = Store(new_folder()), self._home.secrets
         own.prepare()
+        for name in times.keys() & {*files_and_links(all)}:  # Docker copies it in whole seconds, too coarse for `make`.
+            os.utime(all / name, ns=(times[name], times[name]), follow_symlinks=False)
         left = own.take_in(all, secrets)
         shutil.rmtree(all)  # Each content has only one name now, so no copy is needed to keep it.
         commit, folder = self._store.tree(self._at), self._spec.folder

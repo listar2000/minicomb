@@ -208,6 +208,8 @@ class FakeSandbox:
         if not folder.is_dir():
             raise FileProblem(f"the sandbox has no folder {source}")
         _mirror(folder, target)
+        for path in target.rglob("*"):  # As with `docker cp`, which gives times in whole seconds.
+            os.utime(path, (path.lstat().st_mtime // 1,) * 2, follow_symlinks=False)
 
     async def save(self, folder: str, keep_s: float) -> str:
         raise NotImplementedError("its provider says that it cannot save")
