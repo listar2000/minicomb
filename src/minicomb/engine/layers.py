@@ -420,36 +420,39 @@ class Layers:
         return self._machine
 
     async def _start(self) -> None:
-        """Start the machine, from the save if there is one, and give it the commits that are on this computer."""
         try:
             async with self._at_home:
-                spec = self._spec("default")
-                try:
-                    machine, state = await self._new_machine(spec, self._saved)
-                except SaveGone:
-                    self._saved = None
-                    machine, state = await self._new_machine(spec, None)
-                try:
-                    if state["settings"] != await in_thread(_settings_of, spec):
-                        machine, state = await self._change_machine(machine, spec, state["first"])
-                    self._commits = {*state["commits"]}
-                    if state["first"] and state["first"]["id"] in self._commits:
-                        self._first = state["first"]
-                    await self._hand_over(machine)
-                except BaseException:
-                    await to_the_end(self._stop(machine))
-                    raise
-                self._machine = machine
+                self._machine = await self._repeat(self._ready)
             if self._saved is None or not self._is_saved:
                 self._save_soon()
         finally:
             self._starting = None
 
+    async def _ready(self) -> _Machine:
+        """A machine with the whole history, from the save if there is one, and with the commits that are on this
+        computer. If it ends on the way, this starts again with another one, because nobody has worked on it yet."""
+        spec = self._spec("default")
+        try:
+            machine, state = await self._new_machine(spec, self._saved)
+        except SaveGone:
+            self._saved = None
+            machine, state = await self._new_machine(spec, None)
+        try:
+            if state["settings"] != await in_thread(_settings_of, spec):
+                machine, state = await self._change_machine(machine, spec, state["first"])
+            self._commits = {*state["commits"]}
+            if state["first"] and state["first"]["id"] in self._commits:
+                self._first = state["first"]
+            await self._hand_over(machine)
+        except BaseException:
+            await to_the_end(self._stop(machine))
+            raise
+        return machine
+
     async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, dict[str, Any]]:
         """A machine that is ready, and what it says about the history that it has."""
         settings = await in_thread(_settings_of, spec)
-
-        async def create() -> tuple[_Machine, dict[str, Any]]:
+        try:
             sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
             self._on_machine(sandbox.id, True)
             machine = _Machine(sandbox)
@@ -458,9 +461,6 @@ class Layers:
             except BaseException:
                 await to_the_end(self._stop(machine))
                 raise
-
-        try:
-            return await self._repeat(create)
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
 

@@ -205,26 +205,38 @@ async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path
     assert {frozenset(kinds) for kinds in together} == {frozenset(["save"]), frozenset(["copy"])}
 
 
-async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):
-    """F9. The commits keep their IDs, their files and the first of them."""
-    memory_mb, provider = MEMORY_MB, this_machine.ThisMachine(tmp_path / "machines")
-    saves: list[str] = []
-    running: set[str] = set()
+class Starts:
+    """Starts histories one after the other in the same record, as an item that goes on does."""
 
-    def start(saved: str | None) -> Layers:
+    def __init__(self, folder: Path) -> None:
+        self.memory_mb = MEMORY_MB
+        self.record = folder / "record"
+        self.provider = this_machine.ThisMachine(folder / "machines")
+        self.running: set[str] = set()
+        self.saves: list[str] = []
+        self.losses = 0
+
+    def __call__(self) -> Layers:
         return Layers(
-            folder=tmp_path / "record",
-            provider=provider,
-            spec=lambda _: SandboxSpec(memory_mb=memory_mb),
+            folder=self.record,
+            provider=self.provider,
+            spec=lambda _: SandboxSpec(memory_mb=self.memory_mb),
             secrets=Secrets([]),
             repeat=repeat,
-            saved=saved,
-            on_machine=lambda id, runs: running.add(id) if runs else running.discard(id),
-            on_saved=lambda saved, _: saves.append(saved),
-            on_lost=lambda: None,
+            saved=self.saves[-1] if self.saves else None,
+            on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
+            on_saved=lambda saved, _: self.saves.append(saved),
+            on_lost=self._lost,
         )
 
-    history = start(None)
+    def _lost(self) -> None:
+        self.losses += 1
+
+
+async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):
+    """F9. The commits keep their IDs, their files and the first of them."""
+    start = Starts(tmp_path)
+    history = start()
     (tmp_path / "given").mkdir()
     (tmp_path / "given" / "a").write_text("1")
     commits = [await history.begin(tmp_path / "given", new_id())]
@@ -234,14 +246,46 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
         commits.append((await view.commit(new_id())).commit)
     digests = [await history.digest(commit) for commit in commits]
     await history.close()
-    memory_mb += 1
-    history = start(saves[-1])
+    start.memory_mb += 1
+    history = start()
     assert await history.begin(tmp_path / "given", new_id()) == commits[0]
     assert all(await history.has(commits))
-    assert len(running) == 1
+    assert len(start.running) == 1
     assert [await history.digest(commit) for commit in commits] == digests
     assert (await history.read(commits[2], "large"))[:3] == b"111"
     again = await history.open(commits[4], ViewSpec())
     assert (await again.exec("cat b; tail -c 2 large")).stdout == "3\n33"
     await history.close()
-    assert not running
+    assert not start.running
+
+
+@pytest.mark.parametrize("asked", ["prepare", "make", "everything", "contents"])
+async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_path, monkeypatch, asked):
+    """Nobody has worked on it, so this is no loss (F4), and it does not reach the pipeline."""
+    ended, ask = [], layers._Machine.ask
+
+    async def end(machine: layers._Machine, do: str, **arguments: Any) -> dict[str, Any]:
+        if do == asked and not ended:
+            ended.append(machine.sandbox.id)
+            machine.sandbox.lose()
+        return await ask(machine, do, **arguments)
+
+    monkeypatch.setattr(layers._Machine, "ask", end)
+    start = Starts(tmp_path)
+    (tmp_path / "given").mkdir()
+    (tmp_path / "given" / "a").write_text("1")
+    history = start()
+    first = await history.begin(tmp_path / "given", new_id())
+    view = await history.open(first, ViewSpec(writes=None))
+    await view.exec("cat a a > b")
+    second = (await view.commit(new_id())).commit
+    await history.close()
+    assert len(ended) == (asked in ("prepare", "make"))
+    ended.clear()
+    start.memory_mb += 1  # Now its commits have to go over to another machine.
+    history = start()
+    assert await history.has([first, second]) == [True, True]
+    assert (await (await history.open(second, ViewSpec())).exec("cat b")).stdout == "11"
+    assert (len(ended), len(start.running), start.losses) == (1, 1, 0)
+    await history.close()
+    assert not start.running
