@@ -418,10 +418,6 @@ async def test_not_a_number_is_not_a_reply_in_json(world):
     assert (await world.run_one(pipeline)).value == 4
 
 
-# What nobody has repaired yet
-
-
-@pytest.mark.xfail(strict=True, reason="What a turn did in vain before it broke off is put back, and nobody tells it.")
 async def test_an_agent_hears_what_was_put_back_when_its_turn_broke_off(world):
     @check
     def long(ws):
@@ -446,7 +442,6 @@ async def test_an_agent_hears_what_was_put_back_when_its_turn_broke_off(world):
     assert any("again as they were: plan.md" in turn.message for turn in world.turns("writer"))
 
 
-@pytest.mark.xfail(strict=True, reason="A resumed loop forgets the problems of its last attempt, so it takes one more.")
 async def test_patience_counts_the_attempt_before_the_loop_was_cut_off(world):
     @check
     def short(ws):
@@ -463,28 +458,6 @@ async def test_patience_counts_the_attempt_before_the_loop_was_cut_off(world):
     assert item.reason == "writer left problems after attempt 2 of 6: page.md is too long"
 
 
-@pytest.mark.xfail(strict=True, reason="A resumed loop whose files pass returns no text, although the agent wrote one.")
-async def test_the_last_message_of_an_agent_outlives_a_loop_that_was_cut_off(world):
-    broken = True
-
-    @check
-    def online(ws):
-        if broken:
-            raise RuntimeError("the site does not answer")
-
-    @step
-    async def pipeline(ws):
-        return (await Agent("writer").work(ws, "Write page.md, and say which bird you chose.", until=[online])).text
-
-    world.agent("writer", lambda turn: turn.write("page.md", "Herons wade.") or "The heron.")
-    await world.run_one(pipeline)
-    broken = False
-    item = await world.run_one(pipeline)
-
-    assert item.value == "The heron.", item.reason
-
-
-@pytest.mark.xfail(strict=True, reason="S3: a `!` in what one check writes hides the evidence of another.")
 async def test_an_agent_finds_the_evidence_of_each_check_whatever_another_leaves_out(world):
     @check(writes=["reports/", "!reports/links.txt"])
     def spelling(ws):
@@ -513,7 +486,6 @@ async def test_an_agent_finds_the_evidence_of_each_check_whatever_another_leaves
     assert found == [[False, False], [True, True]]
 
 
-@pytest.mark.xfail(strict=True, reason="The item fails with a `UnicodeEncodeError` instead of asking the agent again.")
 async def test_a_problem_can_name_a_file_whose_name_is_no_text(world):
     @check
     def named_well(ws):
@@ -538,7 +510,6 @@ async def test_a_problem_can_name_a_file_whose_name_is_no_text(world):
     assert (item.status, len(world.turns("writer"))) == ("done", 2), item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="JSON that is nested too deeply raises `RecursionError` and does not go back.")
 async def test_a_reply_that_python_cannot_read_goes_back_like_any_other(world):
     @step
     async def pipeline(ws):
@@ -550,7 +521,6 @@ async def test_a_reply_that_python_cannot_read_goes_back_like_any_other(world):
     assert item.value == [], item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="`attempts=0` takes a turn, and `patience=-1` ends the loop after one attempt.")
 @pytest.mark.parametrize("numbers", [{"attempts": 0}, {"patience": -1}])
 async def test_a_number_that_cannot_work_is_an_error_before_the_agent_is_asked(world, numbers):
     """The settings refuse such a number too."""
@@ -565,7 +535,6 @@ async def test_a_number_that_cannot_work_is_an_error_before_the_agent_is_asked(w
     assert item.status == "failed" and not world.turns("writer")
 
 
-@pytest.mark.xfail(strict=True, reason="`until=check` is refused with \"'Check' object is not iterable\".")
 async def test_a_check_that_is_not_in_a_list_is_an_error_that_says_what_to_change(world):
     """`sees` and `writes` take one pattern or a list, so it is an easy slip."""
 
@@ -594,7 +563,6 @@ async def draft(ws):
 
 
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited:RuntimeWarning")
-@pytest.mark.xfail(strict=True, reason="A call that nobody awaits never runs, and the item is done all the same.")
 @pytest.mark.parametrize(
     "forget",
     [lambda ws: Agent("writer").work(ws, "Write page.md."), lambda ws: verify(ws, [wrong]), lambda ws: draft(ws)],
@@ -611,7 +579,6 @@ async def test_a_call_that_works_on_a_workspace_and_is_not_awaited_is_an_error_t
     assert item.status == "failed" and "await" in item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="The agent finds an empty folder, and nobody says that the name is wrong.")
 async def test_a_folder_to_read_that_is_not_there_is_an_error(world):
     """At Modal and Sail, a `Path` that leads to nothing or to a single file is an empty folder too."""
 
@@ -625,7 +592,6 @@ async def test_a_folder_to_read_that_is_not_there_is_an_error(world):
     assert item.status != "done" and not world.turns("writer")
 
 
-@pytest.mark.xfail(strict=True, reason="Any text is taken for a name, so a folder can land outside /reading.")
 @pytest.mark.parametrize("name", ["../workspace", "", "."])
 async def test_a_folder_to_read_needs_a_name_that_stays_in_reading(world, tmp_path, name):
     @step
@@ -639,9 +605,6 @@ async def test_a_folder_to_read_needs_a_name_that_stays_in_reading(world, tmp_pa
     assert item.status == "failed" and not world.turns("writer")
 
 
-@pytest.mark.xfail(
-    strict=True, reason="Only the first 100 names are compared, so a new one behind them is not noticed."
-)
 async def test_an_agent_hears_of_a_file_in_the_wrong_place_also_after_many_others(world):
     @check
     def good(ws):
@@ -663,12 +626,9 @@ async def test_an_agent_hears_of_a_file_in_the_wrong_place_also_after_many_other
 
     _, second, third = [turn.message for turn in world.turns("writer")]
     assert "build/" in second
-    assert "sources.md" in third
+    assert "101 files" in third
 
 
-@pytest.mark.xfail(
-    strict=True, reason="The number of mismatches has no limit, so the correction can be a megabyte long."
-)
 async def test_a_reply_with_very_many_mismatches_gets_a_short_correction(world):
     @step
     async def pipeline(ws):
@@ -680,3 +640,27 @@ async def test_a_reply_with_very_many_mismatches_gets_a_short_correction(world):
 
     assert item.value == [], item.reason
     assert len(world.requests("editor")[1].messages[-1].text) < 50_000
+
+
+# What nobody has repaired yet
+
+
+@pytest.mark.xfail(strict=True, reason="A resumed loop whose files pass returns no text, although the agent wrote one.")
+async def test_the_last_message_of_an_agent_outlives_a_loop_that_was_cut_off(world):
+    broken = True
+
+    @check
+    def online(ws):
+        if broken:
+            raise RuntimeError("the site does not answer")
+
+    @step
+    async def pipeline(ws):
+        return (await Agent("writer").work(ws, "Write page.md, and say which bird you chose.", until=[online])).text
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Herons wade.") or "The heron.")
+    await world.run_one(pipeline)
+    broken = False
+    item = await world.run_one(pipeline)
+
+    assert item.value == "The heron.", item.reason

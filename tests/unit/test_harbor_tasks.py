@@ -351,10 +351,6 @@ async def test_trials_that_the_platform_cut_off_make_the_cost_of_the_run_incompl
     assert world.state.some_cost_unknown
 
 
-# What nobody has repaired yet
-
-
-@pytest.mark.xfail(strict=True, reason="Trials run with an empty folder when the path of the task is wrong.")
 async def test_a_task_that_is_not_there_is_an_error_before_any_trial(world, tmp_path):
     @step
     async def pipeline(ws):
@@ -366,7 +362,6 @@ async def test_a_task_that_is_not_there_is_an_error_before_any_trial(world, tmp_
     assert item.status == "failed" and not world.trial_runs
 
 
-@pytest.mark.xfail(strict=True, reason="TOML that is nested too deeply raises `RecursionError`, so the item fails.")
 async def test_a_task_toml_that_python_cannot_read_is_a_problem(world):
     @step
     async def pipeline(ws):

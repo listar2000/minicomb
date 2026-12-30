@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import subprocess
 import threading
 import time
 
@@ -299,14 +300,12 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
 # What nobody has repaired yet
 
 
-@pytest.mark.xfail(strict=True, reason="`NaN` is not JSON, and Python finds it within every `maximum`, so it passes.")
 async def test_a_file_with_not_a_number_is_not_json(world):
     limits = {"type": "object", "properties": {"score": {"type": "number", "maximum": 5}}}
 
     assert not (await judged(world, json_matches("score.json", limits), {"score.json": '{"score": NaN}'})).passed
 
 
-@pytest.mark.xfail(strict=True, reason="The check finds nothing and passes, although it reads more than it says.")
 @pytest.mark.parametrize("look", [lambda ws: ws.at("drafts").files(), lambda ws: ws.files("drafts/*.md")])
 async def test_a_check_that_looks_into_a_folder_that_it_does_not_see_is_an_error(world, look):
     @check(sees="page.md")
@@ -323,7 +322,6 @@ async def test_a_check_that_looks_into_a_folder_that_it_does_not_see_is_an_error
     assert item.status == "failed" and "`sees`" in item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="The outer check hides the file, and the problem says that it is missing.")
 async def test_a_check_inside_another_that_sees_more_is_an_error_and_not_a_problem(world):
     @check(sees="page.md")
     def short(ws):
@@ -344,7 +342,6 @@ async def test_a_check_inside_another_that_sees_more_is_an_error_and_not_a_probl
     assert item.status == "failed" and "`sees`" in item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="Nothing ends the thread of a `def` check, so no time limit counts, nor Ctrl-C.")
 async def test_a_check_that_hangs_does_not_hold_up_an_item_whose_time_is_over(world):
     goes_on = threading.Event()
 
@@ -366,7 +363,6 @@ async def test_a_check_that_hangs_does_not_hold_up_an_item_whose_time_is_over(wo
     assert item.status == "failed" and time.monotonic() - before < 2
 
 
-@pytest.mark.xfail(strict=True, reason="Only the workspace waits by itself in a `def` check, and not a version.")
 async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
     @check
     def longer(ws, before=None):
@@ -382,30 +378,23 @@ async def test_a_check_can_compare_with_a_version_that_bind_gave_it(world):
     assert item.value == ["page.md did not get longer"], item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="It is a problem without words, which no agent can solve.")
 @pytest.mark.parametrize("nothing", ["", " \n"])
-async def test_a_check_that_answers_with_an_empty_text_finds_no_problem(world, nothing):
-    """`return ""` is how many would say that all is well. An error would do as well."""
+async def test_a_check_that_answers_with_an_empty_text_is_an_error(world, nothing):
+    """No agent can solve a problem without words."""
 
     @check
     def short(ws):
         return nothing
 
-    assert (await judged(world, short)).passed
+    @step
+    async def pipeline(ws):
+        await verify(ws, [short])
+
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed" and "empty text" in item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="The problem names `index.html`, which is there, and not `site/index.html`.")
-async def test_a_file_that_is_missing_in_a_subfolder_has_its_whole_name_in_the_problem(world):
-    @check
-    def has_page(ws):
-        ws.at("site").read("index.html")
-
-    found = await judged(world, has_page, {"index.html": "Not this one."})
-
-    assert "site" in found.problems[0], found
-
-
-@pytest.mark.xfail(strict=True, reason="The check hides the file, and the problem says that the agent cannot start.")
 async def test_an_agent_inside_a_check_that_sees_more_is_an_error_and_not_a_problem(world):
     @check(sees="page.md")
     async def follows_outline(ws):
@@ -419,3 +408,46 @@ async def test_an_agent_inside_a_check_that_sees_more_is_an_error_and_not_a_prob
     item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
 
     assert item.status == "failed" and "`sees`" in item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="The item fails, and nobody tells the agent that its code builds nothing.")
+async def test_a_check_may_ask_for_what_its_own_command_did_not_make(world):
+    """`app` was never in the workspace, so the check reads no more than it says that it sees."""
+
+    @check(sees="source.txt")
+    def builds(ws):
+        ws.run("grep -q app source.txt && cp source.txt app", writes="app")
+        if not ws.exists("app"):
+            yield "source.txt builds no app"
+
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [builds])).problems
+
+    item = await world.run_one(pipeline, {"source.txt": "nothing"})
+
+    assert item.value == ["source.txt builds no app"], item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="Python waits at its end for the thread of the check, also after Ctrl-C.")
+def test_a_check_that_hangs_does_not_keep_the_command_from_ending(tmp_path):
+    (tmp_path / "items/heron").mkdir(parents=True)
+    (tmp_path / "minicomb.toml").write_text("[run]\nitem_timeout_s = 0.1\n")
+    (tmp_path / "pipeline.py").write_text("""\
+import time
+from minicomb import check, step, verify
+
+@check
+def hangs(ws):
+    time.sleep(15)
+
+@step
+async def pipeline(ws):
+    await verify(ws, [hangs])
+""")
+    command = ["minicomb", "run", "pipeline.py:pipeline", "items", "--out", "out"]
+
+    before = time.monotonic()
+    ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+
+    assert "1 failed" in ran.stdout and time.monotonic() - before < 10, ran

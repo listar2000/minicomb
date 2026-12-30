@@ -254,7 +254,6 @@ async def test_a_changed_rubric_is_judged_again_and_the_same_one_is_not(world):
     assert asked == [1, 1, 2, 3, 4, 5, 6]
 
 
-@pytest.mark.xfail(strict=True, reason="A quote from `notes/../key.md` fails the item instead of going back.")
 async def test_a_quote_from_a_path_out_of_what_the_judge_sees_goes_back(world):
     @step
     async def pipeline(ws):
