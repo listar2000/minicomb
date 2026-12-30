@@ -24,7 +24,7 @@ from typing import Any
 
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import CommitId, File, Tree, new_id
-from minicomb.folders import files_and_links, pieces_of
+from minicomb.folders import files_and_links, link_to, pieces_of
 
 _KEPT_TREES = 4
 """How many trees a store keeps in memory, those used last. With 100,000 files, the first needs about 45 MB, and each
@@ -113,6 +113,10 @@ class Store:
 
     # Contents
 
+    def contents(self, id: CommitId) -> set[str]:
+        """The hashes of the contents that came with a commit. A link has none."""
+        return {file.hash for file in self.read(id)[1].values() if file and file.link is None}
+
     def place(self, hash: str) -> Path:
         """Where the content with this hash is, if it is there. Only read it, whatever its mode says."""
         return self.folder / "data" / name_of(hash)
@@ -149,9 +153,7 @@ class Store:
     def _take(self, path: str | Path, name: str, secrets: Secrets, is_in_use: bool) -> File:
         status = os.lstat(path)
         if stat.S_ISLNK(status.st_mode):
-            to = secrets.clean(os.readlink(path))
-            hash = hashlib.sha256(os.fsencode(to)).hexdigest()
-            return File(name, len(os.fsencode(to)), hash, link=to, time=status.st_mtime_ns)
+            return File(name, *link_to(secrets.clean(os.readlink(path))), time=status.st_mtime_ns)
         new = self.folder / "work" / new_id()
         if is_in_use:
             _copy(path, new)
@@ -171,8 +173,8 @@ class Store:
         """Delete the contents that belong to these commits, because they are somewhere else too."""
         there = {*os.listdir(self.folder / "data")}  # Most contents have never been here.
         for id in commits:
-            for file in self.read(id)[1].values() if there and self.has(id) else ():
-                if file and file.link is None and (name := name_of(file.hash)) in there:
+            for hash in self.contents(id) if there and self.has(id) else ():
+                if (name := name_of(hash)) in there:
                     there.remove(name)
                     os.unlink(self.folder / "data" / name)
 

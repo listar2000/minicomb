@@ -36,7 +36,7 @@ class File:
     size: int
     """In bytes. For a link, how long the path is that it leads to."""
     hash: str
-    """The SHA-256 of its content, or for a link, of where it leads."""
+    """As `folders.Content` has it."""
     executable: bool = False
     link: str | None = None
     """Where it leads, if it is a link."""

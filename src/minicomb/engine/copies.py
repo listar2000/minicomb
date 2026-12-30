@@ -294,7 +294,7 @@ class _View:
             shutil.rmtree(self._own.folder)
         self._own = own
         if own:
-            needed = {own.place(file.hash) for file in self._beside.values()}
+            needed = {own.place(file.hash) for file in self._beside.values() if file.link is None}
             for path in (own.folder / "data").iterdir():
                 if path not in needed:
                     path.unlink()

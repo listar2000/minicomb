@@ -45,20 +45,23 @@ class Content(NamedTuple):
     size: int
     """In bytes. For a link, how long the path is that it leads to."""
     hash: str
-    """The SHA-256 of its content, or for a link, of where it leads."""
+    """The SHA-256 of its content. That of a link has a form that no file's has, so nothing takes one for the other."""
     executable: bool = False
     link: str | None = None
 
 
 def content_of(path: Path) -> Content:
     if path.is_symlink():
-        target = os.readlink(path)
-        told = os.fsencode(target)
-        return Content(len(told), hashlib.sha256(told).hexdigest(), link=target)
+        return link_to(os.readlink(path))
     hash, about = hashlib.sha256(), path.stat()
     for piece in pieces_of(path):  # Python 3.9 has no `file_digest`.
         hash.update(piece)
     return Content(about.st_size, hash.hexdigest(), bool(about.st_mode & 0o100))
+
+
+def link_to(target: str) -> Content:
+    told = os.fsencode(target)
+    return Content(len(told), f"link {hashlib.sha256(told).hexdigest()}", link=target)
 
 
 def pieces_of(path: str | Path) -> Iterator[bytes]:

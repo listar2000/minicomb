@@ -24,8 +24,6 @@ from minicomb.errors import SaveGone
 from minicomb.protocols import SandboxSpec, TurnEvent
 from tests.support import fakes
 
-layers.QUIET_S = layers.SAVE_PAUSE = 0
-"""Tests take a machine away right after a turn, and here a save holds nothing up."""
 SAVED = ("data", "commits", "safe.json")
 
 
@@ -35,6 +33,8 @@ def is_ready() -> bool:
         return False
     if os.geteuid():
         raise RuntimeError("MINICOMB_THROWAWAY=1 needs root")
+    # Tests take a machine away right after a turn, and here a save holds nothing up.
+    layers.QUIET_S = layers.SAVE_PAUSE = 0
     with Path("/run/minicomb-tests").open("w") as lock:  # Several runs of pytest may begin at once.
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not Path("/usr/local/lib/minicomb/crun").exists():

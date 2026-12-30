@@ -54,7 +54,7 @@ def test_a_copy_has_the_same_links_and_nothing_from_behind_them(left, tmp_path):
 
 
 def test_a_link_has_the_hash_of_where_it_leads(left):
-    assert content_of(left / "out") == (9, hashlib.sha256(b"../secret").hexdigest(), False, "../secret")
+    assert content_of(left / "out") == (9, f"link {hashlib.sha256(b'../secret').hexdigest()}", False, "../secret")
     assert content_of(left / "d/run") == (3, hashlib.sha256(b"run").hexdigest(), True, None)
     assert not content_of(left / "d/plain").executable, "only the owner counts"
 

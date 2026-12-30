@@ -320,7 +320,7 @@ def as_files(files: Tree) -> list[real.File]:
     for name, what in sorted(files.items()):
         if isinstance(what, Link):
             target = model.as_bytes(what.to)
-            listed.append(real.File(name, len(target), hashlib.sha256(target).hexdigest(), link=what.to))
+            listed.append(real.File(name, len(target), f"link {hashlib.sha256(target).hexdigest()}", link=what.to))
         elif isinstance(what, File):
             size, hash = len(what.content), hashlib.sha256(what.content).hexdigest()
             listed.append(real.File(name, size, hash, what.executable))
@@ -329,6 +329,7 @@ def as_files(files: Tree) -> list[real.File]:
 
 def compare_all_names(told: real.Committed, expected: model.Turn, open: Collection[str] = ()) -> None:
     """`open` are names that a turn may or may not say that it put back or left out."""
+    assert KEY not in str(told)
     for kind in ("changed", "added", "deleted"):
         compare_names(kind, getattr(told, kind), getattr(expected, kind))
     for kind in ("put_back", "left_out"):
