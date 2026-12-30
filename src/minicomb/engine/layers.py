@@ -303,7 +303,7 @@ class Layers:
             # The rest is for the helper, and for what the provider itself runs there.
             memory_mb = self._spec("default").memory_mb * 7 // 8
             view = _View(self, at, spec.env)
-            asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb}
+            asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
             await self.ask("open_view", view=view.id, spec=asked)
             return view
 
@@ -723,7 +723,9 @@ class Layers:
 
     async def _bring(self, machine: _Machine, at: CommitId, files: Iterable[File]) -> None:
         """Bring the contents of files of a commit here, if they are not here yet."""
-        missing = {file.hash: file for file in files if file.link is None and not self._content(file).exists()}
+        wanted = {file.hash: file for file in files if file.link is None}
+        there = await in_thread(lambda: {hash for hash, file in wanted.items() if self._content(file).exists()})
+        missing = {hash: file for hash, file in wanted.items() if hash not in there}
         places = {hash: (at, file.name) for hash, file in missing.items()}
 
         async def in_the_answer() -> None:

@@ -130,6 +130,8 @@ class ViewSpec:
     reading: Mapping[str, Path | Reading] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
     """Variables for every command in the view. No other view can read them."""
+    privileged: bool = False
+    """Whether its commands have all rights on the machine, as with `docker run --privileged`. Docker needs them."""
 
 
 class View(Protocol):

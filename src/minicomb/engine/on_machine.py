@@ -72,6 +72,14 @@ RIGHTS = (
 )
 """What root may do in a view: what Docker allows, but no devices. Through that of the disk, a view could read what it
 must not see."""
+ALL_RIGHTS = (
+    f"{RIGHTS} AUDIT_CONTROL AUDIT_READ BLOCK_SUSPEND BPF CHECKPOINT_RESTORE DAC_READ_SEARCH IPC_LOCK IPC_OWNER LEASE "
+    "LINUX_IMMUTABLE MAC_ADMIN MAC_OVERRIDE MKNOD NET_ADMIN NET_BROADCAST PERFMON SYSLOG SYS_ADMIN SYS_BOOT SYS_MODULE "
+    "SYS_NICE SYS_PACCT SYS_PTRACE SYS_RAWIO SYS_RESOURCE SYS_TIME SYS_TTY_CONFIG WAKE_ALARM"
+)
+"""In a view that is `privileged`, as with that of Docker."""
+MASKED = ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"]
+READ_ONLY = ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
@@ -139,7 +147,7 @@ def _try_box() -> None:
     """Start the box of an empty view and end it, so that a machine where that fails is refused at once."""
     view = uuid.uuid4().hex
     shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}}
-    _make_view(view, {**shown, "memory_mb": 64})
+    _make_view(view, {**shown, "memory_mb": 64, "privileged": False})
     _start(view, 1)
     close(view)
 
@@ -323,8 +331,8 @@ def _copy(source: str, to: str, mode: int) -> None:
 
 
 def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
-    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, and `reading`,
-    which has a commit and a folder of it for each name."""
+    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, `privileged`, and
+    `reading`, which has a commit and a folder of it for each name."""
     with _locked(view):
         if not os.path.exists(f"{VIEWS}/{view}"):
             for commit, folder in ((spec["at"], spec["folder"]), *spec["reading"].values()):
@@ -343,6 +351,7 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
     for hidden in filter(os.path.exists, HIDDEN):
         os.makedirs(os.path.dirname(f"{stage}/system/up{hidden}"), exist_ok=True)
         os.mknod(f"{stage}/system/up{hidden}", stat.S_IFCHR, 0)
+    os.mkdir(f"{stage}/docker")
     _new_network(view)
     _store(f"{stage}/view.json", {**spec, "is_laid_out": False, "over": 0, "answers": {}})
     os.rename(stage, f"{VIEWS}/{view}")
@@ -604,7 +613,8 @@ def run(view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float 
             _start(view, box)
     process = os.memfd_create("process")  # The variables may be secret. So they are on no disk and in no list.
     with open(process, "w", closefd=False) as file:
-        json.dump(_process(["bash", "-c", COMMAND], cwd, {"HOME": "/root", **os.environ, **env}), file)
+        variables = {"HOME": "/root", **os.environ, **env}
+        json.dump(_process(["bash", "-c", COMMAND], cwd, variables, now["privileged"]), file)
     joined = subprocess.Popen([*CRUN, "exec", f"--process=/proc/self/fd/{process}", view], pass_fds=[process])
     waiting = select.poll()
     waiting.register(os.pidfd_open(joined.pid), select.POLLIN)
@@ -649,10 +659,26 @@ def _start(view: str, box: int) -> None:
         *(_overlay(f"{path}/{name}", f"{path}/{name}/files") for name in shown),
     ]
     commands += [[*CRUN, "run", "--detach", f"--bundle={path}", view]]
+    folders = {f"/{name}": f"{path}/{name}/all" for name in shown}
+    if now["privileged"]:
+        folders["/var/lib/docker"] = f"{path}/docker"  # Docker's own layers cannot be on top of an overlay.
+        with contextlib.suppress(FileNotFoundError):  # Docker does not start if it seems to be running.
+            os.unlink(f"{path}/system/up/run/docker.pid")
     with open(f"{path}/config.json", "w") as file:
-        json.dump(_config(view, now, {f"/{name}": f"{path}/{name}/all" for name in shown}), file)
+        json.dump(_config(view, now, folders), file)
     # The mounts are in a mount namespace that only the box has, so they end with it.
     _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
+    if now["privileged"]:
+        _allow_groups(view)
+
+
+def _allow_groups(view: str) -> None:
+    """Let a box make control groups in its own, as Docker does. For that, no process may be directly in that one."""
+    commands = """\
+cd "$1"; mkdir first
+while read -r process < cgroup.procs; do echo "$process" > first/cgroup.procs || true; done
+sed 's/^/+/; s/ / +/g' cgroup.controllers > cgroup.subtree_control"""
+    _run(["bash", "-ec", commands, "bash", f"/sys/fs/cgroup/mc/{view}"])
 
 
 def _overlay(place: str, files: str) -> list[str]:
@@ -668,19 +694,20 @@ def _overlay(place: str, files: str) -> list[str]:
 
 def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict[str, Any]:
     """What `crun` has to know about a box, in the words of the Open Container Initiative. Beside its files, a view has
-    what a container of Docker has."""
-    quiet = ["nosuid", "noexec", "nodev"]
+    what a container of Docker has, also with `--privileged`."""
+    quiet, is_free = ["nosuid", "noexec", "nodev"], now["privileged"]
+    of_system = quiet if is_free else [*quiet, "ro"]
     mounts = [
         ("/proc", "proc", quiet),
         ("/dev", "tmpfs", ["nosuid", "mode=755"]),
         ("/dev/pts", "devpts", ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"]),
         ("/dev/shm", "tmpfs", ["nosuid", "nodev", "mode=1777"]),
-        ("/sys", "sysfs", [*quiet, "ro"]),
-        ("/sys/fs/cgroup", "cgroup", [*quiet, "ro"]),
+        ("/sys", "sysfs", of_system),
+        ("/sys/fs/cgroup", "cgroup", of_system),
     ]
     # It waits for whatever loses its parent, and Linux lets nothing in the box kill it.
     first = {
-        **_process(["bash", "-c", "sleep infinity & wait"], "/", {"PATH": os.environ["PATH"]}),
+        **_process(["bash", "-c", "sleep infinity & wait"], "/", {"PATH": os.environ["PATH"]}, False),
         "oomScoreAdj": -999,
     }
     return {
@@ -701,16 +728,16 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
             "resources": {
                 "memory": {"limit": now["memory_mb"] << 20},
                 "pids": {"limit": MOST_PROCESSES},
-                "devices": [{"allow": False, "access": "rwm"}],
+                "devices": [{"allow": is_free, "access": "rwm"}],
             },
-            "maskedPaths": ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"],
-            "readonlyPaths": ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"],
+            "maskedPaths": [] if is_free else MASKED,
+            "readonlyPaths": [] if is_free else READ_ONLY,
         },
     }
 
 
-def _process(command: Sequence[str], cwd: str, env: Mapping[str, str]) -> dict[str, Any]:
-    rights = [f"CAP_{right}" for right in RIGHTS.split()]
+def _process(command: Sequence[str], cwd: str, env: Mapping[str, str], privileged: bool) -> dict[str, Any]:
+    rights = [f"CAP_{right}" for right in (ALL_RIGHTS if privileged else RIGHTS).split()]
     return {
         "args": command,
         "cwd": cwd,

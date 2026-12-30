@@ -83,6 +83,11 @@ def _check_sandbox(agent: AgentSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when an agent wants another sandbox than its item can give it."""
     own, items = plugins.settings.sandbox(agent.sandbox), plugins.settings.sandbox(DEFAULT)
     shares = plugins.get("sandbox", DEFAULT).mounts
+    if agent.privileged and not shares:
+        raise SettingsError(
+            f"agent.{agent.name}: `privileged` works only where an item has a machine of its own, as with `modal` and "
+            f"`sail`, and not with `{items.use}`"
+        )
     counts = {each.name for each in fields(own)} - {"name"} if shares else {"use", "options"}
     if different := [name for name in sorted(counts) if getattr(own, name) != getattr(items, name)]:
         why = f"with `{items.use}`, all agents of an item share one machine" if shares else "an item has one provider"
@@ -109,8 +114,8 @@ def _check_agent_or_solver(agent: AgentSettings, plugins: Plugins) -> None:
 
 
 def _why_no_solver(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> str:
-    if agent.env or agent.pass_env:
-        return "it cannot have `env` or `pass_env`, because Harbor makes its sandbox"
+    if agent.env or agent.pass_env or agent.privileged:
+        return "it cannot have `env`, `pass_env` or `privileged`, because Harbor makes its sandbox"
     if not _is_own(plugins.settings.trials.use):
         try:
             _ask(plugins.get("trials", ""), agent, provider)

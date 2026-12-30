@@ -360,6 +360,7 @@ class _OpenAgent:
             sandbox=mine.sandbox,
             reading=self._reading,
             env=variables_for(mine),
+            privileged=mine.privileged,
         )
         return self._view
 
