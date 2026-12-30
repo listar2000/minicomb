@@ -15,7 +15,7 @@ import pytest
 
 IS_POSSIBLE = sys.platform == "linux"
 
-_OUTSIDE = "MINICOMB_TESTS_OUTSIDE"
+OUTSIDE = "MINICOMB_TESTS_OUTSIDE"
 """The variable that names the namespace in which pytest was called."""
 
 
@@ -28,7 +28,7 @@ def in_new_box(*command: str) -> list[str]:
 def move_pytest() -> None:
     """Start pytest again, in a box, if it is not in one yet. Without a box, refuse to run."""
     here = os.readlink("/proc/self/ns/pid")
-    if os.environ.get(_OUTSIDE, here) != here:
+    if os.environ.get(OUTSIDE, here) != here:
         return
     tried = subprocess.run(in_new_box("true"), capture_output=True, text=True)
     if tried.returncode:
@@ -37,7 +37,7 @@ def move_pytest() -> None:
             f"does not allow one: {tried.stderr.strip()}\nOn Ubuntu, this allows it until the next start: "
             "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
         )
-    os.environ[_OUTSIDE] = here
+    os.environ[OUTSIDE] = here
     # The first process has to be a shell: it takes care of those whose parent has ended, and pytest hears SIGTERM.
     command = in_new_box("bash", "-c", '"$@"; exit $?', "bash", sys.executable, *sys.orig_argv[1:])
     os.execvp(command[0], command)
