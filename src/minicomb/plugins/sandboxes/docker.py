@@ -74,7 +74,7 @@ NO_DOCKER = "there is no `docker` command; install Docker, or set `use` to anoth
 STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
 
-NOT_FOUND = re.compile(r"(exit|non-zero) code: 127\b")
+NOT_FOUND = re.compile(r'(exit|non-zero) code: 127\b|exec: "/bin/sh"')
 """What Docker's two builders say when the image lacks a program, such as bash, or cannot run it. That stays so."""
 
 FAILED = re.compile(r"^#(\d+) ERROR: ", re.MULTILINE)
@@ -124,23 +124,25 @@ class DockerProvider:
 
     def check(self, spec: SandboxSpec) -> None:
         _check_network(spec)
-        if spec.cpus > self._cpus:
-            raise SettingsError(f"docker has {self._cpus} CPUs, and `cpus` asks for {spec.cpus:g}")
+        cpus, problem = self._answer
+        if problem:
+            raise SettingsError(problem)
+        if spec.cpus > cpus:
+            raise SettingsError(f"docker has {cpus} CPUs, and `cpus` asks for {spec.cpus:g}")
 
     @cached_property
-    def _cpus(self) -> int:
-        """Raise `SettingsError` when Docker does not answer. It is asked only once, because later it may just be
-        restarting."""
+    def _answer(self) -> tuple[int, str]:
+        """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
+        for this, and later Docker may just be restarting."""
         command = ["docker", "info", "--format", "{{.NCPU}}"]
         try:
             asked = subprocess.run(command, capture_output=True, text=True, timeout=ANSWER_S)
         except FileNotFoundError:
-            raise SettingsError(NO_DOCKER) from None
+            return 0, NO_DOCKER
         except subprocess.TimeoutExpired:
-            raise SettingsError(f"docker does not answer within {ANSWER_S} seconds") from None
-        if not (cpus := int(asked.stdout.strip() or 0)):  # Docker 26 says 0 when nothing answers it.
-            raise SettingsError(f"docker: {asked.stderr.strip()}")
-        return cpus
+            return 0, f"docker does not answer within {ANSWER_S} seconds"
+        cpus = int(asked.stdout.strip() or 0)  # Docker 26 says 0 when nothing answers it.
+        return cpus, "" if cpus else f"docker: {asked.stderr.strip()}"
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         _check_network(spec)
@@ -447,7 +449,7 @@ def _end_of_log(built: ExecResult) -> str:
     log has before that may not be there."""
     log = _said(built)
     if failed := FAILED.search(log):
-        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=ERROR: ))(.*)$", log, re.MULTILINE))
+        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|ERROR: ))(.*)$", log, re.MULTILINE))
     return log if len(log) <= LOG_END else "...\n" + log[-LOG_END:].partition("\n")[2]
 
 

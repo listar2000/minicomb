@@ -111,9 +111,18 @@ async def test_links_that_lead_out_of_the_folder_are_copied_as_links(sandbox, tm
     assert [path.name for path in outside.iterdir()] == ["kept.txt"]
 
 
-async def test_a_dockerfile_that_does_not_build_is_a_problem_that_shows_the_end_of_its_log(tmp_path):
-    (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nRUN seq 2000 && echo no such bird: dodo, timeout && exit 3\n")
-    with pytest.raises(FileProblem, match="no such bird: dodo") as caught:
+@pytest.mark.parametrize(
+    ("dockerfile", "reason"),
+    [
+        (f"FROM {IMAGE}\nRUN seq 2000 && echo no such bird: dodo, timeout && exit 3\n", "no such bird: dodo"),
+        ("FROM minicomb/dodo\n", "minicomb/dodo"),
+    ],
+)
+async def test_a_dockerfile_that_does_not_build_is_a_problem_that_shows_the_end_of_its_log(
+    dockerfile, reason, tmp_path
+):
+    (tmp_path / "Dockerfile").write_text(dockerfile)
+    with pytest.raises(FileProblem, match=reason) as caught:
         await DockerProvider().create(SandboxSpec(build=tmp_path))
     assert len(caught.value.reason) < 5000
     assert "load build definition" not in caught.value.reason, "what Docker did before says nothing"
