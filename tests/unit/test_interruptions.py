@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import random
+import shutil
 import signal
 import sys
 import threading
@@ -14,14 +15,15 @@ import time
 
 import pytest
 
-from minicomb import Agent, Reject, check, step
+from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
+from minicomb.engine.call import current_call
 from minicomb.engine.context import save_turn, saved_call
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.harbor import solve
-from tests.support import this_machine
+from tests.support import fakes, this_machine
 from tests.support.machine import history_for
-from tests.support.world import KEY, World, write_files
+from tests.support.world import KEY, World, score, write_files
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 
@@ -125,77 +127,103 @@ BIRDS = "heron", "owl", "wren"
 
 
 def paid_pipeline_in(world):
-    """Three loops at once, a command, a step that rejects, trials, and a step that is saved whole. Each time that
-    something is paid for, `work.log` gets the place of the call, and which of its turns that was."""
+    """A chat that a step drives, a loop that is always rejected, three loops at once, a command, a judge, trials, and a
+    step that is saved whole. Each time that something is paid for, `work.log` gets the place of the call, and which of
+    its turns that was."""
     log = world.folder / "work.log"
 
-    async def work(place, number=1):
+    async def work():
+        call = current_call()
+        while not call.key:
+            call = call.around
         with log.open("a") as lines:
-            lines.write(f"{place} {number}\n")
+            lines.write(f"{call.place} {len(call.turns) + 1}\n")
         await asyncio.sleep(random.uniform(0, 0.02))
 
     @check(writes="seen.txt")
-    async def three_lines(ws):
+    async def two_lines(ws):
         found = len((await ws.read("draft.md")).split())
         await ws.write("seen.txt", f"{found} lines")
-        if found < 3:
-            yield f"draft.md has {found} lines and needs 3"
+        if found < 2:
+            yield f"draft.md has {found} lines and needs 2"
+
+    @check
+    async def never(ws):
+        await asyncio.sleep(random.uniform(0, 0.1))
+        yield f"nobody believes {await ws.read('doubts.md')}"
 
     @step(writes="draft.md")
     async def draft(ws):
-        await Agent("writer").work(ws, "Write draft.md.", until=[three_lines], attempts=9, writes="draft.md")
+        await Agent("writer").work(ws, "Write draft.md.", until=[two_lines], attempts=9, writes="draft.md")
 
-    @step
-    async def doubt(ws):
-        await work("doubt")
-        await ws.write("doubts.md", "Is an owl a bird?")
-        raise Reject("not sure", version=ws.version)
+    @step(writes="refused.md")
+    async def contradicted(ws):
+        try:
+            await Agent("doubter").work(ws, "Write doubts.md.", until=[never], attempts=2)
+        except Reject as rejection:
+            await ws.copy("doubts.md", "refused.md", of=rejection.version)
+
+    @step(writes="doubts.md")
+    async def talk(ws):
+        chat = Agent("doubter").chat(ws)
+        return [await chat.say("Write doubts.md."), await chat.say("And again.")]
 
     @step
     async def publish(ws):
-        await work("publish")
+        await work()
         await ws.write("page.md", await ws.read("all.txt"))
 
     @step
     async def pipeline(ws):
+        said, _ = await asyncio.gather(talk(ws.at("talk")), contradicted(ws.at("doubt")))
         await asyncio.gather(*(draft(ws.at(bird)) for bird in BIRDS))
-        await ws.run(f"echo run 1 >> '{log}'; cat */draft.md > all.txt", writes="all.txt")
-        try:
-            await doubt(ws)
-        except Reject as rejection:
-            doubts = await rejection.version.read("doubts.md")
+        await ws.run(f"echo pipeline/run 1 >> '{log}'; cat */draft.md */refused.md > all.txt", writes="all.txt")
+        judged = await verify(ws, [Rubric(LLM("judge"), {"clear": "It is clear."}, sees="all.txt")])
         trials = await solve(ws, Agent("solver"), times=2)
         await publish(ws)
-        return [doubts, trials.passes]
+        return [said, judged.passed, trials.passes]
 
     async def writer(turn):
+        await work()
         lines = turn.read("draft.md").split() if turn.exists("draft.md") else []
-        bird = turn.read("bird.txt")
-        place = "draft" if bird == "heron" else f"draft#{1 + BIRDS.index(bird)}"
-        await work(f"{place}/writer.work", len(lines) + 1)
-        turn.write("draft.md", " ".join([*lines, f"{bird}-{len(lines) + 1}"]) + "\n")
+        turn.write("draft.md", " ".join([*lines, f"{turn.read('bird.txt')}-{len(lines) + 1}"]) + "\n")
+
+    async def doubter(turn):
+        await work()
+        turn.write("doubts.md", "Is an owl a bird? " + (turn.read("doubts.md") if turn.exists("doubts.md") else ""))
+        return turn.read("doubts.md")
+
+    async def judge(request):
+        await work()
+        return {"clear": score(1, ("all.txt", "heron-1"))}
 
     async def trial(run):
-        await work("solve")
+        await work()
         return 1
 
     world.agent("writer", writer)
+    world.agent("doubter", doubter)
     world.agent("solver")
+    world.llm("judge", judge)
     world.trials(trial)
     return pipeline
 
 
+def last_save(world):
+    """The file or folder in which the provider keeps the last save, or none."""
+    machine = world.out / "items/item/machine.json"
+    if save := json.loads(machine.read_text())["save"] if machine.exists() else None:
+        return world.folder / ("machines/saves" if world.history == "layers" else "saves") / save["id"]
+
+
 def note_what_is_there(world):
     """Write into `work.log` how many turns of each call never have to be paid for again."""
-    item = world.out / "items/item"
-    machine = item / "machine.json"
-    save = json.loads(machine.read_text())["save"] if machine.exists() else None
+    history, save = world.out / "items/item/history", last_save(world)
     if world.history == "layers":
-        saves = [world.folder / "machines/saves" / save["id"] / "safe.json"] if save else []
-        held = {path.name for path in (item / "history").glob("[!.]*")}
+        saves, held = [save / "safe.json"] if save else [], {path.name for path in history.glob("[!.]*")}
     else:
-        home = f"home-{hashlib.sha256(str(item / 'history').encode()).hexdigest()}"
-        saves, held = [world.folder / "saves" / name for name in (home, save and save["id"]) if name], set()
+        home = world.folder / "saves" / f"home-{hashlib.sha256(str(history).encode()).hexdigest()}"
+        saves, held = [home, *([save] if save else [])], set()
     held |= {commit for path in saves if path.exists() for commit in json.loads(path.read_text())}
     there = {}
     for call in Record(world.out).saved_calls("item"):
@@ -206,11 +234,13 @@ def note_what_is_there(world):
         lines.write(f"there {json.dumps(there)}\n")
 
 
-def go_on(world, how, after_s):
+def go_on(world, how, after_s, saves):
     """Run the pipeline in a process of its own, and break it off after so many seconds, if it has not ended by then.
-    Whenever it breaks off, `work.log` gets what is there."""
+    Without `saves`, none gets finished before that. Whenever it breaks off, `work.log` gets what is there."""
 
     async def run():
+        if not saves:
+            world.may_save.clear()
         pipeline = paid_pipeline_in(world)
         running = asyncio.ensure_future(run_pipeline(pipeline, world.items, world.out, world.settings))
         if how != "kill":
@@ -220,6 +250,7 @@ def go_on(world, how, after_s):
                 note_what_is_there(world)
             elif not running.done():
                 running.cancel()
+            world.may_save.set()
         with contextlib.suppress(asyncio.CancelledError):
             await running
 
@@ -260,7 +291,15 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""
     if history == "machine":
         monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
-    seed, breaks = int(os.environ.get("MINICOMB_SEED", 1)), int(os.environ.get("MINICOMB_BREAKS", 12))
+    save = this_machine.OneFolder.save
+
+    async def save_later(self, *given):
+        await fakes.current.may_save.wait()
+        return await save(self, *given)
+
+    monkeypatch.setattr(this_machine.OneFolder, "save", save_later)
+    seed = int(os.environ.get("MINICOMB_SEED", 1))
+    breaks = int(os.environ.get("MINICOMB_BREAKS", 4 if history == "layers" else 12))  # Real machines take longer.
     choose = random.Random(seed)
 
     def new_world(name):
@@ -276,14 +315,17 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     whole_s = time.monotonic() - began
     whole = first.outcomes()["item"]
     assert whole.status == "done", whole.reason
-    assert whole.files["page.md"].split()[:3] == ["heron-1", "heron-2", "heron-3"]
+    assert whole.files["page.md"].split()[:3] == ["heron-1", "heron-2", "owl-1"]
 
     broken = items = 0
     while broken < breaks:
         items += 1
         world = new_world(items)
         while not has_ended(world) or open_record(world.out).machines():  # The next run stops a machine that is left.
-            go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s))
+            go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s), choose.random() < 0.7)
+            if choose.random() < 0.1 and (gone := last_save(world)) and not has_ended(world):
+                shutil.rmtree(gone) if gone.is_dir() else gone.unlink(missing_ok=True)
+                note_what_is_there(world)
         broken += check_work(world)
         assert world.outcomes()["item"] == whole, (seed, items)
         assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
