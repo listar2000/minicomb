@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from minicomb import LLM, Agent, MinicombError, Reject, SettingsError, check, step, verify
+from minicomb import LLM, Agent, MinicombError, Reject, Rubric, SettingsError, check, step, verify
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
-from tests.support.world import KEY, read_files
+from tests.support.world import KEY, read_files, score
 
 
 async def test_items_run_at_the_same_time_up_to_the_limit(world):
@@ -33,9 +33,9 @@ async def test_items_run_at_the_same_time_up_to_the_limit(world):
 async def test_items_are_kept_apart_and_their_folders_are_never_changed(world):
     @step
     async def pipeline(ws):
-        ws.write("draft.md", ws.read("topic.md"))
+        await ws.write("draft.md", await ws.read("topic.md"))
         await Agent("writer").work(ws, "Edit draft.md.")
-        ws.remove("topic.md")
+        await ws.remove("topic.md")
 
     world.agent("writer", lambda turn: turn.write("draft.md", turn.read("draft.md") + "!"))
     inputs = {"rain": {"topic.md": "Rain"}, "snow": {"topic.md": "Snow"}}
@@ -51,19 +51,20 @@ async def test_items_are_kept_apart_and_their_folders_are_never_changed(world):
 async def test_each_item_ends_with_its_own_status_and_reason(world):
     @step
     async def prepare(ws):
-        ws.write("plan.md", "Plan.")
+        await ws.write("plan.md", "Plan.")
 
-    @step
+    @step(writes=["draft.md", "plan.md"])
     async def pipeline(ws):
         await prepare(ws)
-        ws.write("draft.md", "Draft.")
-        match ws.read("kind"):
+        await ws.write("draft.md", "Draft.")
+        await ws.write("notes.md", "Notes.")
+        match await ws.read("kind"):
             case "finished":
                 return {"size": 3}
             case "boring":
                 raise Reject("nobody would read it", problems=["it is about paint"])
             case "missing":
-                ws.read("topic.md")
+                await ws.read("topic.md")
             case "bug":
                 raise ZeroDivisionError("a bug")
 
@@ -81,9 +82,39 @@ async def test_each_item_ends_with_its_own_status_and_reason(world):
     assert (items["boring"].reason, items["boring"].problems) == ("nobody would read it", ["it is about paint"])
     assert "topic.md" in items["missing"].reason
     assert "a bug" in items["bug"].reason
-    assert items["finished"].files == {"kind": "finished", "plan.md": "Plan.", "draft.md": "Draft."}
-    assert items["bug"].files == {"kind": "bug", "plan.md": "Plan."}, "the files after the last step that finished"
+    made = {"plan.md": "Plan.", "draft.md": "Draft."}
+    assert items["finished"].files == made, "it delivers what the pipeline writes"
+    everything = {"kind": "bug", "notes.md": "Notes.", **made}
+    assert items["bug"].files == everything, "a person can look at what was there when it ended"
     assert {name: item.status for name, item in world.state.items.items()} == {k: v.status for k, v in items.items()}
+
+
+async def test_a_pipeline_without_agents_needs_no_sandbox(world):
+    @check
+    def has_title(ws):
+        if not ws.read("page.md").startswith("# "):
+            yield "page.md has no title"
+
+    @step(writes="page.md")
+    async def write(ws):
+        await ws.write("page.md", "# " + await LLM("editor").ask("What should the title be?"))
+
+    @step
+    async def pipeline(ws):
+        before = ws.version
+        await write(ws.fork())
+        await write(ws)
+        clear = Rubric(LLM("editor"), {"clear": "It is clear."}, sees="page.md")
+        (await verify(ws, [has_title, clear])).require()
+        await ws.at("old").copy("topic.md", of=before)
+
+    verdict = {"clear": score(1, ("page.md", "Rain"))}
+    world.llm("editor", lambda request: verdict if request.schema else "Rain")
+    item = await world.run_one(pipeline, {"topic.md": "Weather"})
+
+    assert item.status == "done", item.reason
+    assert item.files == {"topic.md": "Weather", "page.md": "# Rain", "old/topic.md": "Weather"}
+    assert world.sandboxes == []
 
 
 async def test_an_item_that_takes_too_long_fails(world):
@@ -145,23 +176,23 @@ async def test_the_settings_give_a_pipeline_its_arguments(world):
 
 
 async def test_no_key_is_ever_written_to_the_record(world):
-    @check(keeps="logs/")
+    @check(writes="logs/")
     def leaks(ws):
         ws.write("logs/check.log", f"found {KEY}")
         yield f"draft.md holds {KEY}"
 
     @step
     async def pipeline(ws):
-        await Agent("writer").work(ws, f"Your key is {KEY}.", makes="draft.md")
-        assert ws.read("draft.md") == "key = [secret]", "the pipeline sees what a resumed run would see"
+        await Agent("writer").work(ws, f"Your key is {KEY}.", writes="draft.md")
+        assert await ws.read("draft.md") == "key = [secret]", "the pipeline sees what a resumed run would see"
         await LLM("editor").ask(f"Is {KEY} a key?")
         report = await verify(ws, [leaks])
-        ws.write_json("scores.json", report.as_json())
+        await ws.write_json("scores.json", report.as_json())
         await publish(ws, KEY)
 
     @step
     async def publish(ws, key):
-        if ws.exists("crash"):
+        if await ws.exists("crash"):
             raise RuntimeError(f"{key} was refused")
         return {"key": key}
 
@@ -249,13 +280,13 @@ async def test_a_record_tells_how_an_item_went(world):
 
     @step
     async def count(ws):
-        return len(ws.read("draft.md"))
+        return len(await ws.read("draft.md"))
 
     @step
     async def pipeline(ws):
         await write(ws)
         size = await count(ws)
-        await Agent("critic").work(ws, "Review.", until=[has_end], makes="review.md", attempts=1)
+        await Agent("critic").work(ws, "Review.", until=[has_end], writes="review.md", attempts=1)
         return size
 
     world.agent("writer", lambda turn: turn.write("draft.md", "A start" if turn.number == 1 else "The end"))
@@ -266,14 +297,14 @@ async def test_a_record_tells_how_an_item_went(world):
 
     assert item.status == "rejected"
     assert item.problems and "review.md" in item.problems[0]
-    assert item.workspace.read("draft.md") == "The end"
+    assert item.results is None
+    assert read_files(item.workspace) == {"draft.md": "The end"}
     assert [(call.name, call.outcome) for call in item.calls] == [
         ("writer.work", "done"),
         ("count", "done"),
         ("critic.work", "rejected"),
     ]
     writing = item.calls[0]
-    assert writing.files.read("draft.md") == "The end"
     assert [message.role for message in writing.messages] == ["user", "assistant", "user", "assistant"]
     assert "draft.md has no end" in writing.messages[2].text
     assert record.state().items["rainy-day"].status == "rejected"
@@ -336,7 +367,7 @@ async def test_a_run_that_makes_no_sense_is_refused_before_anything_starts(world
 async def test_a_pipeline_can_run_for_some_items_or_for_none(world):
     @step
     async def pipeline(ws):
-        return ws.files()
+        return await ws.files()
 
     chosen = await world.run(pipeline, {"a": {"a.md": ""}, "b": {"b.md": ""}, "c": {}}, only=["b", "c"])
     world.out = world.folder / "another"
