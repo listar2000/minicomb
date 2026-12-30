@@ -187,7 +187,7 @@ async def test_an_item_that_waits_for_trials_is_not_quiet_when_an_llm_is_asked_b
 
     def look(request):
         (heron,) = show()["items"]
-        page = live_page(open_record(world.out).state(), time.time() + 1000, 80)
+        page = live_page(open_record(world.out).state(), time.time() + 1000, 80, 24)
         seen.append((heron["agent"], heron["waits_for_trials"], any("quiet" in line.plain for line in page)))
         return "Herons."
 

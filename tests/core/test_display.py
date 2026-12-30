@@ -5,7 +5,7 @@ import re
 
 from rich.console import Console
 
-from minicomb.cli import render
+from minicomb.cli.run_page import live_page
 from minicomb.engine.events import ItemState, RunState
 
 START = 1_000_000.0
@@ -13,7 +13,7 @@ START = 1_000_000.0
 
 def drawn(state: RunState, *, now: float = START + 60, width: int = 100) -> str:
     console = Console(file=io.StringIO(), width=width, color_system=None, legacy_windows=False)
-    console.print(render(state, now=now))
+    console.print(*live_page(state, now, width, height=60), sep="\n")
     return console.file.getvalue()
 
 
