@@ -28,7 +28,7 @@ from minicomb.folders import files_and_links, pieces_of
 
 _KEPT_TREES = 4
 """How many trees a store keeps in memory, those used last. With 100,000 files, the first needs about 45 MB, and each
-other one 5."""
+other one 5, if it was made from one of these."""
 _making = threading.Lock()
 """Only one tree is made at a time, in all stores together, because an unfinished one needs memory too."""
 
