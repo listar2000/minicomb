@@ -55,4 +55,6 @@ jobs:
       - run: uv sync --locked
       # Without a running Docker, the tests would be skipped and the job would pass.
       - run: docker version
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest tests/live/test_sandbox.py tests/live/test_docker.py tests/live/test_harness.py -k docker -v
