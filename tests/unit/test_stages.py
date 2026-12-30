@@ -52,13 +52,13 @@ async def test_an_agent_in_a_step_is_a_stage_and_work_that_goes_back_to_it_is_co
         await prepare(ws)
         for _ in range(3):
             await draft(ws)
-            if "good" in (await LLM("critic").ask(ws.read("page.md"))).lower():
+            if "good" in (await LLM("critic").ask(await ws.read("page.md"))).lower():
                 return
         raise Reject("three rounds were not enough")
 
     @step
     async def prepare(ws):
-        ws.write("page.md", "Rain.")
+        await ws.write("page.md", "Rain.")
 
     @step
     async def draft(ws):
@@ -245,7 +245,7 @@ async def test_stages_stand_in_the_order_in_which_most_items_come_to_them(world)
     @step
     async def pipeline(ws):
         await LLM("planner").ask("What?")
-        for name in ws.read("then.txt").split():
+        for name in (await ws.read("then.txt")).split():
             await LLM(name).ask("And now?")
         await LLM("printer").ask("Print it.")
 

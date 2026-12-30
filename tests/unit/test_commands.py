@@ -23,7 +23,7 @@ from minicomb.cli.commands import _follow, _Stopped
 from minicomb.cli.output import print_all
 from minicomb.cli.text import offered
 from minicomb.engine.events import Event
-from minicomb.engine.record import RecordWriter, open_record
+from minicomb.engine.record import Machine, RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
 
 
@@ -161,10 +161,13 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     run = start("dies")
     run.kill()
     run.communicate()
+    record = RecordWriter(Path("june"), Secrets(()))
+    record.item("item").note_machine("box-1", Machine("docker", {}))
 
     assert main(["watch", "june"]) == 1
     shown = capsys.readouterr().out
-    assert "died" in shown and "`lifetime_s`" in shown, "nobody stopped its sandboxes"
+    assert "died" in shown
+    assert "These sandboxes may still run: box-1 of item, at docker." in shown
     assert main(["show", "june", "item"]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
@@ -173,10 +176,10 @@ def test_watching_an_item_tells_only_of_it_and_ends_with_it(capsys):
     write(
         "watched",
         """
-    if ws.exists('sleeps'):
+    if await ws.exists('sleeps'):
         await asyncio.sleep(60)
     await tick(ws)
-    if ws.exists('shy'):
+    if await ws.exists('shy'):
         raise Reject('too shy')
 
 @step
@@ -223,7 +226,7 @@ def test_watching_can_be_ended_and_says_how_to_go_on_with_it(capsys):
 
 
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
-    write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
+    write("dies_early", "    if await ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
     Path("items/newt/sleeps").touch()
@@ -246,7 +249,7 @@ def test_a_step_may_change_the_current_folder(capsys):
 
 
 def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
-    write("resumes", "    if ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
+    write("resumes", "    if await ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
         Path("items", id, "topic.md").write_text(id)
@@ -265,7 +268,7 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
 
 def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
-    write("improves", "    if not ws.exists('good'):\n        raise Reject('too shy')\n")
+    write("improves", "    if not await ws.exists('good'):\n        raise Reject('too shy')\n")
     for id in ("heron", "newt", "owl"):
         Path("items", id).mkdir(parents=True)
     Path("items/heron/good").touch()
@@ -292,7 +295,7 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
 
 
 def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
-    write("tells", "    if ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
+    write("tells", "    if await ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
     for id, topic in (("heron", "rain"), ("newt", "fog"), ("owl", "wind")):
         Path("items", id).mkdir(parents=True)
         Path("items", id, "topic.md").write_text(topic)
@@ -429,7 +432,7 @@ def test_a_command_that_is_wider_than_the_page_goes_on_in_lines_that_a_shell_joi
 
 
 def test_the_page_of_a_run_has_what_the_pipeline_returned(capsys):
-    write("sings", "    return ws.read('song') if ws.exists('song') else None\n")
+    write("sings", "    return await ws.read('song') if await ws.exists('song') else None\n")
     for id, song in {"heron": "kraak", "wren": "a long and loud trill " * 5}.items():
         Path("items", id).mkdir(parents=True)
         Path("items", id, "song").write_text(song)
@@ -575,7 +578,8 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
     of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
     of_v0_1_0 = {name: value for name, value in of_v0_1_1.items() if name != "command"}
     Path("started").unlink()
-    for told, by in ((of_v0_1_0, "0.1.0"), (now | {"format": now["format"] + 1, "version": "7.8.9"}, "7.8.9")):
+    of_later = now | {"format": now["format"] + 1, "version": "7.8.9"}
+    for told, by in ((of_v0_1_0, "0.1.0"), (of_v0_1_1, "0.1.1"), (of_later, "7.8.9")):
         path.write_text(json.dumps(told))
         before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
         looks = [["show", "june"], ["show", "june", "heron", "--json"], ["watch", "june"]]
@@ -593,9 +597,6 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
     assert capsys.readouterr().err.endswith("No release has 7.8.9.dev0, so only the commit that wrote it can.\n")
 
     path.write_text(json.dumps(of_v0_1_1))
-    assert main(["show", "june"]) == 0, "it has the same format"
-
-    monkeypatch.setattr("minicomb.engine.record.FORMAT", now["format"] + 1)
     monkeypatch.setenv("FORCE_COLOR", "1")
     source = "git+https://github.com/listar2000/minicomb@v0.1.1"
     for width in ("70", "40"):  # The address alone is wider than the second.

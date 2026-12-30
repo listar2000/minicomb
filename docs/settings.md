@@ -26,10 +26,10 @@ rounds = 3
 [sandbox.default]
 use = "modal"          # or "docker" or "sail"
 image = "python:3.12"  # or build = "a/folder/with/a/Dockerfile"
-cpus = 2
+cpus = 2               # who shares this depends on the provider, as said below
 memory_mb = 4096
 network = true
-lifetime_s = 21600     # it is stopped after this long; a loop then goes on in a new one, a chat fails
+lifetime_s = 21600     # it is stopped after this long; the item then goes on in a new one
 
 [agent.default]
 model = "vercel:your/model"  # the provider, and the ID that it has for the model
@@ -57,6 +57,8 @@ use = "harbor"
 environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
+
+**How large a sandbox has to be** depends on the provider. At Modal and Sail, all agents and commands of an item run on one machine, that of `[sandbox.default]`, and share its `cpus` and `memory_mb`. Agents mostly wait for their models, so the built-in size is enough for a few. Give an item more if many work at once, or if they build something large. With Docker, each agent and each command has a sandbox of its own.
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
 
@@ -90,7 +92,7 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 
 - **A table by itself:** an unknown key, a wrong type, a missing key of a provider.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company. The programs themselves would ignore such an option.
-- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model.
+- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, the table that an agent names has to say the same as `[sandbox.default]`, because they share that machine. With Docker, it may have another image, size or network, but not another `use` or `options`. A table that only `open_sandbox` names may differ in everything.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. Minicomb looks for the model in the service's list. If that leaves a doubt, it asks the model for a word, with the LLM's `options`.
 - **Harbor:** `[trials]` has an option that Harbor does not know, or the extra `harbor` is missing.
 
@@ -123,7 +125,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 
 A provider's `key_env` names an environment variable. It can also be in a `.env` file, [beside `minicomb.toml` or on the machine](#what-overrides-what). A run does not start while the key of a provider that its agents and LLMs use is missing. An agent has the key of its provider in [its sandbox](harnesses/README.md#the-key).
 
-The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. When it saves a workspace, it replaces them in the workspace's own files too, so your pipeline sees the files that a resumed run would see. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
+The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. It does so in the files of a workspace too, after each turn and whenever your pipeline writes one, so the next call finds `[secret]` there. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
 
 ### Keys for an agent
 
@@ -135,7 +137,7 @@ model = "vercel:your/model"
 pass_env = ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
 ```
 
-Their values come from the same places as the key of a provider, and a run does not start while one is missing. Only the sandbox of that agent has them. The sandboxes of other agents, those that a step or check opens, and trials do not. A key can still reach them through what the agent makes: a step gets its replies as they are, and in a chat also its files, in which the key is replaced only when the step ends. In `[agent.default]`, `pass_env` is an error, because an agent that you add later would get the keys unnoticed.
+Their values come from the same places as the key of a provider, and a run does not start while one is missing. Only that agent has them. Other agents, commands, sandboxes that a step or check opens, and trials do not. A key can still reach them through what the agent says, because a step gets its replies as they are. In `[agent.default]`, `pass_env` is an error, because an agent that you add later would get the keys unnoticed.
 
 **The agent can read such a key, print it and send it anywhere,** and so can every program that it runs. Pass one that can do little harm: with few rights, a spending limit, and easy to revoke.
 

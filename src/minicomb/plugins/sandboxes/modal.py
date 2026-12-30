@@ -40,7 +40,7 @@ from modal.io_streams import StreamReader
 from modal.types import SandboxRuntime, SandboxState
 
 from minicomb.archive import pack, unpack
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
 TRANSIENT = (
@@ -99,6 +99,9 @@ LATE_S = 12
 
 
 class ModalProvider:
+    mounts = False
+    saves = False
+
     def __init__(self, runtime: SandboxRuntime = "vm") -> None:
         """`runtime` "vm" gives each sandbox its own Linux kernel. "gvisor" imitates one, and Docker fails there."""
         if runtime not in get_args(SandboxRuntime):
@@ -137,6 +140,14 @@ class ModalProvider:
                 raise
         return ModalSandbox(sandbox, ends_at=time.monotonic() + spec.lifetime_s)
 
+    async def stop(self, id: str) -> None:
+        with _modal_errors(), suppress(modal.exception.NotFoundError):
+            sandbox = await modal.Sandbox.from_id.aio(id)
+            await sandbox.terminate.aio()
+
+    async def forget(self, saved: str) -> None:
+        """This provider makes no saves."""
+
 
 async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
     """Stop a sandbox that nobody will use. Modal may still be starting it. If this fails, its lifetime ends it."""
@@ -147,17 +158,17 @@ async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
 
 
 def _policy(spec: SandboxSpec) -> modal.OutboundPolicy | None:
-    """For a closed network that lets nothing through but TLS connections to one host."""
-    host = spec.reachable
-    if spec.network or not host:
+    """For a closed network that lets nothing through but TLS connections to a few hosts."""
+    if spec.network or not spec.reachable:
         return None
-    # Modal knows a connection by the name that the client asks for, so an IP address would never match.
-    if not re.search(r"\.[a-z][^.]*$", host.lower()):
-        raise SettingsError(
-            f'Modal can open a closed network only for a domain name, and "{host}" is not one; set `network = true`'
-        )
+    for host in spec.reachable:
+        # Modal knows a connection by the name that the client asks for, so an IP address would never match.
+        if not re.search(r"\.[a-z][^.]*$", host.lower()):
+            raise SettingsError(
+                f'Modal can open a closed network only for a domain name, and "{host}" is not one; set `network = true`'
+            )
     route = modal.OutboundRoute
-    return modal.OutboundPolicy(routes=[route.tls(domains=[host]), route.any().block()])
+    return modal.OutboundPolicy(routes=[route.tls(domains=list(spec.reachable)), route.any().block()])
 
 
 async def _build(spec: SandboxSpec, app: modal.App) -> modal.Image:
@@ -222,6 +233,7 @@ async def _build_log(image: modal.Image) -> str:
 
 class ModalSandbox:
     def __init__(self, sandbox: modal.Sandbox, ends_at: float) -> None:
+        self.id = sandbox.object_id
         self._sandbox = sandbox
         self._ends_at = ends_at
 
@@ -272,6 +284,12 @@ class ModalSandbox:
             if exit_code > 1:
                 raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
             await _to_the_end(asyncio.to_thread(unpack, archive, target))
+
+    async def save(self, folder: str, keep_s: float) -> str:
+        raise MinicombError("Modal's sandboxes are not saved yet.")
+
+    async def restart(self) -> None:
+        raise MinicombError("A Modal sandbox cannot be started again.")
 
     async def stop(self) -> None:
         with _modal_errors():
@@ -365,7 +383,7 @@ class ModalSandbox:
             async with asyncio.timeout(LIMIT_S):
                 status = await self._sandbox.status.aio()
         if status.state in (SandboxState.TERMINATING, SandboxState.TERMINATED):
-            raise TransientError(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
+            raise SandboxEnded(f"The Modal sandbox has ended: {status.message or status.termination_reason_name}")
 
 
 @contextmanager

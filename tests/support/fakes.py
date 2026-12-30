@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem, SandboxEnded, TransientError
 from minicomb.protocols import (
     MEMORY,
     READING,
@@ -118,6 +118,7 @@ class FakeSandbox:
     """
 
     def __init__(self, spec: SandboxSpec, root: Path) -> None:
+        self.id = root.name
         self.spec = spec
         self.stopped = False
         self._root = root
@@ -170,6 +171,7 @@ class FakeSandbox:
             self._end_all()
             raise
         self._running.discard(process)
+        self._check_running()
         return ExecResult(exit_code, stdout, stderr)
 
     async def upload(self, source: Path, target: str) -> None:
@@ -183,6 +185,9 @@ class FakeSandbox:
             raise FileProblem(f"the sandbox has no folder {source}")
         _mirror(folder, target)
 
+    async def save(self, folder: str, keep_s: float) -> str:
+        raise NotImplementedError("its provider says that it cannot save")
+
     async def restart(self) -> None:
         """End everything that runs in it, and keep its files."""
         self._check_running()
@@ -192,6 +197,11 @@ class FakeSandbox:
         self.stopped = True
         self._end_all()
         shutil.rmtree(self._root, ignore_errors=True)
+
+    def lose(self) -> None:
+        """End it without a warning, as a platform may."""
+        self.stopped = True
+        self._end_all()
 
     def _end_all(self) -> None:
         for process in self._running:  # On a Mac, this is all that can be ended.
@@ -208,7 +218,7 @@ class FakeSandbox:
 
     def _check_running(self) -> None:
         if self.stopped:
-            raise TransientError("this sandbox was stopped")
+            raise SandboxEnded("this sandbox has ended")
 
 
 async def _collect(stream: asyncio.StreamReader, on_output: Callable[[str], None] | None) -> str:
@@ -233,6 +243,9 @@ class FakeSandboxProvider:
     From a Dockerfile it follows only the `COPY` lines, and one that copies a missing folder does not build.
     """
 
+    mounts = False
+    saves = False
+
     def __init__(self, **options: Any) -> None:
         self._world = current
 
@@ -251,6 +264,14 @@ class FakeSandboxProvider:
         sandbox = FakeSandbox(spec, root)
         self._world.sandboxes.append(sandbox)
         return sandbox
+
+    async def stop(self, id: str) -> None:
+        for sandbox in self._world.sandboxes:
+            if sandbox.id == id:
+                await sandbox.stop()
+
+    async def forget(self, saved: str) -> None:
+        """There are no saves."""
 
 
 class FakeHarness:

@@ -22,7 +22,8 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from uuid import uuid4
 
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.archive import add
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
 LIMIT_S = 120
@@ -140,11 +141,14 @@ for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}
 
 
 class DockerProvider:
+    mounts = False
+    saves = False
+
     def check(self, spec: SandboxSpec) -> None:
         if spec.reachable and not spec.network:
             raise SettingsError(
-                f"docker cannot open a closed network for {spec.reachable} alone; set `network = true`, or use another "
-                "sandbox provider, such as `modal`"
+                f"docker cannot open a closed network for {', '.join(spec.reachable)} alone; set `network = true`, or "
+                "use another sandbox provider, such as `modal`"
             )
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
@@ -174,11 +178,19 @@ class DockerProvider:
             raise
         return sandbox
 
+    async def stop(self, id: str) -> None:
+        """The images that were built for the sandbox may stay."""
+        await _to_the_end(_remove(id))
+
+    async def forget(self, saved: str) -> None:
+        """Docker has no saves."""
+
 
 class DockerSandbox:
     """One container. The images that were built for it have the same name, and that name with SET_UP."""
 
     def __init__(self, name: str, spec: SandboxSpec) -> None:
+        self.id = name
         self._name = name
         self._spec = spec
         self._variables = _variables(spec.env)
@@ -238,14 +250,18 @@ class DockerSandbox:
             await self._check(copied)
             await _to_the_end(asyncio.to_thread(_unpack, archive, target))
 
+    async def save(self, folder: str, keep_s: float) -> str:
+        raise MinicombError("docker cannot save a sandbox")
+
+    async def restart(self) -> None:
+        # To the end, because a container that is stopped and not started again would look like one that has ended.
+        await self._check(await _to_the_end(_docker("restart", "-t", "0", self._name)))
+
     async def stop(self) -> None:
         await _to_the_end(self._remove())
 
     async def _remove(self) -> None:
-        removed = await _docker("rm", "--force", "--volumes", self._name)
-        said = removed.stderr.lower()
-        if removed.exit_code and "no such container" not in said and "already in progress" not in said:
-            raise _error(_said(removed))
+        await _remove(self._name)
         # Only the names go while another sandbox has the same image, because that has a name of its own for it.
         built = [self._name] if self._spec.build else []
         if self._spec.setup:
@@ -264,7 +280,7 @@ class DockerSandbox:
         except TimeoutError:
             running.cancel()
             await self.stop()
-            raise TransientError("a command could not be killed, so its sandbox was removed") from None
+            raise SandboxEnded("a command could not be killed, so its sandbox was removed") from None
 
     async def _check(self, result: ExecResult) -> None:
         """Raise when a part of a copy failed."""
@@ -277,7 +293,14 @@ class DockerSandbox:
         state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
         if state.stdout.strip() != "true":
             reason = state.stderr.strip() or "its lifetime_s may be too short"
-            raise TransientError(f"the sandbox has ended: {reason}")
+            raise SandboxEnded(f"the sandbox has ended: {reason}")
+
+
+async def _remove(name: str) -> None:
+    removed = await _docker("rm", "--force", "--volumes", name)
+    said = removed.stderr.lower()
+    if removed.exit_code and "no such container" not in said and "already in progress" not in said:
+        raise _error(_said(removed))
 
 
 def _variables(env: Mapping[str, str]) -> dict[str, str]:
@@ -340,14 +363,8 @@ def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
 
     Unpacked in `target` itself, Docker would refuse links that lead out of it.
     """
-
-    def owned_by_root(member: tarfile.TarInfo) -> tarfile.TarInfo:
-        member.uid = member.gid = 0
-        member.uname = member.gname = ""
-        return member
-
     with tarfile.open(fileobj=archive, mode="w") as tar:
-        tar.add(source.resolve(), target.strip("/"), filter=owned_by_root)
+        add(tar, source.resolve(), target.strip("/"))
     archive.seek(0)
 
 

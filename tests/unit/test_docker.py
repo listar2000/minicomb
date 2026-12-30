@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import SandboxSpec
 
@@ -148,9 +148,9 @@ async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker,
 async def test_a_closed_network_with_one_open_host_is_refused_before_anything_is_made(docker, tmp_path):
     docker(f"touch '{tmp_path}/called'")
     with pytest.raises(SettingsError, match="network = true"):
-        await DockerProvider().create(SandboxSpec(image="nest", network=False, reachable="models.example"))
+        await DockerProvider().create(SandboxSpec(image="nest", network=False, reachable=("models.example",)))
     assert not (tmp_path / "called").exists()
-    await DockerProvider().create(SandboxSpec(image="nest", network=True, reachable="models.example"))
+    await DockerProvider().create(SandboxSpec(image="nest", network=True, reachable=("models.example",)))
 
 
 RUN_HERE = """
@@ -226,6 +226,20 @@ async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_
     assert told.endswith('exec sleep "$0" 77\n')
 
 
+async def test_a_restart_ends_the_container_at_once_and_tells_when_there_is_none(docker, tmp_path):
+    docker(f"""
+        echo "$*" >> '{tmp_path}/calls'
+        [[ -e '{tmp_path}/nest' ]] || {{ echo 'No such container: nest' >&2; exit 1; }}
+    """)
+    (tmp_path / "nest").touch()
+    sandbox = DockerSandbox("nest", SandboxSpec())
+    await sandbox.restart()
+    assert (tmp_path / "calls").read_text() == "restart -t 0 nest\n"
+    (tmp_path / "nest").unlink()
+    with pytest.raises(SandboxEnded, match="No such container"):
+        await sandbox.restart()
+
+
 @pytest.mark.parametrize("env", [{"MY-BIRD": "wren"}, {"UID": "7"}, {"SONG": "x" * 200_000}])
 async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env):
     docker(RUN_HERE)
@@ -234,7 +248,7 @@ async def test_a_variable_that_would_not_arrive_as_given_is_refused(docker, env)
 
 
 @pytest.mark.parametrize("failing", ["exec", "cp"])
-@pytest.mark.parametrize(("running", "expected"), [("false", TransientError), ("true", MinicombError)])
+@pytest.mark.parametrize(("running", "expected"), [("false", SandboxEnded), ("true", MinicombError)])
 async def test_a_copy_cut_off_by_the_end_of_the_sandbox_may_work_in_another(
     docker, tmp_path, failing, running, expected
 ):

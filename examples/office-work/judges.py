@@ -49,7 +49,7 @@ quality = Rubric(
     instruction=_WHERE + "Judge whether this is a task that you would give to a professional as a test of their work.",
     points=4,
     minimum_each=3,
-    reading=THE_TASK,
+    sees=THE_TASK,
 )
 
 DEFECTS = {
@@ -75,7 +75,7 @@ defects = Rubric(
     "lack a few lesser points and still get the reward, which is no defect.",
     points=2,
     minimum_each=1,
-    reading=THE_TASK,
+    sees=THE_TASK,
 )
 
 _HANDED_IN = (
@@ -96,7 +96,7 @@ purpose = Rubric(
     "support or if a whole file has to be made again, and 0 if it is of no use or misleads.",
     points=4,
     minimum_each=2,
-    reading=["task/instruction.md", "text/references/", "handed_in/"],
+    sees=["task/instruction.md", "text/references/", "handed_in/"],
 )
 
 no_gaps = Rubric(
@@ -111,5 +111,5 @@ no_gaps = Rubric(
     "and 2 if nothing is.",
     points=2,
     minimum_each=1,
-    reading=["task/instruction.md", "text/references/", "unclear.md"],
+    sees=["task/instruction.md", "text/references/", "unclear.md"],
 )

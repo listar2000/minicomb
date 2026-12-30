@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from minicomb.errors import FileProblem
+from minicomb.errors import FileProblem, SandboxEnded
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.protocols import SandboxSpec
 
@@ -84,6 +84,38 @@ subprocess.run(["sleep", "77"])
     result = await sandbox.exec(f"python3 -c '{parent}'", timeout_s=3)
     assert (result.exit_code, result.stdout) == (124, "ready\n")
     assert "sleep\x0077" not in (await sandbox.exec("cat /proc/[0-9]*/cmdline")).stdout
+
+
+async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
+    other = await DockerProvider().create(SandboxSpec(image=IMAGE, network=False, lifetime_s=300))
+    late = "bash -c 'while sleep 0.05; do echo >> /tmp/late; done' > /dev/null 2>&1 < /dev/null &"
+    late_twice = "wc -l < /tmp/late; sleep 0.5; wc -l < /tmp/late"
+    try:
+        for box in (sandbox, other):
+            await box.exec(f"echo wren > /tmp/bird; {late} (setsid nohup {late}); (env -i {late})")
+        for box, untouched in ((sandbox, other), (other, None), (sandbox, None)):
+            await box.restart()
+            before, after = (await box.exec(late_twice)).stdout.split()
+            assert before == after, "nothing writes any more"
+            assert (await box.exec("cat /tmp/bird")).stdout == "wren\n"
+            if untouched:
+                before, after = (await untouched.exec(late_twice)).stdout.split()
+                assert before != after, "another container goes on"
+    finally:
+        await other.stop()
+
+
+async def test_a_container_still_ends_and_is_removed_by_itself_after_a_restart():
+    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=3))
+    try:
+        await sandbox.restart()
+        assert sandbox.id in containers()
+        await asyncio.sleep(6)
+        assert sandbox.id not in containers()
+        with pytest.raises(SandboxEnded):
+            await sandbox.restart()
+    finally:
+        await sandbox.stop()
 
 
 async def test_links_that_lead_out_of_the_folder_are_copied_as_links(sandbox, tmp_path):

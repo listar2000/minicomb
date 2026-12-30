@@ -4,7 +4,6 @@ Most of these tests use a scripted model, so on Docker they need no key and cost
 own, set `MINICOMB_LIVE_HARNESS=my_package.module:Harness`.
 """
 
-import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -14,10 +13,11 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
+from minicomb.engine.plugins import setup_of
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.errors import MinicombError, TransientError
-from minicomb.pipeline.harness import HarnessChat, setup_of
+from minicomb.pipeline.harness import HarnessChat, TimeIsUp
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import MEMORY, WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
 from minicomb.providers import ProviderSettings
@@ -70,10 +70,10 @@ class Scripted:
         provider = ProviderSettings("scripted", use=use, url=URL)
         self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, provider, OpenAIEndpoint(URL, KEY))
 
-    async def turn(self, message: str, *answers: Answer) -> str:
+    async def turn(self, message: str, *answers: Answer, limit_s: float = 120) -> str:
         await self.sandbox.exec("cat > /model/answers.json", stdin=json.dumps(answers))
         self.events.clear()
-        return await self.chat.turn(message, on_event=self.events.append)
+        return await self.chat.turn(message, limit_s=limit_s, on_event=self.events.append)
 
     async def requests(self, part: str = "requests") -> list[dict[str, Any]]:
         printed = (await self.sandbox.exec(f"cat /model/{part}.jsonl")).stdout
@@ -82,7 +82,7 @@ class Scripted:
 
 @pytest.fixture
 async def agent(name: str, provider: SandboxProvider, tmp_path: Path) -> AsyncIterator[Scripted]:
-    setup = setup_of(load_plugin("harness", name, {}))
+    setup = setup_of([load_plugin("harness", name, {})])
     sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, network=False, lifetime_s=600))
     try:
         (tmp_path / "scripted_model.py").write_text(Path(scripted_model.__file__).read_text())
@@ -138,13 +138,8 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
         await agent.turn("Remember the wren.", runs("echo begun"), *[refuses(400)] * 5)
     assert not isinstance(refused.value, TransientError)
 
-    turn = asyncio.create_task(agent.turn("Remember the finch.", runs("touch /tmp/begun; sleep 1000"), says("No.")))
-    while (await agent.sandbox.exec("ls /tmp/begun")).exit_code:
-        await asyncio.sleep(0.2)
-    turn.cancel()
-    await asyncio.wait([turn])
-    running = (await agent.sandbox.exec("cat /proc/[0-9]*/cmdline | tr '\\0' ' '")).stdout
-    assert "sleep 1000" not in running
+    with pytest.raises(TimeIsUp):
+        await agent.turn("Remember the finch.", runs("sleep 1000"), says("No."), limit_s=20)
 
     await agent.turn("Which birds?", says("Two."))
     last = json.dumps((await agent.requests())[-1])

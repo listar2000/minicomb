@@ -56,15 +56,19 @@ class SandboxSpec:
     cpus: float = 2
     memory_mb: int = 4096
     network: bool = True
-    reachable: str | None = None
-    """The one host that can be reached even when `network` is False, over HTTPS. An agent's sandbox needs its model's
-    service. A provider that cannot do this raises `SettingsError`, rather than open or close the whole network."""
+    reachable: tuple[str, ...] = ()
+    """The only hosts that can be reached when `network` is False, over HTTPS. Agents need the services of their models.
+    A provider that cannot do this raises `SettingsError`, rather than open or close the whole network."""
     env: Mapping[str, str] = field(default_factory=dict)
     setup: str = ""
     """A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the
     next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`."""
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
+    saved: str | None = None
+    """What `Sandbox.save` returned, to start with the folder that it saved. Only for a provider that has `saves`. The
+    provider may then keep the image, size and network of the sandbox that was saved. Raise `SaveGone` when there is no
+    such save."""
 
 
 @dataclass(frozen=True)
@@ -79,10 +83,13 @@ class Sandbox(Protocol):
     """One running sandbox. Commands in it run as root, whatever user the image names. Its folders are given as absolute
     paths.
 
-    `exec`, `upload` and `download` raise `TransientError` when the sandbox has ended, for example after its
-    `lifetime_s`, also when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a
-    plug-in has to look.
+    Every method but `stop` raises `SandboxEnded` when the sandbox has ended, for example after its `lifetime_s`, also
+    when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a plug-in has to
+    look.
     """
+
+    id: str
+    """The name that the platform has for it."""
 
     async def exec(
         self,
@@ -119,6 +126,17 @@ class Sandbox(Protocol):
         """
         ...
 
+    async def save(self, folder: str, keep_s: float) -> str:
+        """Keep a copy of a folder at the provider for this long, and return what `SandboxSpec.saved` takes. Commands go
+        on running meanwhile. A file that did not change since `sync` is whole in the copy. Only called when the
+        provider has `saves`."""
+        ...
+
+    async def restart(self) -> None:
+        """End everything that runs in the sandbox, and keep its files. Its `lifetime_s` may start again. Only called
+        when the provider has no `mounts`."""
+        ...
+
     async def stop(self) -> None:
         """Remove the sandbox. Stopping twice is fine."""
         ...
@@ -128,6 +146,12 @@ class Sandbox(Protocol):
 class SandboxProvider(Protocol):
     """A platform that creates sandboxes, such as Docker or Modal."""
 
+    mounts: bool
+    """Whether root in its sandboxes may do all that root may do on a Linux machine, such as mount file systems and make
+    networks and control groups. Then one sandbox can hold all views of an item."""
+    saves: bool
+    """Whether it has `Sandbox.save`. Otherwise an item starts again from nothing when its sandbox is lost."""
+
     async def create(self, spec: SandboxSpec) -> Sandbox:
         """Start a sandbox.
 
@@ -135,6 +159,14 @@ class SandboxProvider(Protocol):
         `setup` fails, because it downloads things. Raise `FileProblem` with the end of the log when the Dockerfile does
         not build.
         """
+        ...
+
+    async def stop(self, id: str) -> None:
+        """Remove the sandbox with this ID, which an earlier run may have left. It is fine if it is gone."""
+        ...
+
+    async def forget(self, saved: str) -> None:
+        """Delete a save. It is fine if it is gone. Newer saves stay whole."""
         ...
 
 

@@ -30,6 +30,7 @@ from minicomb.cli.text import (
     flow,
     in_columns,
     in_shell_lines,
+    listed,
     many,
     offered,
     only_option,
@@ -38,9 +39,9 @@ from minicomb.cli.text import (
     when,
     wrap,
 )
-from minicomb.engine.events import ItemState, RunState
-from minicomb.engine.parts import Part, spent_by_agent
-from minicomb.engine.record import Command, Record
+from minicomb.engine.events import RunState
+from minicomb.engine.parts import Part, Parts, spent_by_agent
+from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Command, Machine, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
 from minicomb.settings import SandboxSettings, Settings
@@ -169,19 +170,28 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
     left = count_left(state)
     if phase == "died":
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
-        if any(item.cut_off for item in state.items.values()):
-            hours = SandboxSettings.lifetime_s / 3600
-            left_behind = "A sandbox that it left behind stops by itself when its `lifetime_s` is over, which is "
-            left_behind += f"{hours:g} hours if the settings do not say otherwise."
-            lines += map(Text, wrap(left_behind, min(width, READABLE) if height else width))
     elif phase == "ended" and left and state.provider_down:
         why = f"{no_more(state)}\n{many(left, 'item')} {'is' if left == 1 else 'are'} left."
         lines += [Text(line, "yellow") for line in wrap(why, min(width, READABLE) if height else width)]
     elif phase == "ended" and left:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
+    if phase != "live" and (machines := record.machines()):
+        lines += map(Text, wrap(_left_behind(machines), min(width, READABLE) if height else width))
     if state.count("done"):
         lines.append(Text(f"The results are in {path_here(record.path / 'results')}/"))
     return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width, graph=bool(stages))]
+
+
+def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
+    """The sandboxes that nobody has stopped, so that a person can do it."""
+    told = [f"{id} of {clean(item)}, at {m.use}" for item, some in machines.items() for id, m in some.items()]
+    more = f"; and {len(told) - 10} more, which each `machine.json` in the record names" if told[10:] else ""
+    hours = SandboxSettings.lifetime_s / 3600
+    return (
+        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. The next run of this record stops them. "
+        "Otherwise each stops by itself when its `lifetime_s` is over, which is "
+        f"{hours:g} hours if the settings do not say otherwise."
+    )
 
 
 def _started(state: RunState, at: float) -> str:
@@ -257,23 +267,25 @@ def _again(record: Record, *options: str, command: Command | None = None) -> str
     return f"cd {shlex.quote(command.folder)} && {whole}"
 
 
-def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts: Sequence[Part]) -> list[Text]:
+def describe_item(record: Record, phase: Phase, state: RunState, history: Parts) -> list[Text]:
     """How an item went: its attempts, what stopped it, what it returned and where its files are."""
-    item, saved = state.items[id], record.item(id, state)
+    id, parts = history.id, history.parts
+    item, value = state.items[id], record.value(id)
     width, now = width_here(), time.time()
 
     facts: list[tuple[str, str | Text]] = []
-    if saved.value is not None:
-        value = as_json(saved.value)
-        facts.append(("returned", _whole(value if len(value) <= 60 else as_json(saved.value, indent=2))))
+    if value is not None:
+        told = as_json(value)
+        facts.append(("returned", _whole(told if len(told) <= 60 else as_json(value, indent=2))))
     if len(spent := spent_by_agent(parts)) > 1:
         each = [Text(f"{clean(agent)} {cost(what)}") for agent, what in spent.items()]
         facts.append(("cost", Text("\n").join(flow(each, min(width, READABLE) - 15))))
-    if saved.results:
-        facts.append(("results", _whole(f"{path_here(saved.results.path)}/")))
-    facts.append(("files", _whole(f"{path_here(saved.workspace.path)}/")))
-    if left := last_attempt(record, item):
-        facts.append(("last attempt", _whole(f"{path_here(left)}/")))
+    for step, names in history.put_back.items():
+        facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
+    folders = record.folders(id)
+    for name, place in (("results", RESULTS), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT), ("calls", CALLS)):
+        if place in folders:
+            facts.append((name, _whole(f"{path_here(folders[place])}/")))
     below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width)
 
     here = f"{path_here(record.path)} {as_argument(id)}"
@@ -295,46 +307,37 @@ def describe_item(record: Record, phase: Phase, state: RunState, id: str, parts:
     return [Text(), *page, *below]
 
 
-def last_attempt(record: Record, item: ItemState) -> Path | None:
-    """The files that a loop left which has not passed, for an item that is not done."""
-    calls = record.saved_calls(item.id) if item.status != "done" else []
-    return next((call.files.path for call in reversed(calls) if call.attempts is not None), None)
-
-
-def describe_part(record: Record, state: RunState, id: str, parts: Sequence[Part], number: str) -> list[Text]:
+def describe_part(record: Record, state: RunState, history: Parts, number: str) -> list[Text]:
     """What happened in one attempt, or in another part with a number, and where to read more."""
-    part = numbered(id, parts, number)
+    part = numbered(history, number)
     width = width_here()
-    kept = kept_of(record, id, part, parts)
+    kept = kept_of(record, history, part)
     facts = [("started", when(part.started_at))]
     facts += [(name, f"{path_here(path)}{'/' if path.is_dir() else ''}") for name, path in kept]
     below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
-    if part.attempt and part.ended_at and "files" not in dict(kept):
-        below.append(Text("The record has no files of this attempt, only of the last one whose turn ended.", "dim"))
-    return [Text(), *part_page(state.items[id], part, time.time(), width), *below]
+    return [Text(), *part_page(state.items[history.id], part, time.time(), width), *below]
 
 
-def numbered(id: str, parts: Sequence[Part], number: str) -> Part:
+def numbered(history: Parts, number: str) -> Part:
     """The part with that number. Raise `MinicombError` if there is none."""
-    part = next((part for part in parts if str(part.number) == number and part.number), None)
+    part = next((part for part in history.parts if str(part.number) == number and part.number), None)
     if part is None:
-        count = sum(part.number > 0 for part in parts)
+        count = sum(part.number > 0 for part in history.parts)
         raise MinicombError(
-            f"{id} has no attempt {number}; " + (f"the last is {count}" if count else "it has none yet")
+            f"{history.id} has no attempt {number}; " + (f"the last is {count}" if count else "it has none yet")
         )
     return part
 
 
-def kept_of(record: Record, id: str, part: Part, parts: Sequence[Part]) -> list[tuple[str, Path]]:
-    """What the record keeps of a part: the files that an attempt left, what minicomb told the agents of its call and
-    what they replied, their sessions, and the trials of a `solve`. Each time a loop is saved, that replaces what was
-    saved before, so there are files only of the last attempt whose turn ended."""
-    calls = {call.folder.name: call for call in record.saved_calls(id)}
+def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]]:
+    """What the record keeps of a part: what minicomb told the agents of its call and what they replied, their sessions,
+    and the trials of a `solve`."""
+    calls = {call.folder.name: call for call in record.saved_calls(history.id)}
     kept = []
-    if part.attempt and (own := calls.get(part.saved)) and (own.outcome == "done" or own.attempts is not None):
-        kept.append(("files", own.files.path))
     if part.call:
-        same = [other for other in parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)]
+        same = [
+            other for other in history.parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)
+        ]
         for folder in [calls[other.saved].folder for other in same if other.saved in calls]:
             kept += [("messages", folder / "chat.json"), ("sessions", folder / "sessions")]
     kept += [("trials", record.path / folder) for turn in part.turns for folder in turn.folders]

@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 from minicomb.errors import SettingsError
-from minicomb.protocols import SandboxSpec
+from minicomb.protocols import Harness, SandboxSpec
 from minicomb.providers import ProviderSettings, home
-from minicomb.settings import DEFAULT, SandboxSettings, Settings, load_plugin
+from minicomb.settings import DEFAULT, AgentSettings, SandboxSettings, Settings, built_in, load_plugin
+
+_SETUP = """\
+set -euo pipefail
+command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; }
+"""
 
 
 class Plugins:
@@ -44,6 +52,27 @@ class Plugins:
                     raise
                 raise SettingsError(f"provider.{name}: {error}") from None  # Several can have the same `use`.
         return self._made[kind, name]
+
+    def spec_for_agents(self, sandbox: str) -> SandboxSpec:
+        """The sandbox of the table `sandbox`, for any agent of the settings: it has the program of each, and reaches
+        each one's model. Someone else's plug-ins are made for this, so ask only in a run."""
+        agents = [agent for agent in self.settings.agents.values() if agent.model and self._works_in_a_sandbox(agent)]
+        harnesses = [self.get("harness", name) for name in sorted({agent.harness for agent in agents})]
+        urls = [self.get("provider", name).url for name in sorted({agent.provider for agent in agents})]
+        hosts = tuple(dict.fromkeys(host for url in urls if (host := urlsplit(url).hostname)))
+        return replace(spec_of(self.settings.sandbox(sandbox)), setup=setup_of(harnesses), reachable=hosts)
+
+    def _works_in_a_sandbox(self, agent: AgentSettings) -> bool:
+        """Whether its harness is one of minicomb. Otherwise, it is the name or the class of an agent of Harbor."""
+        if ":" not in agent.harness:
+            return agent.harness in built_in("harness")
+        harness = self.get("harness", agent.harness)
+        return all(isinstance(getattr(harness, name, None), str) for name in ("install", "run"))
+
+
+def setup_of(harnesses: Iterable[Harness]) -> str:
+    """The script that installs these harnesses in an image."""
+    return "\n".join([_SETUP, *(harness.install for harness in harnesses)])
 
 
 def spec_of(sandbox: SandboxSettings) -> SandboxSpec:
