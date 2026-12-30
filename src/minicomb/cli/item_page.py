@@ -9,7 +9,7 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.run_page import at_work, cut_off_at, quiet_for, too_many
+from minicomb.cli.run_page import at_work, cut_off_at, quiet_for, starts_a_sandbox, too_many
 from minicomb.cli.text import (
     MARKS,
     READABLE,
@@ -92,7 +92,8 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     head = flow([name, Text(item.status, style), *figures], width)
     if item.status == "running":
-        head += flow([*filter(None, (Text(f"  {at_work(item)}".rstrip()), quiet_for(item, now)))], width)
+        waits = quiet_for(item, now), Text(starts_a_sandbox(item), "dim")
+        head += flow([*filter(None, (Text(f"  {at_work(item)}".rstrip()), *waits))], width)
     elif item.cut_off:
         head.append(Text(f"  {cut_off_at(item)}"))
     reason = reason_of(item)

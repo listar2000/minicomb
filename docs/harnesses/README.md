@@ -36,7 +36,7 @@ The requests are the program's own, so you cannot add a field to them, as an LLM
 
 Every harness is installed and runs in a sandbox, with any [sandbox provider](../sandboxes/README.md). You install nothing. Your machine only starts it and reads what it prints, so a small one can look after many agents.
 
-The agents of an item share one sandbox, the item's [machine](../glossary.md#machine). Each works there in a [view](../glossary.md#view) of its own, as if it were alone: it finds neither the files nor the processes, ports, variables and temporary files of another. They share only its processors and its memory. With a sandbox provider that cannot do this, such as Docker, each agent has a sandbox of its own.
+The agents of an item share one sandbox, but each works in a [view](../glossary.md#view) of its own, as if it were alone. It finds neither the files nor the processes, ports, variables and temporary files of another. With Docker, each agent has a sandbox of its own.
 
 The harnesses of all agents in your settings are installed before the first item starts. The sandbox provider keeps the result for the next run. Each version of minicomb installs a fixed version of the program.
 
@@ -44,7 +44,7 @@ The image needs bash and glibc, and either `curl` or `apt-get`. The usual images
 
 ## What an agent finds
 
-Each chat with an agent, and so each loop, has a view of its own from its first turn to its last. In it are:
+Each chat with an agent, and so each loop, has one view from its first turn to its last. In it are:
 
 | What | How long it stays |
 | --- | --- |
@@ -53,13 +53,11 @@ Each chat with an agent, and so each loop, has a view of its own from its first 
 | The provider's key, and the keys that [`pass_env`](../settings.md#keys-for-an-agent) names | Until the end of the chat. |
 | Everything else, such as programs that the agent installs | Until the end of the chat. |
 
-A turn has ended when the harness stops. Minicomb then ends every process that the agent left behind, so a server that it started has to be started again in the next turn.
-
-Checks and commands never run in an agent's view, and find neither its keys nor what it installed.
+When a turn ends, minicomb ends every process that the agent left behind, so a server has to be started again in the next turn. Checks and commands never run in an agent's view, and find neither its keys nor what it installed.
 
 ## The key
 
-The harness calls the model from the sandbox, so the provider's key is in the agent's view and the agent could read it. Minicomb keeps it out of the record, but not out of the agent's hands. If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.
+The harness calls the model from the sandbox, so the agent could read the provider's key. Minicomb only keeps it out of the record. If the workspaces come from people you don't trust, use a key of its own for the run. With many services you can also give a key a budget.
 
 ## A sandbox without a network
 

@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import functools
 import os
-import re
 import signal
 import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
 
+import click
 from rich.text import Text
 
 from minicomb.cli.data import attempt_data, history_data, run_data
@@ -40,159 +38,48 @@ from minicomb.cli.output import (
     width_here,
 )
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
-from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, typed
+from minicomb.cli.text import as_argument, path_here, typed
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.fetch import fetch
 from minicomb.engine.parts import Parts
 from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, items_to_run, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
-from minicomb.errors import MinicombError, SettingsError, closest, instead
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.settings import SOURCE, load_settings
 
-
-@dataclass(frozen=True)
-class _Command:
-    """What a command takes. Its help and its parser are both made from this."""
-
-    usage: str
-    summary: str
-    about: str
-    arguments: dict[str, str]
-    """What each one is, in their order."""
-    needed: int = 1
-    """How many of them have to be there."""
-    options: dict[str, str] = field(default_factory=dict)
-    """What each one does, by its flag and the name of its value, if it takes one."""
-    repeated: tuple[str, ...] = ()
-    """The flags that can be given more than once."""
-    exit_code: str = ""
-    examples: tuple[str, ...] = ()
-
-
+_RECORD = click.argument("record", type=Path)
+_ITEM = click.argument("item", required=False)
+_GRAPH = click.option(
+    "--graph", is_flag=True, help="Draw the stages of the pipeline, how its items stand in each and how they moved."
+)
 _DOCS = f"https://github.com/listar2000/minicomb/blob/{SOURCE}/docs"
-_RECORD = "the folder that --out named"
-_ITEM = "an item's ID, which is the name of its folder"
-_GRAPH = "draw the stages of the pipeline, with how its items stand in each and how they moved"
+_MORE = f"More: {_DOCS}/cli.md"
 
-_COMMANDS = {
-    "run": _Command(
-        usage="run PIPELINE [ITEMS] --out RECORD",
-        summary="run a pipeline, or resume a run",
-        about="Run a pipeline for each item. Running the same command again resumes the run.",
-        arguments={
-            "PIPELINE": "a step, as file.py:name or package.module:name",
-            "ITEMS": "a folder with a folder for each item; without it, the pipeline runs once, on an empty workspace",
-        },
-        options={
-            "--out RECORD": "the folder that keeps everything the run does",
-            "--settings FILE": "read these settings instead of minicomb.toml",
-            "--set KEY=VALUE": "override a setting, such as run.attempts=5",
-            "--at-once N": "run this many items at the same time",
-            "--only ID": "run only this item",
-            "--again rejected": "also run rejected items; failed ones always run again",
-            "--redo STEP": "make this step again, in every item that called it",
-            "--dry": "check and print the settings and items, start nothing",
-        },
-        repeated=("--set", "--only", "--redo"),
-        exit_code="0 if every item is done, 1 if one is not or you stop the run, 2 for a mistake in the command or the "
-        "settings. With --only, just the items it names count.",
-        examples=(
-            "run trips.py:day_plan items/ --dry",
-            "run trips.py:day_plan items/ --out runs/june",
-        ),
-    ),
-    "watch": _Command(
-        usage="watch RECORD [ITEM | --graph]",
-        summary="follow a run or an item as it goes",
-        about="Follow a run from another terminal until it ends. With an item, follow what its agents do. Ctrl-C stops "
-        "the watching, not the run.",
-        arguments={"RECORD": _RECORD, "ITEM": _ITEM},
-        options={"--graph": _GRAPH},
-        exit_code="that of the run; with an item, 0 if it is done and 1 if not",
-        examples=("watch runs/june", "watch runs/june --graph", "watch runs/june heron"),
-    ),
-    "show": _Command(
-        usage="show RECORD [ITEM [ATTEMPT] | --graph] [--json]",
-        summary="see how a run, an item or an attempt went",
-        about="Show how a run went. With an item, show each of its attempts, what stopped it, what it returned and "
-        "where its files are. With an attempt, show what the agent did and what the checks found.",
-        arguments={
-            "RECORD": _RECORD,
-            "ITEM": _ITEM,
-            "ATTEMPT": "the number that the item's page gives it",
-        },
-        options={"--graph": _GRAPH, "--json": "print all of it as JSON, for a program"},
-        exit_code="0, or 2 if there is no such record, item or attempt",
-        examples=(
-            "show runs/june",
-            "show runs/june --graph",
-            "show runs/june heron",
-            "show runs/june heron 2",
-            "show runs/june --json",
-        ),
-    ),
-    "fetch": _Command(
-        usage="fetch RECORD ITEM VERSION --to FOLDER",
-        summary="bring back the files of an item as they were",
-        about="Put the files of one version of an item into a folder on this computer. The page of the item lists its "
-        "versions. If the sandbox provider keeps the files, a sandbox starts for this and is stopped afterwards.",
-        arguments={
-            "RECORD": _RECORD,
-            "ITEM": _ITEM,
-            "VERSION": "its ID, or the beginning of it",
-        },
-        needed=3,
-        options={"--to FOLDER": "a new folder, or an empty one"},
-        exit_code="0, or 2 if there is no such version or its files are gone",
-        examples=("fetch runs/june heron 3f2a91c --to heron-before",),
-    ),
-    "providers": _Command(
-        usage="providers [add NAME [--url URL]]",
-        summary="see or add the services that have the models",
-        about="Show the providers that every run on this machine can use, and whether their keys are there. With add, "
-        "register one, or give another key to one that is there. It asks for the key, and does not show it. A program "
-        "can write the key to the standard input.",
-        arguments={
-            "add": "register a provider",
-            "NAME": "what you will write in front of its models, such as proxy; vercel and bedrock need only a key",
-        },
-        needed=0,
-        options={
-            "--url URL": "the address of an OpenAI-compatible API, such as https://plans.example.com/v1",
-            "--region REGION": "the AWS region, for bedrock",
-            "--use KIND": "vercel, bedrock or proxy, if the name does not say it",
-        },
-        exit_code="0, or 2 for a mistake in the command or in the providers",
-        examples=(
-            "providers",
-            "providers add vercel",
-            "providers add proxy --url https://plans.example.com/v1",
-        ),
-    ),
-}
+
+class _InOrder(click.Group):
+    def list_commands(self, ctx: click.Context) -> list[str]:
+        """The commands as they stand here. Click would sort them by name."""
+        return [*self.commands]
+
+
+@click.group(cls=_InOrder, epilog=f"To write a pipeline, begin with {_DOCS}/pipelines.md")
+@click.version_option(version("minicomb"), message="minicomb %(version)s")
+def _cli() -> None:
+    """Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough."""
 
 
 def main(arguments: Sequence[str]) -> int:
     """Run a command and return its exit code, which docs/cli.md explains."""
-    name, *rest = arguments or [""]
     try:
-        if name == "--version":
-            print_all(f"minicomb {version('minicomb')}")
-            return 0
-        if name == "help":
-            name, *rest = [*rest, "--help"]
-        if name in ("", "--help", "-h"):
-            print_all(*_overview())
-            return 0 if name else 2
-        if name not in _COMMANDS:
-            raise SettingsError(f'there is no command "{name}"; {instead(name, _COMMANDS)}')
-        if "--help" in rest or "-h" in rest:
-            print_all(*_help(_COMMANDS[name]))
-            return 0
-        options = _parse(name, _COMMANDS[name], rest)
-        does = {"run": _run, "watch": _watch, "show": _show, "fetch": _fetch, "providers": _providers}
-        return does[name](options)
+        # Not `_cli.main`, which has its own ways with Ctrl-C and with a pipe that nobody reads.
+        with _cli.make_context("minicomb", [*arguments] or ["--help"]) as context:
+            return _cli.invoke(context)
+    except click.exceptions.Exit as ended:  # As after `--help`.
+        return ended.exit_code
+    except click.UsageError as error:
+        print_error(f"{error.format_message()}\n\n  {error.ctx.command_path if error.ctx else 'minicomb'} --help")
+        return 2
     except MinicombError as error:
         print_error(str(error))
         return 2
@@ -208,116 +95,68 @@ def main(arguments: Sequence[str]) -> int:
         return 1
 
 
-# What is on the command line
-
-
-def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.Namespace:
-    """The arguments and options by name, as text. One that is not given is None, or an empty list."""
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    for argument in command.arguments:
-        parser.add_argument(argument.lower(), nargs="?")
-    flags = {flag: value for flag, _, value in (option.partition(" ") for option in command.options)}
-    for flag, value in flags.items():
-        if not value:
-            parser.add_argument(flag, action="store_true")
-        elif flag in command.repeated:
-            parser.add_argument(flag, action="append", default=[])
-        else:
-            parser.add_argument(flag)
-
-    usage = f"\n\n  minicomb {command.usage}\n  minicomb {name} --help"
-    try:
-        options, unknown = parser.parse_known_intermixed_args(arguments)
-    except argparse.ArgumentError as error:
-        problem = "needs a value" if flags.get(error.argument_name or "") else "takes no value"
-        raise SettingsError(f"{error.argument_name} {problem}{usage}") from None
-    if unknown:
-        word = unknown[0].partition("=")[0]
-        if word.startswith("-"):
-            bare = {flag.lstrip("-"): flag for flag in flags}  # Every flag is like another by its dashes.
-            meant = closest(word.lstrip("-"), bare)
-            suggestion = f'did you mean "{bare[meant]}"?' if meant else instead("", flags)
-            raise SettingsError(f"there is no option {word}; {suggestion}{usage}")
-        raise SettingsError(f"{word or repr(word)} is one argument too many{usage}")
-    for needed in list(command.arguments)[: command.needed]:
-        if getattr(options, needed.lower()) is None:
-            raise SettingsError(f"{needed} is missing{usage}")
-    return options
-
-
-def _overview() -> list[Text]:
-    rows = ((typed(f"  minicomb {command.usage}"), command.summary) for command in _COMMANDS.values())
-    commands = in_columns(*rows, width=_help_width())
-    about = "Minicomb runs pipelines in which AI agents do the work and your checks decide what is good enough."
-    more = "Add --help to a command to see what it takes. To write a pipeline, begin with"
-    return [
-        *in_columns((about,), (), width=_help_width()),
-        *commands,
-        *in_columns((), (more,), width=_help_width()),
-        Text(f"{_DOCS}/pipelines.md"),
-    ]
-
-
-def _help(command: _Command) -> list[Text]:
-    rows: list[tuple[str | Text, ...]] = [(f"  {name}", meaning) for name, meaning in command.arguments.items()]
-    if command.options:
-        rows.append(())
-    for option, meaning in command.options.items():
-        rows.append((typed(f"  {option}"), f"{meaning} *" if option.split()[0] in command.repeated else meaning))
-    if command.repeated:
-        rows += [(), ("", "* can be repeated")]
-    return [
-        typed(f"minicomb {command.usage}"),
-        *in_columns((), (command.about,), (), width=_help_width()),
-        *in_columns(*rows, width=_help_width()),
-        Text("\nFor example:\n"),
-        *(typed(f"  minicomb {example}") for example in command.examples),
-        *in_columns((), (f"Exit code: {command.exit_code}",), (), width=_help_width()),
-        Text(f"More: {_DOCS}/cli.md"),
-    ]
-
-
-def _help_width() -> int:
-    return min(width_here(), READABLE)
-
-
 # The commands
 
 
-def _run(options: argparse.Namespace) -> int:
-    if not options.out and not options.dry:
+@_cli.command("run", options_metavar="--out RECORD [OPTIONS]", epilog=_MORE)
+@click.argument("name", metavar="PIPELINE")
+@click.argument("folder", metavar="[ITEMS]", required=False)
+@click.option("--out", metavar="RECORD", type=Path, help="The folder that keeps everything the run does.")
+@click.option("--settings", "file", metavar="FILE", help="Read these settings instead of minicomb.toml.")
+@click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
+@click.option("--at-once", metavar="N", type=click.IntRange(1), help="Run this many items at the same time.")
+@click.option("--only", metavar="ID", multiple=True, help="Run only this item. *")
+@click.option("--again", type=click.Choice(["rejected"]), help="Also run rejected items. Failed ones always run again.")
+@click.option("--redo", metavar="STEP", multiple=True, help="Make this step again, in every item that called it. *")
+@click.option("--dry", is_flag=True, help="Check and print the settings and items, start nothing.")
+def _run(
+    name: str,
+    folder: str | None,
+    out: Path | None,
+    file: str | None,
+    changes: Sequence[str],
+    at_once: int | None,
+    only: Sequence[str],
+    again: str | None,
+    redo: Sequence[str],
+    dry: bool,
+) -> int:
+    """Run a pipeline, or resume a run.
+
+    PIPELINE is a step, as file.py:name or package.module:name. ITEMS is a folder with a folder for each item. Without
+    it, the pipeline runs once, on an empty workspace. Running the same command again resumes the run.
+
+    \b
+    For example:
+      minicomb run trips.py:day_plan items/ --dry
+      minicomb run trips.py:day_plan items/ --out runs/june
+
+    The exit code is 0 if every item is done, 1 if one is not or you stop the run, and 2 for a mistake in the command
+    or the settings. With --only, just the items it names count. An option with a * can be repeated.
+    """
+    if not out and not dry:
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
-    if options.again not in (None, "rejected"):
-        raise SettingsError(
-            f"--again {options.again}: only rejected works here. Failed items always run again, and --redo STEP makes "
-            "a step again in items that are done."
-        )
-    file = Path(options.settings or "minicomb.toml")
-    overrides = dict(map(_override, options.set))
-    if options.at_once is not None:
-        if not re.fullmatch("[1-9][0-9]*", options.at_once):  # The settings would name `--set`, which nobody typed.
-            raise SettingsError(f"--at-once {options.at_once}: expected a whole number, at least 1")
-        overrides["run.at_once"] = options.at_once
-    settings = load_settings(file if options.settings or file.exists() else None, overrides)
-    load_keys(file.parent)
-    items = Path(options.items) if options.items else None
-    options.only = list(map(_id, options.only))
+    beside = Path(file or "minicomb.toml")
+    overrides = dict(map(_override, changes)) | ({"run.at_once": str(at_once)} if at_once else {})
+    settings = load_settings(beside if file or beside.exists() else None, overrides)
+    load_keys(beside.parent)
+    items = Path(folder) if folder else None
+    only = [*map(_id, only)]
     try:
-        pipeline = load_pipeline(options.pipeline)
+        pipeline = load_pipeline(name)
     except SettingsError:
         raise
     except Exception as error:
         print_bug(error)
         return 2
-    doubtful = doubts(pipeline, settings, file, overrides)
+    doubtful = doubts(pipeline, settings, beside, overrides)
 
-    out = Path(options.out) if options.out else None
-    chosen = {
-        "only": options.only,
-        "again": ("failed", "rejected") if options.again else ("failed",),
-        "redo": options.redo,
-    }
-    command = Command(os.getcwd(), _to_repeat(options))
+    chosen = {"only": only, "again": ("failed", "rejected") if again else ("failed",), "redo": redo}
+    # What someone would type to go on with this run, without the record and without what holds for this run only.
+    repeated = ["run", name, *([folder] if folder else []), *(["--settings", file] if file else [])]
+    repeated += ["--at-once", str(at_once)] if at_once else []
+    repeated += [part for change in changes for part in ("--set", change)]
+    command = Command(os.getcwd(), tuple(repeated))
     events = _read(Record(out))[1] if out else []
     if out and not items:
         before = fold(events)
@@ -326,13 +165,13 @@ def _run(options: argparse.Namespace) -> int:
             with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
             go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
-    if options.dry:
+    if dry:
         plan = asyncio.run(check_run(pipeline, items, settings, out, **chosen))
         if plan.items:
             doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
-            start = {"pipeline": pipeline.name, "only": options.only, "items": plan.items, "changed": plan.changed}
+            start = {"pipeline": pipeline.name, "only": only, "items": plan.items, "changed": plan.changed}
             state = fold([*events, Event("run_started", time.time(), data=start)])
             print_all(Text(), *describe_resumed(Record(out), state, command))
         if doubtful or plan.items:
@@ -366,16 +205,6 @@ def _id(typed: str) -> str:
     """The item that was meant, also when the shell completed the name of its folder."""
     path = Path(typed)
     return path.name if path.name and (len(path.parts) == 1 or path.is_dir()) else typed
-
-
-def _to_repeat(options: argparse.Namespace) -> tuple[str, ...]:
-    """What someone would type to go on with this run, without the record and without what holds for this run only."""
-    arguments = ["run", options.pipeline, *([options.items] if options.items else [])]
-    for flag, value in (("--settings", options.settings), ("--at-once", options.at_once)):
-        arguments += [flag, value] if value else []
-    for value in options.set:
-        arguments += ["--set", value]
-    return tuple(arguments)
 
 
 def _override(text: str) -> tuple[str, str]:
@@ -468,43 +297,59 @@ def _say(text: str) -> None:
         print(text, file=sys.stderr)
 
 
-def _open(command: str, options: argparse.Namespace) -> Record:
-    """The record that was named. For an item in its place, raise an error with the command that was probably meant."""
-    if vars(options).get("graph") and options.item:
+def _open(command: str, named: Path, *of_it: str | None, graph: bool = False) -> Record:
+    """The record that was named, and perhaps an item and an attempt of it. For an item in the record's place, raise an
+    error with the command that was probably meant."""
+    given = [each for each in of_it if each]
+    if graph and given:
         raise SettingsError("--graph draws a whole run, so it takes no item")
-    path = Path(os.path.abspath(options.record))  # Without `..`, because a folder around it may be a record.
-    item, *attempt = [options.item, *filter(None, [vars(options).get("attempt")])]
+    path = Path(os.path.abspath(named))  # Without `..`, because a folder around it may be a record.
     if is_record(path):
-        return Record(Path(options.record))
-    if item and is_record(Path(item)):
-        record, rest = Path(item), [path.name, *attempt]
+        return Record(named)
+    if given and is_record(Path(given[0])):
+        record, rest = Path(given[0]), [path.name, *given[1:]]
     elif around := next((folder for folder in path.parents if is_record(folder)), None):
-        record, rest = around, [*path.relative_to(around).parts[1:2], *filter(None, [item, *attempt])]  # items/heron
+        record, rest = around, [*path.relative_to(around).parts[1:2], *given]  # items/heron
     else:
-        return open_record(Path(options.record))  # It says what there is.
+        return open_record(named)  # It says what there is.
     if command == "watch":
         rest = rest[:1]  # It has no attempts.
     meant = " ".join(["minicomb", command, path_here(record), *map(as_argument, rest)])
-    raise SettingsError(f"{options.record} is not a record. Did you mean this?\n\n  {meant}")
+    raise SettingsError(f"{named} is not a record. Did you mean this?\n\n  {meant}")
 
 
-def _watch(options: argparse.Namespace) -> int:
-    record = _open("watch", options)
-    phase, events = _read(record)
-    if options.item:
-        options.item = _id(options.item)
-        record.item(options.item)  # Raises an error for an unknown one.
+@_cli.command("watch", epilog=_MORE)
+@_RECORD
+@_ITEM
+@_GRAPH
+def _watch(record: Path, item: str | None, graph: bool) -> int:
+    """Follow a run or an item as it goes.
+
+    It works from another terminal, until the run ends. With an ITEM, you see what its agents do. Ctrl-C stops the
+    watching, not the run.
+
+    \b
+    For example:
+      minicomb watch runs/june
+      minicomb watch runs/june --graph
+      minicomb watch runs/june heron
+
+    The exit code is that of the run. With an ITEM, it is 0 if that is done and 1 if not.
+    """
+    opened = _open("watch", record, item, graph=graph)
+    phase, events = _read(opened)
+    if item:
+        item = _id(item)
+        opened.item(item)  # Raises an error for an unknown one.
 
     def goes_on() -> bool:
-        ended = options.item and fold(events).items[options.item].ended_at is not None
+        ended = item and fold(events).items[item].ended_at is not None
         return phase == "live" and not ended
 
     if goes_on():
         note = "Ctrl-C stops only the watching. The run goes on."
         try:
-            with display(
-                events[:-1], item=options.item, graph=options.graph, note=lambda: note, watch=_watching(record)
-            ) as show:
+            with display(events[:-1], item=item, graph=graph, note=lambda: note, watch=_watching(opened)) as show:
                 seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
                 while True:
                     started = time.monotonic()
@@ -515,12 +360,12 @@ def _watch(options: argparse.Namespace) -> int:
                         break
                     # Reading a long record takes a while, so rest longer after one.
                     time.sleep(max(0.2, 4 * (time.monotonic() - started)))
-                    phase, events = _read(record)
+                    phase, events = _read(opened)
         except KeyboardInterrupt:
-            again = _watching(record, options.item) + (" --graph" if options.graph else "")
+            again = _watching(opened, item) + (" --graph" if graph else "")
             _say(f"The run goes on. To follow it again: {again}")
             raise
-    return _finish(record, options.item, graph=options.graph)
+    return _finish(opened, item, graph=graph)
 
 
 def _watching(record: Record, item: str | None = None) -> str:
@@ -528,37 +373,72 @@ def _watching(record: Record, item: str | None = None) -> str:
     return f"minicomb watch {path_here(record.path)}" + (f" {as_argument(item)}" if item else "")
 
 
-def _show(options: argparse.Namespace) -> int:
-    record = _open("show", options)
-    phase, events = _read(record)
+@_cli.command("show", epilog=_MORE)
+@_RECORD
+@_ITEM
+@click.argument("attempt", required=False)
+@_GRAPH
+@click.option("--json", "as_json", is_flag=True, help="Print all of it as JSON, for a program.")
+def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_json: bool) -> int:
+    """See how a run, an item or an attempt went.
+
+    With an ITEM, you see each of its attempts, what stopped it, what it returned and where its files are. With an
+    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found.
+
+    \b
+    For example:
+      minicomb show runs/june
+      minicomb show runs/june --graph
+      minicomb show runs/june heron
+      minicomb show runs/june heron 2
+      minicomb show runs/june --json
+
+    The exit code is 0, or 2 if there is no such record, item or attempt.
+    """
+    opened = _open("show", record, item, attempt, graph=graph)
+    phase, events = _read(opened)
     state = fold(events)
-    if options.item:
-        options.item = _id(options.item)
-        record.item(options.item, state)  # Raises an error for an unknown one.
-    history = Parts(options.item, events) if options.item else None
-    if options.json:
+    if item:
+        item = _id(item)
+        opened.item(item, state)  # Raises an error for an unknown one.
+    history = Parts(item, events) if item else None
+    if as_json:
         now = time.time()
-        if history and options.attempt:
-            data = attempt_data(record, history, numbered(history, options.attempt), now)
+        if history and attempt:
+            data = attempt_data(opened, history, numbered(history, attempt), now)
         elif history:
-            data = history_data(record, state.items[options.item], history, now)
+            data = history_data(opened, state.items[history.id], history, now)
         else:
-            data = run_data(record, phase, state, Stages(events), now)
+            data = run_data(opened, phase, state, Stages(events), now)
         print_json(data)
-    elif history and options.attempt:
-        print_all(*describe_part(record, state, history, options.attempt))
+    elif history and attempt:
+        print_all(*describe_part(opened, state, history, attempt))
     elif history:
-        print_all(*describe_item(record, phase, state, history))
+        print_all(*describe_item(opened, phase, state, history))
     else:
-        print_all(*describe_run(record, phase, state, Stages(events) if options.graph else None))
+        print_all(*describe_run(opened, phase, state, Stages(events) if graph else None))
     return 0
 
 
-def _fetch(options: argparse.Namespace) -> int:
-    if options.to is None:
-        raise SettingsError("--to FOLDER is missing. It names a new folder for the files, such as --to heron-before.")
-    record, id, to = _open("fetch", options), _id(options.item), Path(options.to)
-    if begun := record.command:  # The key of the sandbox provider is where the run found it.
+@_cli.command("fetch", options_metavar="--to FOLDER", epilog=_MORE)
+@_RECORD
+@click.argument("item")
+@click.argument("version")
+@click.option("--to", metavar="FOLDER", type=Path, required=True, help="A new folder, or an empty one.")
+def _fetch(record: Path, item: str, version: str, to: Path) -> int:
+    """Bring back the files of an item as they were.
+
+    VERSION is an ID on the page of the ITEM, or the beginning of it. If the sandbox provider keeps the files, a sandbox
+    starts for this and is stopped afterwards.
+
+    \b
+    For example:
+      minicomb fetch runs/june heron 3f2a91c --to heron-before
+
+    The exit code is 0, or 2 if there is no such version or its files are gone.
+    """
+    opened, id = _open("fetch", record, item), _id(item)
+    if begun := opened.command:  # The key of the sandbox provider is where the run found it.
         load_keys((Path(begun.folder) / _settings_file(begun)).parent)
     load_keys(Path())
 
@@ -567,7 +447,7 @@ def _fetch(options: argparse.Namespace) -> int:
         assert task
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # However many come, the sandbox is stopped.
             asyncio.get_running_loop().add_signal_handler(number, task.cancel)
-        return await fetch(record, id, options.version, to)
+        return await fetch(opened, id, version, to)
 
     try:
         left = asyncio.run(work())
@@ -585,17 +465,36 @@ def _settings_file(command: Command) -> str:
     return named[named.index("--settings") + 1] if "--settings" in named else "minicomb.toml"
 
 
-def _providers(options: argparse.Namespace) -> int:
-    given = {"use": options.use, "url": options.url, "region": options.region}
-    if options.add is None and not any(given.values()):
+@_cli.group("providers", invoke_without_command=True, epilog=_MORE)
+@click.pass_context
+def _providers(context: click.Context) -> int:
+    """See or add the services that have the models.
+
+    Without a command, it shows the providers that every run on this machine can use, and whether their keys are there.
+
+    \b
+    For example:
+      minicomb providers
+      minicomb providers add vercel
+      minicomb providers add proxy --url https://plans.example.com/v1
+    """
+    if not context.invoked_subcommand:
         print_all(*describe_providers(width_here()))
-        return 0
-    if options.add != "add" or options.name is None:
-        problem = f'there is no "{options.add}" for providers, only add'
-        if options.add in (None, "add"):
-            problem = "NAME is missing" if options.add else "add NAME is missing"
-        raise SettingsError(f"{problem}\n\n  minicomb providers\n  minicomb providers add NAME --url URL")
-    print_all(*add_provider(options.name, {name: value for name, value in given.items() if value}))
+    return 0
+
+
+@_providers.command("add", epilog=_MORE)
+@click.argument("name")
+@click.option("--url", metavar="URL", help="The address of an API like OpenAI's, such as https://plans.example.com/v1.")
+@click.option("--region", metavar="REGION", help="The AWS region, for bedrock.")
+@click.option("--use", metavar="KIND", help="vercel, bedrock or proxy, if the name does not say it.")
+def _add_provider(name: str, **given: str | None) -> int:
+    """Register a provider, or give it another key.
+
+    NAME is what you will write in front of its models, such as proxy. For vercel and bedrock, a key is enough. You are
+    asked for it, and it is not shown. A program can write it to the standard input.
+    """
+    print_all(*add_provider(name, {name: value for name, value in given.items() if value}))
     return 0
 
 

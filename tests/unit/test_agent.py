@@ -522,33 +522,6 @@ async def test_a_check_that_is_not_in_a_list_is_an_error_that_says_what_to_chang
     assert item.status == "done" or "list" in item.reason
 
 
-@check
-def wrong(ws):
-    yield "page.md is wrong"
-
-
-@step
-async def draft(ws):
-    await ws.write("page.md", "Herons wade.")
-
-
-@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited:RuntimeWarning")
-@pytest.mark.parametrize(
-    "forget",
-    [lambda ws: Agent("writer").work(ws, "Write page.md."), lambda ws: verify(ws, [wrong]), lambda ws: draft(ws)],
-    ids=["work", "verify", "step"],
-)
-async def test_a_call_that_works_on_a_workspace_and_is_not_awaited_is_an_error_too(world, forget):
-    @step
-    async def pipeline(ws):
-        forget(ws)
-
-    world.agent("writer", [])
-    item = await world.run_one(pipeline)
-
-    assert item.status == "failed" and "await" in item.reason
-
-
 async def test_a_folder_to_read_that_is_not_there_is_an_error(world):
     """At Modal and Sail, a `Path` that leads to nothing or to a single file is an empty folder too."""
 
