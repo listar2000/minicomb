@@ -10,7 +10,7 @@ import pytest
 
 from minicomb import MinicombError, SettingsError, TransientError
 from minicomb.plugins.endpoint import STALL_S, OpenAIEndpoint
-from minicomb.protocols import Completion, CompletionRequest, Message
+from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 
 KEY = "sk-secret-0123456789"
 JSON = "application/json"
@@ -150,6 +150,15 @@ async def test_only_a_fault_that_may_go_away_is_transient(answer, transient, rea
             await ask(faulty)
 
     assert isinstance(error.value, TransientError) == transient
+
+
+async def test_an_answer_says_how_much_of_its_input_was_in_the_cache():
+    cached = {"cached_tokens": 90, "cache_write_tokens": 5}
+    counts = {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": cached}
+    for last, cost_usd in ({"usage": counts}, None), ({"usage": counts | {"cost": 0.5}}, 0.5):
+        async with service(stream(chunk("Yes.", "stop"), {"choices": [], **last})) as (endpoint, _):
+            usage = (await ask(endpoint)).usage
+        assert usage == Usage(100, 2, cost_usd, cache_read_tokens=90, cache_write_tokens=5)
 
 
 async def test_text_is_not_split_at_a_line_separator_inside_it():

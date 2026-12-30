@@ -103,7 +103,7 @@ When the run ends or you stop it, the page has a row for every item: with what t
 
 `honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. When only the points in all are too few, a line says how many the rubric needs. Below the totals are the commands that you may want next. You can copy them as they stand, from the folder you are in, also one that goes on in the next line. Above them is when the last run started, and which models have worked in the record.
 
-A cost such as `$0.30+` may be higher, because the cost of a part was not reported, and `$ ?` means that no cost was reported. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
+A cost such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known. Then the totals say which model has no public price, if that is why. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
 
 In a terminal, a text that does not fit ends in `…`, and the page of the item has all of it. When the run has ended, no item, ID, path or command is left out or cut.
 
@@ -223,7 +223,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `last_run` with its own `seconds`, `cost_usd` and `some_cost_unknown` if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
 | a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
@@ -234,7 +234,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 | a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 
-A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, and `some_cost_unknown`, which says that the cost may be higher. A run and an item have `ended_at` too. A stage has the last three of these. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
+A run, an item, a row and a turn also have `started_at`, `seconds`, `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. A run and an item have `ended_at` too. A stage has the last four of these. `seconds` counts all runs of the record, and the two times are those of the last one. A field without a value is `null`.
 
 This prints each rejected item with the criteria that lack points:
 

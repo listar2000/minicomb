@@ -49,6 +49,11 @@ def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[
     return end | fields
 
 
+def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: int = 0, written: int = 0) -> Usage:
+    in_cache = {"cache_read_tokens": read, "cache_write_tokens": written}
+    return Usage(input_tokens, output_tokens, cost_usd, from_price_list=True, is_sum=True, **in_cache)
+
+
 async def test_a_turn_reports_texts_tools_and_what_it_spent():
     events = await read(
         answer({"type": "text", "text": "Looking at the birds."}),
@@ -66,7 +71,7 @@ async def test_a_turn_reports_texts_tools_and_what_it_spent():
         TurnEvent("tool", "Edit: /workspace/heron.md"),
         TurnEvent("tool", "mcp__birds__count"),
         TurnEvent("text", "Two herons."),
-        TurnEvent("usage", usage=Usage(260, 55, 0.75)),
+        TurnEvent("usage", usage=told(260, 55, 0.75, read=90, written=5)),
         TurnEvent("reply", "Two herons."),
     ]
 
@@ -76,7 +81,7 @@ async def test_the_cost_is_unknown_when_claude_code_took_the_price_of_another_mo
 
     [usage, _] = await read(result("Done.", known, guessed))
 
-    assert usage.usage == Usage(18, 2, None)
+    assert usage.usage == told(18, 2, None)
 
 
 @pytest.mark.parametrize(
@@ -97,7 +102,7 @@ async def test_only_some_failures_may_pass(status, error, may_pass):
     events = await read(message, result("API Error", spent(9, 0, 0, 1), is_error=True, api_error_status=status))
 
     assert events == [
-        TurnEvent("usage", usage=Usage(9, 1, 0.0)),
+        TurnEvent("usage", usage=told(9, 1, 0.0)),
         TurnEvent("failed", "API Error", may_pass=may_pass),
     ]
 

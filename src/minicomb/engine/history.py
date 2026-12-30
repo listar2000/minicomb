@@ -8,19 +8,7 @@ from dataclasses import dataclass, field
 from math import inf
 from typing import Any, Literal
 
-from minicomb.engine.events import Event
-
-
-@dataclass(kw_only=True)
-class Spent:
-    tokens: int = 0
-    cost_usd: float = 0.0
-    some_cost_unknown: bool = False
-
-    def add(self, usage: Mapping[str, Any]) -> None:
-        self.tokens += usage["input_tokens"] + usage["output_tokens"]
-        self.cost_usd += usage["cost_usd"] or 0
-        self.some_cost_unknown |= usage["cost_usd"] is None
+from minicomb.engine.events import Event, Spent, spent_in
 
 
 @dataclass
@@ -185,7 +173,7 @@ class History:
                 turn.trials = data
             case "usage":
                 for spent in filter(None, (part, turn)):
-                    spent.add(data)
+                    spent.add(spent_in(data))
             case "turn_ended" | "solve_ended" if turn:
                 del self._turns[step, event.turn]
                 turn.ended_at = event.at
@@ -273,8 +261,5 @@ def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
     """What each agent, LLM and solver of an item spent, over all its runs. The task's own solution uses no model."""
     spent: dict[str, Spent] = {}
     for turn in (turn for part in parts for turn in part.turns):
-        each = spent.setdefault(turn.agent, Spent())
-        each.tokens += turn.tokens
-        each.cost_usd += turn.cost_usd
-        each.some_cost_unknown |= turn.some_cost_unknown
+        spent.setdefault(turn.agent, Spent()).add(turn)
     return {agent: each for agent, each in spent.items() if each != Spent()}

@@ -29,7 +29,8 @@ type EventKind = Literal[
     "trials_ended",  # ended: int, so far, trials: int, in a `solve` that has several; both are 0 when none run any more
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
     "retry_ended",
-    "usage",  # agent: str, whose turn or trials it was, input_tokens: int, output_tokens: int, cost_usd: float | None
+    "usage",  # agent and model: str, whose turn or trials it was, input_tokens, output_tokens, cache_read_tokens and
+    # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
     "item_ended",  # status: Status, reason: str | None
     "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
     "run_ended",
@@ -87,8 +88,36 @@ class Place:
     """Whether it is at checks, and at no judge of theirs."""
 
 
+@dataclass(kw_only=True)
+class Spent:
+    """What a run or a part of it spent."""
+
+    tokens: int = 0
+    cost_usd: float = 0.0
+    some_cost_unknown: bool = False
+    """Whether nobody knows the cost of a part, so that `cost_usd` may be too low."""
+    some_cost_estimated: bool = False
+    """Whether a part of `cost_usd` comes from public prices, because the service did not say what it cost."""
+
+    def add(self, other: Spent) -> None:
+        self.tokens += other.tokens
+        self.cost_usd += other.cost_usd
+        self.some_cost_unknown |= other.some_cost_unknown
+        self.some_cost_estimated |= other.some_cost_estimated
+
+
+def spent_in(usage: Mapping[str, Any]) -> Spent:
+    """What the data of a `usage` event says."""
+    return Spent(
+        tokens=usage["input_tokens"] + usage["output_tokens"],
+        cost_usd=usage["cost_usd"] or 0,
+        some_cost_unknown=usage["cost_usd"] is None,
+        some_cost_estimated=usage.get("estimated", False),
+    )
+
+
 @dataclass
-class ItemState:
+class ItemState(Spent):
     id: str
     status: Status = "waiting"
     steps: list[str] = field(default_factory=list)
@@ -127,10 +156,6 @@ class ItemState:
     """How long it ran in the earlier runs of the record."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
-    tokens: int = 0
-    cost_usd: float = 0.0
-    some_cost_unknown: bool = False
-    """Whether the cost of a part was not reported, so that `cost_usd` may be too low."""
     agent: str = ""
     """The agent or LLM at work, or the solver that runs. It is empty while code runs that is none of them.
 
@@ -216,9 +241,7 @@ class ItemState:
             case "retry_ended":
                 self._retries.pop(turn, None)
             case "usage":
-                self.tokens += data["input_tokens"] + data["output_tokens"]
-                self.cost_usd += data["cost_usd"] or 0
-                self.some_cost_unknown |= data["cost_usd"] is None
+                self.add(spent_in(data))
             case "item_ended":
                 self.status = data["status"]
                 self.reason = data["reason"]
@@ -282,9 +305,10 @@ class RunState:
     ended_at: float | None = None
     models: dict[str, list[str]] = field(default_factory=dict)
     """The agents, LLMs and solvers that worked with each model, over all runs."""
+    without_price: list[str] = field(default_factory=list)
+    """The models for which there is no public price, although it was needed. What they cost is not counted."""
     _earlier_s: float = 0
-    _last_run_usd: float = 0
-    _last_run_unknown: bool = False
+    _last_run: Spent = field(default_factory=Spent)
     _last_at: float = field(default=0, repr=False, compare=False)
     """How long the earlier runs took, what the last one cost, and when something last happened, because a run that died
     has no end."""
@@ -295,12 +319,11 @@ class RunState:
         """How long the pipeline has run, over all runs of the record."""
         return self._earlier_s + (self.ended_at or now) - (self.started_at or now)
 
-    def last_run(self, now: float) -> tuple[float, float, bool] | None:
-        """How many seconds and dollars the last run came to by itself, and whether some of its cost is unknown. None if
-        it is the only one."""
+    def last_run(self, now: float) -> tuple[float, Spent] | None:
+        """How many seconds the last run took by itself, and what it spent. None if it is the only one."""
         if not self._earlier_s:
             return None
-        return self.seconds(now) - self._earlier_s, self._last_run_usd, self._last_run_unknown
+        return self.seconds(now) - self._earlier_s, self._last_run
 
     def apply(self, event: Event) -> None:
         """Update the state. An event kind it does not know changes nothing, so old readers survive new events.
@@ -311,7 +334,7 @@ class RunState:
         match event.kind:
             case "run_started":
                 self._earlier_s = self.seconds(self._last_at)
-                self._last_run_usd, self._last_run_unknown = 0, False
+                self._last_run = Spent()
                 self.pipeline = event.data["pipeline"]
                 self.only = tuple(event.data["only"])
                 replaced = [id for id in event.data["items"] if id in self.items and self.items[id].status == "done"]
@@ -334,8 +357,10 @@ class RunState:
                     agents = self.models.setdefault(model, [])
                     agents += [event.data["agent"]] if event.data["agent"] not in agents else []
                 if event.kind == "usage":
-                    self._last_run_usd += event.data["cost_usd"] or 0
-                    self._last_run_unknown |= event.data["cost_usd"] is None
+                    spent = spent_in(event.data)
+                    self._last_run.add(spent)
+                    if model and spent.tokens and spent.some_cost_unknown and model not in self.without_price:
+                        self.without_price.append(model)
         self._last_at = event.at
 
     def _running(self) -> list[str]:
@@ -349,25 +374,34 @@ class RunState:
                 earlier_s=old.seconds(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
-                tokens=old.tokens,
-                cost_usd=old.cost_usd,
-                some_cost_unknown=old.some_cost_unknown,
             )
+            self.items[id].add(old)
 
     def count(self, status: Status) -> int:
         return sum(item.status == status for item in self.items.values())
 
     @property
+    def spent(self) -> Spent:
+        return total(self.items.values())
+
+    @property
     def tokens(self) -> int:
-        return sum(item.tokens for item in self.items.values())
+        return self.spent.tokens
 
     @property
     def cost_usd(self) -> float:
-        return sum(item.cost_usd for item in self.items.values())
+        return self.spent.cost_usd
 
     @property
     def some_cost_unknown(self) -> bool:
-        return any(item.some_cost_unknown for item in self.items.values())
+        return self.spent.some_cost_unknown
+
+
+def total(parts: Iterable[Spent]) -> Spent:
+    spent = Spent()
+    for part in parts:
+        spent.add(part)
+    return spent
 
 
 def fold(events: Iterable[Event]) -> RunState:

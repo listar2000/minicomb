@@ -15,8 +15,7 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 
-from minicomb.engine.events import ItemState, RunState, Status
-from minicomb.engine.history import Spent
+from minicomb.engine.events import ItemState, Spent, Status
 from minicomb.engine.shortfall import Shortfall
 
 MARKS: dict[Status, tuple[str, str]] = {
@@ -60,8 +59,9 @@ def tokens(count: int) -> str:
     return str(count)
 
 
-def cost(spent: RunState | ItemState | Spent) -> str:
-    """What something cost, with a plus when it may be more because the cost of a part was not reported.
+def cost(spent: Spent) -> str:
+    """What something cost, with a plus when it may be more because nobody knows the cost of a part, and with `≈` when
+    a part of it comes from public prices.
 
     It is short even when no cost is known, so that the columns stay where they are during a run. Less than ten cents
     get a third digit, because items that cost little should not all look the same.
@@ -69,7 +69,8 @@ def cost(spent: RunState | ItemState | Spent) -> str:
     usd = spent.cost_usd
     if spent.some_cost_unknown and not usd:
         return "$ ?"
-    return f"${usd:,.{3 if 0.0005 <= usd < 0.0995 else 2}f}{'+' if spent.some_cost_unknown else ''}"
+    digits = 3 if 0.0005 <= usd < 0.0995 else 2
+    return f"{'≈' if spent.some_cost_estimated else ''}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
 
 
 def clean(text: str) -> str:

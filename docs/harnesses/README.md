@@ -12,9 +12,9 @@ model = "vercel:your/model"
 | --- | --- | --- |
 | Models | Any | Claude, or any that the provider offers through Anthropic's Messages API |
 | Tokens and cost show up | After each request to the model | When a turn ends |
-| The cost is known | With `vercel` and `bedrock`, for each model in Pi's list | For Claude models |
+| It has its own prices | With `vercel` and `bedrock`, for each model in Pi's list | For Claude models |
 
-You can also [write your own](custom.md).
+Without a price of the harness, minicomb [estimates the cost](../providers/README.md#what-it-costs). You can also [write your own](custom.md) harness.
 
 A pipeline does not know which harness its agents have. The prompt, the checks, and the problems that go back to the agent are the same with each.
 

@@ -25,6 +25,7 @@ from minicomb.engine.call import to_the_end as to_the_end
 from minicomb.engine.events import EventKind
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
+from minicomb.engine.prices import price_of
 from minicomb.errors import MinicombError, Reject, TransientError, WorkspaceBusy
 from minicomb.protocols import (
     Completion,
@@ -34,6 +35,7 @@ from minicomb.protocols import (
     Message,
     SandboxProvider,
     TrialRunner,
+    Usage,
 )
 from minicomb.settings import AgentSettings, LLMSettings, Settings
 from minicomb.workspace import Workspace
@@ -212,6 +214,30 @@ def emit(kind: EventKind, **data: Any) -> None:
     the start of a key waits for the next event that is not `usage`.
     """
     current_call().emit(kind, data)
+
+
+def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
+    """Add a `usage` event for what an agent, LLM or solver spent, with an estimate when nobody said what it cost.
+
+    A program that knows the service also has its prices, so its list is as good as the service's word. At any other
+    address, what a list says is an estimate too: a request on a subscription plan, for example, has no price.
+    """
+    service = settings().provider(agent.provider).service
+    cost_usd, estimated = usage.cost_usd, usage.from_price_list and not service
+    if cost_usd is None:
+        cost_usd = price_of(usage, agent.model, service)
+        estimated = cost_usd is not None
+    emit(
+        "usage",
+        agent=agent.name,
+        model=agent.model,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cache_read_tokens=usage.cache_read_tokens,
+        cache_write_tokens=usage.cache_write_tokens,
+        cost_usd=cost_usd,
+        estimated=estimated,
+    )
 
 
 def ended_by(error: BaseException) -> tuple[str, str | None]:

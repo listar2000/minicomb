@@ -159,7 +159,14 @@ class _Answer:
     def add(self, chunk: Mapping[str, Any]) -> str:
         """Take in one chunk, and return the text in it."""
         if usage := chunk.get("usage"):
-            self.usage = Usage(usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0, usage.get("cost"))
+            of_input = usage.get("prompt_tokens_details") or {}
+            self.usage = Usage(
+                input_tokens=usage.get("prompt_tokens") or 0,
+                output_tokens=usage.get("completion_tokens") or 0,
+                cost_usd=usage.get("cost"),
+                cache_read_tokens=of_input.get("cached_tokens") or 0,
+                cache_write_tokens=of_input.get("cache_write_tokens") or 0,
+            )
         text = ""
         for choice in chunk.get("choices") or ():
             self.finish = choice.get("finish_reason") or self.finish

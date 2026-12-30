@@ -10,8 +10,8 @@ from typing import Any
 
 from minicomb.cli.output import Phase, asked_for, count_left, kept_of, last_attempt, to_resume
 from minicomb.cli.text import MARKS, reason_of
-from minicomb.engine.events import ItemState, RunState
-from minicomb.engine.history import Part, Spent, Turn, spent_by_agent
+from minicomb.engine.events import ItemState, RunState, Spent
+from minicomb.engine.history import Part, Turn, spent_by_agent
 from minicomb.engine.record import Record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.stages import Stage, Stages
@@ -28,9 +28,10 @@ def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now:
         "started_at": _iso(state.started_at),
         "ended_at": _iso(state.ended_at),
         "seconds": round(state.seconds(now), 1),
-        **_spent(state),
+        **_spent(state.spent),
+        "without_price": state.without_price,
         "models": state.models,
-        "last_run": None if last is None else _run_alone(*last),
+        "last_run": None if last is None else {"seconds": round(last[0], 1), **_spent(last[1])},
         "changed": state.plan.changed,
         "counts": {status: state.count(status) for status in MARKS},
         "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
@@ -149,19 +150,12 @@ def _iso(at: float | None) -> str | None:
     return datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds") if at else None
 
 
-def _run_alone(seconds: float, cost_usd: float, some_cost_unknown: bool) -> dict[str, Any]:
-    return {
-        "seconds": round(seconds, 1),
-        "cost_usd": round(cost_usd, 6),
-        "some_cost_unknown": some_cost_unknown,
-    }
-
-
-def _spent(spent: RunState | ItemState | Spent) -> dict[str, Any]:
+def _spent(spent: Spent) -> dict[str, Any]:
     return {
         "tokens": spent.tokens,
         "cost_usd": round(spent.cost_usd, 6),
         "some_cost_unknown": spent.some_cost_unknown,
+        "some_cost_estimated": spent.some_cost_estimated,
     }
 
 

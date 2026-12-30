@@ -33,6 +33,6 @@ Check their names, because Claude Code ignores one that it does not know. The re
 
 ## Limits
 
-- Tokens and cost are known only when a turn ends. Claude Code works out the cost from its own list of prices, which has only Claude models. For others, minicomb shows `$ ?`.
+- Tokens and cost are known only when a turn ends. Claude Code works out the cost from its own list of prices, which has only Claude models. For others, minicomb [estimates it](../providers/README.md#what-it-costs).
 - The key is a variable in the sandbox, and a command that the agent runs sees it too.
 - Claude Code may send a failed request up to three more times before the turn fails. The page of the run does not show that.

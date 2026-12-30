@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, MinicombError, Reject, Rubric, check, step, verify
-from minicomb.engine.events import Event, Place, RunState, fold
+from minicomb.engine.events import Event, Place, RunState, Spent, fold
 from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
 from tests.support.fakes import FakeSandbox
@@ -493,9 +493,9 @@ def test_the_last_run_is_told_apart_also_when_the_cost_of_an_earlier_one_is_not_
 
     for each in (Event("run_started", 30, data=run), usage(0.25), Event("run_ended", 32)):
         state.apply(each)
-    assert state.last_run(99) == (2, 0.25, False)
+    assert state.last_run(99) == (2, Spent(tokens=120, cost_usd=0.25))
     assert state.some_cost_unknown
 
     for each in (Event("run_started", 40, data=run), usage(None), Event("run_ended", 43)):
         state.apply(each)
-    assert state.last_run(99) == (3, 0, True)
+    assert state.last_run(99) == (3, Spent(tokens=120, some_cost_unknown=True))

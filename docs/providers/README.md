@@ -78,3 +78,17 @@ key_env = "LAB_KEY"
 On a server or in CI, `vercel` and `bedrock` need only their key in the environment. A run can also bring a provider in its own `minicomb.toml`, with the same `[provider.<name>]` table. That helps when others should run it without registering anything. The run then uses this table and nothing of one with the same name on the machine, so an address never gets the key of another.
 
 [Settings](../settings.md#what-overrides-what) says in which order minicomb looks.
+
+## What it costs
+
+Minicomb shows what each item, agent and attempt cost. It takes the first of these that has a figure:
+
+1. **The service.** Vercel AI Gateway says with each answer what it cost, and so do some proxies.
+2. **The agent's program.** Pi and Claude Code have their own lists of prices, and so has Harbor for solvers.
+3. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price.
+
+A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. What an agent's program or Harbor says about `vercel` or `bedrock` gets no `≈`, because their lists have the prices of these two.
+
+A model without a public price is not counted, and the totals name it. Minicomb never takes the price of a model with a similar name.
+
+Many models cost more for a very long request. For a solver, minicomb knows only the sum of all its requests, so its estimate leaves that out.

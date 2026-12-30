@@ -136,6 +136,10 @@ def _usage(spent: Sequence[Mapping[str, Any]]) -> Usage:
         input_tokens=sum(model[name] for model in spent for name in read),
         output_tokens=sum(model["outputTokens"] for model in spent),
         cost_usd=sum(model["costUSD"] for model in spent) if has_price else None,
+        from_price_list=True,
+        cache_read_tokens=sum(model["cacheReadInputTokens"] for model in spent),
+        cache_write_tokens=sum(model["cacheCreationInputTokens"] for model in spent),
+        is_sum=True,
     )
 
 

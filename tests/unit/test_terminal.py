@@ -237,17 +237,19 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
     unknown = running("c", started_at=1, some_cost_unknown=True)
     small = running("d", started_at=1, cost_usd=0.0042)
     large = running("e", started_at=1, cost_usd=1234.5, some_cost_unknown=True)
+    estimated = running("f", started_at=1, cost_usd=0.5, some_cost_estimated=True)
 
     def costs(*items: ItemState) -> list[str]:
         """One for each item, and the run's."""
-        return re.findall(r"1:05 +(\$ \?|\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80))))
+        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80))))
 
     assert costs(known, partly, unknown) == ["$0.25", "$0.050+", "$ ?", "$0.30+"]
     assert costs(unknown) == ["$ ?", "$ ?"]
     assert costs(large) == ["$1,234.50+", "$1,234.50+"]
     assert costs(small) == ["$0.004", "$0.004"], "what is cheap does not look free"
-    rows = [plain(live_page(run_of(item), 66, 80))[1] for item in (known, unknown, small)]
-    assert len({row.index("draft") for row in rows}) == 1, "nothing moves when a cost becomes known or unknown"
+    assert costs(known, estimated, partly) == ["$0.25", "≈$0.50", "$0.050+", "≈$0.80+"]
+    rows = [plain(live_page(run_of(item), 66, 80))[1] for item in (known, unknown, small, estimated)]
+    assert len({row.index("draft") for row in rows}) == 1, "nothing moves when what is known changes"
 
 
 @pytest.mark.parametrize("width", [44, 80])
@@ -378,9 +380,16 @@ def test_what_a_resumed_run_does_stays_above_the_drawing():
     assert screen.file.getvalue().startswith(said)
 
 
-def test_a_cost_that_is_not_known_is_told_in_words():
-    page = plain(final_page(run_of(ItemState("a", "done", cost_usd=0.5, some_cost_unknown=True)), {"a": None}, 0, 100))
-    assert "$0.50+" in page[-2] and "a part of the cost was not reported" in page[-2]
+def test_a_cost_that_is_not_exact_is_told_in_words():
+    def last_lines(without_price: list[str], **spent: Any) -> str:
+        state = run_of(ItemState("a", "done", cost_usd=0.5, **spent))
+        state.without_price = without_price
+        return " ".join(plain(final_page(state, {"a": None}, 0, 100))[-3:])
+
+    assert "$0.50+" in (page := last_lines([], some_cost_unknown=True))
+    assert "a part of the cost was not reported" in page
+    page = last_lines(["some/bird"], some_cost_unknown=True, some_cost_estimated=True)
+    assert "≈$0.50+" in page and "≈ by public prices" in page and "no public price for some/bird" in page
 
 
 def test_errors_that_go_to_a_file_get_there_while_the_display_draws(capsys):
