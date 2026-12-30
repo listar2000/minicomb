@@ -15,7 +15,7 @@ import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
@@ -159,6 +159,13 @@ async def save_turn(mine: Workspace, attempts: int) -> None:
 def emit_commit(made: Committed) -> None:
     """Say in an event what became of the files in the current turn, or in a check. If nothing did, there is none."""
     current_call().emit_commit(made)
+
+
+def on_made() -> Callable[[Committed], None]:
+    """For a commit of the pipeline's own code, which is made only when somebody needs it: what writes the event then,
+    in the name of the call that is running now. In a check there is none, because only what lands of it counts."""
+    call, is_private = current_call(), is_in_check()
+    return lambda made: None if is_private else call.publish("committed", **asdict(made))
 
 
 def outlives_machine() -> None:

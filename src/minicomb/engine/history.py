@@ -58,8 +58,17 @@ class Committed:
     commit: CommitId
     """The one from before, if nothing changed that is kept."""
     changed: Names = Names()
+    added: Names = Names()
+    """Those of `changed` that the turn or the line did not find when it began."""
+    deleted: Names = Names()
+    """Those of `changed` that it left no more."""
     put_back: Names = Names()
     left_out: Names = Names()
+    parent: CommitId | None = None
+    """The commit that `commit` follows, or None for the first one."""
+    lands: CommitId | None = None
+    """The end of the line that landed, if what it landed on had moved on, so that `commit` has both. `line` fills in
+    these two, and a history leaves them out."""
 
 
 @dataclass(frozen=True)

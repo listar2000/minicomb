@@ -11,13 +11,13 @@ import time
 import traceback
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from minicomb.engine.call import Call, Life, Run
 from minicomb.engine.codec import versions_in
-from minicomb.engine.context import repeating, saved_command
+from minicomb.engine.context import on_made, repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
 from minicomb.engine.history import KEPT_S, File, History, new_id
@@ -26,7 +26,7 @@ from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, Machine, Save, readable
 from minicomb.engine.starts import Starts
 from minicomb.engine.step import Step
-from minicomb.engine.trees import digest_of, file_at
+from minicomb.engine.trees import committed, digest_of, file_at, kinds_of
 from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
@@ -203,12 +203,17 @@ class _Item:
             self._found[-1], gone = await in_thread(self._item.keep_only, left)
             if gone:
                 self._run.publish("calls_gone", self._item.id, count=gone)
+            first = await history.begin(self._source, new_id())
+            files = {file.name: file for file in await history.files(first)}
+            begun = committed(first, kinds_of({*files}, {}, files))
+            self._run.publish("committed", self._item.id, **asdict(begun))
             life.workspace = main_workspace(
                 history,
-                await history.begin(self._source, new_id()),
+                first,
                 secrets=self._run.record.secrets,
                 repeat=repeating(call),
                 run=saved_command,
+                on_made=on_made,
             )
             async with call.running():
                 return _End("done", value=await self._pipeline(life.workspace, **self._run.settings.pipeline))

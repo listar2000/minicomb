@@ -11,8 +11,9 @@ import os
 import posixpath
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
-from minicomb.engine.history import File, Names
+from minicomb.engine.history import CommitId, Committed, File, Names
 from minicomb.errors import FileProblem, WorkspaceBusy
 from minicomb.patterns import Patterns, covers
 
@@ -69,6 +70,16 @@ def digest_of(files: Iterable[File]) -> str:
 def names_of(names: Collection[str]) -> Names:
     first = heapq.nsmallest(100, names)
     return Names(len(names), tuple(os.fsencode(name).decode(errors="replace") for name in first))
+
+
+def kinds_of(changed: set[str], before: Tree, after: Tree) -> dict[str, set[str]]:
+    """The files that `changed`, by the names that `Committed` has for them."""
+    return {"changed": changed, "added": changed - before.keys(), "deleted": changed - after.keys()}
+
+
+def committed(id: CommitId, kinds: Mapping[str, Collection[str]], *, parent: CommitId | None = None) -> Committed:
+    names: dict[str, Any] = {kind: names_of(some) for kind, some in kinds.items()}
+    return Committed(id, parent=parent, **names)
 
 
 def real_name(tree: Tree, name: str, *, folder: str = ".", follow_last: bool = True) -> str:
@@ -169,12 +180,11 @@ def fetched(tree: Tree, patterns: Patterns, folder: str) -> list[File]:
 
 @dataclass(frozen=True)
 class Landing:
-    """What comes of a landing. The names are relative to the folder that landed."""
+    """What comes of a landing."""
 
     tree: Tree
-    changed: Collection[str]
-    put_back: Collection[str]
-    left_out: Collection[str]
+    kinds: Mapping[str, Collection[str]]
+    """For `committed`, with names relative to the folder that landed."""
 
 
 def land(onto: Tree, base: Tree, end: Tree, only: Patterns, folder: str) -> Landing:
@@ -192,7 +202,8 @@ def land(onto: Tree, base: Tree, end: Tree, only: Patterns, folder: str) -> Land
     busy |= {name for name in landing if name in end and (name in folders or any(way in tree for way in around(name)))}
     if busy:
         raise WorkspaceBusy(f"another call changed this meanwhile: {_listed(busy)}")
-    return Landing(tree, *({name[len(top) :] for name in some} for some in (landing, put_back, behind - put_back)))
+    kinds = kinds_of(landing, base, end) | {"put_back": put_back, "left_out": behind - put_back}
+    return Landing(tree, {kind: [name[len(top) :] for name in some] for kind, some in kinds.items()})
 
 
 def _named(name: str, file: File) -> File:

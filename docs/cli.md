@@ -49,6 +49,14 @@ If the process of the run died before it could end the record, `watch` and `show
 
 Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-graph), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). It also works while the run goes on. With `--json`, it prints the same [as JSON](#as-json). The exit code is 0, or 2 if there is no such record, item or attempt.
 
+## `minicomb fetch RECORD ITEM VERSION --to FOLDER`
+
+Puts the files of one [version](glossary.md#version) of an item into a new or empty folder. The [page of the item](#the-page-of-an-item) lists all versions, also those of attempts that the checks turned down. `VERSION` is the ID there, or as much of it as no other version has.
+
+With Docker, or Modal, all versions are in the record, and `fetch` copies the files from there. With Sail, they are in a [save](glossary.md#save) at the provider. Then `fetch` starts a sandbox from the last save, brings the files here and stops the sandbox, which takes a few seconds and needs the key of the provider. Ctrl-C stops it too, and one that is left behind ends after an hour. A provider keeps a save for 30 days. After that, and for a version that was lost with its machine, `fetch` says that the files are gone.
+
+The exit code is 0, or 2 if there is no such version or its files are gone. It works while the run goes on, but a version that was made a moment ago may not be in a save yet.
+
 ## `minicomb providers [add NAME]`
 
 Shows the [providers](providers/README.md) that every run on this machine can use, and where their keys are, as a run in the current folder would find them.
@@ -163,6 +171,14 @@ A pipeline is ordinary Python and does not say what its stages are, so the graph
 ✗ 3   draft           writer    2/3       2:50   $0.22   1 problem: honest 2/5
 ✗ 4   draft           writer    3/3       4:20   $0.24   1 problem: honest 2/5
 
+  version   step            made by        files
+  91be2f0                   the input      + notes.md, photos/1.jpg, photos/2.jpg, photos/3.jpg
+  5d0c7aa   resize_photos   a command      ~ photos/1.jpg, photos/2.jpg, photos/3.jpg
+  c81f3e2   look            watcher        + photos.json
+  0a77b3d   draft           writer 1/3     + page.md
+  e2f9c14   draft           writer 2/3     ~ page.md
+  b6d0852   draft           writer 3/3     ~ page.md
+
 honest   2 of 5 points, and it needs 4
   The page says that the otter sleeps in the water, but no photo shows that. Say it as a
   guess, or leave it out.
@@ -176,6 +192,8 @@ calls          runs/june/items/otter/calls/
 
 See all that happened in row 4:
   minicomb show runs/june otter 4
+Get the files of a version:
+  minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
 Try it again:
   minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
@@ -184,7 +202,9 @@ The table has a row for each attempt of a loop, over all runs of the record, wit
 
 A row that did not come to its own end says why, such as `failed: the service is down`. Checks run in their order until one fails, so a row may also name those that did not run.
 
-Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [`writes`](pipelines.md#what-a-call-sees-and-writes), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down. `calls` has what the agents were told and what they did. If a step changed files that its `writes` does not cover, `put back` names them.
+The second table is the item's history: a line for each [version](glossary.md#version) of its files, with who or what made it, and the first names of the files that were added (`+`), changed (`~`) and deleted (`-`). `its own code` is that of the step. A check has a line if it left something for the agent to read. When calls work side by side, each has lines of its own. The first to finish becomes the workspace, and for each of the others, a line such as `painter lands` says when its files came on top. `follows` names the version that a line starts from, if that is not the one above it. [`fetch`](#minicomb-fetch-record-item-version---to-folder) brings the files of any of them here.
+
+Below that is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [`writes`](pipelines.md#what-a-call-sees-and-writes), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down. `calls` has what the agents were told and what they did. If a step changed files that its `writes` does not cover, `put back` names them.
 
 ## The page of an attempt
 
@@ -197,7 +217,7 @@ writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
   0:04   → read: photos/3.jpg
   1:12   → edit: page.md
   3:41   I took out the claim about the winter, and I say now where each photo was taken.
-  changed: page.md
+  files   ~ page.md
 
 editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
 
@@ -216,9 +236,12 @@ clear   4 of 5 points
 started    2026-12-22 10:05:49
 messages   runs/june/items/otter/calls/0003-writer.work/chat.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
+
+Get its files:
+  minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
 ```
 
-Below what an agent did are the files that its turn changed, and those that were put back or not kept because its `writes` does not cover them. The files themselves are only on the page of the item, for the last attempt. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
+Below what an agent did are the files that its turn added, changed and deleted, and those that were put back or not kept because its `writes` does not cover them. The last command brings all files here as they were after this attempt. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
 
 ## As JSON
 
@@ -231,10 +254,11 @@ Below what an agent did are the files that its turn changed, and those that were
 | an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `machines_lost` with how often it started again because its sandbox was gone, and its [folders](record.md), as far as they are there: `results`, `files` with what its pipeline had when it was rejected or failed, `last_attempt` and `calls` |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
 | an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
-| `show RECORD ITEM` | those of the item, `spent_by` each agent, `history`, with the rows of its page, and `put_back` with the files that a `step` changed and that did not leave it, because its `writes` does not cover them |
+| `show RECORD ITEM` | those of the item, `spent_by` each agent, `history`, with the rows of its page, `versions` of its files, and `put_back` with the files that a `step` changed and that did not leave it, because its `writes` does not cover them |
 | a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
-| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, its `files`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
-| the `files` of a turn | those that it `changed`, those that were `put_back`, and those that were `left_out`, because its `writes` does not cover them |
+| a version | `id`, `made_at`, `made_by` (`input`, `turn`, `command`, `check`, `code` or `landing`), the `run`, `step`, `agent` and `row` in which that was, the version that it `follows`, for a landing the last version of what `lands`, and `files` |
+| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, the `version` that it left, its `files`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
+| the `files` of a turn or a version | those that it `changed`, and which of these it `added` or `deleted`. For a turn, also those that were `put_back`, and those that were `left_out`, because its `writes` does not cover them |
 | files, there and in `put_back` | the `count`, and the names of the `first` few |
 | a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |

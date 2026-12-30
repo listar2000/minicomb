@@ -232,7 +232,7 @@ class Call:
                 if self.saved.base and self.saved.end:
                     if self.life.left is mine:
                         self.life.left = version_at(mine, self.saved.end, mine.folder)
-                    await land_commits(ws, self.saved.base, self.saved.end, only=only)
+                    self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
         try:
