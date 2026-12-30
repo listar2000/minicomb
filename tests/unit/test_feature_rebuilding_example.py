@@ -175,7 +175,7 @@ def good_work(
 
 
 async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeline, item, monkeypatch):
-    world.limits["attempts"] = 4
+    world.limits["attempts"] = 5
     checks = sys.modules["checks"]
     search = checks.SEARCH
     scripts, trial = good_work(world, starts=(1,))  # The first tests that run also pass without the feature.
@@ -195,8 +195,10 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     def tester(turn):
         scripts["tester"](turn)
         if turn.number == 1:
+            (turn.folder / "tests/run.sh").unlink()
+        if turn.number == 2:
             turn.write("tests/coverage.json", json.dumps({name: ["R1", "R9"] for name in COVERAGE}))
-        if turn.number == 3:
+        if turn.number == 4:
             turn.write("tests/run.sh", "\n".join(COVERAGE) + "|refuses a share of 101")
 
     def reviewer(turn):
@@ -242,10 +244,11 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     assert "never mentions the entry point 'discount'" in told("designer")[0]
     assert "has to say requirement R3" in told("designer")[0]
     assert "No module named 'discount'" in told("designer")[1]
-    assert "'R9'" in told("tester")[0] and "no test covers R3" in told("tester")[0]
-    assert "The starting code has to get the reward 0" in told("tester")[1]
-    assert "for 'refuses a share of 101: x' with the starting code" in told("tester")[2]
-    assert "neither PASS nor FAIL for 'refuses 101' with the starting code" in told("tester")[2]
+    assert "tests/run.sh" in told("tester")[0]
+    assert "'R9'" in told("tester")[1] and "no test covers R3" in told("tester")[1]
+    assert "The starting code has to get the reward 0" in told("tester")[2]
+    assert "for 'refuses a share of 101: x' with the starting code" in told("tester")[3]
+    assert "neither PASS nor FAIL for 'refuses 101' with the starting code" in told("tester")[3]
     assert "put this line back as it was" in told("reviewer")[0]
     assert "has to say requirement R2" in told("reviewer")[1]
     assert "Not in coverage.json: ['adds two prices']" in told("reviewer")[2]
@@ -268,14 +271,23 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     assert "takes off nothing" not in question, "only one trial failed this test"
 
 
-async def test_another_archive_than_the_one_in_source_json_is_not_used(world, pipeline, item):
+@pytest.mark.parametrize(
+    ("change", "status", "reason"),
+    [
+        ({"sha256": "0" * 64}, "rejected", "does not have the SHA-256 that source.json says"),
+        ({"archive": "file:///nowhere.tar.gz"}, "failed", "/nowhere.tar.gz did not arrive"),
+    ],
+)
+async def test_another_archive_is_refused_and_one_that_did_not_arrive_is_a_failure(
+    world, pipeline, item, change, status, reason
+):
     good_work(world)
-    item["source.json"]["sha256"] = "0" * 64
+    item["source.json"] |= change
 
-    failed = await world.run_one(pipeline.rebuild_feature, item)
+    ended = await world.run_one(pipeline.rebuild_feature, item)
 
-    assert failed.status == "failed"
-    assert "did not arrive as source.json describes it" in failed.reason
+    assert ended.status == status
+    assert reason in ended.reason
     assert not world.turns("designer")
 
 
