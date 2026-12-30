@@ -44,7 +44,7 @@ A name stands for a file, or for a folder with everything in it. In a pattern, `
 
 `ws.at("task")` is the same files, seen from a subfolder. Copying to a name replaces what is there, also a whole folder.
 
-Python code that needs real files gets a copy of them on your computer. Never call `os.chdir`, because all items of a run share the current folder:
+Python code that needs real files gets a copy of them on your computer, which is there until the step ends. Never call `os.chdir`, because all items of a run share the current folder:
 
 ```python
 folder = await ws.fetch("data/")
@@ -103,7 +103,7 @@ For anything else, use Python. A `for` around `verify` and `work` can judge, rev
 
 Calls can work on one workspace at the same time if each `writes` something else, as the two readers above do. All start from the same files, and none sees what another does meanwhile.
 
-Minicomb merges nothing. If two calls could write the same file, also as the evidence of their checks, the second raises `WorkspaceBusy` before it starts. So divide the work by files, and afterwards check what depends on several parts. For several tries at one file, use forks.
+Minicomb merges nothing. If two calls could write the same file, also as the evidence of their checks, the second raises `WorkspaceBusy` before it starts. So divide the work by files, and afterwards check what depends on several parts. For several tries at one file, use forks. If many agents work at once, they may need [a larger sandbox](settings.md).
 
 If each part takes several calls, make it a step, which sees nothing of the others until it ends. Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that reads more than it says raises an error.
 

@@ -28,6 +28,7 @@ import sail
 from sail.errors import (
     ImageBuildError,
     InvalidArgumentError,
+    NotFoundError,
     PermissionDeniedError,
     SailboxHostLostError,
     SailboxTerminatedError,
@@ -37,7 +38,7 @@ from sail.exec_process import AsyncExecProcess
 from sail.image import ImageDefinition
 
 from minicomb.archive import pack, unpack
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
 ROOT = "0:0"
@@ -87,8 +88,20 @@ LIMIT_S = 30
 
 
 class SailProvider:
+    mounts = True
+    saves = True
+
     async def create(self, spec: SandboxSpec) -> Sandbox:
+        lifetime_s = math.ceil(spec.lifetime_s)
         with _sail_errors():
+            if spec.saved:
+                try:
+                    box = await sail.Sailbox.from_checkpoint.aio(
+                        spec.saved, name="minicomb", max_lifetime_seconds=lifetime_s
+                    )
+                except NotFoundError as error:
+                    raise SaveGone(f"Sail: {error}") from error
+                return SailSandbox(box, spec.env, ends_at=time.monotonic() + spec.lifetime_s)
             app = await sail.App.find.aio("minicomb", mint_if_missing=True)
             image = await _build(spec)
             # If this is cancelled, Sail's client removes the sandbox that it asked for.
@@ -99,18 +112,28 @@ class SailProvider:
                 vcpu_count=math.ceil(spec.cpus),
                 memory_limit_gib=max(math.ceil(spec.memory_mb / 1024), 2),
                 egress_policy=_policy(spec),
-                max_lifetime_seconds=math.ceil(spec.lifetime_s),
+                max_lifetime_seconds=lifetime_s,
                 # By default a sandbox sleeps when it looks idle, and an agent that waits for its model may look so.
                 auto_sleep=sail.AutoSleep.never(),
             )
         return SailSandbox(box, spec.env, ends_at=time.monotonic() + spec.lifetime_s)
+
+    async def stop(self, id: str) -> None:
+        with _sail_errors(), suppress(NotFoundError):
+            box = await sail.Sailbox.get.aio(id)
+            await box.terminate.aio()
+
+    async def forget(self, saved: str) -> None:
+        with _sail_errors(), suppress(NotFoundError):
+            checkpoint = await sail.SailboxCheckpoint.get.aio(saved)
+            await checkpoint.delete.aio()
 
 
 def _policy(spec: SandboxSpec) -> dict[str, object]:
     """What a sandbox may connect to. Sail lets everything through to a host that it allows, not only HTTPS."""
     if spec.network:
         return sail.EgressPolicy.allow_all()
-    return sail.EgressPolicy.allow_only(spec.reachable) if spec.reachable else sail.EgressPolicy.no_network()
+    return sail.EgressPolicy.allow_only(*spec.reachable) if spec.reachable else sail.EgressPolicy.no_network()
 
 
 async def _build(spec: SandboxSpec) -> ImageDefinition:
@@ -163,6 +186,7 @@ def _shorten(said: str) -> str:
 
 class SailSandbox:
     def __init__(self, box: sail.Sailbox, env: Mapping[str, str], ends_at: float) -> None:
+        self.id = box.sailbox_id
         self._box = box
         self._env = env
         """Given to each command, because Sail does not treat the variables of a whole sandbox as secret."""
@@ -214,6 +238,12 @@ class SailSandbox:
             if stderr.split()[-1:] != [b"%d" % archive.tell()]:
                 raise TransientError(f"A part of {source} got lost on its way from the Sail sandbox.")
             await _to_the_end(asyncio.to_thread(unpack, archive, target))
+
+    async def save(self, folder: str, keep_s: float) -> str:
+        """Sail keeps the whole disk, and so this does not only save `folder`."""
+        with _sail_errors():
+            checkpoint = await self._box.checkpoint.aio(include_memory=False, ttl_seconds=math.ceil(keep_s))
+        return checkpoint.checkpoint_id
 
     async def stop(self) -> None:
         with _sail_errors():
@@ -297,9 +327,9 @@ class SailSandbox:
     async def _check_running(self) -> None:
         """Raise if the sandbox has ended. What failed may work in a new one."""
         async with asyncio.timeout(LIMIT_S):
-            box = await sail.Sailbox.get.aio(self._box.sailbox_id)
+            box = await sail.Sailbox.get.aio(self.id)
         if box.status in ("terminating", "terminated", "failed"):
-            raise TransientError(f"The Sail sandbox has ended: {box.reason or box.status}")
+            raise SandboxEnded(f"The Sail sandbox has ended: {box.reason or box.status}")
 
 
 @contextmanager
@@ -311,9 +341,14 @@ def _sail_errors() -> Iterator[None]:
         said = f"Sail: {str(error) or type(error).__name__}"
         if isinstance(error, PermissionDeniedError):
             raise SettingsError(f"{said}. The key comes from SAIL_API_KEY.") from error
+        if isinstance(error, SailboxTerminatedError | SailboxHostLostError):
+            raise SandboxEnded(said) from error
         # 429 also means that the account has as many sandboxes as it may have, and that passes as others stop.
-        ended = isinstance(error, SailboxTerminatedError | SailboxHostLostError | TimeoutError)
-        if ended or getattr(error, "retryable", False) or getattr(error, "status_code", None) == 429:
+        if (
+            isinstance(error, TimeoutError)
+            or getattr(error, "retryable", False)
+            or getattr(error, "status_code", None) == 429
+        ):
             raise TransientError(said) from error
         raise MinicombError(said) from error
 

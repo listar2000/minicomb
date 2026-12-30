@@ -18,6 +18,7 @@ from sail.errors import (
     ApiError,
     ImageBuildError,
     InvalidArgumentError,
+    NotFoundError,
     PermissionDeniedError,
     SailboxCreationError,
     SailboxExecutionError,
@@ -26,7 +27,7 @@ from sail.errors import (
     TransportError,
 )
 
-from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.plugins.sandboxes.sail import SailProvider, SailSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 from tests.support.world import write_files
@@ -193,8 +194,8 @@ async def test_a_folder_arrives_whole_or_not_at_all(tmp_path):
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (SailboxTerminatedError("it is gone"), TransientError),
-        (SailboxHostLostError("the machine is lost"), TransientError),
+        (SailboxTerminatedError("it is gone"), SandboxEnded),
+        (SailboxHostLostError("the machine is lost"), SandboxEnded),
         (TransportError("no connection"), TransientError),
         (ApiError("busy", status_code=503, retryable=True), TransientError),
         (SailboxCreationError("too many sandboxes", status_code=429), TransientError),
@@ -211,6 +212,19 @@ async def test_an_error_of_sail_says_whether_to_try_again(error, expected, monke
     with pytest.raises(MinicombError, match=str(error)) as caught:
         await SailProvider().create(SandboxSpec(image="python:3.12"))
     assert type(caught.value) is expected
+
+
+async def test_only_a_save_to_start_from_may_not_be_gone(monkeypatch):
+    async def fail(*_: Any, **__: Any) -> Any:
+        raise NotFoundError("it is gone")
+
+    monkeypatch.setattr(sail.Sailbox, "get", aio(fail))
+    monkeypatch.setattr(sail.Sailbox, "from_checkpoint", aio(fail))
+    monkeypatch.setattr(sail.SailboxCheckpoint, "get", aio(fail))
+    await SailProvider().stop("sb_1")
+    await SailProvider().forget("sbcp_1")
+    with pytest.raises(SaveGone, match="it is gone"):
+        await SailProvider().create(SandboxSpec(image="python:3.12", saved="sbcp_1"))
 
 
 MISTAKE = SailboxExecutionError("invalid_argument: unknown instruction: RUNN", rpc_status="invalid_argument")

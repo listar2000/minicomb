@@ -185,7 +185,9 @@ ssl.create_default_context().wrap_socket(socket.create_connection((host, 443), 1
 @pytest.mark.parametrize("network", [True, False])
 async def test_one_host_can_be_reached_also_without_a_network(provider, network):
     try:
-        sandbox = await provider.create(SandboxSpec(image=IMAGE, network=network, reachable="pypi.org", lifetime_s=300))
+        sandbox = await provider.create(
+            SandboxSpec(image=IMAGE, network=network, reachable=("pypi.org",), lifetime_s=300)
+        )
     except SettingsError as error:
         assert not network
         pytest.skip(f"this provider cannot do that: {error}")

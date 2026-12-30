@@ -10,11 +10,15 @@ type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
     "run_started",  # pipeline: str, only: list[str] that `--only` named, and items and changed: see `Plan`
-    "item_started",
+    "item_started",  # it comes again when the item starts again after `machine_lost`
+    "machine_lost",  # the item's machine ended, so nothing new starts, and then the item starts again
+    "calls_gone",  # count: int, of the finished calls and turns that the last save did not have, so they are made again
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
     "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
+    "committed",  # commit: str, its ID, changed, put_back and left_out: what became of the files in a turn, a check or
+    # a step, each with the count: int and the first: list[str] of the names, as in `history.Committed`
     "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
     "turn_started",  # agent: str, the agent or LLM, model: str
@@ -155,6 +159,8 @@ class ItemState(Spent):
     ended_at: float | None = None
     earlier_s: float = 0
     """How long it ran in the earlier runs of the record."""
+    machines_lost: int = 0
+    """How often it started again in this run, because its machine had ended."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     agent: str = ""
@@ -191,7 +197,12 @@ class ItemState(Spent):
         match event.kind:
             case "item_started":
                 self.status = "running"
-                self.started_at = event.at
+                self.started_at = self.started_at or event.at
+                self.steps.clear()  # What went on before its machine was lost.
+                self._problems.clear()
+                self._forget()
+            case "machine_lost":
+                self.machines_lost += 1
             case "step_started":
                 self.steps.append(event.step or "")
                 self._attempts[event.step, None] = 0, 0

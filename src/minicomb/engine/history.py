@@ -18,6 +18,10 @@ from minicomb.protocols import ExecResult
 type CommitId = str
 
 
+KEPT_S = 30 * 24 * 3600
+"""How long a provider keeps a save. An item that goes on later starts from nothing."""
+
+
 def new_id() -> CommitId:
     """An ID for a commit. Whoever wants the commit chooses it, so that asking twice makes it once."""
     return uuid4().hex

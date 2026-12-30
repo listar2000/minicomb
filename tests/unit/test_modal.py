@@ -34,6 +34,8 @@ def aio(function: Callable[..., Awaitable[Any]]) -> Any:
 class LocalSandbox:
     """The part of `modal.Sandbox` that the provider uses. Its commands run on this machine."""
 
+    object_id = "sb-1"
+
     def __init__(self, path: str = "", error: Exception | None = None) -> None:
         self.exec = aio(self._exec)
         self.terminate = aio(self._terminate)
@@ -281,7 +283,7 @@ def test_a_runtime_that_modal_does_not_have_is_refused_before_a_sandbox_is_made(
 @pytest.mark.parametrize("host", ["localhost", "10.0.0.1", "::1"])
 async def test_a_closed_network_is_not_opened_for_a_host_that_modal_cannot_recognise(host):
     with pytest.raises(SettingsError, match=host):
-        await ModalProvider().create(SandboxSpec(image="python:3.12", network=False, reachable=host))
+        await ModalProvider().create(SandboxSpec(image="python:3.12", network=False, reachable=(host,)))
 
 
 @pytest.mark.parametrize(
