@@ -277,14 +277,14 @@ def offered(offers: Sequence[tuple[str, str]], width: int) -> list[Text]:
     wider than the page goes on in the next line, as a shell reads it."""
     lines = []
     for does, command in offers:
-        lines += [Text(f"{does}:"), *(typed(f"  {line}") for line in _in_shell_lines(command, width - 2))]
+        lines += [Text(f"{does}:"), *(typed(f"  {line}") for line in in_shell_lines(command, width - 2))]
     return lines
 
 
 _SHELL_WORD = re.compile(r"""(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
 
 
-def _in_shell_lines(command: str, width: int) -> list[str]:
+def in_shell_lines(command: str, width: int) -> list[str]:
     if Text(command).cell_len <= width:
         return [command]
     parts: list[str] = []

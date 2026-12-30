@@ -20,6 +20,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from importlib import import_module
+from importlib.metadata import version
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Literal
@@ -31,6 +32,10 @@ from minicomb.errors import MinicombError, Reject, SettingsError, instead, neare
 from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Workspace, copy_folder
+
+FORMAT = 1
+"""The number of the record's format. Raise it with any change after which older records cannot be read, or are read
+wrongly."""
 
 
 @dataclass(frozen=True)
@@ -83,7 +88,7 @@ class Record:
     @property
     def command(self) -> Command | None:
         """What started its last run, or None if that was not the command line."""
-        told = json.loads((self.path / "run.json").read_bytes())["command"]
+        told = _read_run(self.path)["command"]
         return Command(told["folder"], tuple(told["arguments"])) if told else None
 
     @property
@@ -97,7 +102,10 @@ class Record:
             return not _lock(events, fcntl.LOCK_SH)
 
     def events(self) -> list[Event]:
-        """Every event so far. A line that a crash or a full disk cut short is left out."""
+        """Every event so far. A line that a crash or a full disk cut short is left out. Raise `SettingsError` if the
+        record has another format."""
+        if is_record(self.path):
+            _read_run(self.path)
         path = self.path / "events.jsonl"
         events = []
         for line in path.read_bytes().splitlines() if path.exists() else []:
@@ -154,6 +162,22 @@ def is_record(path: Path) -> bool:
         return (path / "run.json").is_file()
     except PermissionError:  # Before Python 3.14, as for a folder of someone else beside it.
         return False
+
+
+def _read_run(record: Path) -> dict[str, Any]:
+    """What `run.json` says. Raise `SettingsError` if the record has another format than this version writes."""
+    run = json.loads((record / "run.json").read_bytes())
+    # The first two versions wrote neither of the two, and v0.1.0 no command.
+    run = ({"format": 1, "version": "0.1.1"} if "command" in run else {"format": 0, "version": "0.1.0"}) | run
+    if run["format"] != FORMAT:
+        by = run["version"]
+        source = f"git+https://github.com/listar2000/minicomb@v{by}"
+        show = shlex.join(["uvx", "--from", source, "minicomb", "show", str(record)])
+        raise SettingsError(
+            f"{record} was written by minicomb {by}, and version {version('minicomb')} cannot read it. To look at it "
+            f"with the version that wrote it:\n\n  {show}"
+        )
+    return run
 
 
 def _records_in(folder: Path) -> list[str]:
@@ -435,9 +459,8 @@ class RecordWriter:
         return SettingsError(f"{self.path} is in use by another run. To follow that one:\n\n  {watch}")
 
     def _check_content(self, pipeline: str) -> None:
-        run = self.path / "run.json"
-        if run.exists():
-            other = json.loads(run.read_bytes())["pipeline"]
+        if is_record(self.path):
+            other = _read_run(self.path)["pipeline"]
             if other != pipeline:
                 raise SettingsError(f"{self.path} is a record of {other}, not of {pipeline}; choose another --out")
         elif self.path.exists() and not (self.path.is_dir() and _is_unused(self.path)):
@@ -462,7 +485,14 @@ class RecordWriter:
 
     def describe(self, pipeline: str, settings: Settings, items: Collection[str], command: Command | None) -> None:
         known = sorted({*self.state.items, *items})
-        described = {"pipeline": pipeline, "command": readable(command), "settings": readable(settings), "items": known}
+        described = {
+            "format": FORMAT,
+            "version": version("minicomb"),
+            "pipeline": pipeline,
+            "command": readable(command),
+            "settings": readable(settings),
+            "items": known,
+        }
         _write_json(self.path / "run.json", self.secrets.clean(described))
 
     def add(self, event: Event) -> Event:

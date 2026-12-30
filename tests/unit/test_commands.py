@@ -12,9 +12,11 @@ import subprocess
 import sys
 import threading
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 from minicomb.cli import main
 from minicomb.cli.commands import _follow, _Stopped
@@ -558,6 +560,47 @@ def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
     path.write_text(json.dumps(before))
     assert main(run) == 2
     assert capsys.readouterr().err == "error: ITEMS is missing, and june has the items of a folder.\n"
+
+
+def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, monkeypatch):
+    write("formats", "    pass\n")
+    Path("items/heron").mkdir(parents=True)
+    run = ["run", "formats.py:pipe", "items", "--out", "june"]
+    assert main(run) == 0
+    path = Path("june/run.json")
+    now = json.loads(path.read_text())
+    assert now["version"] == version("minicomb")
+    capsys.readouterr()
+
+    of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
+    of_v0_1_0 = {name: value for name, value in of_v0_1_1.items() if name != "command"}
+    Path("started").unlink()
+    for told, by in ((of_v0_1_0, "0.1.0"), (now | {"format": now["format"] + 1, "version": "7.8.9"}, "7.8.9")):
+        path.write_text(json.dumps(told))
+        before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
+        looks = [["show", "june"], ["show", "june", "heron", "--json"], ["watch", "june"]]
+        for command in (*looks, run, [*run, "--dry"], [*run, "--redo", "pipe"], [*run[:2], *run[3:]]):
+            assert main(command) == 2
+            shown = capsys.readouterr()
+            assert shown.out == ""
+            assert shown.err.startswith(f"error: june was written by minicomb {by}, and version ")
+            assert shown.err.endswith(f"minicomb@v{by} minicomb show june\n")
+        assert {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()} == before
+    assert not Path("started").exists()
+
+    path.write_text(json.dumps(of_v0_1_1))
+    assert main(["show", "june"]) == 0, "it has the same format"
+
+    monkeypatch.setattr("minicomb.engine.record.FORMAT", now["format"] + 1)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    source = "git+https://github.com/listar2000/minicomb@v0.1.1"
+    for width in ("70", "40"):  # The address alone is wider than the second.
+        monkeypatch.setenv("COLUMNS", width)
+        assert main(["show", "june"]) == 2
+        command = Text.from_ansi(capsys.readouterr().err).plain.partition("\n\n")[2]
+        assert command.count("\n") > 1, "it is wider than the terminal"
+        assert shlex.split(command.replace("\\\n", "")) == ["uvx", "--from", source, "minicomb", "show", "june"]
+        assert command.count("\n") == command.count("\\\n") + 1, "a shell reads it as one command"
 
 
 def test_dry_names_each_setting_as_set_takes_it(capsys):

@@ -4,7 +4,7 @@ For anyone looking into a run, or building on what it saved.
 
 ```text
 runs/june/
-├── run.json              the pipeline, settings and items, and the command
+├── run.json              the pipeline, settings and items, the command, and which minicomb wrote it
 ├── events.jsonl          every event, one on each line
 ├── results/<id>/         what the pipeline made, for each item that is done
 ├── harbor/               what Harbor wrote about each trial, if there were any
@@ -59,5 +59,7 @@ Five limits follow:
 `sys.exit` in a step or a check fails its item. In a task of your own that is neither, it ends the run, with that exit code, even while items still wait.
 
 A run that is killed leaves its private copies in the system's temporary folder, in folders called `minicomb-...`. Delete them yourself.
+
+A version of minicomb reads only records in its own format, whose number is in `run.json`. For any other, `run`, `watch` and `show` stop before they do anything, and name the version that wrote it.
 
 A record is as trusted as code, because resuming imports the modules it names. Do not resume a record from someone whose code you would not run.
