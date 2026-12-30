@@ -38,8 +38,8 @@ async def two_pages(ws):
         raise ValueError("a bug in the first run")
 
 
-def writer(turn):
-    turn.write(turn.message.split()[1].rstrip("."), "Rain.")
+def writer(reply):
+    reply.write(reply.message.split()[1].rstrip("."), "Rain.")
 
 
 def change_save(world, **change):
@@ -55,11 +55,11 @@ async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs
 
     change_save(world, save="gone", until=time.time() - 1)
     [doubt] = doubts_about_saves(world.settings, world.out, ["item"])
-    assert "kept the files of item for 30 days" in doubt and "4 finished calls and turns" in doubt
+    assert "kept the files of item for 30 days" in doubt and "4 finished calls and replies" in doubt
 
     item = await world.run_one(two_pages)
     assert item.status == "done", item.reason
-    assert len(world.turns("writer")) == 4
+    assert len(world.replies("writer")) == 4
     [gone] = [event for event in open_record(world.out).events() if event.kind == "calls_gone"]
     assert gone.data["count"] == 4
 
@@ -71,7 +71,7 @@ async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silentl
 
     with pytest.raises(SettingsError, match=r'elsewhere has the files of item.*go on with `use = "elsewhere"`'):
         await world.run_one(two_pages)
-    assert len(world.turns("writer")) == 2
+    assert len(world.replies("writer")) == 2
 
 
 async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_cannot_stop(world, monkeypatch, capsys):
@@ -118,12 +118,12 @@ async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(worl
         await Agent("tidy").work(ws, "Tidy up.", writes="page.md")
         return await ws.read("notes.md")
 
-    def writer(turn):
-        turn.write("page.md", "Rain.")
-        turn.write("notes.md", "Changed for myself.")
+    def writer(reply):
+        reply.write("page.md", "Rain.")
+        reply.write("notes.md", "Changed for myself.")
 
     world.agent("writer", writer)
-    world.agent("tidy", lambda turn: turn.write("notes.md", "Tidied."))
+    world.agent("tidy", lambda reply: reply.write("notes.md", "Tidied."))
     item = await world.run_one(pipeline, {"notes.md": "Mine."})
 
     assert item.value == "Mine.", item.reason
@@ -132,14 +132,14 @@ async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(worl
     assert shown["put_back"] == {"pipeline/rewrite": {"count": 1, "first": ["notes.md"]}}
     number = shown["history"][-1]["number"]
     assert main(["show", str(world.out), "item", str(number), "--json"]) == 0
-    [turn] = json.loads(capsys.readouterr().out)["turns"]
-    assert turn["files"]["put_back"] == {"count": 1, "first": ["notes.md"]}
+    [reply] = json.loads(capsys.readouterr().out)["replies"]
+    assert reply["files"]["put_back"] == {"count": 1, "first": ["notes.md"]}
 
 
 async def test_an_item_is_done_when_its_files_are_here_whatever_becomes_of_its_last_save(world):
     """F8."""
     world.may_save.clear()
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
 
     @step
     async def pipeline(ws):
@@ -182,7 +182,7 @@ async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsy
     world.agent("writer", writer)
 
     if is_stopped:
-        await world.interrupt(two_pages, {"item": {}}, agent="writer", turn=2)
+        await world.interrupt(two_pages, {"item": {}}, agent="writer", reply=2)
     else:
         await world.run_one(two_pages)
 
@@ -225,10 +225,10 @@ async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limi
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.")
 
-    async def slow_the_second_time(turn):
-        if len(world.turns("writer")) == 2:
+    async def slow_the_second_time(reply):
+        if len(world.replies("writer")) == 2:
             await asyncio.sleep(60)
-        writer(turn)
+        writer(reply)
 
     async def lose_and_fetch(*given):
         world.lose_machines()
@@ -242,7 +242,7 @@ async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limi
     ended = await world.run_one(pipeline)
 
     assert (ended.status, ended.reason) == ("failed", "it took longer than 5 s")
-    assert len(world.turns("writer")) == 2
+    assert len(world.replies("writer")) == 2
 
 
 @pytest.mark.parametrize("pause_s", [0, 0.5], ids=["while its history closes", "later"])

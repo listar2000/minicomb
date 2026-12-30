@@ -36,7 +36,7 @@ from minicomb.cli.text import (
 )
 from minicomb.cli.version_page import files_in_short, version_lines
 from minicomb.engine.events import ItemState
-from minicomb.engine.parts import ItemVersion, Part, Turn
+from minicomb.engine.parts import ItemVersion, Part, Reply
 from minicomb.engine.shortfall import Shortfall
 
 
@@ -76,11 +76,11 @@ def live_item_page(item: ItemState, parts: Sequence[Part], now: float, width: in
     page += [*(line for row in rows[earlier:] for line in row), Text()]
     room = height - len(page)
     said: list[Text] = []
-    for turn in reversed([turn for part in parts for turn in part.turns if part.ended_at is None]):
-        who = _who(turn, now, width)
+    for reply in reversed([reply for part in parts for reply in part.replies if part.ended_at is None]):
+        who = _who(reply, now, width)
         if said and len(who) + 2 > room - len(said):  # It has to have a line of its own, and an empty one behind it.
             break
-        did = _did(turn, now, width, last=max(room - len(said) - len(who) - bool(said), 1))
+        did = _did(reply, now, width, last=max(room - len(said) - len(who) - bool(said), 1))
         said = [*who, *did, *([Text()] if said else []), *said]
     return page + said
 
@@ -162,13 +162,13 @@ def _found(part: Part) -> Text:
         skipped = [clean(result["name"]) for result in part.results if result["passed"] is None]
         return Text(in_short(part.problems) + (f"; {', '.join(skipped)} not run" if skipped else ""))
     # Those of a check, such as `oracle_passes`, are what it found out, and not how the attempt went.
-    said = [_trials(turn.trials) for turn in part.turns if turn.trials and part.is_turn]
+    said = [_trials(reply.trials) for reply in part.replies if reply.trials and part.is_reply]
     if part.passed:
         said.append("passed")
     elif part.outcome and part.number:
         said.append(f"{part.outcome}: {part.error}".partition("\n")[0] if part.error else part.outcome)
-    elif not said and part.turns and part.ended_at:
-        words = _last_words(part.turns[-1])
+    elif not said and part.replies and part.ended_at:
+        words = _last_words(part.replies[-1])
         said.append(" ".join(words.split()) if is_json(words) else words.partition("\n")[0])
     return Text(clean(", ".join(said)), "dim")
 
@@ -182,8 +182,8 @@ def _trials(trials: Mapping[str, int]) -> str:
     )
 
 
-def _last_words(turn: Turn) -> str:
-    return next((did.text.strip() for did in reversed(turn.did) if did.kind == "text" and did.text.strip()), "")
+def _last_words(reply: Reply) -> str:
+    return next((did.text.strip() for did in reversed(reply.did) if did.kind == "text" and did.text.strip()), "")
 
 
 # One part
@@ -204,8 +204,8 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     page = flow([name, *filter(None, [Text(found, style), *map(Text, title)])], width)
     page.append(Text())
-    for turn in part.turns:
-        page += [*_turn(turn, now, width, is_verdict=part.passed is not None and turn.agent != part.agent), Text()]
+    for reply in part.replies:
+        page += [*_reply(reply, now, width, is_verdict=part.passed is not None and reply.agent != part.agent), Text()]
     if part.results:
         page += flow([_result(result) for result in part.results], min(width, READABLE))
         for points in filter(None, map(points_of, part.results)):
@@ -222,21 +222,21 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     return page
 
 
-def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
+def _reply(reply: Reply, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
     """What an agent did. A judge ends with its verdict, which is JSON for minicomb. The page has all of it below."""
-    lines = _who(turn, now, width)
-    lines += [Text(f"  {line}", "dim") for line in paragraphs(turn.message, width - 2)]
-    if turn.trials:
-        lines.append(Text(f"  {_trials(turn.trials)}"))
-    lines += _did(turn, now, width, is_verdict=is_verdict)
-    if turn.files and turn.files["changed"]["count"]:
-        lines += in_columns((Text("  files", "dim"), files_in_short(turn.files, 20)), width=width)
+    lines = _who(reply, now, width)
+    lines += [Text(f"  {line}", "dim") for line in paragraphs(reply.message, width - 2)]
+    if reply.trials:
+        lines.append(Text(f"  {_trials(reply.trials)}"))
+    lines += _did(reply, now, width, is_verdict=is_verdict)
+    if reply.files and reply.files["changed"]["count"]:
+        lines += in_columns((Text("  files", "dim"), files_in_short(reply.files, 20)), width=width)
     for kind in ("put_back", "left_out"):
-        if turn.files and turn.files[kind]["count"]:
-            told = f"{_FILES[kind]}: {listed(turn.files[kind], 20)}"
+        if reply.files and reply.files[kind]["count"]:
+            told = f"{_FILES[kind]}: {listed(reply.files[kind], 20)}"
             lines += [Text(f"  {line}", "dim") for line in wrap(told, width - 2)]
-    if turn.error:
-        lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(turn.error, width - 4)]
+    if reply.error:
+        lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(reply.error, width - 4)]
     return lines
 
 
@@ -246,23 +246,23 @@ _FILES = {
 }
 
 
-def _who(turn: Turn, now: float, width: int) -> list[Text]:
-    used = sum(did.kind == "tool" for did in turn.did)
-    figures = [clean(turn.model)] if turn.model else []
-    figures.append(duration((turn.ended_at or now) - turn.started_at))
-    if turn.tokens or turn.cost_usd or turn.some_cost_unknown:  # The runs of a task's own solution use no model.
-        figures += [cost(turn), f"{tokens(turn.tokens)} tokens"]
+def _who(reply: Reply, now: float, width: int) -> list[Text]:
+    used = sum(did.kind == "tool" for did in reply.did)
+    figures = [clean(reply.model)] if reply.model else []
+    figures.append(duration((reply.ended_at or now) - reply.started_at))
+    if reply.tokens or reply.cost_usd or reply.some_cost_unknown:  # The runs of a task's own solution use no model.
+        figures += [cost(reply), f"{tokens(reply.tokens)} tokens"]
     figures += [many(used, "tool call")] if used else []
-    return flow([Text(clean(turn.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
+    return flow([Text(clean(reply.agent), "bold cyan"), *(Text(each, "dim") for each in figures)], width)
 
 
-def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: int | None = None) -> list[Text]:
+def _did(reply: Reply, now: float, width: int, *, is_verdict: bool = False, last: int | None = None) -> list[Text]:
     """What it wrote and used, and how long after its start. Or only the `last` lines of that, without a look at the
     others."""
-    times = len(duration((turn.ended_at or now) - turn.started_at))
+    times = len(duration((reply.ended_at or now) - reply.started_at))
     room = width - times - 5
     lines: list[Text] = []
-    for did in reversed(turn.did):
+    for did in reversed(reply.did):
         if last is not None and len(lines) >= last:
             break
         if did.kind == "tool":
@@ -278,7 +278,7 @@ def _did(turn: Turn, now: float, width: int, *, is_verdict: bool = False, last: 
             some = did.text if last is None else "\n".join(did.text.strip().splitlines()[-last:])
             these = [Text(line) for line in paragraphs(some, room)]
         for n in range(len(these) - 1, -1, -1):
-            start = pad("" if n else duration(did.at - turn.started_at), times + 2, right=True)
+            start = pad("" if n else duration(did.at - reply.started_at), times + 2, right=True)
             lines.append(Text.assemble((start.plain, "dim"), "   ", these[n]))
             lines[-1].rstrip()
     lines.reverse()

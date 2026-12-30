@@ -50,7 +50,7 @@ options = { app = "mine" }
 harness = "claude-code"
 model = "other:some/model"
 sandbox = "big"
-turn_timeout_s = 60
+reply_timeout_s = 60
 options = { reasoning = { effort = "high" } }
 
 [llm.editor]
@@ -104,7 +104,7 @@ def test_a_table_has_the_built_in_value_for_each_key_it_leaves_out(tmp_path):
         """
         [agent.default]
         harness = "claude-code"
-        turn_timeout_s = 5
+        reply_timeout_s = 5
         [agent.judge]
         model = "vercel:some/model"
         """,

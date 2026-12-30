@@ -490,7 +490,7 @@ async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp
 # Views
 
 
-async def test_the_turns_of_an_agent(start, tmp_path):
+async def test_the_replies_of_an_agent(start, tmp_path):
     ws = await start({"d/a": "1", "d/secret": "2", "corpus/x": "3"})
     (tmp_path / "local").mkdir()
     (tmp_path / "local/y").write_text("4")
@@ -523,7 +523,7 @@ async def test_the_turns_of_an_agent(start, tmp_path):
 
     await view.update()
     await view.exec("echo -n lost > b")
-    await view.update()  # Nobody ended that turn.
+    await view.update()  # Nobody ended that reply.
     assert (await view.exec("cat a b c")).stdout == "newervaluenew5!5"
     assert not (await view.keep()).changed.count
     await view.close()

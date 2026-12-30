@@ -22,7 +22,7 @@ model = "vercel:google/gemini-4-neon"
 [agent.solver]  # tries to solve the tasks. Harbor runs it, in its own agent called `pi`
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
-turn_timeout_s = 1800
+reply_timeout_s = 1800
 
 [agent.solver.options]
 version = "1.11.0"

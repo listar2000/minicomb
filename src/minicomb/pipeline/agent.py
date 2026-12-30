@@ -1,4 +1,4 @@
-"""Agents, LLMs, and the chats with them."""
+"""Agents, LLMs, and the sessions with them."""
 
 from __future__ import annotations
 
@@ -28,39 +28,39 @@ from minicomb.engine.context import (
     plugin,
     remember,
     retrying,
-    save_turn,
+    save_reply,
     saved_call,
     secrets,
     settings,
     variables_for,
 )
-from minicomb.engine.kept import Turn
+from minicomb.engine.kept import SavedReply
 from minicomb.engine.line import OpenView, claiming, missing, open_view
 from minicomb.engine.trees import Committed, Names
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
 from minicomb.pipeline.checks import Checks, Report, mismatches, require_checks, run_checks, seen_by, written_by
-from minicomb.pipeline.harness import HarnessChat, ProgramKilled, TimeIsUp
+from minicomb.pipeline.harness import HarnessSession, ProgramKilled, TimeIsUp
 from minicomb.pipeline.sandbox import version_of
-from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, TurnEvent, Usage
+from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, ReplyEvent, Usage
 from minicomb.settings import AgentSettings, LLMSettings
 from minicomb.waiting import to_the_end
 from minicomb.workspace import Version, Workspace, awaited, strict_json
 
 _BROKE_OFF = """\
-Your last turn broke off because a service failed, and you do not remember it. The files are as it left them, so look \
+Your last reply broke off because a service failed, and you do not remember it. The files are as it left them, so look \
 at them first, and go on from there. It was the answer to this message:"""
 
 _KILLED = """\
-Your last turn broke off because the program that you run in was killed, and you do not remember that turn. One of \
+Your last reply broke off because the program that you run in was killed, and you do not remember that reply. One of \
 your commands did it, or they took all the memory. Stop only programs that you started, by their number. The files are \
-as you left them, so look at them first, and go on from there. The turn was the answer to this message:"""
+as you left them, so look at them first, and go on from there. That reply was the answer to this message:"""
 
 _PROBLEMS = f"{READING}/problems.md"
 """Where an agent finds the problems that are too long for a message."""
 
 _LONGEST_LIST = 20_000
-"""How many characters of problems a message may have. More would fill the chat, which the agent keeps in mind."""
+"""How many characters of problems a message may have. More would fill the session, which the agent keeps in mind."""
 
 _MOST_FAULTS = 50
 """How many mismatches of a reply go back."""
@@ -78,19 +78,19 @@ class Work:
     """How a loop ended when it passed."""
 
     attempts: int
-    """The agent's turns. It is 0 when `check_first` found nothing to do."""
+    """How many it took. It is 0 when `check_first` found nothing to do."""
     text: str
     """The agent's last message. It is empty when the files passed before the agent was asked anything."""
     report: Report
     """What the checks in `until` said last, with a rubric's points and reasons."""
 
 
-class Chat:
-    """A conversation you drive yourself. The end of the step or check closes it, and so does `async with`."""
+class Session:
+    """A session that you drive yourself. The end of the step or check closes it, and so does `async with`."""
 
     def __init__(self, partner: _OpenAgent | _OpenLLM) -> None:
         self._partner = partner
-        self._turn: asyncio.Task[_Reply] | None = None
+        self._reply: asyncio.Task[_Reply] | None = None
         self._closed = False
         at_end(self.close)
 
@@ -101,7 +101,7 @@ class Chat:
         With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with
         its problems, up to three times, and then raises `MinicombError`. An agent finds the schema in its message.
 
-        Raise `MinicombError` for an agent's turn that took longer than `turn_timeout_s`, and for an LLM's reply that
+        Raise `MinicombError` for an agent's reply that took longer than `reply_timeout_s`, and for an LLM's reply that
         its output limit cut off. With `schema`, such a reply goes back like one that does not match.
         """
         if schema is None:
@@ -122,25 +122,27 @@ class Chat:
     async def close(self) -> None:
         self._closed = True
         try:
-            if self._turn and not self._turn.done():
+            if self._reply and not self._reply.done():
                 # Wait for it: it may be opening its view, or changing the workspace.
-                self._turn.cancel()
-                await to_the_end(asyncio.wait([self._turn]))
+                self._reply.cancel()
+                await to_the_end(asyncio.wait([self._reply]))
         finally:
             await self._partner.aclose()
 
     async def _send(self, message: str, schema: Mapping[str, Any] | None) -> _Reply:
         if self._closed:
-            raise MinicombError(f"this chat with {self._partner.name} is closed; open one in the step that uses it")
-        if self._turn and not self._turn.done():
-            raise MinicombError(f"{self._partner.name} is still replying; wait for that, or open another chat")
-        self._turn = asyncio.create_task(self._partner.send(message, schema))
+            raise MinicombError(f"this session with {self._partner.name} is closed; open one in the step that uses it")
+        if self._reply and not self._reply.done():
+            raise MinicombError(f"{self._partner.name} is still replying; wait for that, or open another session")
+        self._reply = asyncio.create_task(self._partner.send(message, schema))
         try:
-            return await self._turn
+            return await self._reply
         except asyncio.CancelledError:
             caller = asyncio.current_task()
             if self._closed and caller and not caller.cancelling():
-                raise MinicombError(f"this chat with {self._partner.name} was closed before the reply came") from None
+                raise MinicombError(
+                    f"this session with {self._partner.name} was closed before the reply came"
+                ) from None
             raise
 
     async def __aenter__(self) -> Self:
@@ -172,31 +174,31 @@ class Agent:
     ) -> Work:
         """Have the agent work on the files of `ws` until the checks pass. This is the loop.
 
-        Each attempt is one turn in the same chat, followed by the checks. The problems they find are the next
+        Each attempt is one reply in the same session, followed by the checks. The problems they find are the next
         message, or a file that it names if they are very long.
 
         `sees` are patterns for the only files that the agent finds, besides those that it may write and the evidence of
         the checks. `writes` are patterns for what is kept of its work, and each plain name in them has to exist after a
-        turn, or that is a problem. Another file that it changes is put back, and one that it adds is not kept. Without
+        reply, or that is a problem. Another file that it changes is put back, and one that it adds is not kept. Without
         `sees`, it finds everything, and without `writes`, everything is kept.
 
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
-        problems and the last attempt's files. A turn that takes longer than `turn_timeout_s` is stopped, and the
-        checks run on what is there. A turn that a service broke off is sent again, with the files that it left.
-        `patience` ends the loop early after that many attempts in a row with the same problems. In a run that goes on
-        with a loop, the last attempt before counts, and none before that. With `check_first`, the checks run before the
-        first turn, which is skipped if they pass and otherwise carries their problems.
+        problems and the last attempt's files. A reply that takes longer than `reply_timeout_s` is stopped, and the
+        checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as
+        they are then. `patience` ends the loop early after that many attempts in a row with the same problems. In a run
+        that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks
+        run before the first reply, which is skipped if they pass and otherwise carries their problems.
         """
         for name, number in {"attempts": attempts, "patience": patience}.items():
             if number is not None and number < 1:
                 raise ValueError(f"`{name}` has to be at least 1, and it is {number}")
         # Nothing may be awaited before `saved_call`, so that calls of one `gather` start from the same files.
-        require_checks(until)  # Here too, because the first turn costs money and comes before the checks.
+        require_checks(until)  # Here too, because the first reply costs money and comes before the checks.
         seen, written = _limits(sees, writes)
         folders = _versions(reading)
         evidence = written_by(until)
 
-        async def loop(mine: Workspace, start: Turn | None) -> Work:
+        async def loop(mine: Workspace, start: SavedReply | None) -> Work:
             used = start.attempts if start else 0
             last = max(used, settings().run.attempts if attempts is None else attempts)
             message, text = prompt, start.text if start else ""
@@ -219,8 +221,8 @@ class Agent:
                         emit("attempt_started", attempt=used, attempts=last, agent=self.name)
                     reply = await agent.send(message, found=report)
                     text = reply.text or text
-                    # Before the checks, so that a judge that is down costs no turn.
-                    await save_turn(mine, used, text)
+                    # Before the checks, so that a judge that is down costs no reply.
+                    await save_reply(mine, used, text)
                     report = await run_checks(mine, until, writes=written)
                     message = reply.unfinished
 
@@ -240,23 +242,23 @@ class Agent:
         sees_all, writes_all = [seen, written, *seen_by(until)], [written, *evidence]
         return await saved_call(f"{self.name}.work", ws, arguments, loop, sees=sees_all, writes=writes_all)
 
-    def chat(
+    def session(
         self,
         ws: Workspace,
         *,
         sees: str | Sequence[str] | None = None,
         writes: str | Sequence[str] | None = None,
         reading: Reading | None = None,
-    ) -> Chat:
-        """Open a conversation. The agent finds `ws` as it is at each message, and after each reply `ws` holds its
-        edits. So it does after a turn that `turn_timeout_s` stopped, because the agent remembers making them. If you
-        cancel `say` yourself, or if it raises, the edits of that turn are lost.
+    ) -> Session:
+        """Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its
+        edits. So it does after a reply that `reply_timeout_s` stopped, because the agent remembers making them. If you
+        cancel `say` yourself, or if it raises, the edits of that reply are lost.
 
         `sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With
         `writes=()`, nothing is kept."""
         seen, written = _limits(sees, writes)
         note = "" if written is None else _kept(seen, written)
-        return Chat(_OpenAgent(self.name, ws, seen, written, reading=_versions(reading), note=note))
+        return Session(_OpenAgent(self.name, ws, seen, written, reading=_versions(reading), note=note))
 
 
 @dataclass(frozen=True)
@@ -267,11 +269,11 @@ class LLM:
 
     @awaited
     async def ask(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
-        """One message and its reply, as `Chat.say` gives it."""
-        return await self.chat().say(message, schema=schema)
+        """One message and its reply, as `Session.say` gives it."""
+        return await self.session().say(message, schema=schema)
 
-    def chat(self) -> Chat:
-        return Chat(_OpenLLM(self.name))
+    def session(self) -> Session:
+        return Session(_OpenLLM(self.name))
 
 
 @dataclass(frozen=True)
@@ -282,7 +284,7 @@ class _Reply:
 
 
 class _OpenAgent:
-    """An agent in a view of a workspace, for one loop or one chat. The view opens with the first message."""
+    """An agent in a view of a workspace, for one loop or one session. The view opens with the first message."""
 
     def __init__(
         self,
@@ -304,25 +306,25 @@ class _OpenAgent:
         self._reading = reading
         self._note = note
         self._view: OpenView | None = None
-        self._chat: HarnessChat | None = None
+        self._session: HarnessSession | None = None
         self._is_new = True
         self._news = ""
-        """What the agent should know about its last turn, besides what the checks found."""
+        """What the agent should know about its last reply, besides what the checks found."""
         self._not_kept = Names()
-        """The files beside those that are kept, after its last turn."""
+        """The files beside those that are kept, after its last reply."""
 
     async def send(
         self, message: str, schema: Mapping[str, Any] | None = None, *, found: Report | None = None
     ) -> _Reply:
-        """Take one turn on the workspace as it is now, and leave there what is kept of it. The message ends with what
+        """Get one reply on the workspace as it is now, and leave there what is kept of it. The message ends with what
         checks `found`.
 
-        When something breaks the turn off, the next try goes on with the files that it left."""
+        When something breaks the reply off, the next try goes on with the files that it left."""
         mine = agent_settings(self.name)
         broken: list[Committed] = []
         killed = False
 
-        async def turn() -> _Reply:
+        async def answer() -> _Reply:
             nonlocal killed
             try:
                 told = await self._whole(message, schema, found, view)
@@ -338,7 +340,7 @@ class _OpenAgent:
         said = "" if self._is_new or found else message
         with claiming(self._ws, self._writes), _shown(mine, said) as shown:
             view = await self._show(mine)
-            reply = await retrying(turn)
+            reply = await retrying(answer)
             shown.unfinished = reply.unfinished
             kept = await view.keep()
             emit_commit(_after([*broken, kept]))
@@ -387,18 +389,18 @@ class _OpenAgent:
         return _text("\n\n".join(filter(None, parts)))
 
     async def _try(self, message: str, view: OpenView, mine: AgentSettings, shown: _Shown) -> _Reply:
-        if self._chat is None:
+        if self._session is None:
             provider = settings().provider(mine.provider)
             harness, endpoint = plugin("harness", mine.harness), plugin("provider", mine.provider)
-            self._chat = HarnessChat(harness, view, mine, provider, endpoint, secrets())
+            self._session = HarnessSession(harness, view, mine, provider, endpoint, secrets())
         try:
             with shown.counting():
-                reply = _Reply(await self._chat.turn(message, limit_s=mine.turn_timeout_s, on_event=shown.add))
+                reply = _Reply(await self._session.reply(message, limit_s=mine.reply_timeout_s, on_event=shown.add))
         except TimeIsUp:
-            reply = _Reply("", f"The turn took longer than {mine.turn_timeout_s:g} seconds, so it was stopped.")
+            reply = _Reply("", f"The reply took longer than {mine.reply_timeout_s:g} seconds, so it was stopped.")
         remember(*_exchange(message, reply.text))
-        if session := await retrying(self._chat.session):
-            keep_session(self._chat, self.name, session)
+        if entries := await retrying(self._session.entries):
+            keep_session(self._session, self.name, entries)
         return reply
 
     async def aclose(self) -> None:
@@ -407,7 +409,7 @@ class _OpenAgent:
 
 
 class _OpenLLM:
-    """An LLM in a chat, with the messages so far."""
+    """An LLM in a session, with the messages so far."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -421,9 +423,9 @@ class _OpenLLM:
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
-                on_text=lambda text: shown.add(TurnEvent("text", text)),
+                on_text=lambda text: shown.add(ReplyEvent("text", text)),
             )
-            shown.add(TurnEvent("usage", usage=ended.usage))
+            shown.add(ReplyEvent("usage", usage=ended.usage))
             shown.unfinished = "The reply reached the output limit, so it was cut off." if ended.cut else ""
         exchange = _exchange(message, ended.text)
         remember(*exchange)
@@ -436,7 +438,7 @@ class _OpenLLM:
 
 @dataclass
 class _Shown:
-    """What the record is told about a turn."""
+    """What the record is told about a reply."""
 
     of: AgentSettings | LLMSettings
     unfinished: str = ""
@@ -444,7 +446,7 @@ class _Shown:
     _began: bool = False
     _counted: bool = False
 
-    def add(self, event: TurnEvent) -> None:
+    def add(self, event: ReplyEvent) -> None:
         self._began = True
         if event.kind == "usage":
             self._counted = True
@@ -454,7 +456,7 @@ class _Shown:
 
     @contextmanager
     def counting(self) -> Iterator[None]:
-        """Around one try of the turn. When it ends without saying what it spent, or breaks off after it began, it may
+        """Around one try of the reply. When it ends without saying what it spent, or breaks off after it began, it may
         have spent more than it reported, so the run's cost must not look exact."""
         self._began = self._counted = ended = False
         try:
@@ -467,9 +469,9 @@ class _Shown:
 
 @contextmanager
 def _shown(of: AgentSettings | LLMSettings, message: str) -> Iterator[_Shown]:
-    """Emit the events of one turn of an agent or an LLM, with all its tries: its start, what it writes and does, what
-    it spent, and how it ended. `message` is what a chat is told after its first reply."""
-    emit("turn_started", agent=of.name, model=of.model, message=message)
+    """Emit the events of one reply of an agent or an LLM, with all its tries: its start, what it writes and does, what
+    it spent, and how it ended. `message` is what a session is told after its first reply."""
+    emit("reply_started", agent=of.name, model=of.model, message=message)
     shown = _Shown(of)
     outcome, told = "done", None
     try:
@@ -480,7 +482,7 @@ def _shown(of: AgentSettings | LLMSettings, message: str) -> Iterator[_Shown]:
         outcome, told = ended_by(error)
         raise
     finally:
-        emit("turn_ended", agent=of.name, outcome=outcome, error=told)
+        emit("reply_ended", agent=of.name, outcome=outcome, error=told)
 
 
 def _limits(sees: str | Sequence[str] | None, writes: str | Sequence[str] | None) -> tuple[Patterns, Patterns]:
@@ -519,20 +521,20 @@ def _kept(sees: Patterns, writes: Patterns) -> str:
     return f"Your working folder is {WORKSPACE}. {kept}"
 
 
-def _in_vain(turn: Committed, writes: Patterns, known: Names) -> str:
+def _in_vain(reply: Committed, writes: Patterns, known: Names) -> str:
     """What an agent did in its folder that was not kept, without what is `known` to it."""
     told = []
-    if turn.put_back.count:
-        named = _named(turn.put_back, writes)
+    if reply.put_back.count:
+        named = _named(reply.put_back, writes)
         told.append(f"You changed or removed files that you may not write, so they are again as they were: {named}.")
-    if turn.left_out.count > known.count or not set(known.first).issuperset(turn.left_out.first):
-        named = _named(turn.left_out, writes)
+    if reply.left_out.count > known.count or not set(known.first).issuperset(reply.left_out.first):
+        named = _named(reply.left_out, writes)
         told.append(f"These files that you made are not kept, which is fine unless the result needs them: {named}.")
     return "\n\n".join(told)
 
 
 def _after(tries: Sequence[Committed]) -> Committed:
-    """The last try of a turn, with what was put back and what was not kept in all of them. A name may be in several,
+    """The last try of a reply, with what was put back and what was not kept in all of them. A name may be in several,
     so the counts are the least that they can be."""
 
     def all_of(names: Iterable[Names]) -> Names:
@@ -570,7 +572,7 @@ def _text(message: str) -> str:
 
 
 def _exchange(message: str, reply: str) -> tuple[Message, ...]:
-    """A turn's messages. Some services refuse a message that is empty or blank, so such a reply is left out."""
+    """A reply's messages. Some services refuse a message that is empty or blank, so such a reply is left out."""
     question = Message("user", message)
     return (question, Message("assistant", reply)) if reply.strip() else (question,)
 

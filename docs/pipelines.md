@@ -102,7 +102,7 @@ await writer.work(
 )
 ```
 
-The agent takes a turn, then the checks run. If they find problems, the problems are the agent's next message, in the same chat. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time. Your prompt only has to say what to make, because minicomb adds which files are kept.
+The agent works until it stops, then the checks run. That is an attempt. If they find problems, the problems are the agent's next message, in the same session. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time. Your prompt only has to say what to make, because minicomb adds which files are kept.
 
 If the last attempt still has problems, the call raises `Reject`, and the workspace stays as it was. The rejection has the agent's last version, so a pipeline can keep part of it:
 
@@ -113,7 +113,7 @@ except Reject as rejection:
     await ws.copy("notes", of=rejection.version)
 ```
 
-A program that the agent starts, such as a server, ends with its turn. A turn that breaks off, because a service failed or a command of the agent killed its own program, uses up no attempt, and the agent goes on from there.
+A program that the agent starts, such as a server, ends with its reply. A reply that breaks off, because a service failed or a command of the agent killed its own program, uses up no attempt, and the agent goes on from there.
 
 `check_first=True` skips the agent if the files already pass. `patience=2` gives up after two attempts in a row with the same problems. `reading={"corpus": Path("corpus")}` puts a folder of your computer beside the workspace, at `/reading/corpus`, and tells the agent.
 
@@ -224,11 +224,11 @@ The judge must quote the files, and minicomb confirms that each quote is there. 
 
 A careful judge finds some small fault in almost everything, so with one point, a criterion such as "nothing in page.md is wrong" hardly ever gets it. Give it two or three, and say in the criterion what each number means, as in "1: only small slips. 2: nothing is wrong."
 
-`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new chat. The report passes if all three do. If two are enough, count them in its `results`, which also have the judge's `scores` and `reasons`. After a loop, `work.report` is the last report.
+`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its `results`, which also have the judge's `scores` and `reasons`. After a loop, `work.report` is the last report.
 
-## Chats
+## Sessions
 
-`agent.chat(ws)` and `llm.chat()` open a conversation that you drive with `await chat.say(...)`. An agent's chat takes `sees` and `writes` too, and the workspace has its files after each reply. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
+`agent.session(ws)` and `llm.session()` open a session that you drive with `await session.say(...)`. An agent's session takes `sees` and `writes` too, and the workspace has its files after each reply. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
 
 ## Harbor tasks
 

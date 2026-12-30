@@ -109,8 +109,8 @@ class AgentSettings:
     provider: str = ""
     """The alias that the settings have in front of the model."""
     sandbox: str = DEFAULT
-    turn_timeout_s: float = field(default=3600, metadata={"above": 0})
-    """A longer turn is stopped, and the checks run on the files as they are then."""
+    reply_timeout_s: float = field(default=3600, metadata={"above": 0})
+    """A longer reply is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
     """The own settings of the harness's program. For a solver, the arguments of the Harbor agent."""
     pass_env: Sequence[str] = ()

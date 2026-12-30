@@ -39,25 +39,25 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 - **S4.** Two views never see each other's changes, processes, ports, temporary files or variables. They meet only in commits. Where views share a machine, it belongs to one item, so a box refuses only the calls to Linux by which two views could meet: the keys of root (`keyctl`, `add_key`, `request_key`), the log of the kernel (`syslog`), and sockets of the family `AF_VSOCK`. Programs of 32 bits can still make such a socket with `socketcall`, which cannot be refused for one family alone.
 - **S5.** Everything outside `/workspace` is the view's own too, and stays until the view is closed: what a command installs in `/usr`, writes to `/tmp` or keeps in `/memory`.
 - **S6.** Folders passed as `reading` are at `/reading/<name>`. What a view changes there reaches nobody.
-- **S7.** All commands of one turn see each other's processes and ports, and a second command can stop the first.
+- **S7.** All commands of one reply see each other's processes and ports, and a second command can stop the first.
 - **S8.** With a workspace that `at` made, `/workspace` is that folder, and nothing around it is there.
 - **S9.** A link is shown if a pattern covers it, also when what it leads to is not shown.
 - **S10.** Once the machine is ready, nothing on it changes that a view can see, except through the view itself.
 
-## What becomes of a turn
+## What becomes of a reply
 
-When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts what changed.
+When a reply ends, `View.commit` ends the box in which it ran (W10), and sorts what changed.
 
-- **W1.** What `writes` covers is in the commit as the turn left it: changed, added, or gone. Only what is in a folder whose path has more than about 3,700 bytes is left out, and `left_out` names the folder.
+- **W1.** What `writes` covers is in the commit as the reply left it: changed, added, or gone. Only what is in a folder whose path has more than about 3,700 bytes is left out, and `left_out` names the folder.
 - **W2.** A file outside `writes` that was changed or removed is put back, and `put_back` names it. One that ends as it began, with the same content and mode, is not named.
-- **W3.** A file outside `writes` that is new stays in this view for its next turns. It never gets into a commit, and after each turn `left_out` names all that is there. New means that the view did not show it. If the commit has a hidden file of that name, nothing tells the agent, and the hidden file stays as it is.
+- **W3.** A file outside `writes` that is new stays in this view for its next replies. It never gets into a commit, and after each reply `left_out` names all that is there. New means that the view did not show it. If the commit has a hidden file of that name, nothing tells the agent, and the hidden file stays as it is.
 - **W4.** If a file that `writes` covers and one that it does not cover cannot both be there, because one is where the other needs a folder, the one outside `writes` stays as the commit has it. The other is not in the commit, and `left_out` names it.
 - **W5.** Links are kept as links, wherever they lead. Pipes, sockets and devices never get into a commit, and `left_out` names them.
 - **W6.** Of a file's mode, only whether its owner can execute it is kept, and not who the owner is. The time of its last change is kept too, for programs like `make`, but a file that differs only in that has not changed. Two names of one file (hard links) become two files, so in a new view no change of one name changes another. An empty folder may come and go, so nothing may depend on one.
-- **W7.** A turn that changed nothing, or in which no command ran, makes no new commit.
-- **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts. A file that the view then shows otherwise than the turn left it, also one that was put back or written again as it was, has the time of the move there, as after a checkout with Git, so that a build in the view notices it.
-- **W9.** A key that minicomb knows never gets into a commit, on no way. In a content, and in what a link leads to, it is replaced, as it is in the record, and the next turn finds the replaced text. No file gets another name. So one whose name holds a key, or the name of a folder on the way to it, stays in the view as in W3, and `left_out` names it without the key. If the pipeline's own code gives a file or the folder of a view such a name, or brings a file with one, that raises `FileProblem`.
-- **W10.** The commands of a turn run in one box. `commit` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that turn ends with it, and no other command of the turn that was still running counts as a success. The files stay, and the next command starts a new box.
+- **W7.** A reply that changed nothing, or in which no command ran, makes no new commit.
+- **W8.** The next reply finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts. A file that the view then shows otherwise than the reply left it, also one that was put back or written again as it was, has the time of the move there, as after a checkout with Git, so that a build in the view notices it.
+- **W9.** A key that minicomb knows never gets into a commit, on no way. In a content, and in what a link leads to, it is replaced, as it is in the record, and the next reply finds the replaced text. No file gets another name. So one whose name holds a key, or the name of a folder on the way to it, stays in the view as in W3, and `left_out` names it without the key. If the pipeline's own code gives a file or the folder of a view such a name, or brings a file with one, that raises `FileProblem`.
+- **W10.** The commands of a reply run in one box. `commit` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that reply ends with it, and no other command of the reply that was still running counts as a success. The files stay, and the next command starts a new box.
 
 ## Who may write what
 
@@ -66,7 +66,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **A3.** When the pipeline's own code changes or removes a file that was there when its step began, and that the step does not write, that is a mistake in the pipeline, and it raises at once.
 - **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, it starts from a commit that holds only that and what it may write, so whatever it runs or asks sees no more. To ask, by a name, a pattern or a folder, only for files that are there and that it does not say it sees or writes is a mistake in the pipeline, and it raises. If no such file is there, it finds nothing, as anywhere else. A check inside another sees no more than that one.
 - **A5.** Without `writes`, an agent and a step may write everything, and a check, a judge and `ws.run` nothing.
-- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is still there after landing. A pattern with `*` may match nothing. For a command and a check, nothing has to exist, and neither in a chat, because only the pipeline knows when that is finished.
+- **A6.** When a step ends or an agent's reply ends, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is still there after landing. A pattern with `*` may match nothing. For a command and a check, nothing has to exist, and neither in a session, because only the pipeline knows when that is finished.
 - **A7.** Each plain name in the `sees` of an agent has to exist when the call starts, and each folder of its `reading` has to hold at least one file. In a rubric, a pattern that covers nothing is a problem, and the judge is not asked.
 
 ## Commits, lines and landing
@@ -88,7 +88,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **R1.** The key of a saved call is its name, its arguments, the folder that `at` gave, and the names and contents of the files that it can see. For a loop, this includes what its checks and rubrics see, and for `verify` it is that alone. A check that does not say what it `sees` sees everything. Each list of patterns has a digest of its own (S1). A version among the arguments counts by its content.
 - **R2.** Reusing a call lands what it changed, as when it ended.
 - **R3.** A saved call counts only if the commits that it needs are in the history: its end, if it changed something, and every version in its value or its `Reject`.
-- **R4.** A loop keeps the commit of each of its turns. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
+- **R4.** A loop keeps the commit of each of its replies. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
 - **R5.** `ws.run` is saved if it ended with exit code 0. Otherwise it runs again with its step, like the pipeline's own code. A step in which nothing but such commands ran is still saved as one call.
 
 ## When something breaks
@@ -97,7 +97,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, but not before nine times as long as the last save took, so that saves take at most a tenth of the time. After two minutes it starts in any case. There is one at a time. One that fails is told, and so is the last one of an item when it takes longer than two minutes. An older save is deleted only after the ID of the newer one is in the record, and so are contents on this computer that the newer one has.
 - **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing counts as the item's result.
-- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and turns to reuse, one after the other.
+- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and replies to reuse, one after the other.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
@@ -120,7 +120,7 @@ These hold for `store.py`, `home.py`, `line.py`, `copies.py`, `layers.py` and `o
 - **A content is found by its hash alone.** So two contents that a view shows differently need different hashes, like a link and a file with the same text.
 - **Whatever names something comes after it.** A commit is written after its contents, a save names it only if its parent is there too, and nothing is deleted before the record names what replaces it.
 - **Anything can be cut off after any line, and is then asked for again.** So a question to the machine writes down what it is going to do before it does it, and its answer is kept.
-- **A turn is compared with what its view showed it**, which is not always the commit that the view has moved to.
+- **A reply is compared with what its view showed it**, which is not always the commit that the view has moved to.
 - **What is not certain counts as the worse case.** A machine whose settings nobody knows is replaced, and a file that may be new to a build has a new time.
 
 Then let the [live test](testing.md#live-tests) `test_history.py` do random work on real machines, on several and for ten minutes each, while helpers and machines are killed. `MINICOMB_SEED` gives it other work each time.
