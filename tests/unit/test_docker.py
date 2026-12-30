@@ -40,6 +40,12 @@ async def test_docker_has_to_answer_before_a_run_and_may_restart_later(docker, t
         await provider.check(spec)
 
 
+async def test_two_items_that_need_docker_at_once_ask_it_once(docker, tmp_path):
+    docker(f"[[ ! -e '{tmp_path}/off' ]] && touch '{tmp_path}/off' && echo 4")
+    provider, spec = DockerProvider(), SandboxSpec(image="nest")
+    await asyncio.gather(provider.check(spec), provider.check(spec))
+
+
 FETCHING = "failed to resolve source metadata for docker.io/library/finch:1: "
 
 

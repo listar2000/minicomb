@@ -124,11 +124,13 @@ class DockerProvider:
         self._cpus: int | SettingsError | None = None
         """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
         for this, and later Docker may just be restarting."""
+        self._asking = asyncio.Lock()
 
     async def check(self, spec: SandboxSpec) -> None:
         _check_network(spec)
-        if self._cpus is None:
-            self._cpus = await _count_cpus()
+        async with self._asking:
+            if self._cpus is None:
+                self._cpus = await _count_cpus()
         if isinstance(self._cpus, SettingsError):
             raise self._cpus
         if spec.cpus > self._cpus:
