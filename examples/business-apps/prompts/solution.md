@@ -9,4 +9,4 @@ Write two bash scripts.
 
 Both run to their end without an error, in a place where only `tool` reaches the app, so they cannot read its code or its database. A list shows 50 records at a time.
 
-Try them out. `reload` puts a fresh app in `/srv/app`, with the database as at the beginning. Run it before each try, and look at what a script left with `sqlite3 /srv/app/db.sqlite`.
+Try them out. `reload` puts a fresh app in `/srv/app`, with the database as at the beginning. There is none before that, so run it first and then before each try, and look at what a script left with `sqlite3 /srv/app/db.sqlite`.
