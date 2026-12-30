@@ -65,7 +65,7 @@ So the writer of the prices, when it is sent back, still knows what it tried. Th
 
 ## What survives a crash
 
-When a call has finished, the record has its result. If the run stops, the same command goes on: your steps run again from the top, and each call that had finished gives its saved result at once, without paying again. At Modal and Sail, that needs [a save](#saves) with the files of the call.
+When a call has finished, the record has its result. If the run stops, the same command goes on: your steps run again from the top, and each call that had finished gives its saved result at once, without paying again. At Modal and Sail, that needs the files of the call, from the record or from [a save](#saves).
 
 | What was going on | When the run goes on |
 | --- | --- |
@@ -76,7 +76,7 @@ When a call has finished, the record has its result. If the run stops, the same 
 
 ### Saves
 
-At Modal and Sail, the files are on the item's machine, and the machine can get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. If the machine is lost, the item starts again on a new one by itself. If you start the run again, each item goes on from its save too. A finished call is made and paid for again if the last save lacks the files that it needs: they were newer, saving failed, or the save is older than 30 days. If three starts in a row get no further, the item fails.
+At Modal and Sail, the files are on the item's machine, and the machine can get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. If the machine is lost, the item starts again on a new one by itself. If you start the run again, each item goes on from its save too. A finished call is made and paid for again if files that it needs are neither in the record nor in the last save: they were newer, saving failed, or the save is older than 30 days. If three starts in a row get no further, the item fails.
 
 We once ended a machine on purpose while 20 agents worked on it. Eight had finished and were saved. The other twelve worked again a few seconds later, and $0.90 of the item's $3.50 was paid twice.
 
@@ -93,7 +93,7 @@ We once ended a machine on purpose while 20 agents worked on it. Eight had finis
 
 When the item is done, the files that the pipeline's own step `writes` are copied to `results/<item>/`, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files. So if you want to pass on a single folder of them, let a check refuse links that lead out of it. For a Harbor task, `valid` does that.
 
-The record also has what the harness reports of each agent's words, actions and cost, and a list of the files of every version. Their contents stay at the provider, in the item's last save, for 30 days, and `minicomb fetch` gets those that you want to see.
+The record also has a list of the files of every version, and for each `agent.work`, the thoughts and commands that the harness reports. Their contents stay at the provider, in the item's last save, for 30 days, and `minicomb fetch` gets those that you want to see.
 
 **So for you:** name in the pipeline's `writes` only what you want to pass on. Large files in between may stay in the folder, and never travel.
 
