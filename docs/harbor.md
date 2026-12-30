@@ -120,8 +120,6 @@ async def solution_is_good(ws):
 
 ## Looking into trials
 
-While a `solve` with several trials runs, the [page of the run](cli.md#the-page-of-a-run) says how many of them have ended.
-
 Harbor writes in the record while it works. So you can look into every trial at once, also one that a check such as `oracle_passes` ran, and one of a run that failed or that you stopped. Harbor's own web page shows them:
 
 ```sh
@@ -130,7 +128,7 @@ uvx harbor view runs/june/harbor
 
 It lists each time that Harbor ran, under the name of the item and of the solver or the check, such as `lisbon-solver-1`. There you see how many trials have ended, what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log.
 
-What [`trials.logs`](pipelines.md#harbor-tasks) shows is in the record too, under the same names in `logs/`. These are the files that Harbor wrote, so they take no space twice.
+What [`trials.logs`](pipelines.md#harbor-tasks) shows is there too, under the same names in `logs/`.
 
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 

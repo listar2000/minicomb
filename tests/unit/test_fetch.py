@@ -136,7 +136,7 @@ def test_a_sandbox_that_cannot_be_stopped_is_named(record, monkeypatch, capsys):
 def test_a_command_that_lacks_something_says_how_to_write_it(record, capsys):
     out, version = str(record.path), record.versions("item")[-1].id[:7]
     for command, problem in (
-        (["item", version], "--to FOLDER is missing"),
+        (["item", version], "Missing option '--to'"),
         (["item", "f00", "--to", "files"], 'item has no version "f00"; there are'),
         (["itme", version, "--to", "files"], 'has no item "itme"'),
     ):

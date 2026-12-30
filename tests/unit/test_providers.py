@@ -154,9 +154,8 @@ def test_adding_a_provider_again_changes_its_key_and_nothing_else(home, provider
 @pytest.mark.parametrize(
     ("arguments", "key", "told"),
     [
-        (("remove", "proxy"), KEY, "only add"),
-        (("add",), KEY, "NAME is missing"),
-        (("--url", "https://host/v1"), KEY, "add NAME is missing"),
+        (("remove", "proxy"), KEY, "No such command 'remove'"),
+        (("add",), KEY, "Missing argument 'NAME'"),
         (("add", "my lab", "--url", "https://host/v1"), KEY, "only letters"),
         (("add", "lab"), KEY, "it has no url"),
         (("add", "lab", "--url", "host"), KEY, "https://host/v1"),

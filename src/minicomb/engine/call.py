@@ -370,7 +370,6 @@ class Call:
     ) -> bool:
         """Save this call as it is now, in place of what the record had of it. Return whether a key was taken out of the
         result."""
-        await self.life.goes_on(self)
         told: dict[int, dict[str, str]] = {}
         for version in versions_in(vars(result) if isinstance(result, Reject) else result):
             told[id(version)] = await self._place_of(version)

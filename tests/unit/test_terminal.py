@@ -8,6 +8,7 @@ import re
 import sys
 import time
 import unicodedata
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -16,10 +17,12 @@ from rich.text import Text
 
 from minicomb import LLM, TransientError, step
 from minicomb.cli.display import _draw, display
+from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import final_page, live_page, render, to_follow
 from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState, fold
 from minicomb.engine.history import File
+from minicomb.engine.kept import Kept, Machine, Save
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.trees import committed, kinds_of
 
@@ -222,6 +225,19 @@ def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
     assert rows[1] == "    → bash: ls"
     assert rows[2].endswith("checks in draft, attempt 1/3")
     assert rows[3] == "    the checks are running"
+
+
+def test_an_item_says_that_a_sandbox_starts_while_it_has_nothing_else_to_show():
+    def says(**fields: Any) -> tuple[str, str]:
+        item = running("a", agent="writer", **fields)
+        return live_page(run_of(item), 0, 100)[2].plain, live_item_page(item, [], 0, 100, 24)[1].plain
+
+    where = "  writer in draft, attempt 1/3"
+    assert says() == ("    a sandbox starts", f"{where}   a sandbox starts")
+    docker = Machine("docker", {})
+    assert says(kept=Kept(save=Save("s1", docker, 1)))[0] == "    a sandbox starts from the last save"
+    assert says(kept=Kept(machines={"m1": docker}))[0] == "    no output yet"
+    assert says(text="I see.") == ("    I see.", where), "that of another agent starts"
 
 
 def test_an_item_seems_to_write_only_while_someone_has_a_turn():
@@ -492,11 +508,9 @@ async def test_a_log_names_the_llm_that_is_retried_when_several_are_asked_at_onc
     assert [line.split("running")[1].strip() for line in lines] == ["weak  retry 1: the line is busy"]
 
 
-def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long(capsys, monkeypatch):
+@pytest.fixture
+def says(capsys, monkeypatch) -> Callable[..., bool]:
     monkeypatch.setattr("minicomb.cli.display._LOOK_S", 0.001)
-    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
-    step = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
-    step += [Event("tool", 100, "a", "pipe", {"text": "bash: make"})]
 
     def says(at: float, *lines: str) -> bool:
         """Whether just these lines come once the clock has reached `at` and stays there."""
@@ -509,6 +523,29 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
         time.sleep(0.03)
         said += capsys.readouterr().out.splitlines()
         return said == [*lines]
+
+    return says
+
+
+def test_a_log_says_once_that_a_sandbox_takes_long_to_start(says, capsys):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []})
+    with display() as show:
+        attempt = {"attempt": 1, "attempts": 3, "agent": "writer"}
+        for event in (run, Event("item_started", 100, "a"), Event("attempt_started", 100, "a", "pipe", data=attempt)):
+            show(event)
+        capsys.readouterr()
+        assert says(109)
+        assert says(111, "   0:11  a  running   writer, attempt 1/3  a sandbox starts")
+        assert says(399)
+        assert says(401, "   5:01  a  running   writer, attempt 1/3  quiet for 5:01  a sandbox starts")
+        show(Event("machine_runs", 402, "a", data={"id": "m1", "use": "docker", "options": {}}))
+        assert says(500)
+
+
+def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long(says, capsys):
+    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
+    step = [Event("item_started", 100, "a"), Event("step_started", 100, "a", "pipe")]
+    step += [Event("tool", 100, "a", "pipe", {"text": "bash: make"})]
 
     assert says(100)
     with display() as show:
