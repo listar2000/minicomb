@@ -129,7 +129,10 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     room = f"mkdir -p {quoted(name.rpartition('/')[0] or '.')}"
     # Links that lead away lead to what nobody has, because without a system of its own a view could reach it.
     targets = [other, f"../{other}", f"../../{other}", name.rpartition("/")[2], "/nowhere/x", "none/none"]
-    target = quoted(chance.choice(targets + (["/workspace/a", "/tmp", KEY] if own_system else [KEY])), "")
+    # Nothing can be written through the last one. A file with a key in its name is only in the table: the rules do not
+    # say what becomes of all its relations to a file that has the name without the key.
+    targets += [f"{KEY}/x", *(["/workspace/a", "/tmp"] if own_system else [])]
+    target = quoted(chance.choice(targets), "")
     write = f"[ -p {one} ] || echo {text}"  # To write into a pipe would wait for a reader.
     acts = [
         f"{room}; {write} > {one}",
@@ -333,7 +336,9 @@ class Work:
             assert (await repeat(lambda: view.view.exec("sleep 60", timeout_s=0.2))).exit_code == 124
         elif how == "cancelled":
             await cut_off(view.view.exec("sleep 60"), after=0.1)
-        self.count["boxes cut off"] += how is not None
+        if how:
+            self.count["boxes cut off"] += 1
+            assert await view.look() == await view.look(), "W10: a process outlived its box"
 
     async def _evidence(self, view: View, at: CommitId, chance: random.Random) -> CommitId:
         """What a check writes: with a command in a view of its own, or from this computer."""

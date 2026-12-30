@@ -37,6 +37,7 @@ from minicomb.engine.context import (
 )
 from minicomb.engine.history import Committed, Names
 from minicomb.engine.line import OpenView, claiming, missing, open_view
+from minicomb.engine.record import Turn
 from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
@@ -191,16 +192,16 @@ class Agent:
         folders = _versions(reading)
         evidence = written_by(until)
 
-        async def loop(mine: Workspace, start: int | None) -> Work:
-            used = start or 0
+        async def loop(mine: Workspace, start: Turn | None) -> Work:
+            used = start.attempts if start else 0
             last = max(used + 1, settings().run.attempts if attempts is None else attempts)
-            message, text = prompt, ""
+            message, text = prompt, start.text if start else ""
             found: list[tuple[str, ...]] = []
 
             note = f"{_kept(seen, written)} When you have finished, stop."
             agent = _OpenAgent(self.name, mine, seen, written, evidence=evidence, reading=folders, note=note)
             async with aclosing(agent):
-                report = await run_checks(mine, until, writes=written) if start is not None or check_first else None
+                report = await run_checks(mine, until, writes=written) if start or check_first else None
                 if report and used:
                     found.append(report.problems)
                 while not (report and report.passed):
@@ -210,12 +211,12 @@ class Agent:
                     reply = await agent.send(message, found=report)
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
-                    await save_turn(mine, used)
+                    await save_turn(mine, used, text)
 
                     report = await run_checks(mine, until, writes=written)
                     found.append(report.problems)
                     stuck = patience and found[-patience:] == [report.problems] * patience
-                    if not report.passed and (used == last or stuck):
+                    if not report.passed and (used >= last or stuck):
                         reason = f"{self.name} left problems after attempt {used} of {last}: "
                         reason += "".join(report.problems[:1])
                         raise Reject(reason, problems=report.problems, version=mine.version)
@@ -501,13 +502,14 @@ def _kept(sees: Patterns, writes: Patterns) -> str:
     elif writes == ():
         kept = "You can change and run what you like there, but nothing of it is kept."
     else:
-        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "other files"
+        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "everything in it"
         # A name that it does not see is not for it to know.
         others = [pattern[1:] for pattern in writes if pattern.startswith("!") and not within((pattern[1:],), sees)]
-        but = f" Do not change {', '.join(others)}." if others else ""
+        but = f", but not to {', '.join(others)}" if others else ""
         kept = (
-            f"What you write to {mine} is kept when you stop.{but} If you change another file there, it is put back, "
-            f"and if you add one, it is lost. To try something, use {outside}."
+            f"You may write to {mine}{but}. What you write there is kept when you stop. Everything else in the folder "
+            "is only for you to read: if you change a file, it is put back, and if you add one, it is lost. To try "
+            f"something, use {outside}."
         )
     return f"Your working folder is {WORKSPACE}. {kept}"
 

@@ -297,9 +297,6 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
     assert item.value == 100, item.reason
 
 
-# What nobody has repaired yet
-
-
 async def test_a_file_with_not_a_number_is_not_json(world):
     limits = {"type": "object", "properties": {"score": {"type": "number", "maximum": 5}}}
 
@@ -410,7 +407,6 @@ async def test_an_agent_inside_a_check_that_sees_more_is_an_error_and_not_a_prob
     assert item.status == "failed" and "`sees`" in item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="The item fails, and nobody tells the agent that its code builds nothing.")
 async def test_a_check_may_ask_for_what_its_own_command_did_not_make(world):
     """`app` was never in the workspace, so the check reads no more than it says that it sees."""
 
@@ -429,7 +425,6 @@ async def test_a_check_may_ask_for_what_its_own_command_did_not_make(world):
     assert item.value == ["source.txt builds no app"], item.reason
 
 
-@pytest.mark.xfail(strict=True, reason="Python waits at its end for the thread of the check, also after Ctrl-C.")
 def test_a_check_that_hangs_does_not_keep_the_command_from_ending(tmp_path):
     (tmp_path / "items/heron").mkdir(parents=True)
     (tmp_path / "minicomb.toml").write_text("[run]\nitem_timeout_s = 0.1\n")

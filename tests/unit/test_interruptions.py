@@ -41,10 +41,10 @@ def pipeline_in(world):
     @step
     async def draft(ws):
         async def loop(mine, start):
-            for attempt in range(start or 0, 2):
+            for attempt in range(start.attempts if start else 0, 2):
                 number = work("attempt")
                 await mine.write("draft.md", f"by {number}" if not attempt else await mine.read("draft.md") + ", twice")
-                await save_turn(mine, attempt + 1)
+                await save_turn(mine, attempt + 1, "")
 
         await saved_call("writer.work", ws, {}, loop)
 

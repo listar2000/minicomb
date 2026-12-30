@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write, new_id
+from minicomb.engine.history import Bring, Change, CommitId, Copy, Reading, Remove, ViewSpec, Write, new_id
 from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
@@ -744,6 +744,26 @@ async def test_what_lies_at_reading(shared, tmp_path):
 
 
 # When something breaks
+
+
+async def test_work_goes_on_while_the_commits_go_over_to_a_machine(maker, tmp_path):
+    """F7: a commit that is made meanwhile is not left behind, and one that is asked for is found."""
+    item = Item(await maker.make(tmp_path / "record"))
+    base = await item.begin(tree({f"d/{number}": f"{number}" * 100 for number in range(300)}))
+    opening = asyncio.create_task(item.open(base, writes=None))
+
+    async def work(name: str) -> CommitId:
+        at = base
+        while not opening.done():
+            at = await item.change(at, Write(name, new_id().encode()))
+            await item.check(at)
+            await asyncio.sleep(0.02)
+        return at
+
+    for at in [base, *await asyncio.gather(*(work(name) for name in "abc"))]:
+        await (await item.open(at)).close()
+    await (await opening).close()
+    await item.history.close()
 
 
 async def test_a_commit_is_there_as_a_whole_or_not_at_all(maker, tmp_path):

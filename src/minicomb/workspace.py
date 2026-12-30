@@ -65,8 +65,11 @@ class NotAwaited[T](Coroutine[Any, Any, T]):
     def __getattr__(self, name: str) -> NoReturn:
         raise AttributeError(f"`await` is missing before {self.told}")
 
+    def __bool__(self) -> bool:
+        return self._begun is not None or self._refuse()  # asyncio asks this of the call that a task runs.
+
     __hash__ = object.__hash__
-    __bool__ = __str__ = __format__ = __len__ = __iter__ = __contains__ = __getitem__ = _refuse
+    __str__ = __format__ = __len__ = __iter__ = __contains__ = __getitem__ = _refuse
     __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = __add__ = __radd__ = _refuse
 
 

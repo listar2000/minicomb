@@ -125,7 +125,7 @@ async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):
 
     assert item.files == {"page.md": "Try 3", "plan.md": "One page."}, item.reason
     first, second, third_message = [turn.message for turn in world.turns("writer")]
-    assert "What you write to page.md is kept when you stop." in first
+    assert "You may write to page.md. What you write there is kept when you stop." in first
     assert "again as they were: plan.md." in second
     assert "build/" in second and "build/1.html" not in second, "one name for the whole folder"
     assert "40 files in all" in second and len(second) < 1000
@@ -144,7 +144,7 @@ async def test_an_agent_is_not_told_a_name_that_it_does_not_see(world):
     assert item.status == "done", item.reason
     blind, seeing = [turn.message for turn in world.turns("writer")]
     assert "key.md" not in blind and "index.md" not in blind
-    assert "Do not change pages/index.md." in seeing
+    assert "You may write to pages/, but not to pages/index.md." in seeing
 
 
 async def test_a_file_that_the_agent_did_not_make_is_a_problem_for_it_and_not_a_check_of_the_pipeline(world):
@@ -642,10 +642,6 @@ async def test_a_reply_with_very_many_mismatches_gets_a_short_correction(world):
     assert len(world.requests("editor")[1].messages[-1].text) < 50_000
 
 
-# What nobody has repaired yet
-
-
-@pytest.mark.xfail(strict=True, reason="A resumed loop whose files pass returns no text, although the agent wrote one.")
 async def test_the_last_message_of_an_agent_outlives_a_loop_that_was_cut_off(world):
     broken = True
 

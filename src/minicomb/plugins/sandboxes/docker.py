@@ -15,9 +15,9 @@ import shutil
 import signal
 import tarfile
 import tempfile
+import time
 from collections.abc import Callable, Coroutine, Mapping
 from contextlib import suppress
-from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from uuid import uuid4
@@ -28,9 +28,6 @@ from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
 LIMIT_S = 120
 """How long Docker may take over something that is usually quick. The rest may take as long as the sandbox lives."""
-
-KILL_LIMIT_S = 30
-"""How long killing a command may take. After that, its whole sandbox is removed."""
 
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
@@ -71,11 +68,9 @@ STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
 
 # The first process of a container. When it ends, so does everything else, and Docker removes the container. That needs
-# no minicomb. It ignores SIGTERM, so an agent that runs `pkill sleep` keeps its sandbox.
-LIVE = "trap '' TERM; exec sleep \"$0\""
-
-SHELL = ("/sbin/docker-init", "-s", "--", "bash", "-c")
-"""Runs a script in a container. `docker run --init` puts `docker-init` there, and KILL says what it is for."""
+# no minicomb. It ignores SIGTERM, so an agent that runs `pkill sleep` keeps its sandbox. $0 is when it ends, in seconds
+# since 1970, because a restart runs this again.
+LIVE = "trap '' TERM; exec sleep $(($0 - $(date +%s)))"
 
 VARIABLE = "MINICOMB_ENV_"
 """What the names of a command's variables begin with on their way to RUN. The `docker` command gets them too, and HOME
@@ -83,7 +78,7 @@ or DOCKER_HOST would change what that does."""
 
 # Reads a command up to a NUL and runs it. What follows is the command's own input. As an argument, a command could not
 # be longer than ARGUMENT, and one with `pkill -f` would find its own text in the list of processes and kill itself.
-# This is one line, so that bash counts the lines of the command from 1 in its messages. Its $1 is a mark for KILL.
+# This is one line, so that bash counts the lines of the command from 1 in its messages.
 RUN = (
     'IFS= read -rd ""; set -- "$REPLY" "${!MINICOMB_ENV_@}"; unset REPLY; '
     'while [[ $2 ]]; do export "${2#MINICOMB_ENV_}=${!2}"; unset "$2"; set -- "$1" "${@:3}"; done; '
@@ -98,36 +93,6 @@ OF_BASH = re.compile(
     "|BASH(OPTS|PID|_(ALIASES|ARG[CV]|CMDS|COMMAND|LINENO|SOURCE|VERSINFO))"
 )
 """The variables that bash sets itself, so a command would not see the value it was given."""
-
-# Kills the command whose RUN got the mark $0, and all that it started. Ending `docker exec` would leave them running.
-# A process that loses its parent becomes a child of the command's `docker-init -s`, even in a session of its own. So
-# killing the children of that one until it has none reaches everything. It is stopped meanwhile, because it would end
-# with the command and lose the others. The script starts no process, because PROCESSES may be used up.
-KILL = """
-exec 2> /dev/null
-find_children() {
-    children=()
-    for stat in /proc/[0-9]*/stat; do
-        line=
-        read -rd '' line < "$stat"  # to the end, because a name may hold a newline
-        [[ $line ]] || continue
-        after_name=(${line##*) })
-        [[ ${after_name[0]} == Z || ${after_name[1]} != "$1" ]] || children+=("${line%% *}")
-    done
-}
-find_children 0
-for init in "${children[@]}"; do
-    mapfile -d '' words < "/proc/$init/cmdline"
-    [[ $init != $$ && ${words[*]} == *"$0"* ]] || continue
-    kill -STOP "$init"
-    # A process can be read just before its parent dies, and is then missed once. So nothing has to be found twice.
-    for ((empty = 0; empty < 2; empty++)); do
-        find_children "$init"
-        [[ ! ${children[*]} ]] || { kill -KILL "${children[@]}"; empty=-1; }
-    done
-    kill -KILL "$init"
-done
-"""
 
 # Makes $0 an empty folder. A folder that exists stays, because it may be the working folder of a running process.
 EMPTY = """
@@ -168,7 +133,7 @@ class DockerProvider:
                 image = name + SET_UP
             # This ends even when it is cancelled, so that `stop` finds the container.
             await _to_the_end(_start(image, name, spec))
-            shell = await _docker("exec", name, *SHELL, ":")
+            shell = await _docker("exec", name, "bash", "-c", ":")
             if shell.exit_code:
                 kind = FileProblem if spec.build else MinicombError
                 raise kind(f"the image cannot be a sandbox, because bash does not run in it: {_said(shell)}")
@@ -194,6 +159,8 @@ class DockerSandbox:
         self._name = name
         self._spec = spec
         self._variables = _variables(spec.env)
+        self._restarting = asyncio.Lock()
+        """Held during a restart, because a container looks as if it had ended in the middle of one."""
 
     async def exec(
         self,
@@ -212,21 +179,34 @@ class DockerSandbox:
         options = [word for name in variables for word in ("--env", name)]
         if cwd is not None:
             options += ["--workdir", cwd]
-        mark = uuid4().hex
-        arguments = ["exec", "--interactive", *options, self._name, *SHELL, RUN, "bash", mark]
-        given = f"{command}\0{stdin or ''}"
-        running = asyncio.create_task(
-            _docker(*arguments, env=variables, stdin=given, on_output=on_output, limit_s=None)
-        )
+        output: list[str] = []
+        errors: list[str] = []
+
+        def receive(text: str) -> None:
+            output.append(text)
+            if on_output:
+                on_output(text)
+
+        async with self._restarting:
+            pass
+        # When `docker exec` is killed, what it started goes on. Docker can end that only with the whole container, and
+        # also drops what it had not started yet.
         try:
             async with asyncio.timeout(timeout_s):
-                result = await asyncio.shield(running)
+                result = await _docker(
+                    *("exec", "--interactive", *options, self._name, "bash", "-c", RUN),
+                    env=variables,
+                    stdin=f"{command}\0{stdin or ''}",
+                    on_output=receive,
+                    on_error=errors.append,
+                    limit_s=None,
+                )
         except TimeoutError:
-            await _to_the_end(self._kill(mark, running))
-            return replace(running.result(), exit_code=124)
+            await self.restart()
+            return ExecResult(124, "".join(output), "".join(errors))
         except BaseException:
             with suppress(MinicombError):
-                await _to_the_end(self._kill(mark, running))
+                await self.restart()
             raise
         if result.exit_code:
             await self._check_running()
@@ -236,7 +216,8 @@ class DockerSandbox:
         _check_absolute(target)
         with tempfile.TemporaryFile() as archive:
             await _to_the_end(asyncio.to_thread(_pack, source, target, archive))
-            await self._check(await _docker("exec", self._name, "bash", "-c", EMPTY, target))
+            # To the end, because it would go on after a cancellation and delete what the next upload brings.
+            await self._check(await _to_the_end(_docker("exec", self._name, "bash", "-c", EMPTY, target)))
             limit_s = self._spec.lifetime_s
             await self._check(await _docker("cp", "-", f"{self._name}:/", stdin=archive, limit_s=limit_s))
 
@@ -255,7 +236,11 @@ class DockerSandbox:
 
     async def restart(self) -> None:
         # To the end, because a container that is stopped and not started again would look like one that has ended.
-        await self._check(await _to_the_end(_docker("restart", "-t", "0", self._name)))
+        await self._check(await _to_the_end(self._restart()))
+
+    async def _restart(self) -> ExecResult:
+        async with self._restarting:
+            return await _docker("restart", "-t", "0", self._name)
 
     async def stop(self) -> None:
         await _to_the_end(self._remove())
@@ -269,19 +254,6 @@ class DockerSandbox:
         if built:
             await _docker("image", "rm", *built)
 
-    async def _kill(self, mark: str, running: asyncio.Task[ExecResult]) -> None:
-        """Kill a command and everything it started, and wait for `running`, which is its `docker exec`."""
-        try:
-            async with asyncio.timeout(KILL_LIMIT_S):
-                ended = False
-                while not ended:  # More than once, because the command may not have begun yet.
-                    await _docker("exec", self._name, "bash", "-c", KILL, mark)
-                    ended, _ = await asyncio.wait([running], timeout=0.2)
-        except TimeoutError:
-            running.cancel()
-            await self.stop()
-            raise SandboxEnded("a command could not be killed, so its sandbox was removed") from None
-
     async def _check(self, result: ExecResult) -> None:
         """Raise when a part of a copy failed."""
         if result.exit_code:
@@ -290,7 +262,8 @@ class DockerSandbox:
 
     async def _check_running(self) -> None:
         """Tell a call that failed from a sandbox that ended, because Docker may give only an exit code for both."""
-        state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
+        async with self._restarting:
+            state = await _docker("container", "inspect", "--format", "{{.State.Running}}", self._name)
         if state.stdout.strip() != "true":
             reason = state.stderr.strip() or "its lifetime_s may be too short"
             raise SandboxEnded(f"the sandbox has ended: {reason}")
@@ -319,11 +292,12 @@ def _check_absolute(folder: str) -> None:
 
 
 async def _start(image: str, name: str, spec: SandboxSpec) -> None:
+    ends_at = math.ceil(time.time() + spec.lifetime_s)
     await _checked(
         *("run", "--detach", "--rm", "--init", "--pull", "never", "--name", name, "--user", "0"),
         *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
         *(() if spec.network else ("--network", "none")),
-        *("--entrypoint", "sh", image, "-c", LIVE, str(math.ceil(spec.lifetime_s))),
+        *("--entrypoint", "sh", image, "-c", LIVE, str(ends_at)),
     )
 
 
@@ -420,6 +394,7 @@ async def _docker(
     stdin: str | IO[bytes] | None = None,
     stdout: IO[bytes] | None = None,
     on_output: Callable[[str], None] | None = None,
+    on_error: Callable[[str], None] | None = None,
     limit_s: float | None = LIMIT_S,
 ) -> ExecResult:
     """Run the `docker` command, and kill it when the call is cancelled."""
@@ -443,7 +418,7 @@ async def _docker(
             _, output, errors = await asyncio.gather(
                 _write(process.stdin, stdin if isinstance(stdin, str) else ""),
                 _read(process.stdout, on_output),
-                _read(process.stderr),
+                _read(process.stderr, on_error),
             )
             return ExecResult(await process.wait(), output, errors)
     except TimeoutError:
