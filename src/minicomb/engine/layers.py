@@ -102,8 +102,8 @@ LAST_SAVE_LIMIT_S = 120
 QUIET_S = 2
 """A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
 waits for its end."""
-MOST_UNSAVED_S = 30
-"""How long a save waits for that at most."""
+MOST_UNSAVED_S = 120
+"""How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
