@@ -11,4 +11,4 @@ Find out why, and correct the file that is wrong:
 
 Do not make the verifier accept something only because the solution does it. `task/` is put together from the other files after you. You have one try.
 
-To try things out: `reload` puts a fresh app in `/srv/app`, with the database at the beginning in `/srv/app/initial.sqlite`. `tool list` and `tool call NAME '{"argument": "value"}'` use it and change `/srv/app/db.sqlite`. `python3 tests/grade.py /srv/app/initial.sqlite /srv/app/db.sqlite /work/answer.json` asks the verifier.
+To try things out: `reload` puts a fresh app in `/srv/app`, with the database at the beginning in `/srv/app/initial.sqlite`. There is none before that, so run it first. `tool list` and `tool call NAME '{"argument": "value"}'` use it and change `/srv/app/db.sqlite`. `python3 tests/grade.py /srv/app/initial.sqlite /srv/app/db.sqlite /work/answer.json` asks the verifier.
