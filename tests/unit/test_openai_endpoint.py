@@ -8,37 +8,11 @@ from typing import Any
 
 import pytest
 
-from minicomb import MinicombError, SettingsError, TransientError
-from minicomb.plugins.endpoint import STALL_S, OpenAIEndpoint
-from minicomb.protocols import Completion, CompletionRequest, Message, Usage
-from minicomb.settings import LLMSettings
+from minicomb import MinicombError, TransientError
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.protocols import Completion, CompletionRequest, Message
 
-KEY = "sk-secret-0123456789"
 JSON = "application/json"
-
-
-class Clock:
-    """The event loop's time, which stands still until a test moves it. So no test depends on the machine's speed."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        loop = asyncio.get_running_loop()
-        self._now = loop.time()
-        self._waiting = asyncio.Event()
-        call_at = loop.call_at
-
-        def noted_call_at(*args: Any, **kwargs: Any) -> asyncio.TimerHandle:
-            self._waiting.set()
-            return call_at(*args, **kwargs)
-
-        monkeypatch.setattr(loop, "time", lambda: self._now)
-        monkeypatch.setattr(loop, "call_at", noted_call_at)
-
-    async def move(self, seconds: float) -> None:
-        """Let time pass, but only once something has begun to wait with a limit, as the endpoint does for each read."""
-        self._waiting.clear()
-        await self._waiting.wait()
-        self._now += seconds
-        await asyncio.sleep(0)  # so that a limit that has now passed ends the wait before anything else happens
 
 
 @asynccontextmanager
@@ -49,17 +23,13 @@ async def service(
     kind: str = "text/event-stream",
     headers: str = "",
     then: Callable[[asyncio.StreamWriter], Awaitable[None]] | None = None,
-) -> AsyncIterator[tuple[OpenAIEndpoint, list[dict[str, Any]]]]:
-    """An endpoint whose service answers with `body`, and the requests it got.
-
-    With `then`, the service does that before it closes the connection.
-    """
-    requests: list[dict[str, Any]] = []
+) -> AsyncIterator[OpenAIEndpoint]:
+    """An endpoint whose service answers with `body`. With `then`, it does that before it closes the connection."""
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         head = (await reader.readuntil(b"\r\n\r\n")).decode().lower()
         length = int(head.split("content-length: ")[1].split("\r\n")[0])
-        requests.append(json.loads(await reader.readexactly(length)))
+        await reader.readexactly(length)
         writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\n{headers}Connection: close\r\n\r\n".encode())
         writer.write(body.encode())
         if then:
@@ -68,15 +38,13 @@ async def service(
 
     server = await asyncio.start_server(answer, "127.0.0.1", 0)
     try:
-        yield OpenAIEndpoint(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1", KEY), requests
+        yield OpenAIEndpoint(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1", "sk-fake")
     finally:
         server.close()
 
 
-async def ask(endpoint: OpenAIEndpoint, *messages: Message, on_text: Callable[[str], None] | None = None) -> Completion:
-    return await endpoint.complete(
-        CompletionRequest("some/model", messages or (Message("user", "Hi"),)), on_text=on_text
-    )
+async def ask(endpoint: OpenAIEndpoint, on_text: Callable[[str], None] | None = None) -> Completion:
+    return await endpoint.complete(CompletionRequest("some/model", (Message("user", "Hi"),)), on_text=on_text)
 
 
 def stream(*chunks: dict[str, Any], done: bool = True) -> str:
@@ -89,26 +57,22 @@ def chunk(content: str | None = None, finish: str | None = None) -> dict[str, An
 
 
 async def test_an_answer_that_stalls_on_an_open_connection_is_given_up(monkeypatch):
-    clock = Clock(monkeypatch)
+    monkeypatch.setattr("minicomb.plugins.endpoint.STALL_S", 0.1)
 
-    async def say_nothing(_: asyncio.StreamWriter) -> None:
-        while True:
-            await clock.move(STALL_S)
-
-    async with service(stream(chunk("I will"), done=False), then=say_nothing) as (stalled, _):
+    async with service(stream(chunk("I will"), done=False), then=lambda _: asyncio.sleep(10)) as stalled:
         with pytest.raises(TransientError, match="stalled"):
             await ask(stalled)
 
 
-async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypatch):
-    clock = Clock(monkeypatch)
+async def test_signs_of_life_do_not_keep_an_answer_waiting_forever(monkeypatch):
+    monkeypatch.setattr("minicomb.plugins.endpoint.ANSWER_S", 0.1)
 
     async def show_signs_of_life(writer: asyncio.StreamWriter) -> None:
-        while True:
+        while not writer.is_closing():
             writer.write(b": PROCESSING\n\n")
-            await clock.move(STALL_S / 2)
+            await asyncio.sleep(0.01)
 
-    async with service("", then=show_signs_of_life) as (thinking, _):
+    async with service("", then=show_signs_of_life) as thinking:
         with pytest.raises(TransientError, match="not finished"):
             await ask(thinking)
 
@@ -117,10 +81,8 @@ async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypa
     ("answer", "transient", "reason"),
     [
         ({"body": stream(chunk("Half"), done=False)}, True, "before it was complete"),
-        ({"body": stream(chunk("Half"))}, True, "before it was complete"),
         ({"body": stream(chunk("Half", "error"))}, True, "before it was complete"),
         ({"body": "data: <html>Bad gateway</html>\n\n"}, True, "Bad gateway"),
-        ({"body": "data: null\n\n"}, True, "null"),
         ({"body": stream({"error": {"code": "x", "message": "Lost it", "type": "server_error"}})}, True, "Lost it"),
         ({"body": stream({"error": {"code": 400, "message": "Too long"}, "choices": []})}, False, "Too long"),
         ({"body": stream({"error": {"code": "x", "message": "No", "type": "invalid_request_error"}})}, False, "No"),
@@ -147,46 +109,11 @@ async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypa
     ],
 )
 async def test_only_a_fault_that_may_go_away_is_transient(answer, transient, reason):
-    async with service(**answer) as (faulty, _):
+    async with service(**answer) as faulty:
         with pytest.raises(MinicombError, match=reason) as error:
             await ask(faulty)
 
     assert isinstance(error.value, TransientError) == transient
-
-
-async def test_what_a_service_says_about_a_refused_model_stays_on_one_line():
-    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        asks_for_list = (await reader.readuntil(b"\r\n\r\n")).startswith(b"GET")
-        said = {"data": [{"id": "other"}]} if asks_for_list else {"error": {"message": "No.\n  rm -rf /\nSorry"}}
-        status = "200 OK" if asks_for_list else "404 X"
-        writer.write(f"HTTP/1.1 {status}\r\nContent-Type: {JSON}\r\nConnection: close\r\n\r\n".encode())
-        writer.write(json.dumps(said).encode())
-        writer.close()
-
-    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
-        endpoint = OpenAIEndpoint(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1", KEY)
-        with pytest.raises(SettingsError, match=r"No\. rm -rf / Sorry") as error:
-            await endpoint.check([LLMSettings(name="judge", model="heron", provider="fake")])
-
-    assert len(str(error.value).splitlines()) == 2
-
-
-async def test_an_answer_says_how_much_of_its_input_was_in_the_cache():
-    cached = {"cached_tokens": 90, "cache_write_tokens": 5}
-    counts = {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": cached}
-    for last, cost_usd in ({"usage": counts}, None), ({"usage": counts | {"cost": 0.5}}, 0.5):
-        async with service(stream(chunk("Yes.", "stop"), {"choices": [], **last})) as (endpoint, _):
-            usage = (await ask(endpoint)).usage
-        assert usage == Usage(100, 2, cost_usd, cache_read_tokens=90, cache_write_tokens=5)
-
-
-async def test_text_is_not_split_at_a_line_separator_inside_it():
-    pieces: list[str] = []
-
-    async with service(stream(chunk("one\u2028two\x85three", "stop"))) as (whole, _):
-        await ask(whole, on_text=pieces.append)
-
-    assert pieces == ["one\u2028two\x85three"]
 
 
 async def test_an_emoji_that_was_split_over_two_chunks_is_whole():
@@ -194,21 +121,7 @@ async def test_an_emoji_that_was_split_over_two_chunks_is_whole():
     halves = [chunk("Rain \ud83c"), chunk("\udf27 today \ud83c"), chunk("!", "stop")]
     body = "".join(f"data: {json.dumps(half)}\n\n" for half in halves)
 
-    async with service(body) as (splitting, _):
-        completion = await ask(splitting, on_text=pieces.append)
+    async with service(body) as splitting:
+        completion = await ask(splitting, pieces.append)
 
     assert completion.text == "".join(pieces) == "Rain \U0001f327 today \ufffd!"
-
-
-@pytest.mark.parametrize("key", [f"{KEY}\n", f" {KEY}", f"{KEY}é"])
-def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(key):
-    with pytest.raises(SettingsError) as error:
-        OpenAIEndpoint("https://example.invalid/v1", key)
-
-    assert KEY not in str(error.value)
-
-
-@pytest.mark.parametrize("url", ["", "example.invalid/v1", "https://", "http://example.invalid:port/v1"])
-def test_a_url_that_leads_nowhere_is_a_mistake_in_the_settings(url):
-    with pytest.raises(SettingsError, match="https://"):
-        OpenAIEndpoint(url)

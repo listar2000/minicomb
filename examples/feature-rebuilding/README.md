@@ -41,7 +41,7 @@ A finished task is in `runs/first/results/<item>/task/`. With the default models
 
 ## Source
 
-[CodeMidas](https://arxiv.org/abs/2609.22068) by Xiaomi's LLM Core team and three universities, who made some of the coding tasks for the MiMo models in this way. We follow section 3 of the paper. It has neither code nor prompts, so both are ours, except for some rules in the prompts. [The notes](NOTES.md) compare them step by step.
+[CodeMidas](https://arxiv.org/abs/2609.22068) by Xiaomi's LLM Core team and three universities, who made some of the coding tasks for the MiMo models in this way. We follow section 3 of the paper. It has neither code nor prompts, so both are ours, except for some rules in the prompts. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

@@ -15,7 +15,7 @@ from minicomb.settings import DEFAULT, AgentSettings, SandboxSettings, Settings,
 
 _SETUP = """\
 set -euo pipefail
-command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; }
+command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; } || exit
 """
 
 
