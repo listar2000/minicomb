@@ -153,7 +153,7 @@ async def saved_command(ws: Workspace, command: Command) -> Ran:
 
 async def save_turn(mine: Workspace, attempts: int, text: str) -> None:
     """Save where the current loop goes on if it is cut off after this: with the files of `mine`, that many attempts
-    used up, and the last message of its agent. It finishes that even when it is cancelled."""
+    used up, and the last message of its agent."""
     await current_call().save_turn(mine, attempts, text)
 
 

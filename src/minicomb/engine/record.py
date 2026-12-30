@@ -203,16 +203,19 @@ class ItemWriter:
 
     def write_chats(self, call: str, chat: Sequence[Message], sessions: Sequence[Session]) -> None:
         """Keep what the agents of a call wrote, for people to read, in place of what was kept of it before."""
-        folder, clean = self._folder / CALLS / call, self._record.secrets.clean
-        if chat or sessions:
-            shutil.rmtree(folder, ignore_errors=True)
-            folder.mkdir(parents=True)
+        if not chat and not sessions:
+            return
+        clean, calls = self._record.secrets.clean, self._folder / CALLS
+        new = calls / f".new-{call}"
+        new.mkdir()
         if chat:
-            _write_json(folder / "chat.json", clean([asdict(message) for message in chat]))
+            (new / "chat.json").write_bytes(_to_bytes(clean([asdict(message) for message in chat])))
         for n, (agent, entries) in enumerate(sessions, start=1):
-            path = folder / "sessions" / f"{n:02}-{_file_name(agent)}.jsonl"
+            path = new / "sessions" / f"{n:02}-{_file_name(agent)}.jsonl"
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(b"".join(_to_bytes(clean(entry)) + b"\n" for entry in entries))
+        shutil.rmtree(calls / call, ignore_errors=True)
+        new.rename(calls / call)
 
     # Its files
 
@@ -380,12 +383,8 @@ def _from_json(content: bytes, name: object) -> Any:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    _write(path, _to_bytes(value))
-
-
-def _write(path: Path, content: bytes) -> None:
     new = path.with_name(f".new-{path.name}")
-    new.write_bytes(content)
+    new.write_bytes(_to_bytes(value))
     new.replace(path)
 
 
