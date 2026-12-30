@@ -85,7 +85,11 @@ jobs:
 
   # On a machine with root, an item's history uses mounts, namespaces and iptables. The other jobs do not reach that. The
   # machine of a job is thrown away, so the tests may do this to it. Without root or crun they fail, and are not skipped.
+  # They take much longer than the other jobs, so each suite has a machine of its own.
   layers:
+    strategy:
+      matrix:
+        suite: [core, unit]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -102,7 +106,7 @@ jobs:
         run: |
           .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
           /usr/local/lib/minicomb/crun --version
-      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n auto -k layers tests/core tests/unit
+      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n auto --durations=25 -k layers tests/${{ matrix.suite }}
 
   core-suite:
     if: github.event_name == 'pull_request'
