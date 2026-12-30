@@ -6,6 +6,7 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, step
 from minicomb.protocols import Completion
+from tests.support.world import on_fakes
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
 
@@ -31,6 +32,7 @@ async def test_an_agent_and_the_pipeline_see_each_others_edits_between_turns(wor
     assert [turn.chat for turn in world.turns("helper")] == [1, 1]
 
 
+@on_fakes  # Only there does a chat have a sandbox of its own.
 async def test_the_end_of_a_step_closes_its_chats(world):
     @step
     async def talk(ws):
