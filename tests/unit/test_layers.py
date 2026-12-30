@@ -30,6 +30,7 @@ from tests.support.random_history import work_at_random
 pytestmark = [
     pytest.mark.asyncio(loop_scope="module"),
     pytest.mark.skipif(not this_machine.is_ready(), reason="needs root on a machine that nobody needs afterwards"),
+    pytest.mark.timeout(120),  # A machine with few processors needs almost half a minute for some.
 ]
 
 MEMORY_MB = 2048
