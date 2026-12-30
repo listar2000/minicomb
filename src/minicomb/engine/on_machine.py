@@ -449,11 +449,12 @@ def _finish_commit(view: str) -> None:
     if not decision:
         return
     id, answer = decision["id"], decision["answer"]
-    if answer["commit"] == id and not os.path.exists(f"{COMMITS}/{id}"):
-        _put_in_place(f"{STAGE}/{id}", id)
-    _leave_only(f"{path}/workspace/up", decision["beside"])
     now = _load(f"{path}/view.json")
-    _store(f"{path}/view.json", {**now, "at": answer["commit"], "is_laid_out": False, "answers": {id: answer}})
+    if id not in now["answers"]:  # Else it was killed after that, and what is there now is of a later turn.
+        if answer["commit"] == id and not os.path.exists(f"{COMMITS}/{id}"):
+            _put_in_place(f"{STAGE}/{id}", id)
+        _leave_only(f"{path}/workspace/up", decision["beside"])
+        _store(f"{path}/view.json", {**now, "at": answer["commit"], "is_laid_out": False, "answers": {id: answer}})
     os.unlink(f"{path}/decision.json")
     _discard(f"{STAGE}/{id}")
     _sweep()
