@@ -1,6 +1,7 @@
 """The machine of an item and its saves: what a run says and does when one is left, gone or somewhere else."""
 
 import asyncio
+import errno
 import json
 import time
 from contextlib import suppress
@@ -12,7 +13,7 @@ from minicomb import Agent, step
 from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
 from minicomb.engine import item, layers
-from minicomb.engine.record import open_record
+from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
 from tests.support import fakes
@@ -155,19 +156,35 @@ async def test_an_item_is_done_when_its_files_are_here_whatever_becomes_of_its_l
     assert "machine_saved" not in kinds and "machine_lost" not in kinds
 
 
-@pytest.mark.parametrize("fault", ["refused", "too slow"])
-async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsys, fault):
+@pytest.mark.parametrize("is_stopped", [False, True], ids=["at its end", "stopped"])
+@pytest.mark.parametrize("fault", ["refused", "too slow", "lost"])
+async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsys, fault, is_stopped):
     """F2. After a loss or Ctrl-C, what came since the save before is paid for again."""
-    why = "the last save took longer than 0.5 s"
-    if fault == "refused":
-        why = "no room for another save"
-        monkeypatch.setattr(OneFolder, "save", AsyncMock(side_effect=MinicombError(why)))
-    else:
-        monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.5)
-        world.may_save.clear()
+    settle = layers.Layers._settle
+
+    async def lose_and_settle(self):
+        world.lose_machines()
+        world.may_save.set()
+        await settle(self)
+
+    match fault:
+        case "refused":
+            why = "no room for another save"
+            monkeypatch.setattr(OneFolder, "save", AsyncMock(side_effect=MinicombError(why)))
+        case "too slow":
+            why = "the last save took longer than 0.5 s"
+            monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.5)
+            world.may_save.clear()
+        case "lost":
+            why = "this sandbox has ended"
+            world.may_save.clear()
+            monkeypatch.setattr(layers.Layers, "_settle", lose_and_settle)
     world.agent("writer", writer)
 
-    await world.run_one(two_pages)
+    if is_stopped:
+        await world.interrupt(two_pages, {"item": {}}, agent="writer", turn=2)
+    else:
+        await world.run_one(two_pages)
 
     told = [event.data["error"] for event in open_record(world.out).events() if event.kind == "save_failed"]
     assert {*told} == {why}
@@ -175,6 +192,32 @@ async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsy
     assert "1 item not saved" in capsys.readouterr().out
     assert main(["show", str(world.out), "item"]) == 0
     assert f"what it did since the one before: {why}" in " ".join(capsys.readouterr().out.split())
+
+
+async def test_an_item_goes_on_after_the_disk_was_too_full_to_tell_that_a_save_failed(world, monkeypatch):
+    add, refused = RecordWriter.add, []
+
+    def add_if_it_fits(self, event):
+        if event.kind in ("save_failed", "machine_lost") and len(refused) < 2:
+            refused.append(event.kind)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        add(self, event)
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write one.md.")
+        while len(refused) < 2:
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(RecordWriter, "add", add_if_it_fits)
+    monkeypatch.setattr(OneFolder, "save", AsyncMock(side_effect=MinicombError("no room for another save")))
+    world.agent("writer", writer)
+
+    async with asyncio.timeout(60):
+        item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    assert refused == ["save_failed", "machine_lost"]
 
 
 async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limit(world, monkeypatch):

@@ -154,12 +154,12 @@ class Layers:
         return view
 
     async def close(self) -> Collection[CommitId]:
-        is_late = False
+        is_late: object = False
         if not self.home.is_over:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
             try:
                 await asyncio.wait({settling, lost}, timeout=LAST_SAVE_LIMIT_S, return_when=asyncio.FIRST_COMPLETED)
-                is_late = bool(self._saving) and not self.home.is_over
+                is_late = self._saving and not self._commits.issubset(self._safe) and not self.home.is_over
             finally:
                 settling.cancel()
                 lost.cancel()
@@ -339,8 +339,9 @@ class Layers:
                 self._on_saved(saved, self._settings, seconds)
                 older, self._saved, self._safe = self._saved, (saved, self._settings), safe
                 if older:
-                    with suppress(MinicombError):  # It ends by itself after KEPT_S.
-                        await self._provider.forget(older[0])
+                    with suppress(MinicombError, TimeoutError):  # It ends by itself after KEPT_S.
+                        async with asyncio.timeout(STOP_LIMIT_S):
+                            await self._provider.forget(older[0])
         except Exception as error:  # Nobody waits for this, and without saves, a loss would cost everything.
             await self.home.lose(error)
         finally:

@@ -680,7 +680,7 @@ class Starts:
         self.saves: list[tuple[str, str]] = []
         self.losses: list[str] = []
 
-    def __call__(self) -> History:
+    def __call__(self, **others: Any) -> History:
         return History(
             Layers,
             folder=self.record,
@@ -692,6 +692,7 @@ class Starts:
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
             on_saved=lambda save, settings, _: self.saves.append((save, settings)),
             on_lost=self.losses.append,
+            **others,
         )
 
 
@@ -864,6 +865,30 @@ async def test_a_save_that_does_not_end_is_tried_again(tmp_path, monkeypatch):
     async with asyncio.timeout(30):
         await history.close()
     assert (len(tries), len(start.saves)) == (2, 1)
+    history = start()
+    assert await history.has([made]) == [True]
+    await history.close()
+
+
+async def test_an_older_save_that_cannot_be_deleted_holds_up_no_newer_one(tmp_path, monkeypatch):
+    start = Starts(tmp_path)
+    failures = []
+    history = start(on_unsaved=failures.append)
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    monkeypatch.setattr(start.provider, "forget", lambda saved: asyncio.sleep(60))
+    monkeypatch.setattr(layers, "STOP_LIMIT_S", 1)
+    monkeypatch.setattr(layers, "QUIET_S", 0)
+    monkeypatch.setattr(layers, "SAVE_PAUSE", 0)
+    async with asyncio.timeout(60):
+        for number in range(1, 4):
+            await view.exec(f"touch {number}")
+            made = (await view.commit(new_id())).commit
+            while len(start.saves) < number:
+                await asyncio.sleep(0.01)
+    monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.1)
+    monkeypatch.setattr(layers, "STOP_LIMIT_S", 5)
+    await history.close()
+    assert not failures, "all is saved"
     history = start()
     assert await history.has([made]) == [True]
     await history.close()

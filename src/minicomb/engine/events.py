@@ -417,6 +417,7 @@ class RunState:
                 checks=old.checks,
                 attempts_used=old.attempts_used,
                 machines_lost=old.machines_lost,
+                unsaved=old.unsaved,
                 kept=old.kept,
             )
             self.items[id].add(old)

@@ -169,10 +169,11 @@ class _Item:
             self._run.publish("save_failed", item.id, error=why)
 
         def lose(why: str) -> None:
-            if not life.over.is_set():
-                self._why_lost = why
-                self._run.publish("machine_lost", item.id, error=why)
-                life.lose()
+            if life.over.is_set():  # Only the last save was still going on.
+                return note_unsaved(why)
+            self._why_lost = why
+            life.lose()  # This comes first, because the disk may be too full for the event.
+            self._run.publish("machine_lost", item.id, error=why)
 
         return history_for(provider)(
             folder=item.history,

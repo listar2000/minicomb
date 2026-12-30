@@ -339,6 +339,7 @@ def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():
     failed = event("save_failed", "a", error="refused")
     save = {"save": "s", "settings": "", "use": "some", "options": {}, "until": 1.0, "seconds": 1.0}
     assert fold([*started("a"), failed]).items["a"].unsaved == "refused"
+    assert fold([*started("a"), failed, event("run_ended")]).items["a"].unsaved == "refused", "after Ctrl-C"
     assert not fold([*started("a"), failed, event("machine_saved", "a", **save)]).items["a"].unsaved
     assert not fold([*started("a"), failed, event("item_started", "a")]).items["a"].unsaved
 
