@@ -14,7 +14,7 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(180), pytest.mark.parametriz
 
 @pytest.fixture
 def endpoint(service: Service) -> OpenAIEndpoint:
-    return OpenAIEndpoint(url=service.url, key=service.key)
+    return OpenAIEndpoint(url=service.provider.url, key=service.key)
 
 
 async def test_a_reply_is_streamed_and_its_use_is_counted(service, endpoint):
@@ -46,7 +46,7 @@ async def test_a_reply_follows_a_json_schema(service, endpoint):
 
 
 async def test_a_wrong_key_is_not_worth_retrying(service):
-    endpoint = OpenAIEndpoint(url=service.url, key="wrong")
+    endpoint = OpenAIEndpoint(url=service.provider.url, key="wrong")
 
     with pytest.raises(MinicombError) as error:
         await endpoint.complete(CompletionRequest(service.model, (Message("user", "Hello"),)))

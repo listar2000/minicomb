@@ -1,6 +1,6 @@
-# Write your own endpoint
+# Connect a service with an API of its own
 
-For anyone whose service has no OpenAI-compatible API. An endpoint is a class with the method `complete`, which answers one request. It keeps `url` and `key` as attributes. The docstring of `Endpoint` in [`protocols.py`](../../src/minicomb/protocols.py) is the specification.
+For anyone whose service has no OpenAI-compatible API. You write an endpoint: a class with the method `complete`, which sends one request to the service and returns the answer. It keeps `url` and `key` as attributes. The docstring of `Endpoint` in [`protocols.py`](../../src/minicomb/protocols.py) is the specification.
 
 This one connects a service that takes the messages as JSON and answers with a text:
 
@@ -36,11 +36,16 @@ class PlainEndpoint:
 ```
 
 ```toml
-[endpoint.default]
+[provider.plain]
 use = "my_plugins:PlainEndpoint"
 url = "https://models.example/answer"
 key_env = "MODELS_KEY"
+
+[llm.editor]
+model = "plain:your-model"
 ```
+
+This table can be in the `minicomb.toml` of a run or in the [file of your machine](README.md#the-providers-of-your-machine). It can also have `options`, which become arguments of the class.
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file.
 

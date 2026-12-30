@@ -19,7 +19,8 @@ from typing import Any, Literal
 from minicomb.engine.call import Call, Run, hash_of, in_thread, unwrapped
 from minicomb.engine.events import Event, Plan, RunState, Status
 from minicomb.engine.plugins import Plugins, key_of
-from minicomb.engine.record import Command, Record, RecordWriter, readable
+from minicomb.engine.preflight import check_settings
+from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter, readable
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
 from minicomb.errors import MinicombError, Reject, SettingsError, instead, nearest
@@ -47,7 +48,7 @@ def load_pipeline(reference: str) -> Step:
     return found
 
 
-def check_run(
+async def check_run(
     pipeline: Step,
     items: Path | None,
     settings: Settings,
@@ -59,12 +60,16 @@ def check_run(
 ) -> Plan:
     """What `run_pipeline` would do, in a new record if `out` is None. Start nothing, and raise `SettingsError` for what
     it would."""
-    folders, _ = _prepare(pipeline, items, settings, only)
+    folders, plugins = _prepare(pipeline, items, settings, only)
     if out is None:
-        return Plan(list(folders))
-    record = RecordWriter(out, Secrets(()))
-    record.check(pipeline.name)
-    return _plan(record, folders, again, _items_that_called(redo, out))
+        plan = Plan(list(folders))
+    else:
+        record = RecordWriter(out, Secrets(()))
+        record.check(pipeline.name)
+        plan = _plan(record, folders, again, _items_that_called(redo, out))
+    if plan.items:
+        await check_settings(plugins)
+    return plan
 
 
 def _plan(
@@ -76,12 +81,16 @@ def _plan(
     plan = Plan()
     for id, folder in folders.items():
         item = record.item(id)
-        status = item.status()
-        if status is None or status in again or id in redone:
+        if _has_to_run(item, again, redone):
             plan.items.append(id)
         elif folder and item.input() and item.input() != hash_of(Workspace(folder)):
             plan.changed.append(id)
     return plan
+
+
+def _has_to_run(item: ItemWriter, again: Collection[Literal["rejected", "failed"]], redone: Collection[str]) -> bool:
+    status = item.status()
+    return status is None or status in again or item.id in redone
 
 
 async def run_pipeline(
@@ -104,16 +113,18 @@ async def run_pipeline(
     however it ended. `command` is what someone typed to start this, and the record keeps it.
 
     Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
-    folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of an endpoint or
-    a variable in a `pass_env` is not set, when a built-in endpoint or a sandbox provider cannot be made, or when `out`
-    holds the record of another pipeline or belongs to a live run.
+    folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of a provider or
+    a variable in a `pass_env` is not set, when a provider or the service of a sandbox cannot be made, when the settings
+    cannot work together, or when `out` holds the record of another pipeline or belongs to a live run.
     On cancellation, stop every sandbox that a plug-in of minicomb made, tell the trial runner to stop, and end the
     record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only)
     redone = await in_thread(_items_that_called, redo, out)
-    keys = [key_of(endpoint) for endpoint in settings.endpoints.values()]
+    keys = [key_of(provider) for provider in settings.providers.values()]
     record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
+    if await in_thread(lambda: any(_has_to_run(record.item(id), again, redone) for id in folders)):
+        await check_settings(plugins)
     run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
 
@@ -240,10 +251,10 @@ def _prepare(
         raise SettingsError(f"at_once has to be at least 1, not {settings.run.at_once}")
     _check_arguments(pipeline, settings.pipeline)
     plugins = Plugins(settings)
-    for name, endpoint in settings.endpoints.items():
-        key_of(endpoint)
-        if ":" not in endpoint.use:  # Someone's own plug-in may expect that the run has started.
-            plugins.get("endpoint", name)
+    for alias, provider in settings.providers.items():
+        key_of(provider)
+        if ":" not in provider.use:  # Someone's own plug-in may expect that the run has started.
+            plugins.get("provider", alias)
     for name in settings.sandboxes:
         plugins.get("sandbox", name)
     return {id: folder for id, folder in folders.items() if not only or id in only}, plugins

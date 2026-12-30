@@ -23,12 +23,12 @@ SETTINGS = f"""
 [run]
 retry_wait_s = 0
 
-[endpoint.default]
+[provider.fake]
 use = "tests.support.fakes:FakeEndpoint"
 url = "http://fake.invalid"
 key_env = "{KEY_ENV}"
 
-[endpoint.other]
+[provider.other]
 use = "tests.support.fakes:FakeEndpoint"
 url = "http://other.invalid"
 key_env = "{OTHER_KEY_ENV}"
@@ -39,14 +39,13 @@ use = "tests.support.fakes:FakeSandboxProvider"
 
 [agent.default]
 harness = "tests.support.fakes:FakeHarness"
-model = "writer/1"
+model = "fake:writer/1"
 
 [llm.editor]
-model = "editor/1"
+model = "fake:editor/1"
 
 [llm.judge]
-model = "judge/1"
-endpoint = "other"
+model = "other:judge/1"
 """
 
 IMPORTS = '''
@@ -168,7 +167,7 @@ async def pipe(ws, tone="plain"):
         ((*run, "--set", "run.at_onse=2"), "at_onse"),
         ((*run, "--set", "pipeline.tonne=dry"), "tonne"),
         ((*run, "--set", "sandbox.default.use=dokcer"), "dokcer"),
-        ((*run, "--set", "endpoint.other.key_env=NO_SUCH_KEY"), "NO_SUCH_KEY"),
+        ((*run, "--set", "provider.other.key_env=NO_SUCH_KEY"), "NO_SUCH_KEY"),
         ((*run, "--only", "nobody"), "nobody"),
         ((*run, "--redo", "no_step"), "no_step"),
         ((*run, "--agian", "rejected"), "--agian"),

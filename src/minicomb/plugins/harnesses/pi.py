@@ -13,7 +13,10 @@ from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from minicomb.errors import SettingsError, instead
 from minicomb.protocols import TurnEvent, Usage
+from minicomb.providers import ProviderSettings
+from minicomb.settings import AgentSettings
 
 VERSION = "1.11.0"
 
@@ -27,6 +30,24 @@ CUT = (
     "the model reached its output limit before the end of its reply; "
     "ask for less at once, or let it think less with `defaultThinkingLevel` in the agent's options"
 )
+
+
+SETTINGS = {
+    *("$schema", "autocompleteMaxVisible", "branchSummary", "cacheWarming", "codemode", "collapseChangelog"),
+    *("compaction", "defaultModel", "defaultProjectTrust", "defaultProvider", "defaultThinkingLevel", "defaultTools"),
+    *("deviceId", "doubleEscapeAction", "editorPaddingX", "enableAnalytics", "enableSkillCommands", "enabledModels"),
+    *("extensionChangelogVersions", "extensions", "externalEditor", "followUpMode", "fullscreenCopyOnSelect"),
+    *("fullscreenExitOutput", "fullscreenScrollbar", "fullscreenWheelScrollLines", "hideThinkingBlock"),
+    *("httpIdleTimeoutMs", "httpProxy", "images", "lastChangelogVersion", "markdown", "modelThinkingLevels", "notices"),
+    *("npmCommand", "outputPad", "packages", "prompts", "queueMode", "quietStartup", "radiusIntroShown", "retry"),
+    *("selfUpdateCommand", "sessionDir", "sessionShareDestination", "shellCommandPrefix", "shellPath"),
+    *("showCacheMissNotices", "showHardwareCursor", "skills", "steeringMode", "terminal", "theme", "themes"),
+    *("thinkingBudgets", "trackingId", "transport", "treeFilterMode", "tuiMode", "warnings"),
+    *("websocketConnectTimeoutMs", "websockets"),
+}
+"""What can be in the `settings.json` of `VERSION`: the names in Pi's `settings-schema.ts`."""
+
+LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class PiHarness:
@@ -54,6 +75,11 @@ END
     # Nothing in the workspace or the home folder changes what Pi does. The brackets are there for `pi_extension.ts`,
     # whose lines are all that is printed, besides errors.
     run = f"""\
+case $MODEL_PROVIDER in  # Pi has its own name for it, and looks for the key in a variable that belongs to it.
+    vercel) MODEL_PROVIDER=vercel-ai-gateway MODEL_KEY_NAME=AI_GATEWAY_API_KEY ;;
+    bedrock) MODEL_PROVIDER=amazon-bedrock MODEL_KEY_NAME=AWS_BEARER_TOKEN_BEDROCK; export AWS_REGION=$MODEL_REGION ;;
+    *) MODEL_PROVIDER=minicomb MODEL_KEY_NAME= ;;  # An address. `pi_extension.ts` tells Pi what is there.
+esac
 export MODEL MODEL_PROVIDER MODEL_URL MODEL_KEY_NAME MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
 export MODEL_KEY=${{MODEL_KEY:-none}}  # Without any, Pi does not call an address.
 if [[ $MODEL_KEY_NAME && ${{!MODEL_KEY_NAME-}} != "$MODEL_KEY" ]]; then
@@ -64,12 +90,21 @@ fi
 mkdir -p "$PI_CODING_AGENT_DIR"
 printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
 {{ printf '['; cat; printf ']'; }} | /opt/pi/pi --print --offline --session "$MEMORY/session.jsonl" \\
-    --provider "${{MODEL_PROVIDER:-minicomb}}" --model "$MODEL" --append-system-prompt {shlex.quote(RULES)} \\
+    --provider "$MODEL_PROVIDER" --model "$MODEL" --append-system-prompt {shlex.quote(RULES)} \\
     --extension /opt/pi/minicomb.ts --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files \\
     --no-approve 3>&1 > /dev/null
 """
 
     session = "session.jsonl"
+
+    def check(self, agent: AgentSettings, provider: ProviderSettings) -> None:
+        """Pi ignores a setting that it does not know, so a misspelt one would go unnoticed."""
+        for name in agent.options:
+            if name not in SETTINGS:
+                raise SettingsError(f'Pi has no setting "{name}"; {instead(name, sorted(SETTINGS))}')
+        level = agent.options.get("defaultThinkingLevel", LEVELS[0])
+        if level not in LEVELS:
+            raise SettingsError(f'Pi has no defaultThinkingLevel "{level}"; {instead(str(level), LEVELS)}')
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
         text, failure, may_pass = "", None, False

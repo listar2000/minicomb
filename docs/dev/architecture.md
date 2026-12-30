@@ -13,7 +13,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 
 ## The folders
 
-Five files are shared by everything else: `archive.py`, `errors.py`, `protocols.py`, `settings.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
+Six files are shared by everything else: `archive.py`, `errors.py`, `protocols.py`, `providers.py`, `settings.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
 
 | Where | What it holds | What it may import |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `archive.py` | Folders as tar files, for sandbox providers. |
 | `errors.py` | The exceptions that decide how an item ends. |
 | `protocols.py` | What a plug-in implements. |
+| `providers.py` | What a provider needs, and which kinds minicomb knows. |
 | `settings.py` | Reads the settings and makes plug-ins. |
 | `workspace.py` | Files in a folder. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
@@ -50,6 +51,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
 | `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
 | `engine/plugins.py` | Makes each plug-in of a run once, and reads the keys that the settings name. |
+| `engine/preflight.py` | Asks the plug-ins, before a run starts, whether the settings can work together. |
 | `engine/secrets.py` | Finds keys in texts and files, and replaces them. |
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
 | `engine/step.py` | Private copy, and swapping it in. |
@@ -57,6 +59,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
 | `cli/commands.py` | The command line and its commands. |
 | `cli/doubts.py` | What is probably a mistake in a run that is about to start. |
+| `cli/providers.py` | Shows the providers of the machine, and adds one. |
 | `cli/output.py` | What the commands print. |
 | `cli/display.py` | Follows a run while it goes on, in a terminal and elsewhere. |
 | `cli/run_page.py` | Draws the run state. |
@@ -70,8 +73,9 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 These keep the parts replaceable. The reviewer checks them.
 
 - **A plug-in imports only `protocols`, `errors`, `archive`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
+- **A plug-in of minicomb says itself what it cannot work with,** in its method `check`. `engine/preflight.py` has only the rules about several plug-ins, so it stays small.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
-- **Nothing outside `settings.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
+- **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
 - **`cli/display.py`, `cli/run_page.py`, `cli/graph_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `history.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.

@@ -85,17 +85,17 @@ You could write one. For hundreds of inputs, you would then also have to build w
 - **Finished work is kept.** After a crash or Ctrl-C, [the same command goes on from there](docs/record.md#resuming).
 - **It runs at scale.** Agents work in sandboxes, in [Docker](docs/sandboxes/docker.md) on your machine or at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a test at Sail, 100 agents worked at once.
 - **Nothing is hidden.** The [record](docs/record.md) of a run keeps what each agent thought, each command it ran, and the files it left.
-- **Any model.** You choose the model, its service and the [harness](docs/harnesses/README.md) in a settings file, without touching the pipeline.
+- **Any model.** You choose the model, its provider and the [harness](docs/harnesses/README.md) in a settings file, without touching the pipeline.
 - **It is still plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and Docker, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/endpoints/README.md).
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and Docker, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/providers/README.md).
 
-**1. Install the `minicomb` command.** It is on GitHub only.
+**1. Install the `minicomb` command.** It is on GitHub only. This installs the newest state, which this page describes. The last release, v0.1.1, has other settings.
 
 ```sh
-uv tool install "minicomb @ git+https://github.com/listar2000/minicomb@v0.1.1"
+uv tool install "minicomb @ git+https://github.com/listar2000/minicomb"
 ```
 
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:
@@ -135,26 +135,26 @@ async def day_plan(ws):
 **3. Say which model each name stands for.** Save this as `minicomb.toml` beside it:
 
 ```toml
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [agent.writer]
-provider = "vercel-ai-gateway"
-model = "anthropic/claude-haiku-5.5"
+model = "vercel:anthropic/claude-haiku-5.5"
 
 [llm.editor]
-model = "anthropic/claude-haiku-5.5"
+model = "vercel:anthropic/claude-haiku-5.5"
 ```
 
-The agent works in Docker on your machine. To run many at once, use [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md).
+`vercel` is the service that has the model. Store your key for it once on this machine:
+
+```sh
+minicomb providers add vercel
+```
+
+Each name can use another model and another [provider](docs/providers/README.md), such as Amazon Bedrock or a proxy. The agent works in Docker on your machine. To run many at once, use [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md).
 
 **4. Add an item, and run.** Each folder in `items/` is one input, which we call an item:
 
 ```sh
 mkdir -p items/lisbon
 echo '{"days": 2, "stops": ["Castle", "Aquarium"]}' > items/lisbon/trip.json
-export AI_GATEWAY_API_KEY=...
 minicomb run trips.py:day_plan items/ --out runs/june
 ```
 
@@ -174,12 +174,12 @@ To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to in
 | Guide | What it covers |
 | --- | --- |
 | [Pipelines](docs/pipelines.md) | Writing steps, loops, checks and rubrics. |
-| [Settings](docs/settings.md) | `minicomb.toml`. |
-| [Command line](docs/cli.md) | `run`, `watch` and `show`, what their pages say, and JSON. |
+| [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
+| [Command line](docs/cli.md) | `run`, `watch`, `show` and `providers`, what their pages say, and JSON. |
 | [Record](docs/record.md) | What a run saves, and how resuming works. |
 | [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
 | [Harnesses](docs/harnesses/README.md) | Pi, Claude Code, or your own. |
-| [Endpoints](docs/endpoints/README.md) | Vercel AI Gateway, Amazon Bedrock, another service, or your own. |
+| [Providers](docs/providers/README.md) | Vercel AI Gateway, Amazon Bedrock, or a proxy: the services that have the models. |
 | [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, Sail, or your own. |
 | [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |

@@ -157,8 +157,8 @@ async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, mon
     assert (world.state.tokens, world.state.cost_usd) == (68, 1.0)
 
 
-async def test_the_endpoint_in_the_guide_works(save_example):
-    save_example("endpoints/custom.md")
+async def test_the_provider_in_the_guide_works(save_example):
+    save_example("providers/custom.md")
     asked, statuses = [], [503, 400, 200]
 
     class Service(BaseHTTPRequestHandler):
@@ -176,7 +176,7 @@ async def test_the_endpoint_in_the_guide_works(save_example):
     with HTTPServer(("127.0.0.1", 0), Service) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/answer"
-        endpoint = load_plugin("endpoint", "my_plugins:PlainEndpoint", {"url": url, "key": "a-key"})
+        endpoint = load_plugin("provider", "my_plugins:PlainEndpoint", {"url": url, "key": "a-key"})
         request = CompletionRequest("m", (Message("user", "Where to?"),), options={"effort": "low"})
         with pytest.raises(TransientError, match="503"):
             await endpoint.complete(request)

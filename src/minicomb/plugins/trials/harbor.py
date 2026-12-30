@@ -16,11 +16,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from harbor.agents.factory import AgentFactory
+from harbor.agents.installed.base import BaseInstalledAgent
 from harbor.models.job.config import JobConfig
+from harbor.models.trial.config import AgentConfig
 from pydantic import ValidationError
 
-from minicomb.errors import SettingsError, TransientError
+from minicomb.errors import SettingsError, TransientError, instead
 from minicomb.protocols import Endpoint, Trial, Usage
+from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
 _PASSED_ON = {
@@ -70,10 +74,31 @@ class HarborRunner:
         self._job = {"schema_version": 2, **job}
         try:
             # Harbor ignores a key that it does not know, so a misspelled one would go unnoticed.
-            JobConfig.model_validate(self._job, extra="forbid")
+            self._environment = JobConfig.model_validate(self._job, extra="forbid").environment
         except ValidationError as error:
             wrong = (f"{'.'.join(map(str, each['loc']))}: {each['msg']}" for each in error.errors())
             raise SettingsError(f"Harbor does not accept these options: {'; '.join(wrong)}") from None
+
+    def check(self, solver: AgentSettings, provider: ProviderSettings) -> None:
+        """Harbor itself checks the options of its agents."""
+        if solver.harness not in (names := AgentFactory.registered_names()):
+            raise SettingsError(f'Harbor has no agent "{solver.harness}"; {instead(solver.harness, names)}')
+        # A plug-in of someone's own may give the address only later. Harbor takes none for a wrong one.
+        reached = provider if provider.url else replace(provider, url="https://not.known.yet")
+        config = AgentConfig(**_agent(solver, reached, "KEY", limited=True))
+        try:
+            AgentFactory.run_preflight(config, skip_credential_checks=True)
+            runs_here = not issubclass(AgentFactory.get_agent_class_from_config(config), BaseInstalledAgent)
+        except ValueError as error:
+            raise SettingsError(f"Harbor says: {error}") from error
+        where = self._environment
+        # Singularity shares the network of this machine, and what somebody's own files or code do is not known.
+        may_be_here = where.type == "singularity" or where.import_path or where.extra_docker_compose
+        if provider.is_here and not runs_here and not may_be_here:
+            raise SettingsError(
+                f"Harbor runs {solver.harness} in a sandbox, where {provider.url} is not this machine; give the "
+                f'provider "{provider.name}" an address that the sandbox can reach'
+            )
 
     async def run(
         self,
@@ -153,7 +178,9 @@ def _has_time_limit(task: Path) -> bool:
         return False  # Harbor will not accept such a task, and says why.
 
 
-def _agent(solver: AgentSettings | None, endpoint: Endpoint | None, key_name: str, *, limited: bool) -> dict[str, Any]:
+def _agent(
+    solver: AgentSettings | None, endpoint: Endpoint | ProviderSettings | None, key_name: str, *, limited: bool
+) -> dict[str, Any]:
     """Harbor's settings for the agent. They name the variable that holds the key, because Harbor saves them."""
     if solver is None or endpoint is None:
         return {"name": "oracle", "override_timeout_sec": None if limited else _HOUR_S}

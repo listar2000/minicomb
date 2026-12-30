@@ -2,10 +2,6 @@
 at_once = 3
 attempts = 5
 
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [sandbox.default]
 use = "sail"
 image = "python:3.12"
@@ -13,16 +9,15 @@ cpus = 1
 memory_mb = 2048
 
 [agent.default]  # the author: it explores, writes the questions, finds the bridge and collects the evidence
-provider = "vercel-ai-gateway"
-model = "openai/gpt-6.2-sol"
+model = "vercel:openai/gpt-6.2-sol"
 options = { defaultThinkingLevel = "medium" }
 
 [llm.verifier]  # judges the evidence, so it is of another family than the author
-model = "google/gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 
 [agent.solver]
 harness = "pi"
-model = "deepseek/deepseek-v4.1-flash-1214"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
 turn_timeout_s = 1800
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 

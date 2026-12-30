@@ -105,8 +105,11 @@ class ModalProvider:
             raise SettingsError(f'no such runtime "{runtime}"; use {" or ".join(get_args(SandboxRuntime))}')
         self._runtime: SandboxRuntime = runtime
 
+    def check(self, spec: SandboxSpec) -> None:
+        _policy(spec)
+
     async def create(self, spec: SandboxSpec) -> Sandbox:
-        policy = None if spec.network or not spec.reachable else _only(spec.reachable)
+        policy = _policy(spec)
         with _modal_errors():
             app = await modal.App.lookup.aio("minicomb", create_if_missing=True)
             image = await _build(spec, app)
@@ -143,8 +146,11 @@ async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
             await sandbox.terminate.aio()
 
 
-def _only(host: str) -> modal.OutboundPolicy:
-    """Let nothing through but TLS connections to `host`."""
+def _policy(spec: SandboxSpec) -> modal.OutboundPolicy | None:
+    """For a closed network that lets nothing through but TLS connections to one host."""
+    host = spec.reachable
+    if spec.network or not host:
+        return None
     # Modal knows a connection by the name that the client asks for, so an IP address would never match.
     if not re.search(r"\.[a-z][^.]*$", host.lower()):
         raise SettingsError(

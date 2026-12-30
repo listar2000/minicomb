@@ -48,8 +48,8 @@ class TransientError(MinicombError):
 class SettingsError(MinicombError):
     """The settings, the pipeline reference or the command line is wrong. Raised before any item starts.
 
-    Two mistakes are found later, when an item first uses what they are about: an agent, LLM, harness or sandbox that
-    does not exist, and a `build` that does not build.
+    Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not
+    exist, a `build` that does not build, and what `docs/settings.md` lists.
     """
 
 

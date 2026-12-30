@@ -7,9 +7,9 @@ import pytest
 from minicomb import SettingsError
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
+from minicomb.providers import ProviderSettings
 from minicomb.settings import (
     AgentSettings,
-    EndpointSettings,
     LLMSettings,
     RunSettings,
     SandboxSettings,
@@ -31,7 +31,7 @@ item_timeout_s = 7200
 rounds = 2
 tone = "plain"
 
-[endpoint.default]
+[provider.other]
 use = "my_package.endpoints:Local"
 url = "http://localhost:8000/v1"
 key_env = "LOCAL_KEY"
@@ -48,15 +48,13 @@ options = { app = "mine" }
 
 [agent.judge]
 harness = "claude-code"
-model = "some/model"
-endpoint = "other"
+model = "other:some/model"
 sandbox = "big"
 turn_timeout_s = 60
 options = { reasoning = { effort = "high" } }
 
 [llm.editor]
-model = "small/model"
-endpoint = "other"
+model = "other:small/model"
 options = { temperature = 0 }
 
 [trials]
@@ -76,8 +74,12 @@ def test_every_table_is_read(tmp_path):
 
     assert settings.run == RunSettings(at_once=8, attempts=5, retries=1, retry_wait_s=0.5, item_timeout_s=7200)
     assert settings.pipeline == {"rounds": 2, "tone": "plain"}
-    assert settings.endpoint("default") == EndpointSettings(
-        use="my_package.endpoints:Local", url="http://localhost:8000/v1", key_env="LOCAL_KEY", options={"region": "eu"}
+    assert settings.provider("other") == ProviderSettings(
+        "other",
+        use="my_package.endpoints:Local",
+        url="http://localhost:8000/v1",
+        key_env="LOCAL_KEY",
+        options={"region": "eu"},
     )
     assert settings.sandbox("big") == SandboxSettings(
         "big",
@@ -104,11 +106,13 @@ def test_a_table_has_the_built_in_value_for_each_key_it_leaves_out(tmp_path):
         harness = "claude-code"
         turn_timeout_s = 5
         [agent.judge]
-        model = "some/model"
+        model = "vercel:some/model"
         """,
     )
 
-    assert settings.agent("judge") == AgentSettings("judge", model="some/model"), "a table must not inherit"
+    assert settings.agent("judge") == AgentSettings("judge", model="some/model", provider="vercel"), (
+        "a table must not inherit"
+    )
     assert settings.run == RunSettings()
     assert load_settings(None) == Settings()
 
@@ -118,26 +122,23 @@ def test_a_name_without_a_table_uses_the_default_table(tmp_path):
         tmp_path,
         """
         [agent.default]
-        model = "agent/model"
+        model = "vercel:agent/model"
         [llm.default]
-        model = "llm/model"
-        [endpoint.default]
-        url = "http://localhost/v1"
+        model = "vercel:llm/model"
         [sandbox.default]
         image = "debian:12"
         """,
     )
 
-    assert settings.agent("writer") == AgentSettings("writer", model="agent/model")
-    assert settings.llm("editor") == LLMSettings("editor", model="llm/model")
-    assert settings.endpoint("other") == EndpointSettings("other", url="http://localhost/v1")
+    assert settings.agent("writer") == AgentSettings("writer", model="agent/model", provider="vercel")
+    assert settings.llm("editor") == LLMSettings("editor", model="llm/model", provider="vercel")
     assert settings.sandbox("tools") == SandboxSettings("tools", image="debian:12")
 
 
 def test_a_name_with_neither_a_table_nor_a_default_is_an_error_except_for_docker(tmp_path):
-    settings = load(tmp_path, '[agent.judge]\nmodel = "some/model"')
+    settings = load(tmp_path, '[agent.judge]\nmodel = "vercel:some/model"')
 
-    for look_up in (settings.agent, settings.llm, settings.endpoint):
+    for look_up in (settings.agent, settings.llm, settings.provider):
         with pytest.raises(SettingsError, match="writer"):
             look_up("writer")
 
@@ -154,21 +155,21 @@ def test_an_override_changes_one_value_and_keeps_the_others(tmp_path):
         retries = 7
         [agent.default]
         harness = "claude-code"
-        model = "a/small"
+        model = "vercel:a/small"
         """,
         {
             "run.at_once": "9",
             "sandbox.default.network": "false",
             "pipeline.tone": '"3"',
-            "agent.default.model": "b/large",
-            "agent.judge.model": "c/huge",
+            "agent.default.model": "vercel:b/large",
+            "agent.judge.model": "vercel:c/huge",
         },
     )
 
     assert settings.run == RunSettings(at_once=9, retries=7)
     assert settings.sandbox("default").network is False
     assert settings.pipeline == {"tone": "3"}
-    assert settings.agent("writer") == AgentSettings("writer", "claude-code", "b/large")
+    assert settings.agent("writer") == AgentSettings("writer", "claude-code", "b/large", "vercel")
     assert settings.agent("judge").model == "c/huge"
     assert settings.agent("judge").harness == "claude-code", "judge used the default table, and only its model changed"
 
@@ -216,7 +217,7 @@ def test_a_plugin_is_named_by_a_built_in_name_or_by_module_and_attribute(tmp_pat
     monkeypatch.syspath_prepend(tmp_path)
 
     assert isinstance(load_plugin("harness", "claude-code", {}), ClaudeCodeHarness)
-    assert isinstance(load_plugin("endpoint", "openai", {"url": "http://localhost/v1", "key": "k"}), OpenAIEndpoint)
+    assert isinstance(load_plugin("provider", "proxy", {"url": "http://localhost/v1", "key": "k"}), OpenAIEndpoint)
     assert load_plugin("sandbox", "machines_plugin:Provider", {"region": "eu"}).region == "eu"
 
 

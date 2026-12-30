@@ -18,7 +18,7 @@ A blueprint says, for example, which industry the company is in, what is wrong w
 | Judge | Scores the request, the database, the query, how the data is cleaned, and how the implied knowledge is used | `google/gemini-4-neon` | `[llm.judge]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vendor/model`.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`.
 
 ## What else you can change
 

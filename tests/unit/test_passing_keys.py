@@ -169,13 +169,13 @@ async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, t
     monkeypatch.delenv(NAME)
 
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        check_run(pipeline, None, settings)
+        await check_run(pipeline, None, settings)
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
         await run_pipeline(pipeline, None, world.out, settings)
     assert not world.out.exists()
 
 
-@pytest.mark.parametrize("setting", [{"pass_env": [NAME]}, {"provider": "birds"}, {"env": {"BIRDS_REGION": "north"}}])
+@pytest.mark.parametrize("setting", [{"pass_env": [NAME]}, {"env": {"BIRDS_REGION": "north"}}])
 async def test_a_solver_with_what_only_an_agent_can_have_is_an_error_before_any_trial(world, setting):
     @step
     async def pipeline(ws):

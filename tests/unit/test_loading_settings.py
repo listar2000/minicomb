@@ -2,13 +2,12 @@
 
 import sys
 import traceback
-from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
 from minicomb import SettingsError
-from minicomb.settings import Settings, load_plugin, load_settings
+from minicomb.settings import SOURCE, Settings, load_plugin, load_settings
 
 KEY = "sk-secret-0123456789"
 
@@ -40,6 +39,15 @@ def load(tmp_path):
         ('[agent.default]\npass_env = ["TOKEN"]', "[agent.writer]"),
         ('[agent.writer]\nenv = ["AWS_REGION"]', "a table"),
         ("[agent.writer]\nenv = { TRIES = 3 }", "a string"),
+        ('[agent.writer]\nmodel = "some/model"', '"vercel:company/model"'),
+        ('[agent.writer]\nmodel = "vercel:"', '"vercel:company/model"'),
+        ('[agent.writer]\nprovider = "vercel"\nmodel = "some/model"', "in front of the model"),
+        ('[agent.writer]\nmodel = "vercle:some/model"', 'did you mean "vercel"?'),
+        ('[agent.writer]\nmodel = "plans:some/model"', "minicomb providers add plans --url URL"),
+        ('[provider]\nurl = "https://host/v1"', "[provider.vercel]"),
+        ('[provider.lab]\n[agent.writer]\nmodel = "lab:some/model"', 'url = "https://host/v1"'),
+        ('[provider.vercel]\nurl = "https://host/v1"\n[llm.judge]\nmodel = "vercel:a/b"', 'use = "proxy"'),
+        ('[provider.vercel]\nregion = "eu"\n[llm.judge]\nmodel = "vercel:a/b"', "only bedrock has regions"),
     ],
 )
 def test_a_mistake_says_what_would_work(load, text, would_work):
@@ -51,17 +59,19 @@ def test_a_mistake_says_what_would_work(load, text, would_work):
 @pytest.mark.parametrize(
     ("text", "overrides"),
     [
-        (f'[endpoint.default]\nkey = "{KEY}"', {}),
-        (f'[endpoint.default]\nkey_env = "{KEY}"', {}),
-        (f'[endpoint.default]\nkey_env = ["{KEY}"]', {}),
-        (f"[endpoint.default]\nkey_env = {KEY}", {}),
-        ("", {"endpoint.default.key": KEY}),
+        (f'[provider.lab]\nkey = "{KEY}"', {}),
+        (f'[provider.lab]\nkey_env = "{KEY}"', {}),
+        (f'[provider.lab]\nkey_env = ["{KEY}"]', {}),
+        (f"[provider.lab]\nkey_env = {KEY}", {}),
+        ("", {"provider.lab.key": KEY}),
         (f'[agent.writer]\npass_env = ["{KEY}"]', {}),
         (f'[agent.writer.env]\n"{KEY}" = "x"', {}),
         (f'[agent.writer]\nenv = {{ TOKEN = ["{KEY}"] }}', {}),
         (f'[trials]\npass_env = ["{KEY}"]', {}),
         (f'[trials.options.env]\nTOKEN = "{KEY}"', {}),
-        ("", {"endpoint.default.options": KEY}),
+        ("", {"provider.lab.options": KEY}),
+        (f'[agent.writer]\nmodel = "{KEY}"', {}),
+        (f'[provider."{KEY}!"]\nurl = "https://host/v1"', {}),
     ],
 )
 def test_a_key_in_the_wrong_place_is_an_error_that_does_not_show_it(load, text, overrides):
@@ -73,10 +83,10 @@ def test_a_key_in_the_wrong_place_is_an_error_that_does_not_show_it(load, text, 
 def test_overrides_of_the_default_table_count_for_a_name_without_one_in_any_order(load):
     text = """
     [agent.default]
-    model = "a/small"
+    model = "vercel:a/small"
     options = { reasoning = { effort = "low", summary = true } }
     """
-    changes = {"agent.judge.options.reasoning.effort": "high", "agent.default.model": "b/large"}
+    changes = {"agent.judge.options.reasoning.effort": "high", "agent.default.model": "vercel:b/large"}
 
     settings = load(text, changes)
 
@@ -119,7 +129,7 @@ def test_a_plugin_that_cannot_be_made_says_why_without_showing_the_key(tmp_path,
 
     # A key read from a file often ends in a newline, which `repr` writes differently.
     with pytest.raises(SettingsError, match="bad header") as error:
-        load_plugin("endpoint", "failing_plugin:Endpoint", {"url": "http://localhost/v1", "key": f"{KEY}\n"})
+        load_plugin("provider", "failing_plugin:Endpoint", {"url": "http://localhost/v1", "key": f"{KEY}\n"})
 
     assert KEY not in "".join(traceback.format_exception(error.value))
 
@@ -127,7 +137,7 @@ def test_a_plugin_that_cannot_be_made_says_why_without_showing_the_key(tmp_path,
 def test_a_built_in_plugin_without_its_extra_says_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "minicomb.plugins.sandboxes.modal", None)  # Importing it now fails.
 
-    with pytest.raises(SettingsError, match=rf"minicomb\[modal\] @ git\+https\S+@v{version('minicomb')}"):
+    with pytest.raises(SettingsError, match=rf"minicomb\[modal\] @ git\+https\S+@{SOURCE}"):
         load_plugin("sandbox", "modal", {})
 
 

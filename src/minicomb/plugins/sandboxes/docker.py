@@ -140,12 +140,15 @@ for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}
 
 
 class DockerProvider:
-    async def create(self, spec: SandboxSpec) -> Sandbox:
+    def check(self, spec: SandboxSpec) -> None:
         if spec.reachable and not spec.network:
             raise SettingsError(
                 f"docker cannot open a closed network for {spec.reachable} alone; set `network = true`, or use another "
                 "sandbox provider, such as `modal`"
             )
+
+    async def create(self, spec: SandboxSpec) -> Sandbox:
+        self.check(spec)
         name = f"minicomb-{uuid4().hex}"
         image = name if spec.build else spec.image
         if not image:

@@ -14,6 +14,7 @@ import asyncio
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, overload
 from weakref import WeakSet
@@ -22,6 +23,8 @@ from minicomb.engine.call import Call, Reuse, Start, current_call
 from minicomb.engine.call import in_thread as in_thread
 from minicomb.engine.call import to_the_end as to_the_end
 from minicomb.engine.events import EventKind
+from minicomb.engine.plugins import spec_of as spec_of
+from minicomb.engine.preflight import check_agent
 from minicomb.errors import MinicombError, Reject, TransientError, WorkspaceBusy
 from minicomb.protocols import (
     Completion,
@@ -54,6 +57,12 @@ def variables_for(agent: AgentSettings) -> dict[str, str]:
     return {**agent.env, **{name: passed[name] for name in agent.pass_env}}
 
 
+def check_works(agent: AgentSettings, url: str) -> None:
+    """Raise `SettingsError` when the agent cannot work in its sandbox, with its model at `url`."""
+    run = current_call().run
+    check_agent(agent, replace(run.settings.provider(agent.provider), url=url), run.plugins)
+
+
 def llm_settings(name: str) -> LLMSettings:
     """What `Settings.llm` gives. The current call and those around it then depend on its model and options."""
     current_call().uses.add(f"llm.{name}")
@@ -63,7 +72,7 @@ def llm_settings(name: str) -> LLMSettings:
 @overload
 def plugin(kind: Literal["sandbox"], name: str) -> SandboxProvider: ...
 @overload
-def plugin(kind: Literal["endpoint"], name: str) -> Endpoint: ...
+def plugin(kind: Literal["provider"], name: str) -> Endpoint: ...
 @overload
 def plugin(kind: Literal["harness"], name: str) -> Harness: ...
 @overload
@@ -71,13 +80,14 @@ def plugin(kind: Literal["trials"]) -> TrialRunner: ...
 def plugin(kind, name="default"):
     """A plug-in, made once and then used for the whole run.
 
-    `name` is the settings table of a sandbox or an endpoint, and what `AgentSettings.harness` says for a harness.
+    `name` is the settings table of a sandbox, what `AgentSettings.harness` says for a harness, and what `provider` says
+    in the settings of an agent or an LLM.
     There is only one trial runner. Raise `SettingsError` when it cannot be made.
 
-    The completions of this endpoint are retried already. Nothing else is, so call it through `retrying`.
+    The completions of a provider are retried already. Nothing else is, so call it through `retrying`.
     """
     made = current_call().run.plugins.get(kind, name)
-    return _RetryingEndpoint(made) if kind == "endpoint" else made
+    return _RetryingEndpoint(made) if kind == "provider" else made
 
 
 async def saved_call[T](

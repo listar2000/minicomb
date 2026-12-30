@@ -5,10 +5,10 @@ The harness `claude-code` runs [Claude Code](https://code.claude.com/docs).
 ```toml
 [agent.default]
 harness = "claude-code"
-model = "your/model"
+model = "vercel:anthropic/claude-opus-5.5"
 ```
 
-Without a [`provider`](README.md#the-service-that-has-the-model), the [endpoint](../endpoints/README.md) has to answer Anthropic's Messages API, as Vercel AI Gateway and OpenRouter do. For [Amazon Bedrock](../endpoints/amazon-bedrock.md), write `provider = "bedrock"`.
+The [provider](../providers/README.md) is `vercel`, `bedrock`, or a [proxy](../providers/proxy.md) that also answers Anthropic's Messages API at its address, as OpenRouter does.
 
 What it has in common with the other harnesses is on [their page](README.md).
 
@@ -29,7 +29,7 @@ An agent's `options` are [Claude Code's own settings](https://code.claude.com/do
 options = { effortLevel = "high" }
 ```
 
-The record shows them, so never put a key there.
+Check their names, because Claude Code ignores one that it does not know. The record shows them, so never put a key there.
 
 ## Limits
 

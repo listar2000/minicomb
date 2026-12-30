@@ -18,7 +18,7 @@ Code searches the reports with each sentence, as a solver would. If one search i
 | Verifier | Copies out the words that prove each clue and the answer, or contradict them | `google/gemini-4-neon` | `[llm.verifier]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.verifier.model=vendor/model`.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.verifier.model=vercel:vendor/model`.
 
 ## What else you can change
 

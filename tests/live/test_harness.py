@@ -20,7 +20,8 @@ from minicomb.errors import MinicombError, TransientError
 from minicomb.pipeline.harness import HarnessChat, setup_of
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import WORKSPACE, Sandbox, SandboxProvider, SandboxSpec, TurnEvent, Usage
-from minicomb.settings import AgentSettings, EndpointSettings, SandboxSettings, Settings, load_plugin
+from minicomb.providers import ProviderSettings
+from minicomb.settings import AgentSettings, SandboxSettings, Settings, load_plugin
 from tests.live import scripted_model
 from tests.live.needs import BEDROCK, CLOUDS, SERVICES, Service, needs
 from tests.live.scripted_model import Answer, refuses, runs, says
@@ -31,7 +32,7 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI jo
 OWN = os.environ.get("MINICOMB_LIVE_HARNESS")
 IMAGE = "python:3.12-slim"
 KEY = "sk-fake-0123456789"
-KEY_NAME = "AI_GATEWAY_API_KEY"
+URL = f"http://127.0.0.1:{scripted_model.PORT}/v1"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
@@ -58,14 +59,14 @@ def name(request: pytest.FixtureRequest) -> str:
 class Scripted:
     """An agent in a sandbox without a network, where its model is a script."""
 
-    def __init__(self, name: str, sandbox: Sandbox, *, provider: str = "", model: str = "some/model") -> None:
+    def __init__(self, name: str, sandbox: Sandbox, *, use: str = "proxy", model: str = "some/model") -> None:
         self.sandbox = sandbox
         self.events: list[TurnEvent] = []
         self.name = name
         options = THINKS_HARD.get(name, {})
-        agent = AgentSettings("writer", harness=name, provider=provider, model=model, options=options)
-        endpoint = OpenAIEndpoint(f"http://127.0.0.1:{scripted_model.PORT}/v1", KEY)
-        self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, endpoint, key_name=KEY_NAME)
+        agent = AgentSettings("writer", harness=name, model=model, options=options)
+        provider = ProviderSettings("scripted", use=use, url=URL)
+        self.chat = HarnessChat(load_plugin("harness", name, {}), sandbox, agent, provider, OpenAIEndpoint(URL, KEY))
 
     async def turn(self, message: str, *answers: Answer) -> str:
         await self.sandbox.exec("cat > /model/answers.json", stdin=json.dumps(answers))
@@ -155,7 +156,7 @@ async def test_a_turn_that_failed_is_forgotten_and_one_that_was_stopped_is_not(a
 async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(agent):
     if agent.name != "pi":
         pytest.skip("only Pi looks for a model whose ID is similar")
-    similar = Scripted("pi", agent.sandbox, provider="vercel-ai-gateway", model="anthropic/claude-haiku-5")
+    similar = Scripted("pi", agent.sandbox, use="vercel", model="anthropic/claude-haiku-5")
     with pytest.raises(MinicombError, match=r"no model anthropic/claude-haiku-5 .*claude-haiku-5\.") as error:
         await similar.turn("Hello.")
     assert not isinstance(error.value, TransientError)
@@ -181,12 +182,8 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
 
     write_files(tmp_path / "items/door", {"note.txt": "The door is red.\n"})
     settings = Settings(
-        agents={
-            "writer": AgentSettings(
-                "writer", harness=name, provider=service.providers.get(name, ""), model=service.model
-            )
-        },
-        endpoints={"default": EndpointSettings(url=service.url, key_env=service.key_env)},
+        agents={"writer": AgentSettings("writer", name, service.model, service.provider.name)},
+        providers={service.provider.name: service.provider},
         sandboxes={"default": SandboxSettings(use=cloud, image="python:3.12", network=False)},
     )
     state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)

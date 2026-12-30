@@ -5,20 +5,15 @@ The trial runner `harbor` runs and grades Harbor tasks with [Harbor](https://www
 Minicomb gives Harbor a task and a solver, and gets back rewards and the files that Harbor wrote. All between the two is Harbor's work. So you can use any agent and any sandbox service that Harbor has, also those that minicomb itself does not support.
 
 ```toml
-[endpoint.default]
-url = "https://ai-gateway.vercel.sh/v1"
-key_env = "AI_GATEWAY_API_KEY"
-
 [sandbox.default]
 use = "modal"
 
 [agent.default]
-provider = "vercel-ai-gateway"
-model = "your/model"
+model = "vercel:your/model"
 
 [agent.solver]
 harness = "terminus-2"
-model = "your/model"
+model = "vercel:your/model"
 
 [trials]
 use = "harbor"
@@ -46,7 +41,7 @@ Harbor stops its sandboxes, also when you cancel a run. It can miss one that Mod
 
 ## Keys
 
-Harbor gets the key of the solver's endpoint, and only a few of your environment variables, such as `PATH`, `HOME` and `DOCKER_HOST`. `pass_env` names what else it needs, such as the key of the service where the trials run:
+Harbor gets the key of the solver's provider, and only a few of your environment variables, such as `PATH`, `HOME` and `DOCKER_HOST`. `pass_env` names what else it needs, such as the key of the service where the trials run:
 
 ```toml
 [trials]
@@ -70,22 +65,21 @@ A solver runs in an agent of Harbor, not in one of minicomb's [harnesses](harnes
 
 `terminus-2` runs on your machine and works in the task's sandbox from there, for which Harbor installs `tmux` in it. Most other Harbor agents, such as `claude-code`, are installed in that sandbox and need the key there, so the solver could read it. With `docker`, the key is then also in the list of processes of your machine while a command of the agent runs.
 
-Harbor passes the endpoint's address to its agent, and some agents want it in a form of their own. `claude-code` adds `/v1` itself, so give it an endpoint without that part:
+Harbor passes the [provider](providers/README.md)'s address to its agent, and some agents want it in a form of their own. `claude-code` adds `/v1` itself, so give it a provider without that part:
 
 ```toml
-[endpoint.claude]
+[provider.for-claude]
 url = "https://ai-gateway.vercel.sh"
 key_env = "AI_GATEWAY_API_KEY"
 
 [agent.solver]
 harness = "claude-code"
-model = "your/model"
-endpoint = "claude"
+model = "for-claude:your/model"
 ```
 
 Harbor's `pi`, which is not minicomb's harness of that name, has to know the kind of API: `options = { model_api = "openai-completions" }`.
 
-If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its endpoint. Under `[environment]`, or with the older `allow_internet = false` there, Harbor can install neither an agent nor `tmux`, so no solver gets a reward, although the task's own solution passes. Agents that write tasks like to switch the network off, so tell yours to leave it on.
+If the solver should have no network, write `network_mode = "no-network"` under `[agent]` in `task.toml`. Harbor then installs the agent first, and still lets it reach its provider. Under `[environment]`, or with the older `allow_internet = false` there, Harbor can install neither an agent nor `tmux`, so no solver gets a reward, although the task's own solution passes. Agents that write tasks like to switch the network off, so tell yours to leave it on.
 
 ## Tasks that a model grades
 

@@ -83,7 +83,7 @@ export default function (pi: ExtensionAPI) {
         if (isToolCallEventType("bash", event)) event.input.timeout ??= COMMAND_S;
     });
 
-    if (MODEL_PROVIDER) return;
+    if (MODEL_PROVIDER !== "minicomb") return;
     // Only an address, so Pi has to be told what is there.
     pi.registerProvider("minicomb", {
         baseUrl: MODEL_URL,

@@ -17,12 +17,11 @@ from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
 
-from dotenv import load_dotenv
 from rich.text import Text
 
 from minicomb.cli.data import attempt_data, history_data, run_data
 from minicomb.cli.display import display
-from minicomb.cli.doubts import doubts
+from minicomb.cli.doubts import doubts, doubts_about_models
 from minicomb.cli.output import (
     Phase,
     asked_for,
@@ -40,6 +39,7 @@ from minicomb.cli.output import (
     to_resume,
     width_here,
 )
+from minicomb.cli.providers import add_provider, describe_providers, load_keys
 from minicomb.cli.text import READABLE, as_argument, in_columns, path_here, typed
 from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.history import History
@@ -47,7 +47,7 @@ from minicomb.engine.record import Command, Record, is_record, open_record
 from minicomb.engine.runner import check_run, load_pipeline, run_pipeline
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, closest, instead
-from minicomb.settings import load_settings
+from minicomb.settings import SOURCE, load_settings
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,9 @@ class _Command:
     summary: str
     about: str
     arguments: dict[str, str]
-    """What each one is, in their order. The first one is needed."""
+    """What each one is, in their order."""
+    needed: int = 1
+    """How many of them have to be there."""
     options: dict[str, str] = field(default_factory=dict)
     """What each one does, by its flag and the name of its value, if it takes one."""
     repeated: tuple[str, ...] = ()
@@ -67,7 +69,7 @@ class _Command:
     examples: tuple[str, ...] = ()
 
 
-_DOCS = f"https://github.com/listar2000/minicomb/blob/v{version('minicomb')}/docs"
+_DOCS = f"https://github.com/listar2000/minicomb/blob/{SOURCE}/docs"
 _RECORD = "the folder that --out named"
 _ITEM = "an item's ID, which is the name of its folder"
 _GRAPH = "draw the stages of the pipeline, with how its items stand in each and how they moved"
@@ -129,6 +131,29 @@ _COMMANDS = {
             "show runs/june --json",
         ),
     ),
+    "providers": _Command(
+        usage="providers [add NAME [--url URL]]",
+        summary="see or add the services that have the models",
+        about="Show the providers that every run on this machine can use, and whether their keys are there. With add, "
+        "register one, or give another key to one that is there. It asks for the key, and does not show it. A program "
+        "can write the key to the standard input.",
+        arguments={
+            "add": "register a provider",
+            "NAME": "what you will write in front of its models, such as proxy; vercel and bedrock need only a key",
+        },
+        needed=0,
+        options={
+            "--url URL": "the address of an OpenAI-compatible API, such as https://plans.example.com/v1",
+            "--region REGION": "the AWS region, for bedrock",
+            "--use KIND": "vercel, bedrock or proxy, if the name does not say it",
+        },
+        exit_code="0, or 2 for a mistake in the command or in the providers",
+        examples=(
+            "providers",
+            "providers add vercel",
+            "providers add proxy --url https://plans.example.com/v1",
+        ),
+    ),
 }
 
 
@@ -150,7 +175,7 @@ def main(arguments: Sequence[str]) -> int:
             print_all(*_help(_COMMANDS[name]))
             return 0
         options = _parse(name, _COMMANDS[name], rest)
-        return {"run": _run, "watch": _watch, "show": _show}[name](options)
+        return {"run": _run, "watch": _watch, "show": _show, "providers": _providers}[name](options)
     except MinicombError as error:
         print_error(str(error))
         return 2
@@ -197,9 +222,9 @@ def _parse(name: str, command: _Command, arguments: Sequence[str]) -> argparse.N
             suggestion = f'did you mean "{bare[meant]}"?' if meant else instead("", flags)
             raise SettingsError(f"there is no option {word}; {suggestion}{usage}")
         raise SettingsError(f"{word or repr(word)} is one argument too many{usage}")
-    needed = next(iter(command.arguments))
-    if getattr(options, needed.lower()) is None:
-        raise SettingsError(f"{needed} is missing{usage}")
+    for needed in list(command.arguments)[: command.needed]:
+        if getattr(options, needed.lower()) is None:
+            raise SettingsError(f"{needed} is missing{usage}")
     return options
 
 
@@ -257,7 +282,7 @@ def _run(options: argparse.Namespace) -> int:
             raise SettingsError(f"--at-once {options.at_once}: expected a whole number, at least 1")
         overrides["run.at_once"] = options.at_once
     settings = load_settings(file if options.settings or file.exists() else None, overrides)
-    load_dotenv(file.parent / ".env")
+    load_keys(file.parent)
     items = Path(options.items) if options.items else None
     options.only = list(map(_id, options.only))
     try:
@@ -284,8 +309,9 @@ def _run(options: argparse.Namespace) -> int:
             with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
             go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
+    doubtful += asyncio.run(doubts_about_models(settings))
     if options.dry:
-        plan = check_run(pipeline, items, settings, out, **chosen)
+        plan = asyncio.run(check_run(pipeline, items, settings, out, **chosen))
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
             start = {"pipeline": pipeline.name, "only": options.only, "items": plan.items, "changed": plan.changed}
@@ -505,6 +531,20 @@ def _show(options: argparse.Namespace) -> int:
         print_all(*describe_item(record, phase, state, options.item, parts))
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if options.graph else None))
+    return 0
+
+
+def _providers(options: argparse.Namespace) -> int:
+    given = {"use": options.use, "url": options.url, "region": options.region}
+    if options.add is None and not any(given.values()):
+        print_all(*describe_providers(width_here()))
+        return 0
+    if options.add != "add" or options.name is None:
+        problem = f'there is no "{options.add}" for providers, only add'
+        if options.add in (None, "add"):
+            problem = "NAME is missing" if options.add else "add NAME is missing"
+        raise SettingsError(f"{problem}\n\n  minicomb providers\n  minicomb providers add NAME --url URL")
+    print_all(*add_provider(options.name, {name: value for name, value in given.items() if value}))
     return 0
 
 

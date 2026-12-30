@@ -17,7 +17,7 @@ What a check or the judge finds is the researcher's next message. The checks in 
 | Researcher | Reads the sources, saves them, and writes the idea | `deepseek/deepseek-v4.1-flash-1214` | `[agent.default]` |
 | Judge | Scores the idea: is it clear, true, hard, buildable and gradable? | the same | `[agent.default]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.default.model=vendor/model`. To give the judge its own, use `--set agent.judge.model=vendor/model`.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.default.model=vercel:vendor/model`. To give the judge its own, use `--set agent.judge.model=vercel:vendor/model`.
 
 ## What else you can change
 

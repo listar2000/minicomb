@@ -5,7 +5,7 @@ Minicomb reaches everything outside it through plug-ins, and you choose them in 
 | Kind | What it does | Built in | Write your own |
 | --- | --- | --- | --- |
 | [Harness](harnesses/README.md) | Lets a model work in a sandbox. | [`pi`](harnesses/pi.md), [`claude-code`](harnesses/claude-code.md) | [Guide](harnesses/custom.md) |
-| [Endpoint](endpoints/README.md) | Answers completion requests. | `openai`, for [Vercel AI Gateway](endpoints/vercel-ai-gateway.md), [Amazon Bedrock](endpoints/amazon-bedrock.md) and others | [Guide](endpoints/custom.md) |
+| [Endpoint](providers/README.md) | Sends an LLM's requests to a provider. | One for any OpenAI-compatible API, which [`vercel`](providers/vercel.md), [`bedrock`](providers/bedrock.md) and [`proxy`](providers/proxy.md) use | [Guide](providers/custom.md) |
 | [Sandbox provider](sandboxes/README.md) | Creates sandboxes that run commands and copy folders. | [`docker`](sandboxes/docker.md), [`modal`](sandboxes/modal.md), [`sail`](sandboxes/sail.md) | [Guide](sandboxes/custom.md) |
 | Trial runner | Runs and grades Harbor tasks. | [`harbor`](harbor.md) | `TrialRunner` in [`protocols.py`](../src/minicomb/protocols.py) |
 
@@ -18,13 +18,13 @@ A plug-in is a class with the attributes and methods of its protocol in [`protoc
 | Kind | Where you name it | What minicomb calls it with |
 | --- | --- | --- |
 | Harness | `harness` in `[agent.<name>]` | Nothing. An agent's `options` are for the program that the harness runs, and its script gets them. |
-| Endpoint | `use` in `[endpoint.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because an agent's harness gets them. |
+| Endpoint | `use` in `[provider.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because an agent's harness gets them. |
 | Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
 | Trial runner | `use` in `[trials]` | The table's `options`. If its `pass_env` names variables, also `env`, with their values. |
 
-For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` becomes `Machines(size="small")`, once in each run. Without a `url` in the settings, an endpoint gets an empty one, and without a `key_env`, its `key` is None.
+For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` becomes `Machines(size="small")`, once in each run. Without a `url` in the settings, an endpoint of your own gets an empty one, and without a `key_env`, its `key` is None.
 
-`minicomb run --dry` finds a mistake in the name of a sandbox provider, but not in that of your own endpoint, harness or trial runner. That shows only when the first item needs it.
+`minicomb run --dry` finds a mistake in the name of a sandbox provider, but not in that of your own endpoint, harness or trial runner. That shows only when the first item needs it. The same goes for settings that your plug-in cannot work with: raise `minicomb.SettingsError` for them.
 
 ## Errors and retries
 

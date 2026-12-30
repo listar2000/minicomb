@@ -20,6 +20,7 @@ from minicomb.engine.context import (
     agent_settings,
     at_end,
     changing,
+    check_works,
     emit,
     ended_by,
     in_thread,
@@ -234,7 +235,7 @@ class Agent:
 
 @dataclass(frozen=True)
 class LLM:
-    """A model called without a sandbox. The settings table `llm.<name>` says which model and endpoint."""
+    """A model called without a sandbox. The settings table `llm.<name>` says which model."""
 
     name: str
 
@@ -336,9 +337,9 @@ class _OpenAgent:
     ) -> tuple[_Reply, Workspace]:
         """The agent's reply, and the files as it leaves them."""
         if self._chat is None:
-            harness, endpoint = plugin("harness", mine.harness), plugin("endpoint", mine.endpoint)
-            key_name = settings().endpoint(mine.endpoint).key_env or ""
-            self._chat = HarnessChat(harness, sandbox, mine, endpoint, key_name=key_name)
+            provider = settings().provider(mine.provider)
+            harness, endpoint = plugin("harness", mine.harness), plugin("provider", mine.provider)
+            self._chat = HarnessChat(harness, sandbox, mine, provider, endpoint)
         limit = asyncio.timeout(mine.turn_timeout_s)
         try:
             with shown.counting():
@@ -355,12 +356,10 @@ class _OpenAgent:
         return reply, await _download(sandbox)
 
     async def _start_sandbox(self, mine: AgentSettings) -> Sandbox:
-        opening = open_agent_sandbox(
-            mine.sandbox,
-            setup=setup_of(plugin("harness", mine.harness)),
-            url=plugin("endpoint", mine.endpoint).url,
-            env=variables_for(mine),
-        )
+        url = plugin("provider", mine.provider).url
+        check_works(mine, url)
+        setup = setup_of(plugin("harness", mine.harness))
+        opening = open_agent_sandbox(mine.sandbox, setup=setup, url=url, env=variables_for(mine))
         sandbox = await self._open.enter_async_context(opening)
         for folder, files in self._reading.items():
             await sandbox.upload(files.path, f"{READING}/{folder}")
@@ -383,7 +382,7 @@ class _OpenLLM:
         messages = (*self._messages, Message("user", message))
         with _shown(self.name, mine.model) as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
-            ended = await plugin("endpoint", mine.endpoint).complete(
+            ended = await plugin("provider", mine.provider).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
                 on_text=lambda text: shown.add(TurnEvent("text", text)),
             )

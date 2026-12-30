@@ -6,15 +6,17 @@ import asyncio
 import codecs
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
-from minicomb.errors import MinicombError, SettingsError, TransientError
-from minicomb.protocols import Completion, CompletionRequest, Usage
+from minicomb.errors import MinicombError, SettingsError, TransientError, instead
+from minicomb.protocols import Completion, CompletionRequest, Message, Usage
+from minicomb.settings import LLMSettings
 
+CHECK_S = 10
 STALL_S = 5 * 60
 ANSWER_S = 60 * 60
 REASON_LENGTH = 1000
@@ -34,15 +36,50 @@ class OpenAIEndpoint:
         except httpx.InvalidURL:
             address = httpx.URL()
         if address.scheme not in ("http", "https") or not address.host:
-            raise SettingsError(f'the url of an endpoint looks like https://host/v1, but this one is "{url}"')
+            raise SettingsError(f'the url of a provider looks like https://host/v1, but this one is "{url}"')
         # The HTTP client would refuse such a key too, with an error that shows it.
         if key and not re.fullmatch("[!-~]+", key):
-            raise SettingsError("the key of an endpoint has a space, a line break or a letter that no key can have")
+            raise SettingsError("the key of a provider has a space, a line break or a letter that no key can have")
         self.url = url.rstrip("/")
         self.key = key
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         # Making this takes long enough to hold up the event loop, so the requests share it.
         self._tls = httpx.create_ssl_context()
+
+    async def doubts(self, models: Collection[str]) -> dict[str, str]:
+        """What speaks against some of `models`, by the service's own list. It is no proof, because a service may take
+        a model that is not in its list, or a key that does not open the list. One without a list gives no doubts.
+
+        Raise `SettingsError` when nothing answers.
+        """
+        try:
+            async with httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=CHECK_S) as client:
+                response = await client.get(f"{self.url}/models")
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            raise SettingsError(f"nothing answers at {self.url}: {str(error) or 'it took too long'}") from error
+        except httpx.RequestError:
+            return {}
+        if response.status_code == 401:
+            return dict.fromkeys(models, "it does not show its list of models to this key")
+        known = _models_in(response)
+        unknown = [model for model in models if known and model not in known]
+        return {model: f'it does not list the model "{model}"; {instead(model, known)}' for model in unknown}
+
+    async def check(self, llms: Collection[LLMSettings]) -> None:
+        """Raise `SettingsError` when nothing answers, or when the service refuses the model of one of `llms`. Where the
+        list leaves a doubt, ask that model for a word."""
+        doubts = await self.doubts([llm.model for llm in llms])
+        for llm in llms:
+            if llm.model not in doubts:
+                continue
+            asked = CompletionRequest(llm.model, (Message("user", "Say only: yes"),), options=llm.options)
+            try:
+                async with asyncio.timeout(CHECK_S):
+                    await self.complete(asked)
+            except (TransientError, TimeoutError):  # No mistake in the settings, and it may pass until the run asks.
+                continue
+            except MinicombError as error:
+                raise SettingsError(f"{doubts[llm.model]}\n  It says: {error}") from error
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         client = httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=httpx.Timeout(STALL_S, connect=30))
@@ -137,6 +174,13 @@ class _Answer:
         if self.finish == "content_filter":
             raise MinicombError("the service's content filter stopped the answer")
         return Completion(self.text, self.usage, cut=self.finish == "length")
+
+
+def _models_in(response: httpx.Response) -> list[str]:
+    try:
+        return [model["id"] for model in response.json()["data"]]
+    except (ValueError, LookupError, TypeError):
+        return []
 
 
 def _failure_in(chunk: Mapping[str, Any]) -> Any:

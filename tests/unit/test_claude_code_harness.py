@@ -11,11 +11,12 @@ from typing import Any
 
 import pytest
 
-from minicomb import MinicombError
+from minicomb import MinicombError, SettingsError
 from minicomb.pipeline.harness import HarnessChat
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
 from minicomb.protocols import SandboxSpec, TurnEvent, Usage
+from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox
 
@@ -130,13 +131,13 @@ class Started:
         self,
         message: str = "Look.",
         url: str = "https://birds.example/api/v1",
-        provider: str = "",
-        ends: str = "exit code 3, It broke",
+        provider: ProviderSettings | None = None,
     ) -> None:
-        agent = AgentSettings("writer", provider=provider, model="some/model", options={"effortLevel": "high"})
-        endpoint = OpenAIEndpoint(url, "sk-fake-123")
-        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, endpoint, key_name="BIRDS_KEY")
-        with pytest.raises(MinicombError, match=ends):
+        agent = AgentSettings("writer", model="some/model", options={"effortLevel": "high"})
+        provider = (provider or ProviderSettings("birds", url=url)).completed()
+        endpoint = OpenAIEndpoint(provider.url, "sk-fake-123")
+        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint)
+        with pytest.raises(MinicombError, match="exit code 3, It broke"):
             await chat.turn(message, on_event=lambda event: None)
 
     def environment(self) -> dict[str, str]:
@@ -176,13 +177,20 @@ async def test_the_program_finds_the_address_and_its_settings(started, url):
     assert "sk-fake-123" not in started.read("options")
 
 
-async def test_with_a_provider_the_program_gets_the_key_under_its_own_name_and_no_address(started):
-    await started.turn(provider="bedrock")
+async def test_on_bedrock_the_program_gets_the_region_and_the_key_and_no_address(started):
+    await started.turn(provider=ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env="LAB_KEY"))
 
     environment = started.environment()
-    assert (environment["CLAUDE_CODE_USE_BEDROCK"], environment["BIRDS_KEY"]) == ("1", "sk-fake-123")
+    assert environment["CLAUDE_CODE_USE_BEDROCK"] == "1"
+    assert (environment["AWS_BEARER_TOKEN_BEDROCK"], environment["AWS_REGION"]) == ("sk-fake-123", "eu-west-1")
     assert not {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"} & environment.keys()
 
 
-async def test_a_provider_that_claude_code_cannot_have_ends_the_turn_with_its_name(started):
-    await started.turn(provider="amazon-bedrock", ends="AMAZON-BEDROCK")
+@pytest.mark.parametrize(
+    "model", ["us.anthropic.claude-opus-5-6-v1:0", "claude-haiku-5-5", "opus", "arn:aws:bedrock:x"]
+)
+def test_on_bedrock_only_a_model_that_is_surely_of_another_company_is_refused(model):
+    bedrock = ProviderSettings("bedrock", use="bedrock")
+    ClaudeCodeHarness().check(AgentSettings(model=model), bedrock)
+    with pytest.raises(SettingsError, match="only with Claude models"):
+        ClaudeCodeHarness().check(AgentSettings(model="us.moonshotai.kimi-k3.1"), bedrock)

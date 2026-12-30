@@ -480,11 +480,11 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys, command
     assert advice in capsys.readouterr().err
 
 
-def test_a_wrong_name_is_answered_with_the_right_one(capsys):
+def test_a_wrong_name_is_answered_with_the_right_one(capsys, service):
     write("birds", "    pass\n")
     for id in ("Heron", "owl"):
         Path("items", id).mkdir(parents=True)
-    Path("minicomb.toml").write_text('[agent.writer]\nmodel = "some/model"\n')
+    Path("minicomb.toml").write_text(f'[provider.proxy]\nurl = "{service}"\n[llm.writer]\nmodel = "proxy:small"\n')
     run = ["run", "birds.py:pipe", "items/", "--out", "runs/june"]
     assert main([*run, "--only", "items/Heron/"]) == 0, "as the shell completes it"
     assert main(["show", "runs/june", "Heron/"]) == 0
@@ -616,9 +616,11 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     assert main([*command, *again]) == 0
     assert capsys.readouterr().out == before
 
-    Path("minicomb.toml").write_text('[trials.options]\nports = { "10.0.0.1" = 80 }\n')
+    Path("minicomb.toml").write_text('[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n')
     assert main(command) == 0
-    assert 'options.ports = {"10.0.0.1": 80}' in capsys.readouterr().out, "--set takes a dot for a table in a table"
+    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in capsys.readouterr().out, (
+        "--set takes a dot for a table in a table"
+    )
 
 
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
@@ -652,14 +654,13 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
 
     lacks = "note: misses.py uses {}, which the settings do not have"
     assert told(None) == ([lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"], False)
-    writer, judge = '[agent.writer]\nmodel = "a/b"\n', '[llm.judge]\nmodel = "a/b"\n'
-    assert told(writer + judge) == ([lacks.format("[endpoint.default]")], False)
-    endpoint = '[endpoint.default]\nurl = "https://example.com/v1"\n'
-    assert told(writer + judge + endpoint) == ([], True)
-    assert told(writer + 'sandbox = "big"\n' + judge + endpoint) == ([lacks.format("[sandbox.big]")], False)
+    writer, judge = '[agent.writer]\nmodel = "bird:a/b"\n', '[llm.judge]\nmodel = "bird:a/b"\n'
+    provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
+    assert told(writer + judge + provider) == ([], True)
+    assert told(writer + 'sandbox = "big"\n' + judge + provider) == ([lacks.format("[sandbox.big]")], False)
     default = writer.replace("writer", "default")
     misspelt = 'note: the settings have agent "writter", but misses.py has "writer"'
-    assert told(writer.replace("writer", "writter") + default + judge + endpoint) == ([misspelt], False)
+    assert told(writer.replace("writer", "writter") + default + judge + provider) == ([misspelt], False)
 
 
 def test_a_run_points_out_what_it_will_miss_and_starts_anyway(capsys):
@@ -668,6 +669,21 @@ def test_a_run_points_out_what_it_will_miss_and_starts_anyway(capsys):
     )
     assert main(["run", "lacks.py:pipe", "--out", "june"]) == 0
     assert "note: lacks.py uses [agent.writer]" in capsys.readouterr().err
+
+
+def test_a_run_asks_its_providers_only_while_there_is_something_to_run(service, capsys):
+    write("runs_again", "    pass\n")
+
+    def run(url: str) -> int:
+        Path("minicomb.toml").write_text(f'[provider.bird]\nurl = "{url}"\n[llm.judge]\nmodel = "bird:small"\n')
+        return main(["run", "runs_again.py:pipe", "--out", "june"])
+
+    nowhere = "http://127.0.0.1:9/v1"
+    assert run(nowhere) == 2
+    assert f"provider.bird: nothing answers at {nowhere}" in capsys.readouterr().err
+    assert not Path("june").exists()
+    assert run(service) == 0
+    assert run(nowhere) == 0, "a finished run can be looked at while its provider is down"
 
 
 def test_a_run_that_is_stopped_says_so_while_it_cleans_up():
@@ -686,10 +702,14 @@ def test_a_run_that_is_stopped_says_so_while_it_cleans_up():
     assert said == [False, True]
 
 
-def test_an_endpoint_that_cannot_work_is_found_before_anything_starts(capsys):
+def test_a_provider_that_cannot_work_is_found_before_anything_starts(capsys):
     write("asks", "    pass\n")
-    for settings, problem in (("", "https://host/v1"), ('use = "opnai"\n', "no such plug-in; use openai")):
-        Path("minicomb.toml").write_text(f"[endpoint.default]\n{settings}")
+    for settings, problem in (
+        ('url = "host/v1"', "error: provider.bird: "),
+        ('use = "prxoy"', "no such plug-in; use vercel, bedrock, proxy"),
+        ('url = "https://host/v1"\nkey_env = "NO_SUCH_KEY"', "NO_SUCH_KEY is not set"),
+    ):
+        Path("minicomb.toml").write_text(f'[agent.writer]\nmodel = "bird:a/b"\n[provider.bird]\n{settings}\n')
         assert main(["run", "asks.py:pipe", "--dry"]) == 2
         assert problem in capsys.readouterr().err
 
@@ -697,10 +717,12 @@ def test_an_endpoint_that_cannot_work_is_found_before_anything_starts(capsys):
 def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(capsys):
     write("sets", "    pass\n")
     names = "default", "writer", "judge_strict"
-    Path("minicomb.toml").write_text("".join(f'[agent.{name}]\nmodel = "some/model"\n' for name in names))
+    provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
+    agents = "".join(f'[agent.{name}]\nmodel = "bird:a/b"\n' for name in names)
+    Path("minicomb.toml").write_text(provider + agents)
 
     def notes(*names: str) -> list[str]:
-        options = [part for name in names for part in ("--set", f"agent.{name}.model=other/model")]
+        options = [part for name in names for part in ("--set", f"agent.{name}.model=bird:other/model")]
         assert main(["run", "sets.py:pipe", "--dry", *options]) == 0
         return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
 
@@ -708,6 +730,22 @@ def test_a_new_name_in_set_that_looks_misspelt_is_pointed_out_but_not_refused(ca
     assert notes("defualt") == ["note: --set makes a new table agent.defualt; did you mean agent.default?"]
     assert notes("WRITER") == ["note: --set makes a new table agent.WRITER; did you mean agent.writer?"]
     assert notes("judge_a", "judge_b", "judge", "painter", "writer", "default") == []
+
+
+def test_an_agents_model_that_its_service_does_not_list_is_pointed_out_but_not_refused(service, capsys):
+    """Claude Code, for example, takes the end off `some/model[1m]` before it asks."""
+    write("lists", "    pass\n")
+
+    def notes(url: str, model: str) -> list[str]:
+        sandbox = '[sandbox.default]\nuse = "tests.support.fakes:FakeSandboxProvider"\n'
+        agent = f'[agent.writer]\nharness = "claude-code"\nmodel = "bird:{model}"\n'
+        Path("minicomb.toml").write_text(f'[provider.bird]\nurl = "{url}"\n{sandbox}{agent}')
+        assert main(["run", "lists.py:pipe", "--dry"]) == 0
+        return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
+
+    unlisted = 'note: provider.bird: it does not list the model "smal"; did you mean "small"?'
+    assert (notes(service, "small"), notes(service, "smal")) == ([], [unlisted])
+    assert "nothing answers at http://127.0.0.1:9/v1" in notes("http://127.0.0.1:9/v1", "small")[0]
 
 
 def test_help_says_where_the_docs_are_and_what_the_exit_code_means(capsys, monkeypatch):

@@ -14,6 +14,7 @@ on:
       - src/minicomb/plugins/harnesses/**
       - src/minicomb/plugins/sandboxes/docker.py
       - src/minicomb/protocols.py
+      - src/minicomb/providers.py
       - src/minicomb/settings.py
       - tests/live/conftest.py
       - tests/live/needs.py
