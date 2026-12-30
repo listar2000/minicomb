@@ -117,12 +117,12 @@ async def test_a_provider_that_only_an_agent_uses_does_not_have_to_answer_this_m
     await check(FAR + WRITER)
 
 
-def test_an_own_harness_may_have_its_model_in_the_sandbox():
+async def test_an_own_harness_may_have_its_model_in_the_sandbox():
     agent = AgentSettings("writer", harness="my_package:Harness", model="some/model", provider="local")
     provider = ProviderSettings("local", use="proxy", url="http://localhost:8000/v1")
-    check_agent(agent, provider, Plugins(Settings()))
+    await check_agent(agent, provider, Plugins(Settings()))
     with pytest.raises(SettingsError, match="is not this machine"):
-        check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
+        await check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
 
 
 def judge(url: str, model: str) -> str:
