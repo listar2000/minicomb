@@ -12,13 +12,11 @@ import math
 import os
 import re
 import signal
-import subprocess
 import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from functools import cached_property
 from pathlib import Path
 from typing import IO
 from uuid import uuid4
@@ -122,27 +120,21 @@ class DockerProvider:
     mounts = False
     saves = False
 
-    def check(self, spec: SandboxSpec) -> None:
-        _check_network(spec)
-        cpus, problem = self._answer
-        if problem:
-            raise SettingsError(problem)
-        if spec.cpus > cpus:
-            raise SettingsError(f"docker has {cpus} CPUs, and `cpus` asks for {spec.cpus:g}")
-
-    @cached_property
-    def _answer(self) -> tuple[int, str]:
+    def __init__(self) -> None:
+        self._cpus: int | SettingsError | None = None
         """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
         for this, and later Docker may just be restarting."""
-        command = ["docker", "info", "--format", "{{.NCPU}}"]
-        try:
-            asked = subprocess.run(command, capture_output=True, text=True, timeout=ANSWER_S)
-        except FileNotFoundError:
-            return 0, NO_DOCKER
-        except subprocess.TimeoutExpired:
-            return 0, f"docker does not answer within {ANSWER_S} seconds"
-        cpus = int(asked.stdout.strip() or 0)  # Docker 26 says 0 when nothing answers it.
-        return cpus, "" if cpus else f"docker: {asked.stderr.strip()}"
+        self._asking = asyncio.Lock()
+
+    async def check(self, spec: SandboxSpec) -> None:
+        _check_network(spec)
+        async with self._asking:
+            if self._cpus is None:
+                self._cpus = await _count_cpus()
+        if isinstance(self._cpus, SettingsError):
+            raise self._cpus
+        if spec.cpus > self._cpus:
+            raise SettingsError(f"docker has {self._cpus} CPUs, and `cpus` asks for {spec.cpus:g}")
 
     async def create(self, spec: SandboxSpec) -> Sandbox:
         _check_network(spec)
@@ -318,6 +310,15 @@ def _check_network(spec: SandboxSpec) -> None:
         )
 
 
+async def _count_cpus() -> int | SettingsError:
+    try:
+        asked = await _docker("info", "--format", "{{.NCPU}}", limit_s=ANSWER_S)
+    except MinicombError as error:
+        return SettingsError(str(error))
+    # Docker 26 says 0 when nothing answers it.
+    return int(asked.stdout.strip() or 0) or SettingsError(f"docker: {asked.stderr.strip()}")
+
+
 def _check_absolute(folder: str) -> None:
     if not folder.startswith("/"):
         raise ValueError(f'the path of a folder in a sandbox has to be absolute, and "{folder}" is not')
@@ -449,7 +450,7 @@ def _end_of_log(built: ExecResult) -> str:
     log has before that may not be there."""
     log = _said(built)
     if failed := FAILED.search(log):
-        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|ERROR: ))(.*)$", log, re.MULTILINE))
+        log = "\n".join(re.findall(rf"^#{failed[1]} (?:\d+\.\d+ |(?=\[|resolve |ERROR: ))(.*)$", log, re.MULTILINE))
     return log if len(log) <= LOG_END else "...\n" + log[-LOG_END:].partition("\n")[2]
 
 

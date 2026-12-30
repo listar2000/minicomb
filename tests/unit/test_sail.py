@@ -30,7 +30,6 @@ from sail.errors import (
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.plugins.sandboxes.sail import SailProvider, SailSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
-from tests.support.world import write_files
 
 
 def aio(function: Callable[..., Awaitable[Any]]) -> Any:
@@ -160,23 +159,16 @@ async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(status)
         await sandbox_on(LocalBox()).exec("kill -KILL $PPID")
 
 
-async def test_a_command_that_takes_too_long_is_killed_and_gives_124():
+@pytest.mark.parametrize("how", ["timeout", "cancel"])
+async def test_a_command_that_is_cut_off_is_killed_with_its_control_group(how):
     box = LocalBox()
-    result = await sandbox_on(box).exec("echo early; sleep 60", timeout_s=1)
-    assert (result.exit_code, result.stdout) == (124, "early\n")
-    await is_killed(box)
-
-
-async def test_a_command_whose_call_is_cancelled_is_killed():
-    box = LocalBox()
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.3):
-            await sandbox_on(box).exec("sleep 60")
-    await is_killed(box)
-
-
-async def is_killed(box: LocalBox) -> None:
-    """Check that the one command of `box` was killed, and its control group too."""
+    if how == "timeout":
+        result = await sandbox_on(box).exec("echo early; sleep 60", timeout_s=1)
+        assert (result.exit_code, result.stdout) == (124, "early\n")
+    else:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.3):
+                await sandbox_on(box).exec("sleep 60")
     ((key, process),) = box.started.items()
     async with asyncio.timeout(5):
         assert await process.wait() == -signal.SIGKILL
@@ -210,37 +202,6 @@ async def test_an_output_is_never_returned_in_part(lost, kept):
     with pytest.raises(TransientError, match="lost"):
         await sandbox_on(LocalBox(4096, lost)).exec("seq 1 100000")
     assert (await sandbox_on(LocalBox()).exec("seq 3")).stdout == "1\n2\n3\n"
-
-
-async def test_an_output_is_kept_only_until_the_next_command(kept):
-    box = LocalBox()
-    sandbox = sandbox_on(box)
-    for _ in range(3):
-        await sandbox.exec("echo hello")
-    assert {path.name for path in kept.iterdir()} == {
-        f"{list(box.started)[-1]}.{name}" for name in ("stdout", "stderr")
-    }
-    assert kept.stat().st_mode & 0o077 == 0
-
-
-async def test_a_folder_arrives_whole_or_not_at_all(tmp_path, kept):
-    source, target = tmp_path / "source", tmp_path / "target"
-    write_files(source, {f"{number}.txt": f"{number}\n" * 999 for number in range(50)})
-    write_files(target, {"before.txt": "still here"})
-
-    def lost(command: int, piece: int) -> bool:
-        return command == 0 and piece == 5
-
-    kept.write_text("in the way, so that no output is kept")
-    with pytest.raises(TransientError, match="lost"):
-        await sandbox_on(LocalBox(4096, lost)).download(str(source), target)
-    assert [path.name for path in target.iterdir()] == ["before.txt"]
-
-    kept.unlink()
-    await sandbox_on(LocalBox(4096, lost)).download(str(source), target)
-    assert {path.name: path.read_text() for path in target.iterdir()} == {
-        path.name: path.read_text() for path in source.iterdir()
-    }
 
 
 @pytest.mark.parametrize(

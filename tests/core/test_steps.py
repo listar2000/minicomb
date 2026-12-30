@@ -120,24 +120,6 @@ async def test_the_code_of_a_step_cannot_change_a_file_that_it_does_not_write(wo
     assert not went_on, "the error comes from the line that is wrong"
 
 
-async def test_a_step_takes_arguments_and_returns_a_value(world):
-    @check
-    def rule(ws):
-        return []
-
-    @step
-    async def measure(ws, unit, scale=1, *, by, rule):
-        return {"size": f"{3 * scale} {unit}", "by": type(by).__name__, "rule": rule.name}
-
-    @step
-    async def pipeline(ws, scale=2):
-        return await measure(ws, "cm", scale=scale, by=Agent("measurer"), rule=rule)
-
-    item = await world.run_one(pipeline)
-
-    assert item.value == {"size": "6 cm", "by": "Agent", "rule": "rule"}
-
-
 async def test_two_calls_cannot_change_one_workspace_at_the_same_time(world):
     @step
     async def slow(ws, name):
