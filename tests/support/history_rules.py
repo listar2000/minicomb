@@ -143,6 +143,7 @@ TURNS = [
     Turn("W2", "what it does not see", {"a": "1", "h/x": "2"}, "rm -r *", {"h/x": "2"}, ("a",), sees=()),
     Turn("W2", "names that are no text", {ODD: "1"}, r"rm $'\xff\xfe'", {ODD: "1"}, (), [ODD]),
     Turn("W3", "new", {"a": "1"}, "mkdir n; echo -n 2 > n/x", {"a": "1"}, (), [], ["n/x"], {"n/x": "2"}),
+    Turn("W3", "in a folder made again", D, "rm -r d; mkdir d; touch d/c", D, (), ["d/a", "d/b"], ["d/c"], {"d/c": ""}),
     Turn("W3", "a link", {"a": "1"}, "ln -s a l", {"a": "1"}, (), [], ["l"], {"l": Link("a")}),
     Turn("W3", "a hidden file's name", {"h": "2"}, "echo -n 3 > h", {"h": "2"}, (), [], ["h"], {"h": "3"}, sees=()),
     Turn("W3", "a hidden folder's name", {"h/x": "2"}, "echo -n 3 > h", {"h/x": "2"}, (), [], ["h"], {"h": "3"}, ()),
@@ -269,7 +270,7 @@ async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_
     await view.close()
 
 
-@pytest.mark.parametrize("way", ["commit", "move", "close", "too long", "cancelled"])
+@pytest.mark.parametrize("way", ["commit", "close", "too long", "cancelled"])
 async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way):
     """W10: what a turn left running changes neither the commit nor what the next turn finds, and all else goes on."""
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
@@ -290,8 +291,6 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
             case "commit":
                 told = await view.view.commit(new_id())
                 files = await shared.history.files(told.commit)
-            case "move":
-                await view.view.move(at)
             case "close":
                 await view.close()
             case "too long":
@@ -609,7 +608,7 @@ async def test_a_build_notices_that_an_older_content_is_back(shared, tmp_path, b
 
 
 @pytest.mark.parametrize("out", ["out", "/memory/out"])
-@pytest.mark.parametrize("by", ["another view", "being put back", "a move in the turn"])
+@pytest.mark.parametrize("by", ["another view", "being put back"])
 async def test_a_build_notices_what_its_view_did_not_write(shared, tmp_path, by, out):
     """W8: what it built from another content stays in the view, and may be newer than what comes."""
     at, make = await commit_of(shared, {"a": "0"}, tmp_path / "given"), f"mkdir -p /memory; {build(out)}"
@@ -623,7 +622,7 @@ async def test_a_build_notices_what_its_view_did_not_write(shared, tmp_path, by,
         assert (await view.do(make)).stdout == "1"
     else:
         assert (await view.do(f"echo -n 5 > a; {make}")).stdout == "5"
-        await (view.end_turn() if by == "being put back" else view.view.move(at))
+        await view.end_turn()
         assert (await view.do(make)).stdout == "0"
     await other.close()
     await view.close()
@@ -637,8 +636,7 @@ async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
     end = await other.end_turn()
     looks = [(await view.do("stat -c %y a")).stdout]
     for to in (at, end):
-        await view.view.commit(new_id())
-        await view.view.move(to)
+        await view.move(to)
         looks.append((await view.do("stat -c %y a")).stdout)
     assert len(set(looks)) == 1, looks
     await other.close()
