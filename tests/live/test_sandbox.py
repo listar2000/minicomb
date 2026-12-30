@@ -73,6 +73,15 @@ async def test_whatever_a_command_started_is_gone_when_it_was_cut_off(sandbox, h
     assert first == second, "something still writes"
 
 
+async def test_commands_that_ended_leave_no_control_groups_behind(sandbox):
+    count = "find /sys/fs/cgroup -type d | wc -l"
+    before = (await sandbox.exec(count)).stdout
+    for _ in range(5):
+        await sandbox.exec("true")
+    await asyncio.sleep(1)
+    assert (await sandbox.exec(count)).stdout == before
+
+
 async def test_a_process_left_in_the_background_does_not_hold_up_the_call(sandbox):
     started = time.monotonic()
     result = await sandbox.exec("sleep 60 & seq 1 300000; exit 3")
