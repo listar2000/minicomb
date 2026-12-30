@@ -40,6 +40,11 @@ CANNOT_SUM_UP = line("session_compact_failed", errorMessage="Summarization faile
 SETTLES = line("agent_settled")
 
 
+def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: int = 0, written: int = 0) -> Usage:
+    in_cache = {"cache_read_tokens": read, "cache_write_tokens": written}
+    return Usage(input_tokens, output_tokens, cost_usd, **in_cache)
+
+
 async def read(printed: str) -> list[TurnEvent]:
     async def lines() -> AsyncIterator[str]:
         for line in printed.splitlines():
@@ -50,10 +55,10 @@ async def read(printed: str) -> list[TurnEvent]:
 
 async def test_a_turn_reports_text_tools_and_what_each_request_spent():
     assert await read(LOOKS + REPLIES + SETTLES) == [
-        TurnEvent("usage", usage=Usage(1000, 100, 0.25)),
+        TurnEvent("usage", usage=told(1000, 100, 0.25, read=800, written=100)),
         TurnEvent("text", "Looking."),
         TurnEvent("tool", "bash: ls"),
-        TurnEvent("usage", usage=Usage(2000, 10, 0.5)),
+        TurnEvent("usage", usage=told(2000, 10, 0.5)),
         TurnEvent("text", "One heron."),
         TurnEvent("reply", "One heron."),
     ]
@@ -62,18 +67,18 @@ async def test_a_turn_reports_text_tools_and_what_each_request_spent():
 @pytest.mark.parametrize(
     ("printed", "spent"),
     [
-        (says(HERON, spent=(9, 9, 0, 0), cost=0.5, has_price=False), [Usage(9, 9, None)]),
-        (says(HERON, spent=(9, 9, 0, 0), cost=0.0), [Usage(9, 9, None)]),
-        (says(HERON), [Usage(0, 0, None)]),
+        (says(HERON, spent=(9, 9, 0, 0), cost=0.5, has_price=False), [told(9, 9, None)]),
+        (says(HERON, spent=(9, 9, 0, 0), cost=0.0), [told(9, 9, None)]),
+        (says(HERON), [told(0, 0, None)]),
         (IS_REFUSED, []),
-        (says(HERON, stop="aborted", spent=(9, 1, 0, 0), cost=0.5), [Usage(9, 1, 0.5)]),
+        (says(HERON, stop="aborted", spent=(9, 1, 0, 0), cost=0.5), [told(9, 1, 0.5)]),
         (
             line(
                 "session_compact",
                 usage={**dict.fromkeys(("input", "output", "cacheRead", "cacheWrite"), 5)} | {"cost": {"total": 0.5}},
                 has_price=True,
             ),
-            [Usage(15, 5, 0.5)],
+            [told(15, 5, 0.5, read=5, written=5)],
         ),
     ],
     ids=["the price of another model", "no price", "no word on it", "no answer", "stopped", "a summary"],

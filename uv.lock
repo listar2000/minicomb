@@ -1042,6 +1042,19 @@ wheels = [
 ]
 
 [[package]]
+name = "genai-prices"
+version = "0.4.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx2" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bb/1f/c57708b87f6d3d888cb326042cc6fcf03bb3994633595db3b3f1840f35a5/genai_prices-0.4.2.tar.gz", hash = "sha256:0005d6a69593074e0d280c0522f8ca001d704ffe9260cead26e12d33458d4881", size = 188111, upload-time = "2026-12-28T18:06:16.98Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/53/a0/d52af25009c4badb483ee9889ac94c096b8aa1a8ccb1e1f5376f88cf5486/genai_prices-0.4.2-py3-none-any.whl", hash = "sha256:f859cb2fe83e05a666184e5c513d5aee32ba73fa47dc8c38ec256549194b05f8", size = 198547, upload-time = "2026-12-28T18:06:15.723Z" },
+]
+
+[[package]]
 name = "griffelib"
 version = "2.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1720,6 +1733,7 @@ name = "minicomb"
 version = "0.1.2.dev0"
 source = { editable = "." }
 dependencies = [
+    { name = "genai-prices" },
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "netext" },
@@ -1750,6 +1764,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "genai-prices", specifier = ">=0.4.2" },
     { name = "harbor", extras = ["modal"], marker = "extra == 'harbor'", specifier = ">=0.31" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.21" },

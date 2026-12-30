@@ -12,8 +12,8 @@ from math import inf
 from statistics import median
 from typing import NamedTuple
 
-from minicomb.engine.events import Event, ItemState, Status
-from minicomb.engine.history import History, Part, Spent
+from minicomb.engine.events import Event, ItemState, Spent, Status
+from minicomb.engine.history import History, Part
 
 type Name = tuple[str, str]
 """A step, without the pipeline's own around it, and who works there. Either can be empty."""
@@ -89,9 +89,7 @@ class Stages:
             for part in way:
                 stage = stages[_name(part)]
                 stage.parts.setdefault(id, []).append(part)
-                stage.tokens += part.tokens
-                stage.cost_usd += part.cost_usd
-                stage.some_cost_unknown |= part.some_cost_unknown
+                stage.add(part)
             _connect(stages, self._histories[id], way)
         behind: dict[Name, set[Name]] = {}
         for name, stage in reversed(stages.items()):

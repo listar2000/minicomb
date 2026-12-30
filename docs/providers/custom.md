@@ -49,7 +49,7 @@ This table can be in the `minicomb.toml` of a run or in the [file of your machin
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file.
 
-It leaves out streaming, so the page of the run shows a reply only when it is whole. It does not say what a request cost, or whether the output limit cut a reply off.
+It leaves out streaming, so the page of the run shows a reply only when it is whole. It does not say whether the output limit cut a reply off, or what a request cost, so minicomb [estimates that](README.md#what-it-costs).
 
 ## Who uses it
 

@@ -35,8 +35,7 @@ from minicomb.cli.text import (
     tokens,
     typed,
 )
-from minicomb.engine.events import ItemState, RunState, Status
-from minicomb.engine.history import Spent
+from minicomb.engine.events import ItemState, RunState, Status, total
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
@@ -214,7 +213,7 @@ def _grid(
     groups = [*([item] for item in items), *ended]
     width = max(width - 2, 1)  # A terminal may draw a character wider than expected, and it shows ^C at the end.
     times = widest((duration(item.seconds(now)) for group in groups for item in group), "time")
-    costs = widest(map(_cost, groups), "$0.00+")
+    costs = widest((cost(total(group)) for group in groups), "$0.00+")
     ids = widest((_id(group).plain for group in groups), "item")
     without = _Grid(width, 0, times, costs)
     ids = max(min(ids, without.room + 3), len("item"))
@@ -227,11 +226,6 @@ def _grid(
 
 def _id(group: Sequence[ItemState]) -> Text:
     return Text(clean(group[0].id) if len(group) == 1 else many(len(group), "item"), "bold")
-
-
-def _cost(group: Sequence[ItemState]) -> str:
-    unknown = any(item.some_cost_unknown for item in group)
-    return cost(Spent(cost_usd=sum(item.cost_usd for item in group), some_cost_unknown=unknown))
 
 
 def _names(grid: _Grid) -> Text:
@@ -267,7 +261,7 @@ def _row(
         "   ",
         pad("" if len(group) > 1 else duration(item.seconds(now)), grid.times, right=True),
         "   ",
-        pad(_cost(group or [item]), grid.costs, right=True),
+        pad(cost(total(group or [item])), grid.costs, right=True),
     )
     if not text:
         row.rstrip()
@@ -471,13 +465,17 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
     items = many(len(state.items), "item")
     title = [Text(clean(state.pipeline), "bold")]
     title += [Text(items if ended == len(state.items) else f"{ended} of {items} ended")]
-    title += [Text(duration(state.seconds(now))), Text(cost(state)), Text(f"{tokens(state.tokens)} tokens", "dim")]
-    if state.some_cost_unknown:
+    spent = state.spent
+    title += [Text(duration(state.seconds(now))), Text(cost(spent)), Text(f"{tokens(spent.tokens)} tokens", "dim")]
+    if spent.some_cost_estimated:
+        title.append(Text("≈ by public prices", "dim"))
+    if state.without_price:
+        title.append(Text(f"no public price for {', '.join(map(clean, state.without_price))}", "dim"))
+    elif spent.some_cost_unknown:
         title.append(Text("a part of the cost was not reported", "dim"))
     if last := state.last_run(now):
-        seconds, usd, unknown = last
-        spent = cost(Spent(cost_usd=usd, some_cost_unknown=unknown))
-        title.append(Text(f"{'last' if state.ended_at else 'this'} run {duration(seconds)} {spent}", "dim"))
+        seconds, spent = last
+        title.append(Text(f"{'last' if state.ended_at else 'this'} run {duration(seconds)} {cost(spent)}", "dim"))
     by_status = {status: state.count(status) for status in MARKS}
     running = [item for item in state.items.values() if item.status == "running"]
     width = max(width - 2, 1)

@@ -8,7 +8,7 @@ import re
 import shutil
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, aclosing, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Self
 
@@ -22,6 +22,7 @@ from minicomb.engine.context import (
     changing,
     check_works,
     emit,
+    emit_usage,
     ended_by,
     in_thread,
     is_in_check,
@@ -49,7 +50,7 @@ from minicomb.protocols import (
     TurnEvent,
     Usage,
 )
-from minicomb.settings import AgentSettings
+from minicomb.settings import AgentSettings, LLMSettings
 from minicomb.workspace import Workspace, new_folder, patterns_of
 
 _KEPT = f"""\
@@ -310,7 +311,7 @@ class _OpenAgent:
             raise failure
 
         with changing(self._ws):
-            with _shown(self.name, mine.model) as shown:
+            with _shown(mine) as shown:
                 reply, left = await retrying(turn)
                 shown.unfinished = reply.unfinished
             self._is_new = False
@@ -380,7 +381,7 @@ class _OpenLLM:
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
         mine = llm_settings(self.name)
         messages = (*self._messages, Message("user", message))
-        with _shown(self.name, mine.model) as shown, shown.counting():
+        with _shown(mine) as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
                 CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
@@ -401,7 +402,7 @@ class _OpenLLM:
 class _Shown:
     """What the record is told about a turn."""
 
-    agent: str
+    of: AgentSettings | LLMSettings
     unfinished: str = ""
     """What `_Reply.unfinished` says."""
     _began: bool = False
@@ -411,7 +412,7 @@ class _Shown:
         self._began = True
         if event.kind == "usage":
             self._counted = True
-            emit("usage", agent=self.agent, **asdict(event.usage))
+            emit_usage(self.of, event.usage)
         elif event.kind in ("text", "tool"):
             emit(event.kind, text=event.text)
 
@@ -425,15 +426,15 @@ class _Shown:
             ended = True
         finally:
             if not self._counted if ended else self._began:
-                emit("usage", agent=self.agent, **asdict(Usage()))
+                emit_usage(self.of, Usage())
 
 
 @contextmanager
-def _shown(name: str, model: str) -> Iterator[_Shown]:
+def _shown(of: AgentSettings | LLMSettings) -> Iterator[_Shown]:
     """Emit the events of one turn of an agent or an LLM, with all its tries: its start, what it writes and does, what
     it spent, and how it ended."""
-    emit("turn_started", agent=name, model=model)
-    shown = _Shown(name)
+    emit("turn_started", agent=of.name, model=of.model)
+    shown = _Shown(of)
     outcome, told = "done", None
     try:
         yield shown
@@ -443,7 +444,7 @@ def _shown(name: str, model: str) -> Iterator[_Shown]:
         outcome, told = ended_by(error)
         raise
     finally:
-        emit("turn_ended", agent=name, outcome=outcome, error=told)
+        emit("turn_ended", agent=of.name, outcome=outcome, error=told)
 
 
 @check

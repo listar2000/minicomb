@@ -52,6 +52,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
 | `engine/plugins.py` | Makes each plug-in of a run once, and reads the keys that the settings name. |
 | `engine/preflight.py` | Asks the plug-ins, before a run starts, whether the settings can work together. |
+| `engine/prices.py` | What tokens cost by public prices, when nobody says it. |
 | `engine/secrets.py` | Finds keys in texts and files, and replaces them. |
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
 | `engine/step.py` | Private copy, and swapping it in. |

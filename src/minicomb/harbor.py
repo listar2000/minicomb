@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from functools import partial
 from importlib.metadata import distributions
 from inspect import signature
@@ -16,6 +16,7 @@ from minicomb.engine.context import (
     Start,
     agent_settings,
     emit,
+    emit_usage,
     in_thread,
     kept_folder,
     plugin,
@@ -152,9 +153,9 @@ async def _run_trials(ws: Workspace, solver: Agent | None, name: str, times: int
         finally:
             if followed:
                 emit("trials_ended", ended=0, trials=0)
-            if solver:  # The task's own solution uses no model.
+            if settings:  # The task's own solution uses no model.
                 for usage in spent:
-                    emit("usage", agent=name, **asdict(usage))
+                    emit_usage(settings, usage)
 
     trials: list[Trial] = []
     while count := min(times - sum(trial.valid for trial in trials), times + replacements - len(trials)):

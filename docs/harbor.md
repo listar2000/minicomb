@@ -136,4 +136,4 @@ Keys in these files are replaced when Harbor has ended. If minicomb may not chan
 
 ## Cost
 
-The cost of a solver is what Harbor reports. Harbor does not know it for every agent and model, and then minicomb shows `$ ?`. It still counts the tokens. If `retry` repeated a trial, both are unknown for that `solve`, because Harbor deletes what it knew about the first try.
+The cost of a solver is what Harbor reports, and otherwise [an estimate](providers/README.md#what-it-costs). If `retry` repeated a trial, both are unknown for that `solve`, because Harbor deletes what it knew about the first try.

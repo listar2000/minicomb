@@ -349,7 +349,14 @@ def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
     output_tokens = total([step.get("n_output_tokens") for step in steps])
     if input_tokens is None or output_tokens is None:
         return None
-    return Usage(input_tokens, output_tokens, total([_cost(step) for step in steps]))
+    return Usage(
+        input_tokens,
+        output_tokens,
+        cost_usd=total([_cost(step) for step in steps]),
+        is_estimate=True,  # Harbor looks up what the company that made the model asks.
+        cache_read_tokens=sum(step.get("n_cache_tokens") or 0 for step in steps),
+        is_sum=True,
+    )
 
 
 def _cost(step: Mapping[str, Any]) -> float | None:

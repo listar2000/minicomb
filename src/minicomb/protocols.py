@@ -32,7 +32,16 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None
-    """None when nobody says what it cost, also when only a part of the cost is known."""
+    """None when nobody says what it cost, also when only a part of the cost is known. Minicomb then works it out from
+    the tokens and public prices, if there is one for the model."""
+    is_estimate: bool = False
+    """Whether `cost_usd` may differ from what the service asks, because it comes from someone else's list of prices."""
+    cache_read_tokens: int = 0
+    """How many of the `input_tokens` the service still knew from an earlier request. They cost much less."""
+    cache_write_tokens: int = 0
+    """How many of the `input_tokens` it stored for a later request. For some models they cost more."""
+    is_sum: bool = False
+    """Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one."""
 
 
 # Sandboxes

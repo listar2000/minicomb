@@ -46,4 +46,4 @@ From GPT-5.4 on, [OpenAI's own chat completions](https://developers.openai.com/a
 
 ## Cost
 
-For an LLM, minicomb shows what the service says about each request, and `$ ?` if it says nothing. CLIProxyAPI says nothing, because a request on a plan has no price. The tokens are always counted. For an agent, Pi has no price for a model at an address. Claude Code [has those of Claude models](../harnesses/claude-code.md#limits).
+If the proxy says what a request cost, as OpenRouter does, minicomb shows that for an LLM. CLIProxyAPI does not, because a request on a plan has no price. Then, and for every agent, the cost is [an estimate](README.md#what-it-costs): what the same tokens would cost through an API. It helps to compare models and roles, and is not what you pay for the plan.

@@ -66,8 +66,16 @@ def run(tmp_path, monkeypatch):
     return run
 
 
-def spent(input_tokens: int | None, output_tokens: int | None, cost_usd: float | None) -> dict[str, Any]:
-    return {"n_input_tokens": input_tokens, "n_output_tokens": output_tokens, "cost_usd": cost_usd}
+def spent(
+    input_tokens: int | None, output_tokens: int | None, cost_usd: float | None, cached: int | None = None
+) -> dict[str, Any]:
+    tokens = {"n_input_tokens": input_tokens, "n_output_tokens": output_tokens, "n_cache_tokens": cached}
+    return {**tokens, "cost_usd": cost_usd}
+
+
+def told(input_tokens: int, output_tokens: int, cost_usd: float | None, cached: int = 0) -> Usage:
+    """What a trial says about it."""
+    return Usage(input_tokens, output_tokens, cost_usd, cache_read_tokens=cached, is_estimate=True, is_sum=True)
 
 
 SPENT = spent(500, 90, 0.5)
@@ -330,14 +338,14 @@ async def test_a_task_with_a_link_that_leads_out_of_it_is_refused(run, tmp_path)
 @pytest.mark.parametrize(
     ("agent", "steps", "usage"),
     [
-        (SPENT, None, Usage(500, 90, 0.5)),
-        (spent(500, 90, None), None, Usage(500, 90, None)),
-        (spent(500, 90, 0), None, Usage(500, 90, None)),
-        (spent(0, 0, 0), None, Usage(0, 0, 0)),
+        (SPENT, None, told(500, 90, 0.5)),
+        (spent(500, 90, None), None, told(500, 90, None)),
+        (spent(500, 90, 0), None, told(500, 90, None)),
+        (spent(0, 0, 0), None, told(0, 0, 0)),
         (spent(None, None, None), None, None),
-        (None, [SPENT, spent(20, 10, 0.25)], Usage(520, 100, 0.75)),
-        (None, [SPENT, spent(20, 10, None)], Usage(520, 100, None)),
-        (None, [SPENT, spent(20, 10, 0)], Usage(520, 100, None)),
+        (None, [spent(500, 90, 0.5, cached=400), spent(20, 10, 0.25)], told(520, 100, 0.75, cached=400)),
+        (None, [SPENT, spent(20, 10, None)], told(520, 100, None)),
+        (None, [SPENT, spent(20, 10, 0)], told(520, 100, None)),
         (None, [SPENT, spent(None, None, None)], None),
     ],
     ids=[
