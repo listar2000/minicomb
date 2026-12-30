@@ -542,8 +542,9 @@ def _lay_out(view: str, now: Mapping[str, Any]) -> None:
     """Let a view show its commit in its workspace. What earlier turns left beside the commit gives way."""
     path, folder = f"{VIEWS}/{view}", f"{SHOWN}/{view}/workspace"
     old, new, left = (_shown(trees.inside(MC.tree(now[at]), now["folder"]), now) for at in ("shows", "at", "left"))
-    if now["left"]:  # What the last turn did not leave so is new to this view, and a build in it has to notice that.
-        others = {*trees.difference(left, new), *now["put_back"]} & new.keys()
+    if now["left"]:  # A build in the view has to notice each content that the last turn did not leave so.
+        same = {name for name in new.keys() & left.keys() if left[name].hash == new[name].hash}
+        others = new.keys() - same | new.keys() & {*now["put_back"]}
         new |= {name: replace(new[name], time=time.time_ns()) for name in others}
     _make_room(f"{path}/workspace/up", new, trees.folders_of(new))
     _store(f"{path}/view.json", {**now, "shows": None})  # Until this has come to its end.
