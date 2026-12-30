@@ -53,13 +53,13 @@ PLACE = "/mc"
 
 SETUP = """\
 lacks_tools() {
-    for tool in python3 ip iptables curl; do command -v $tool > /dev/null || return 0; done
+    for tool in python3 ip iptables curl fusermount3; do command -v $tool > /dev/null || return 0; done
     return 1
 }
 if lacks_tools && command -v apt-get > /dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq || exit 1
-    apt-get install -y -qq --no-install-recommends python3 iproute2 iptables curl ca-certificates || exit 1
+    apt-get install -y -qq --no-install-recommends python3 iproute2 iptables curl ca-certificates fuse3 || exit 1
 fi
 case $(uname -m) in
     x86_64) name=amd64 hash=647c77b65c8b2c43eb463eebda3959d9efc24e2aac3a8ac440dd2c75b12ec811 ;;
@@ -72,6 +72,13 @@ if ! lacks_tools; then
         https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-$name-disable-systemd || exit 1
     echo "$hash  $folder/crun.$$" | sha256sum -c > /dev/null || exit 1
     chmod +x $folder/crun.$$
+    id layerfs > /dev/null 2>&1 || useradd --system --no-create-home layerfs || exit 1
+    grep -qx user_allow_other /etc/fuse.conf || echo user_allow_other >> /etc/fuse.conf
+    if [ ! -e /opt/layerfs/current ]; then
+        curl -fsSL --retry 5 -o /tmp/layerfs.sh \\
+            https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh || exit 1
+        sh /tmp/layerfs.sh --version v2.0.1 --prefix /opt/layerfs || exit 1
+    fi
     mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
@@ -934,7 +941,7 @@ class _Machine:
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
             raise _unfit("has no Python 3.9 or newer")
         with tempfile.TemporaryDirectory() as folder:
-            for module in (Path(__file__).with_name("on_machine.py"), patterns_module.__file__):
+            for module in (*map(Path(__file__).with_name, ("on_machine.py", "layerfs.py")), patterns_module.__file__):
                 shutil.copy(module, folder)
             await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
         return await self.ask("prepare", settings=settings)
@@ -961,7 +968,7 @@ class _Machine:
                 )
             case "lost":
                 raise TransientError(answer["text"])
-            case "full":  # A new machine from the last save has room again.
+            case "full" | "dead":  # A new machine from the last save has room again, and a store that works.
                 raise SandboxEnded(answer["text"])
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
 

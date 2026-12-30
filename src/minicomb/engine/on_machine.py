@@ -4,18 +4,19 @@ calls it as root. It needs Python 3.9 and nothing that is not in the standard li
 Each call is one process, which reads what to do from its standard input and prints an answer. Any call may be killed at
 any moment and made again: whatever others can see appears by one `rename`.
 
-    /mc/commits/<id>/       one commit, which never changes
-        own/                the files that it changed
-        about.json          its parent, and a list of what it changed
+    /mc/commits/<id>        one commit, which never changes: its parent, and a list of what it changed
+    /mc/layerfs/            the files of all commits, and folders that show some of them. See `layerfs.py`
+    /mc/store/              a copy of them for the next save
     /mc/safe.json           the commits that were complete when the last save began
     /mc/views/<id>/         one view
-        workspace/files/    what it shows of its commit, each file one more name of the one in `own`
+        workspace/files/    its commit, as LayerFS shows it
+        workspace/hide/     a layer above that, which hides what the view must not see
         workspace/up/       what its turn changed
         system/up/          what it changed outside of the workspace
     /mc/run/, /mc/stage/    locks, and what is being made
 
-So making a commit costs as much as it changes, and showing one as much as there is to see. OverlayFS never writes to
-what is under a view, and nothing else here writes to a file that is in a commit.
+The program of a view works in OverlayFS and not in LayerFS, so it can do all that it can on any disk, and as fast. At
+the end of a turn, what is kept of its changes goes to LayerFS as a commit.
 
 The commands of a turn run in a box, a container that `crun` makes. When the turn ends, the box ends with everything in
 it. Nothing here looks for processes.
@@ -47,14 +48,18 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from layerfs import NOTHING, Store  # ty: ignore[import-not-found]
 from patterns import covers  # ty: ignore[import-not-found]
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 """`/mc`. This file is in `helper/` there."""
 COMMITS, VIEWS, RUN, STAGE, TRASH = (f"{TOP}/{name}" for name in ("commits", "views", "run", "stage", "trash"))
+STORE = Store(f"{TOP}/layerfs", f"{TOP}/store")
 SAFE, FIRST, SETTINGS = (f"{TOP}/{name}.json" for name in ("safe", "first", "settings"))
 CRUN = ["/usr/local/lib/minicomb/crun", "--cgroup-manager=cgroupfs", f"--root={RUN}/crun"]
 
+FEW = 20
+"""Up to this many files of a commit are copied one by one, and more of them with the whole commit."""
 MANY = 2000
 """More changed files than this are not in the answer, because the program asks for them only if it needs them."""
 PIECE = 1 << 20
@@ -125,13 +130,14 @@ def prepare(settings: str) -> dict[str, Any]:
     were complete when the save began stay."""
     _check_tools()
     safe = set(_load(SAFE) or [])
-    for folder in (VIEWS, RUN, STAGE, *(f"{COMMITS}/{id}" for id in _ids(COMMITS) if id not in safe)):
+    for folder in (VIEWS, RUN, STAGE, f"{TOP}/layerfs", *(f"{COMMITS}/{id}" for id in _ids(COMMITS) if id not in safe)):
         _discard(folder)
     for folder in (COMMITS, VIEWS, RUN, STAGE, TRASH):
         os.makedirs(folder, exist_ok=True)
     _sweep()
     if not os.path.exists(SETTINGS):
         _store(SETTINGS, settings)
+    STORE.prepare()
     try:
         _prepare_networks()
         _try_box()
@@ -174,6 +180,7 @@ def name_safe() -> dict[str, Any]:
     with _locked("safe"):  # Whoever asks again waits, so that the last list is the longest.
         with _locked("commits"):  # So none is without its parent.
             commits = _ids(COMMITS)
+        STORE.keep({_about(id)["root"] for id in commits})
         _run(["sync", "--file-system", TOP])
         _store(SAFE, commits)
         _run(["sync", SAFE, TOP])
@@ -197,32 +204,20 @@ def make(
         with open(f"{given}/{hash}", "xb") as file:
             file.write(base64.b64decode(content))
     folders = [given, *([f"{STAGE}/{uploaded}"] if uploaded else [])]
-    unused = {hash: f"{folder}/{hash}" for folder in folders for hash in _ids(folder)}
-    if any(_hash(place) != hash for hash, place in unused.items()):
+    places = {hash: f"{folder}/{hash}" for folder in folders for hash in _ids(folder)}
+    if any(_hash(place) != hash for hash, place in places.items()):
         raise Problem("lost", "a part of an upload got lost on its way")
-    places = dict(unused)
     for commit in commits:
-        files = {name: entry for name, entry in commit["changed"].items() if entry and entry[3] is None}
-        # The first file with a content gets what was given, and the others copies, also when this is asked again.
-        given_to = {name for name, entry in files.items()
-                    if name not in commit["sources"] and unused.pop(entry[0], None)}  # fmt: skip
-        with _locked(commit["id"]):
-            if os.path.exists(f"{COMMITS}/{commit['id']}"):
-                continue
-            stage, sources = _new_folder(commit["id"]), {}
-            for name, entry in files.items():
-                there, mode = commit["sources"].get(name), 0o755 if entry[2] else 0o644
-                source = _place(*there) if there else places[entry[0]]
-                if name in given_to:
-                    os.chmod(source, mode)
-                # A file has the same name in all commits. If it had two in one, a change of one would change the other.
-                elif not there or there[1] != name or stat.S_IMODE(os.lstat(source).st_mode) != mode:
-                    copy = f"{given}/copy-{uuid.uuid4().hex}"
-                    _copy(source, copy, mode)
-                    source = copy
-                sources[name] = source
-            _build(stage, commit["parent"], commit["changed"], sources)
-            _put_in_place(stage, commit["id"])
+        id, copies = commit["id"], _new_folder(uuid.uuid4().hex)
+        with _locked(id):
+            if not os.path.exists(f"{COMMITS}/{id}"):
+                sources = {name: f"{copies}/{number}" for number, name in enumerate(commit["sources"])}
+                _export({sources[name]: there for name, there in commit["sources"].items()})
+                needed = {name: entry[0] for name, entry in commit["changed"].items() if entry and entry[3] is None}
+                sources.update((name, places[hash]) for name, hash in needed.items() if name not in sources)
+                _make_commit(id, commit["parent"], commit["changed"], sources, f"{id}-new")
+            STORE.unmount(f"{id}-new")
+        _discard(copies)
     if first:
         with _locked("first"):
             _store(FIRST, first)
@@ -243,17 +238,20 @@ def everything() -> dict[str, Any]:
 
 def contents(files: Mapping[str, Sequence[str]]) -> dict[str, Any]:
     """The contents with these hashes, each of which a file of a commit has."""
+    folder = _new_folder(uuid.uuid4().hex)
+    _export({f"{folder}/{hash}": there for hash, there in files.items()})
     found = {}
-    for hash, (commit, name) in files.items():
-        with open(_place(commit, name), "rb") as file:
+    for hash in files:
+        with open(f"{folder}/{hash}", "rb") as file:
             found[hash] = base64.b64encode(file.read()).decode()
+    _discard(folder)
     return {"contents": found}
 
 
 def lay_out(files: Mapping[str, Sequence[str]], folder: str) -> dict[str, Any]:
     """The same as files in a folder in `/mc/stage`, to be downloaded. Whoever asks removes it with `discard`."""
-    _discard(f"{STAGE}/{folder}")
-    _fill(f"{STAGE}/{folder}", {hash: _place(*there) for hash, there in files.items()}, {})
+    place = _new_folder(folder)
+    _export({f"{place}/{hash}": there for hash, there in files.items()})
     return {}
 
 
@@ -265,7 +263,7 @@ def discard(folder: str) -> dict[str, Any]:
 
 @functools.lru_cache(None)
 def _about(commit: str) -> dict[str, Any]:
-    return _load(f"{COMMITS}/{commit}/about.json")
+    return _load(f"{COMMITS}/{commit}")
 
 
 def _line(commit: str | None) -> list[str]:
@@ -285,42 +283,65 @@ def _tree(commit: str | None) -> Tree:
     return {name: entry for name, entry in files.items() if entry}
 
 
-@functools.lru_cache(None)
-def _owners(commit: str | None) -> dict[str, str]:
-    """Which commit changed each file last."""
-    owners: dict[str, str] = {}
-    for each in _line(commit):
-        owners.update(dict.fromkeys(_about(each)["changed"], each))
-    return owners
+def _where(commit: str | None) -> tuple[str, str]:
+    """The project and the branch that LayerFS has for a commit."""
+    return (_about(commit)["root"], commit) if commit else NOTHING
 
 
-def _place(commit: str | None, name: str) -> str:
-    """Where a file of a commit is."""
-    return f"{COMMITS}/{_owners(commit)[name]}/own/{name}"
+def _export(files: Mapping[str, Sequence[str]]) -> None:
+    """Copy files of commits, each to the place that is its key."""
+    wanted: dict[str, dict[str, str]] = {}
+    for to, (commit, name) in files.items():
+        wanted.setdefault(commit, {})[to] = name
+    for commit, names in wanted.items():
+        if len(names) <= FEW:
+            for to, name in names.items():
+                STORE.export(*_where(commit), name, to)
+        else:
+            whole = _new_folder(uuid.uuid4().hex)
+            STORE.export(*_where(commit), "", f"{whole}/all")
+            for to, name in names.items():
+                os.link(f"{whole}/all/{name}", to, follow_symlinks=False)
+            _discard(whole)
 
 
-def _build(stage: str, parent: str | None, changed: Index, sources: Mapping[str, str]) -> None:
-    """Make a commit in the folder `stage`. `sources` says where the contents of the changed files are. What is there
-    becomes a file of the commit, so nobody may change it any more."""
-    new = {name: entry[3] for name, entry in changed.items() if entry}
-    links = {name: to for name, to in new.items() if to is not None}
-    _fill(f"{stage}/own", {name: sources[name] for name in new.keys() - links}, links)
-    _store(f"{stage}/about.json", {"parent": parent, "changed": changed})
-
-
-def _fill(folder: str, files: Mapping[str, str], links: Mapping[str, str]) -> None:
-    """Make a folder with these files, each one more name of the file or link at that place, and with new links."""
-    for name in ("", *sorted(_folders_of((*files, *links)))):
-        os.mkdir(f"{folder}/{name}")
-    for name in sorted(files):  # One folder after the other is three times as fast.
-        os.link(files[name], f"{folder}/{name}", follow_symlinks=False)
-    for name, to in links.items():
-        os.symlink(to, f"{folder}/{name}")
-
-
-def _put_in_place(stage: str, id: str) -> None:
+def _make_commit(id: str, parent: str | None, changed: Index, sources: Mapping[str, str], mount: str) -> None:
+    """Make a commit. `sources` says where the contents of the changed files are. It is made where LayerFS shows its
+    parent under the name `mount`."""
+    root = _where(parent)[0] if parent else id
+    if parent:
+        _write(STORE.mount(mount, *_where(parent)), changed, sources)
+        STORE.commit(mount, root, id)
+    else:
+        folder = _new_folder(f"{id}-files")
+        os.mkdir(f"{folder}/w")
+        _write(f"{folder}/w", changed, sources)
+        STORE.start(id, folder)
+        _discard(folder)
+    _store(f"{STAGE}/{id}.json", {"parent": parent, "root": root, "changed": changed})
     with _locked("commits"):
-        os.rename(stage, f"{COMMITS}/{id}")
+        os.rename(f"{STAGE}/{id}.json", f"{COMMITS}/{id}")
+
+
+def _write(folder: str, changed: Index, sources: Mapping[str, str]) -> None:
+    """Bring a folder from the files of one commit to those of the next. Doing it again is fine."""
+    gone = [name for name, entry in changed.items() if not entry]
+    for name in gone:
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            os.unlink(f"{folder}/{name}")
+    for name in sorted(_folders_of(gone), reverse=True):
+        with contextlib.suppress(OSError):  # Something is still in it.
+            os.rmdir(f"{folder}/{name}")
+    files = {name: entry for name, entry in sorted(changed.items()) if entry}
+    for name in sorted(_folders_of(files)):
+        os.makedirs(f"{folder}/{name}", exist_ok=True)
+    for name, entry in files.items():
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f"{folder}/{name}")
+        if entry[3] is None:
+            _copy(sources[name], f"{folder}/{name}", 0o755 if entry[2] else 0o644)
+        else:
+            os.symlink(entry[3], f"{folder}/{name}")
 
 
 def _copy(source: str, to: str, mode: int) -> None:
@@ -333,7 +354,8 @@ def _copy(source: str, to: str, mode: int) -> None:
             except OSError:  # Nothing but a hole is left.
                 break
             end = os.lseek(old.fileno(), at, os.SEEK_HOLE)
-            while at < end and (count := os.copy_file_range(old.fileno(), new.fileno(), end - at, at, at)):
+            new.seek(at)
+            while at < end and (count := os.sendfile(new.fileno(), old.fileno(), at, end - at)):
                 at += count
         new.truncate(status.st_size)
         os.fchmod(new.fileno(), mode)
@@ -357,23 +379,15 @@ def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
 def _make_view(view: str, spec: Mapping[str, Any]) -> None:
     stage = _new_folder(view)
     for folder in ("workspace", "system", *map(str, range(len(spec["reading"])))):
-        for part in ("up", "all"):
+        for part in ("up", "all", "files", "hide"):
             os.makedirs(f"{stage}/{folder}/{part}")
-    for number, (commit, folder) in enumerate(spec["reading"].values()):
-        _fill(f"{stage}/{number}/files", _files_in(commit, folder), {})
     for hidden in filter(os.path.exists, HIDDEN):
         os.makedirs(os.path.dirname(f"{stage}/system/up{hidden}"), exist_ok=True)
         os.mknod(f"{stage}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{stage}/docker")
     _new_network(view)
-    _store(f"{stage}/view.json", {**spec, "is_laid_out": False, "over": 0, "answers": {}})
+    _store(f"{stage}/view.json", {**spec, "is_laid_out": False, "mount": None, "shows": None, "over": 0, "answers": {}})
     os.rename(stage, f"{VIEWS}/{view}")
-
-
-def _files_in(commit: str | None, folder: str) -> dict[str, str]:
-    """Where each file in a folder of a commit is, by its name in that folder."""
-    top = "" if folder == "." else f"{folder}/"
-    return {name[len(top) :]: _place(commit, name) for name in _tree(commit) if name.startswith(top)}
 
 
 def move(view: str, to: str, box: int) -> dict[str, Any]:
@@ -393,6 +407,9 @@ def close(view: str) -> dict[str, Any]:
         if now:
             _run([*CRUN, "delete", "--force", view])
             _end_network(view)
+            for name in _ids(STORE.mounts):
+                if name.startswith(view):
+                    STORE.unmount(name)
             _discard(f"{VIEWS}/{view}")
             _sweep()
     return {}
@@ -448,8 +465,7 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[bytes]) -
     changed.update({top + name: None for name in gone if name not in outside and name not in kept})
     sources = {top + name: source for name, (_, source, _) in kept.items() if top + name in changed}
     if changed:
-        _build(stage, now["at"], changed, _own(sources, changed, f"{stage}/clean"))
-        shutil.rmtree(f"{stage}/clean")
+        _store(f"{stage}/made.json", [now["at"], changed, sources])
     answer = {
         "commit": id if changed else now["at"],
         "changed": _names([name[len(top) :] for name in changed]),
@@ -473,9 +489,10 @@ def _finish_commit(view: str) -> None:
     now = _load(f"{path}/view.json")
     if id not in now["answers"]:  # Else it was killed after that, and what is there now is of a later turn.
         if answer["commit"] == id and not os.path.exists(f"{COMMITS}/{id}"):
-            _put_in_place(f"{STAGE}/{id}", id)
+            _make_commit(id, *_load(f"{STAGE}/{id}/made.json"), now["mount"])
         _leave_only(f"{path}/workspace/up", decision["beside"])
-        _store(f"{path}/view.json", {**now, "at": answer["commit"], "is_laid_out": False, "answers": {id: answer}})
+        at = dict.fromkeys(("at", "shows"), id) if answer["commit"] == id else {}
+        _store(f"{path}/view.json", {**now, "is_laid_out": False, "answers": {id: answer}, **at})
     os.unlink(f"{path}/decision.json")
     _discard(f"{STAGE}/{id}")
     _sweep()
@@ -548,25 +565,6 @@ def _replace(source: str, to: str, key: bytes) -> None:
         new.write(rest)
 
 
-def _own(sources: Mapping[str, str], changed: Index, copies: str) -> dict[str, str]:
-    """The same `sources`, fit to be files of a commit. A file with more than one name is copied, because whoever
-    changes it under one name would change it under the others."""
-    own = dict(sources)
-    for number, (name, source) in enumerate(sources.items()):
-        entry, status = changed[name], os.lstat(source)
-        if not entry or entry[3] is not None:
-            continue
-        mode = 0o755 if status.st_mode & 0o100 else 0o644
-        if status.st_nlink > 1:
-            own[name] = f"{copies}/own-{number}"
-            _copy(source, own[name], mode)
-        else:
-            os.chown(source, 0, 0)
-            os.chmod(source, mode)
-            _forget_attributes(source)
-    return own
-
-
 def _leave_only(folder: str, names: Sequence[str]) -> None:
     """Remove everything from what a view changed, but not these files and the folders on the way to them."""
     if not names:
@@ -627,6 +625,7 @@ def run(view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float 
     waiting.register(os.pidfd_open(joined.pid), select.POLLIN)
     if waiting.poll(None if timeout_s is None else max(timeout_s, 0) * 1000):
         code = joined.wait()
+        _check_store(view)
         return {"exit_code": code if code >= 0 else 128 - code, "is_over": False}
     stop(view, box)
     joined.wait()
@@ -644,7 +643,15 @@ def _end(view: str, box: int) -> None:
     now = _load(f"{VIEWS}/{view}/view.json")
     if now and box > now["over"]:
         _run([*CRUN, "delete", "--force", view])
+        _check_store(view)
         _store(f"{VIEWS}/{view}/view.json", {**now, "over": box})
+
+
+def _check_store(view: str) -> None:
+    """Without LayerFS, a program finds none of its files, and what it says is worth nothing."""
+    mount = (_load(f"{VIEWS}/{view}/view.json") or {}).get("mount")
+    if mount and not STORE.is_alive(mount):
+        raise Problem("dead", "LayerFS has ended")
 
 
 def _end_turn(view: str, box: int) -> None:
@@ -666,11 +673,18 @@ def _start(view: str, box: int) -> None:
     now = _load(f"{path}/view.json")
     if not now["is_laid_out"]:
         _lay_out(f"{path}/workspace", now)
-    _store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True})
+    mount = now["mount"] if now["mount"] and now["shows"] == now["at"] else f"{view}-{box}"
+    files = {"workspace": f"{STORE.mount(mount, *_where(now['at']))}/{now['folder']}"}
+    _store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True, "mount": mount, "shows": now["at"]})
+    if now["mount"] not in (None, mount):
+        STORE.unmount(now["mount"])
+    for number, (commit, folder) in enumerate(now["reading"].values()):
+        files[str(number)] = f"{STORE.mount(f'{view}-reading-{number}', *_where(commit))}/{folder}"
     shown = {"/workspace": "workspace", **{f"/reading/{name}": str(n) for n, name in enumerate(now["reading"])}}
     commands = [
         _overlay(f"{path}/system", "/"),
-        *(_overlay(f"{path}/{folder}", f"{path}/{folder}/files") for folder in shown.values()),
+        *(["mount", "--bind", it, f"{path}/{to}/files"] for to, it in files.items() if os.path.isdir(it)),
+        *(_overlay(f"{path}/{to}", "hide:files") for to in files),
     ]
     commands += [[*CRUN, "run", "--detach", f"--bundle={path}", view]]
     folders = {place: f"{path}/{folder}/all" for place, folder in shown.items()}
@@ -696,14 +710,14 @@ sed 's/^/+/; s/ / +/g' cgroup.controllers > cgroup.subtree_control"""
 
 
 def _overlay(place: str, files: str) -> list[str]:
-    """How to mount the folder `files` at `all` in the folder `place`. What is changed goes to `up` there."""
+    """How to mount the folders `files` at `all` in the folder `place`. What is changed goes to `up` there."""
     shutil.rmtree(f"{place}/work", ignore_errors=True)
     os.mkdir(f"{place}/work")
     # No feature that would leave something else than files in `up`. Nothing has to be on the disk before a save, so a
     # program that waits for the disk need not.
     options = "redirect_dir=off,metacopy=off,index=off,volatile"
     options += f",lowerdir={files},upperdir={place}/up,workdir={place}/work"
-    return ["mount", "-t", "overlay", "-o", options, "overlay", f"{place}/all"]
+    return ["env", "-C", place, "mount", "-t", "overlay", "-o", options, "overlay", f"{place}/all"]
 
 
 def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict[str, Any]:
@@ -764,13 +778,18 @@ def _process(command: Sequence[str], cwd: str, env: Mapping[str, str], privilege
 
 
 def _lay_out(workspace: str, now: Mapping[str, Any]) -> None:
-    """Put what a view shows of its commit under its workspace. What earlier turns left beside the commit gives way."""
-    files = _files_in(now["at"], now["folder"])
+    """Hide what a view must not see of its commit. What earlier turns left beside the commit gives way."""
+    top = "" if now["folder"] == "." else f"{now['folder']}/"
+    files = {name[len(top) :] for name in _tree(now["at"]) if name.startswith(top)}
     shown = _shown(files, now)
-    _make_room(f"{workspace}/up", shown, _folders_of(shown))
-    _discard(f"{workspace}/files")
+    folders = _folders_of(shown)
+    _make_room(f"{workspace}/up", shown, folders)
+    _discard(f"{workspace}/hide")
     _sweep()
-    _fill(f"{workspace}/files", {name: files[name] for name in shown}, {})
+    os.mkdir(f"{workspace}/hide")
+    for name in {next(way for way in (*_around(name), name) if way not in folders) for name in files - shown}:
+        os.makedirs(os.path.dirname(f"{workspace}/hide/{name}"), exist_ok=True)
+        os.mknod(f"{workspace}/hide/{name}", stat.S_IFCHR, 0)
 
 
 def _make_room(folder: str, shown: Collection[str], folders: Collection[str]) -> None:

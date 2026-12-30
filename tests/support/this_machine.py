@@ -30,7 +30,7 @@ from tests.support.box import Box
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 layers.QUIET_S = layers.SAVE_PAUSE = 0
 """Tests take a machine away right after a turn, and here a save holds nothing up."""
-SAVED = ("commits", "safe.json", "first.json", "settings.json")
+SAVED = ("commits", "store", "safe.json", "first.json", "settings.json")
 
 
 def is_ready() -> bool:
@@ -41,7 +41,7 @@ def is_ready() -> bool:
         raise RuntimeError("MINICOMB_THROWAWAY=1 needs root")
     with Path("/run/minicomb-tests").open("w") as lock:  # Several runs of pytest may begin at once.
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not Path("/usr/local/lib/minicomb/crun").exists():
+        if not all(map(os.path.exists, ("/opt/layerfs/current", "/usr/local/lib/minicomb/crun"))):
             subprocess.run(["bash", "-c", layers.SETUP], check=True)
     return True
 
@@ -59,6 +59,8 @@ class ThisMachine:
             raise SaveGone(f"there is no save {spec.saved}")
         sandbox = OneFolder(self._folder / uuid4().hex, self._folder / "saves", spec.env)
         sandbox.place.mkdir(parents=True)
+        for folder in sandbox.place.parents:  # LayerFS has a user of its own.
+            folder.chmod(folder.stat().st_mode | 0o011)
         if spec.saved:
             await _run("cp", "-a", f"{self._folder}/saves/{spec.saved}/.", str(sandbox.place))
         self._running[sandbox.id] = sandbox
