@@ -8,7 +8,8 @@ does not prove that, and one item may ask for something that no other does. So m
 from __future__ import annotations
 
 import asyncio
-from functools import partial
+import time
+from typing import Any
 
 from minicomb.engine.call import Call, Run
 from minicomb.engine.context import model_behind, retrying
@@ -55,14 +56,22 @@ class Starts:
 
     async def _outage(self, of: AgentSettings | LLMSettings, item: ItemWriter) -> str | None:
         """What the provider says if it answers nobody."""
-        outage = getattr(self._run.plugins.get("provider", of.provider), "outage", None)
-        if outage is None:  # A plug-in of someone's own need not have it.
-            return None
-        options = of.options if isinstance(of, LLMSettings) else {}  # Those of an agent are for its harness.
+        began = time.monotonic()
+
+        async def ask() -> str | None:
+            provider: Any = self._run.plugins.get("provider", of.provider)
+            is_agent = isinstance(of, AgentSettings)
+            try:  # The options of an agent are for its harness.
+                return await provider.outage(of.model, {} if is_agent else of.options, from_sandbox=is_agent)
+            except TransientError:
+                if self._run.answered.get((of.provider, of.model), 0) > began:
+                    return None  # It is slow or busy, and does answer.
+                raise
+
         try:
             async with Call(self._run, item).running():
-                return await retrying(partial(outage, of.model, options))
+                return await retrying(ask)
         except TransientError as error:
             return str(error)
-        except Exception:  # An answer that nobody can read proves nothing.
+        except Exception:  # A provider of someone's own need not have `outage`. Nothing here may end the other items.
             return None

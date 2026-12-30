@@ -18,8 +18,6 @@ from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import LLMSettings
 
 CHECK_S = 10
-WORD_S = 60
-"""How long a model gets for one word, when the question is whether it answers at all. Some think first."""
 LONG_WAIT_S = 10 * 60
 """When a service says to come back later than this, trying again now is no use."""
 STALL_S = 5 * 60
@@ -86,20 +84,24 @@ class OpenAIEndpoint:
                 said = " ".join(str(error).split())  # The command line prints an indented line as a command.
                 raise SettingsError(f"{doubts[llm.model]}\nIt says: {said}") from error
 
-    async def outage(self, model: str, options: Mapping[str, Any]) -> str | None:
+    async def outage(self, model: str, options: Mapping[str, Any], *, from_sandbox: bool) -> str | None:
         """What the service says if it refuses everyone who asks `model`, for example because a plan is used up. None if
         the model answers, or if what is wrong may be about this one request.
 
-        Raise `TransientError` when it may just be a bad moment.
+        Raise `TransientError` when it may just be a bad moment. With `from_sandbox`, the question is whether the model
+        answers someone in a sandbox. That one may reach an address that this machine does not, so then a connection
+        that fails here proves nothing.
         """
         try:
-            async with asyncio.timeout(WORD_S):
+            async with asyncio.timeout(STALL_S):
                 await self._word(model, options)
         except TimeoutError as error:
-            raise TransientError(f"{self.url} gave no answer within {WORD_S} seconds") from error
+            raise TransientError(f"{self.url} gave no answer within {STALL_S} seconds") from error
         except _Closed as error:
             return str(error)
-        except TransientError:
+        except TransientError as error:
+            if from_sandbox and isinstance(error.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+                return None
             raise
         except MinicombError:
             return None

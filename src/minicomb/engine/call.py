@@ -56,6 +56,8 @@ class Run:
     """Whether the items are being cancelled, so that none of them has ended."""
     turns: Iterator[int] = field(default_factory=lambda: count(1))
     """The numbers for `Event.turn`."""
+    answered: dict[tuple[str, str], float] = field(default_factory=dict)
+    """When someone last said what an answer took, by `time.monotonic`, for each provider and model."""
 
     def publish(
         self,

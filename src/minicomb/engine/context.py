@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, overload
-from weakref import WeakKeyDictionary, WeakSet
+from weakref import WeakSet
 
 from minicomb.engine.call import Call, Reuse, Start, current_call
 from minicomb.engine.call import in_thread as in_thread
@@ -233,6 +234,8 @@ def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
         cost_usd=cost_usd,
         estimated=is_estimate,
     )
+    if usage.output_tokens:
+        current_call().run.answered[agent.provider, agent.model] = time.monotonic()
 
 
 def ended_by(error: BaseException) -> tuple[str, str | None]:
@@ -279,19 +282,19 @@ def at_work(of: AgentSettings | LLMSettings | None) -> Iterator[None]:
         yield
     except MinicombError as error:
         if of and not isinstance(error, Reject):
-            _at_work.setdefault(error, of)
+            vars(error).setdefault(_AT_WORK, of)  # An error of someone's own may have no hash, or be frozen.
         raise
 
 
-_at_work: WeakKeyDictionary[MinicombError, AgentSettings | LLMSettings] = WeakKeyDictionary()
+_AT_WORK = "_minicomb_at_work"
 
 
 def model_behind(error: BaseException) -> AgentSettings | LLMSettings | None:
     """Whose model was at work when `error` was raised, or an error that led to it."""
     left, seen = [error], {id(error)}
     for error in left:
-        if isinstance(error, MinicombError) and error in _at_work:
-            return _at_work[error]
+        if _AT_WORK in vars(error):
+            return vars(error)[_AT_WORK]
         for other in (error.__cause__, error.__context__):
             if other and id(other) not in seen:
                 seen.add(id(other))

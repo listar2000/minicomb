@@ -3,11 +3,12 @@
 import asyncio
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
-from minicomb import LLM, Agent, MinicombError, Reject, TransientError, step
+from minicomb import LLM, Agent, MinicombError, Reject, SettingsError, TransientError, step
 from minicomb.cli import main
 from minicomb.cli.display import display
 from minicomb.engine.events import fold
@@ -18,21 +19,28 @@ from tests.support.fakes import FakeEndpoint
 ITEMS: dict[str, dict[str, Any]] = {name: {} for name in ("adder", "bee", "crab", "dove", "eel")}
 USED_UP = "HTTP 429, come back in 2:00:00: the plan is used up"
 
-type Asked = list[tuple[str, Mapping[str, Any]]]
+type Answer = str | Exception | None
+type Asked = list[tuple[str, Mapping[str, Any], bool]]
 
 
 @pytest.fixture
 def outage(monkeypatch) -> Callable[..., Asked]:
-    """Say what the provider answers when minicomb asks it for a word, in order, and get what it was asked."""
+    """Say what the provider answers when minicomb asks it for a word, in order, and get what it was asked. An event in
+    front of an answer is waited for first."""
 
-    def script(*answers: str | Exception | None) -> Asked:
+    def script(*answers: Answer | tuple[asyncio.Event, Answer]) -> Asked:
         asked: Asked = []
         left = list(answers)
 
-        async def outage(self: FakeEndpoint, model: str, options: Mapping[str, Any]) -> str | None:
-            asked.append((model, options))
+        async def outage(
+            self: FakeEndpoint, model: str, options: Mapping[str, Any], *, from_sandbox: bool
+        ) -> str | None:
+            asked.append((model, options, from_sandbox))
             await asyncio.sleep(0)
             answer = left.pop(0)
+            if isinstance(answer, tuple):
+                event, answer = answer
+                await event.wait()
             if isinstance(answer, Exception):
                 raise answer
             return answer
@@ -56,7 +64,7 @@ async def test_no_more_items_start_and_the_same_command_goes_on(world, outage, c
     first = await world.run(ask_once, ITEMS)
 
     assert {id: item.status for id, item in first.items()} == {"adder": "done", "bee": "failed"}
-    assert asked == [("judge/1", {"effort": "low"})]
+    assert asked == [("judge/1", {"effort": "low"}, False)]
     assert world.state.provider_down == {"provider": "fake", "model": "judge/1", "error": USED_UP}
     assert world.state.count("waiting") == 3
     assert main(["show", str(world.out)]) == 0
@@ -106,16 +114,19 @@ async def test_a_failure_that_is_about_one_item_does_not_stop_the_others(world, 
 
 
 async def test_no_item_starts_while_the_provider_is_asked_and_its_retries_can_be_seen(world, outage):
-    outage(TransientError("HTTP 503"), TransientError("HTTP 503"), None)
+    bee_goes_on, bee_ended = asyncio.Event(), asyncio.Event()
+    outage(TransientError("HTTP 503"), TransientError("HTTP 503"), (bee_ended, None))
     world.limits["at_once"] = 2
-    world.llm("judge", [MinicombError("HTTP 400"), *["Yes."] * 4])
-    bee_goes_on = asyncio.Event()
+    world.llm("judge", [MinicombError("HTTP 400"), *["Yes."] * 3])
+    world.llm("editor", ["Yes."])
 
     @step
     async def pipeline(ws):
         if ws.exists("slow.md"):
             await bee_goes_on.wait()
-        await LLM("judge").ask("Is it good?")
+            await LLM("editor").ask("Is it good?")
+        else:
+            await LLM("judge").ask("Is it good?")
 
     seen: list[tuple[str, str | None]] = []
 
@@ -123,12 +134,98 @@ async def test_no_item_starts_while_the_provider_is_asked_and_its_retries_can_be
         seen.append((event.kind, event.item))
         if event.kind == "retry_started":
             bee_goes_on.set()
+        if (event.kind, event.item) == ("item_ended", "bee"):
+            asyncio.get_running_loop().call_later(0.05, bee_ended.set)
 
     await world.run(pipeline, {**ITEMS, "bee": {"slow.md": ""}}, on_event=on_event)
 
     assert seen.count(("retry_started", "adder")) == 2
     assert seen.index(("item_started", "crab")) > seen.index(("retry_ended", "adder"))
     assert world.state.count("done") == 4
+
+
+async def test_a_model_that_answers_others_meanwhile_is_not_down(world, outage):
+    """It is slow or busy, so the question of a word may have to wait for longer than anyone can."""
+    others_were_answered = asyncio.Event()
+    asked = outage((others_were_answered, TransientError("no answer")))
+    world.limits |= {"at_once": 2, "retries": 0}
+    world.llm("judge", [MinicombError("HTTP 400"), *["Yes."] * 4])
+
+    @step
+    async def pipeline(ws):
+        if ws.exists("slow.md"):
+            while not asked:
+                await asyncio.sleep(0)
+        await LLM("judge").ask("Is it good?")
+        others_were_answered.set()
+
+    items = await world.run(pipeline, {**ITEMS, "bee": {"slow.md": ""}})
+
+    assert [item.status for item in items.values()] == ["failed", *["done"] * 4]
+
+
+async def test_several_items_that_fail_at_once_ask_each_model_once_and_the_next_waits_for_all(world, outage):
+    soon, later = asyncio.Event(), asyncio.Event()
+    asked = outage((soon, None), (later, USED_UP))
+    world.limits["at_once"] = 4
+    world.llm("judge", [MinicombError("HTTP 400")] * 2 + ["Yes."])
+    world.llm("editor", [MinicombError("HTTP 400")] * 2)
+    all_four = asyncio.Barrier(4)
+
+    @step
+    async def pipeline(ws):
+        await all_four.wait()
+        asyncio.get_running_loop().call_later(0.05, soon.set)
+        asyncio.get_running_loop().call_later(0.1, later.set)
+        await LLM("editor" if ws.exists("editor.md") else "judge").ask("Is it good?")
+
+    items = {"adder": {}, "bee": {}, "crab": {"editor.md": ""}, "dove": {"editor.md": ""}, "eel": {}}
+
+    assert "eel" not in await world.run(pipeline, items)
+    assert sorted(model for model, *_ in asked) == ["editor/1", "judge/1"]
+
+
+@dataclass
+class NoSources(MinicombError):
+    """An error that has no hash, because it can be compared."""
+
+    where: str
+
+
+async def test_the_model_is_found_behind_the_error_of_the_pipeline(world, outage):
+    asked = outage(USED_UP)
+    world.limits["at_once"] = 1
+    world.llm("judge", [MinicombError(USED_UP)])
+
+    @step
+    async def pipeline(ws):
+        try:
+            await LLM("judge").ask("Is it good?")
+        except MinicombError as error:
+            raise NoSources("the web") from error
+
+    assert list(await world.run(pipeline, ITEMS)) == ["adder"]
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("fault", [None, SettingsError("no account"), TypeError("a bug")])
+async def test_a_provider_that_cannot_be_asked_fails_only_the_item(world, monkeypatch, fault):
+    """One of someone's own, for example."""
+    world.limits["at_once"] = 1
+    world.agent("writer", [NoSources("the web")] * len(ITEMS))
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    if fault:
+
+        async def outage(*_: Any, **__: Any) -> None:
+            raise fault
+
+        monkeypatch.setattr(FakeEndpoint, "outage", outage, raising=False)
+    assert {item.status for item in (await world.run(pipeline, ITEMS)).values()} == {"failed"}
+    assert len(world.outcomes()) == len(ITEMS)
 
 
 async def test_a_provider_that_stays_unreachable_ends_the_run(world, outage):
@@ -154,7 +251,7 @@ async def test_the_provider_of_an_agent_and_of_a_solver_is_asked_too(world, outa
 
     asked = outage(USED_UP)
     assert list(await world.run(write, ITEMS)) == ["adder"]
-    assert asked == [("writer/1", {})], "what an agent's options say is for its harness"
+    assert asked == [("writer/1", {}, True)], "what an agent's options say is for its harness"
 
     @step
     async def try_it(ws):
@@ -164,7 +261,7 @@ async def test_the_provider_of_an_agent_and_of_a_solver_is_asked_too(world, outa
     world.out = world.folder / "another"
     asked = outage(USED_UP)
     assert list(await world.run(try_it, ITEMS)) == ["adder"]
-    assert asked == [("solver/1", {})]
+    assert asked == [("solver/1", {}, True)]
 
 
 async def test_nobody_is_asked_when_it_would_change_nothing(world, outage):

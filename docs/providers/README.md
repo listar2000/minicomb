@@ -93,7 +93,13 @@ back in 1:57:32: The usage limit has been reached
 
 The same command goes on with them later, and tries again what failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
 
-A [provider of your own](custom.md) is not asked, so with it the other items still start.
+The run also goes on in these cases, because the provider may be fine:
+
+- The model answered somebody else in the run meanwhile. Then it is only slow or busy.
+- An agent or a solver failed, and minicomb cannot connect to the service from your machine. Their sandbox may reach an address that your machine does not.
+- It is a [provider of your own](custom.md). Minicomb does not ask it.
+
+What the one word costs is next to nothing, and is not counted.
 
 ## What it costs
 
