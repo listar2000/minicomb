@@ -1000,3 +1000,24 @@ async def test_a_large_file_is_written_without_holding_up_the_others(world, monk
         return len(await ws.read("large.txt"))
 
     assert (await world.run_one(pipeline)).value == 1_500_000
+
+
+class SolverOfHarbor:
+    def __init__(self, logs_dir):
+        self.logs_dir = logs_dir
+
+    async def run(self):
+        """Harbor's agents have this as a method."""
+
+
+async def test_a_solver_that_only_harbor_can_make_stops_no_agent(world):
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("solver", harness=f"{__name__}:SolverOfHarbor")
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    item = await world.run_one(pipeline)
+
+    assert (item.status, item.files) == ("done", {"page.md": "Rain."}), item.reason
