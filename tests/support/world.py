@@ -10,7 +10,7 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
         world.agent("writer", writer)
         world.llm("editor", [{"ok": True}])   # replies in order, or a function of the CompletionRequest
 
-        @step                                 # inside the test, because `@step` raises until minicomb exists
+        @step
         async def pipeline(ws):
             await Agent("writer").work(ws, "Write plan.md.")
 
@@ -19,8 +19,9 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
         assert item.files["plan.md"] == "Swim."
         assert len(world.turns("writer")) == 1
 
-`world.run` does the same for several items. Calling either again resumes the run. The `world` fixture is in
-`tests/conftest.py`.
+`world.run` does the same for several items. Calling either again resumes the run. `world.in_step` is for a test that
+needs only a workspace. The `world` fixture is in `tests/conftest.py`, and the core suite has one for each kind of
+history, in `tests/core/conftest.py`.
 """
 
 from __future__ import annotations
@@ -28,11 +29,12 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from minicomb import step
 from minicomb.engine.events import RunState
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.step import Step
@@ -49,12 +51,15 @@ from minicomb.settings import (
 from tests.support import fakes
 from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
 
+if TYPE_CHECKING:
+    from tests.support.machine import FakeMachine
+
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
 KEY = "sk-fake-0123456789abcdef"
 
 type Files = Mapping[str, Any]
-"""The files of a folder by name. A value that is not text or bytes is written as JSON."""
+"""The files of a folder by name. A `Path` is where a link leads, and what is neither that, text nor bytes is JSON."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +71,9 @@ class Outcome:
     problems: list[str]
     value: Any
     files: dict[str, str]
-    """The text of every file in the item's workspace."""
+    """The text of every file that the item delivered, or if it is not done, of what its pipeline had when it ended."""
+    last_attempt: dict[str, str]
+    """The text of every file that the loop which ended the item had."""
 
 
 class World:
@@ -76,6 +83,8 @@ class World:
         self.folder = folder
         self.out = folder / "record"
         self.items = folder / "items"
+        self.history = "copies"
+        """`machine` if whoever made this world has put `tests.support.machine` in place."""
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
@@ -91,6 +100,11 @@ class World:
         """What the last run returned."""
         self.endpoints: list[FakeEndpoint] = []
         """Every endpoint made so far."""
+        self.machines: list[FakeMachine] = []
+        """Every machine so far, if this world keeps the histories on machines."""
+        self.may_save = asyncio.Event()
+        """While a test has cleared it, no machine gets a save finished."""
+        self.may_save.set()
         self._agents: dict[str, AgentSettings] = {}
         self._llms: dict[str, LLMSettings] = {}
         self._scripts: dict[str, Script] = {}
@@ -158,6 +172,24 @@ class World:
         """Run a pipeline for one item, whose ID is `item`."""
         return (await self.run(pipeline, {"item": files or {}}, **options))["item"]
 
+    async def in_step(self, use: Callable[[Any], Awaitable[Any]], files: Files | None = None) -> Outcome:
+        """Run `use(ws)` as the only step of an item. An error in it is raised here too, so a test can assert in it."""
+        errors = []
+
+        @step
+        async def pipeline(ws):
+            try:
+                await use(ws)
+            except Exception as error:
+                errors.append(error)
+                raise
+
+        item = await self.run_one(pipeline, files)
+        for error in errors:
+            raise error
+        assert item.status == "done", item.reason
+        return item
+
     async def start(
         self, pipeline: Step, items: Mapping[str, Files], *, until: asyncio.Event
     ) -> asyncio.Task[dict[str, Outcome]]:
@@ -181,13 +213,27 @@ class World:
         self._interruption = None
         assert run.cancelled()
 
+    def lose_machines(self) -> None:
+        """End every sandbox without a warning, as a platform may, and with them the machines that hold histories.
+
+        A script that calls this should return, so that minicomb finds out."""
+        for machine in self.machines:
+            machine.lose()
+        for sandbox in self.sandboxes:
+            sandbox.lose()
+        self.may_save.set()
+
     def outcomes(self) -> dict[str, Outcome]:
         """How each item that ended did so."""
         outcomes = {}
         for path in sorted(self.out.glob("items/*/outcome.json")):
             told = json.loads(path.read_text())
             fields = {name: told[name] for name in ("status", "reason", "problems", "value")}
-            outcomes[path.parent.name] = Outcome(**fields, files=read_files(path.parent / "workspace"))
+            item = path.parent
+            files = self.out / "results" / item.name if told["status"] == "done" else item / "workspace"
+            outcomes[item.name] = Outcome(
+                **fields, files=read_files(files), last_attempt=read_files(item / "last-attempt")
+            )
         return outcomes
 
     # What happened
@@ -248,7 +294,9 @@ def write_files(folder: Path, files: Files) -> None:
     for name, content in files.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
+        if isinstance(content, Path):
+            path.symlink_to(content)
+        elif isinstance(content, bytes):
             path.write_bytes(content)
         else:
             path.write_text(content if isinstance(content, str) else json.dumps(content))

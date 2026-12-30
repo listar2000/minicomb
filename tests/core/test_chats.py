@@ -14,9 +14,9 @@ async def test_an_agent_and_the_pipeline_see_each_others_edits_between_turns(wor
     @step
     async def pipeline(ws):
         async with Agent("helper").chat(ws) as chat:
-            replies = [await chat.say("Start notes.md."), ws.read("notes.md")]
-            ws.write("notes.md", "1, ")
-            return [*replies, await chat.say("Go on."), ws.read("notes.md")]
+            replies = [await chat.say("Start notes.md."), await ws.read("notes.md")]
+            await ws.write("notes.md", "1, ")
+            return [*replies, await chat.say("Go on."), await ws.read("notes.md")]
 
     def helper(turn):
         before = turn.read("notes.md") if turn.exists("notes.md") else ""
