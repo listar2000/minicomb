@@ -560,6 +560,35 @@ def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
     assert capsys.readouterr().err == "error: ITEMS is missing, and june has the items of a folder.\n"
 
 
+def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
+    write("formats", "    pass\n")
+    Path("items/heron").mkdir(parents=True)
+    run = ["run", "formats.py:pipe", "items", "--out", "june"]
+    assert main(run) == 0
+    path = Path("june/run.json")
+    now = json.loads(path.read_text())
+    capsys.readouterr()
+
+    of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
+    of_v0_1_0 = {name: value for name, value in of_v0_1_1.items() if name != "command"}
+    Path("started").unlink()
+    for told, by in ((of_v0_1_0, "0.1.0"), (now | {"format": now["format"] + 1, "version": "7.8.9"}, "7.8.9")):
+        path.write_text(json.dumps(told))
+        before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
+        looks = [["show", "june"], ["show", "june", "heron", "--json"], ["watch", "june"]]
+        for command in (*looks, run, [*run, "--dry"], [*run, "--redo", "pipe"], [*run[:2], *run[3:]]):
+            assert main(command) == 2
+            shown = capsys.readouterr()
+            assert shown.out == ""
+            assert shown.err.startswith(f"error: june was written by minicomb {by}, and version ")
+            assert shown.err.endswith(f"minicomb@v{by} minicomb show june\n")
+        assert {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()} == before
+    assert not Path("started").exists()
+
+    path.write_text(json.dumps(of_v0_1_1))
+    assert main(["show", "june"]) == 0, "it has the same format"
+
+
 def test_dry_names_each_setting_as_set_takes_it(capsys):
     write("names", "    pass\n")
     Path("minicomb.toml").write_text('[trials.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n')
