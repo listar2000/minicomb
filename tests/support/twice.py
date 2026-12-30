@@ -202,8 +202,12 @@ class View:
         for name in self.writers.keys() & found.keys() & self.model.beside.keys():
             self.model.beside[name] = expected[name] = check_written(self.writers[name], found[name])
         self.writers = {}
-        for name in [name for name, what in self.model.beside.items() if isinstance(what, Pipe) and name not in found]:
-            del self.model.beside[name], expected[name]  # W5 leaves open whether the next turn finds it.
+        for name, what in list(self.model.beside.items()):
+            # The rules leave open whether the next turn finds a pipe, and a key in a file that is in no commit.
+            if isinstance(what, Pipe) and name not in found:
+                del self.model.beside[name], expected[name]
+            elif found.get(name) == cleaned({name: what}).get(name):
+                self.model.beside[name] = expected[name] = found[name]
         assert found == expected, f"the view differs in (found, expected): {both(found, expected)}"
         known = before | {folder for name in found for folder in model.around(name)}
         patterns = (self.model.sees, self.model.writes, self.model.evidence)
