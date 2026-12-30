@@ -80,13 +80,21 @@ def test_the_grader_compares_rows(module, right, rows, in_order, verdict):
     assert module("grade").same(right, rows, in_order) is verdict
 
 
-@pytest.mark.parametrize(("query", "passes"), [("SELECT b FROM t", True), ("SELECT 1", False)])
+RIGHT = "SELECT b FROM t ORDER BY b"
+
+
+@pytest.mark.parametrize(
+    ("query", "passes"),
+    [(RIGHT, True), ("VALUES (1), (2)", False), ("VALUES (3), (4)", False), (f"{RIGHT} DESC", False)],
+    ids=["right", "only on the first copy", "only on the second copy", "in the wrong order"],
+)
 def test_a_query_has_to_be_right_on_both_copies(tmp_path, query, passes):
-    grader = (EXAMPLE / "grade.py").read_text().replace("/app/", f"{tmp_path}/")
-    copy = "CREATE TABLE t (b); INSERT INTO t VALUES ({});"
-    files = {"first.sql": copy.format(1), "second.sql": copy.format(2), "reference.sql": "SELECT b FROM t"}
+    grader = (EXAMPLE / "grade.py").read_text().replace("/app/", "./")
+    copy = "CREATE TABLE t (b); INSERT INTO t VALUES ({}), ({});"
+    files = {"first.sql": copy.format(1, 2), "second.sql": copy.format(3, 4), "reference.sql": RIGHT}
     write_files(tmp_path, {**files, "grade.py": grader, "query.sql": query})
-    graded = subprocess.run([sys.executable, tmp_path / "grade.py"], check=False, capture_output=True, text=True)
+    command = [sys.executable, "grade.py", "--in-order"]
+    graded = subprocess.run(command, cwd=tmp_path, check=False, capture_output=True, text=True)
     assert (graded.returncode == 0) is passes, graded.stderr
 
 
