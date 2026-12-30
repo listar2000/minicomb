@@ -38,7 +38,7 @@ async def program_construction(ws: Workspace) -> dict:
             "preparation/runtime.sh",
             "preparation/probe.sh",
             "public-docs/",
-            "public-docs/interface.md",
+            "public-docs/interface.md",  # This guide has to be there. There may be others.
             "legal/**",
         ],
         until=[plan_is_sound, recipes_parse, reference_runs, ready],
