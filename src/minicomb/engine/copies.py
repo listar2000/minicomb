@@ -2,6 +2,9 @@
 
 It is the simple one of the two: a commit is a folder that anybody can look into, the files are copied into a sandbox
 before a turn, and back after it. docs/dev/history.md has the rules that hold for both.
+
+A turn's processes are found by a variable that they inherit. So one that empties its environment, as `service x start`
+does, outlives the turn, and could write while the files are copied back.
 """
 
 from __future__ import annotations
