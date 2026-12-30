@@ -115,7 +115,11 @@ class PlainCommits:
             lay_out(tree, sources, work / "files")
             files = [[file.name, file.size, file.hash, file.executable, file.link] for file in tree.values()]
             (work / "about.json").write_text(f"{next(self._numbers)}\n{json.dumps(files)}")
-            work.rename(self._folder / id)
+            try:
+                work.rename(self._folder / id)
+            except OSError:
+                if not self._has(id):  # Otherwise the same was asked for twice at once.
+                    raise
 
     def folder(self) -> Path:
         """A new folder on the same disk, for unfinished work. Whoever asks for it deletes it."""
