@@ -7,7 +7,7 @@ from typing import Any
 
 from rich.text import Text
 
-from minicomb.cli.text import ENDLESS, clean, cut, in_columns, inner_step, listed, many
+from minicomb.cli.text import ENDLESS, clean, cut, in_columns, inner_step, listed, many, who
 from minicomb.engine.parts import ItemVersion
 
 _SHORT = 7
@@ -54,11 +54,13 @@ def version_lines(versions: Sequence[ItemVersion], width: int) -> list[Text]:
 def _made_by(version: ItemVersion) -> Text:
     match version.by:
         case "turn":
-            part, agent = version.part, clean(version.agent)
-            is_attempt = part and part.attempt and part.agent == version.agent  # Otherwise it is a judge.
-            return Text(f"{agent} {part.attempt}/{part.attempts}" if part and is_attempt else agent)
+            part = version.part
+            if part and part.attempt and part.agent == version.agent:  # Otherwise it is a judge.
+                return Text(f"{who(version.agent, version.call)} {part.attempt}/{part.attempts}")
+            return Text(clean(version.agent))
         case "landing":
-            return Text(f"{clean(version.agent or version.call or '')} lands".strip())
+            name = version.agent or (version.call or "").partition("#")[0].removesuffix(".work")
+            return Text(f"{who(name, version.call)} lands".strip())
         case "input":
             return Text("the input", "dim")
         case "command":

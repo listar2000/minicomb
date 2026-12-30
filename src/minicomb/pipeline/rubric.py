@@ -56,7 +56,7 @@ class Rubric:
 
         {"<criterion>": {"quotes": [{"file": "page.md", "text": "..."}], "why": "...", "points": 2}, ...}
 
-    A quote has to appear in the file it names, ignoring differences in white space, and a criterion with points
+    A quote has to appear in the file it names, ignoring all white space, and a criterion with points
     needs one. A verdict that breaks these rules goes back to the judge up to three times. After that, a wrong quote is
     ignored if its criterion has a right one, and anything else raises `MinicombError`: a judge that cannot be trusted
     is not a problem with the files.
@@ -228,7 +228,7 @@ class Rubric:
             if covers(self._sees, name):  # Asking for another one would be an error.
                 with suppress(FileProblem):
                     content = await given.read_bytes(name)
-                    texts[file] = await in_thread(lambda: _one_line(content.decode(errors="replace")))
+                    texts[file] = await in_thread(lambda: _without_space(content.decode(errors="replace")))
 
         quoted = {quote["file"] for score in verdict.values() for quote in score["quotes"]}
         await asyncio.gather(*(read(file) for file in quoted - texts.keys()))
@@ -298,8 +298,8 @@ def _in_message(texts: Mapping[str, str]) -> str:
 
 
 type _Texts = Mapping[str, str | None]
-"""The text of each file that a judge quotes, on one line, by the name that the judge gives it. None if the judge has no
-such file."""
+"""The text of each file that a judge quotes, without its white space, by the name that the judge gives it. None if the
+judge has no such file."""
 
 
 def _mistakes(verdict: Mapping[str, Any], texts: _Texts) -> dict[str, list[str]]:
@@ -315,18 +315,22 @@ def _mistakes(verdict: Mapping[str, Any], texts: _Texts) -> dict[str, list[str]]
 
 
 def _mistake(quote: Mapping[str, str], texts: _Texts) -> str | None:
-    text, content = _one_line(quote["text"]), texts[quote["file"]]
+    text, content = _without_space(quote["text"]), texts[quote["file"]]
     if not text:
         return "a quote is empty"
     if content is None:
         return f"there is no file {quote['file']} among those you judge"
     if text not in content:
-        return f'{quote["file"]} does not say "{text}"'
+        return f'{quote["file"]} does not say "{_one_line(quote["text"])}"'
     return None
 
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def _without_space(text: str) -> str:
+    return "".join(text.split())
 
 
 def _correction(mistakes: Mapping[str, Sequence[str]]) -> str:

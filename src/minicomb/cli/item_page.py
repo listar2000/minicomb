@@ -30,6 +30,7 @@ from minicomb.cli.text import (
     points_of,
     reason_of,
     tokens,
+    who,
     without_setting_up,
     wrap,
 )
@@ -140,7 +141,7 @@ def _row(part: Part, now: float) -> list[Text]:
         Text(*_mark(part)),
         Text(str(part.number) if part.number else "", "bold"),
         Text(clean(inner_step(part.step))),
-        Text(clean(part.agent)) if part.agent or not part.number else Text("checks", "dim"),
+        Text(who(part.agent, part.call)) if part.agent or not part.number else Text("checks", "dim"),
         Text(f"{part.attempt}/{part.attempts}" if part.attempt else ""),
         Text(duration((part.ended_at or now) - part.started_at)),
         Text(cost(part) if part.number and (part.tokens or part.cost_usd or part.some_cost_unknown) else ""),
@@ -220,6 +221,7 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
 def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> list[Text]:
     """What an agent did. A judge ends with its verdict, which is JSON for minicomb. The page has all of it below."""
     lines = _who(turn, now, width)
+    lines += [Text(f"  {line}", "dim") for line in paragraphs(turn.message, width - 2)]
     if turn.trials:
         lines.append(Text(f"  {_trials(turn.trials)}"))
     lines += _did(turn, now, width, is_verdict=is_verdict)

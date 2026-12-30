@@ -78,6 +78,16 @@ async def test_checks_that_run_at_the_same_time_do_not_see_each_others_files(wor
     assert item.value == ["build/heron.html", "build/owl.html"], item.reason
 
 
+def test_a_check_is_named_after_the_short_values_that_it_is_bound_to():
+    @check
+    def has_images(ws, page, minimum=1, before=""):
+        pass
+
+    owl = has_images.bind(page="owl.md", before="A long text. " * 9)
+    names = [each.name for each in (has_images, owl, owl.bind(minimum=3), json_matches("owl.json", {}))]
+    assert names == ["has_images", "has_images(owl.md)", "has_images(owl.md, 3)", "json_matches(owl.json)"]
+
+
 async def test_later_entries_see_evidence_but_a_rejection_leaves_none(world):
     @check(writes="logs/")
     def counted(ws):
