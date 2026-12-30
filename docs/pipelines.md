@@ -59,13 +59,15 @@ await ws.copy(folder / "chart.svg", "images/chart.svg")
 
 Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does.
 
-A plain name in `sees` has to exist when an agent starts, and one in `writes` when it has finished. A pattern with `*` may match nothing, so write `notes/**` for a folder that may stay empty.
+A plain name in `sees` has to exist when an agent starts, and one in `writes` when an agent or a step has finished. A pattern with `*` may match nothing, so write `notes/**` for a folder that may stay empty. Only a [rubric](#rubrics) needs a file for each entry of its `sees`.
 
 ## Steps
 
-What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. So a workspace never holds half a step's work. Other files that the step or its agents make are scratch, and end with it. If your own code changes a file outside `writes` that was there before, that is an error.
+What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. So a workspace never holds half a step's work.
 
-What the pipeline's own step `writes` is what the run delivers, in [`results/`](record.md).
+Other files that the step or its agents make are scratch, and end with it. If your own code changes a file outside `writes` that was there before, that is an error. A step without `writes` has no scratch: all its files reach the workspace.
+
+What the pipeline's own step `writes` is what the run delivers, in [`results/`](record.md). Without `writes`, that is the whole folder.
 
 A step can take more arguments than the workspace, and return a value. Both must be made of JSON values, tuples, [versions](#versions-and-forks), paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. `minicomb show` shows what the pipeline returned, so a small dictionary works well.
 
@@ -146,7 +148,7 @@ A version has `fork()` too, for example to go on from `rejection.version`. Steps
 
 ## Checks
 
-A check yields one sentence for each problem. Write it for the agent that has to fix it: name the file, and say what was found and what is needed. Yielding nothing means the files pass. With `def`, a check needs no `await`, and may compute for a long time. With `async def`, you await each call as in a step.
+A check yields one sentence for each problem. Write it for the agent that has to fix it: name the file, and say what was found and what is needed. Yielding nothing means the files pass. With `def`, a check needs no `await`, and may compute for a long time. No type fits its `ws`, so give it none. With `async def`, you await each call as in a step.
 
 A check can have more arguments, and `has_images.bind(minimum=3)` sets one. `valid.at("task")` gives a check a subfolder and puts `task: ` before its problems. `json_matches("outline.json", schema)` checks a JSON Schema. A check can run others with `verify`.
 
@@ -174,7 +176,7 @@ async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
     result = await sandbox.exec("make -C /site", timeout_s=300)
 ```
 
-A Dockerfile that does not build raises `FileProblem` with the end of the log. If `exec` breaks off, a check runs again as a whole, and in a step the item fails, because the command may have done half its work.
+A server that you start there in the background may be gone after a command that took too long. A Dockerfile that does not build raises `FileProblem` with the end of the log. If `exec` breaks off, a check runs again as a whole, and in a step the item fails, because the command may have done half its work.
 
 ## Rubrics
 

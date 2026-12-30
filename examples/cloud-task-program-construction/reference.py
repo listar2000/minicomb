@@ -90,7 +90,7 @@ timeout_sec = 2400
 
 
 @check
-def plan_is_sound(ws: Workspace) -> Iterator[str]:
+def plan_is_sound(ws) -> Iterator[str]:
     plan = ws.json("preparation.json")
     if not isinstance(plan, dict):
         yield "preparation.json has to be an object"
@@ -111,7 +111,7 @@ def plan_is_sound(ws: Workspace) -> Iterator[str]:
 
 
 @check
-def recipes_parse(ws: Workspace) -> Iterator[str]:
+def recipes_parse(ws) -> Iterator[str]:
     if ws.json("preparation.json")["decision"] == "unsupported":
         return
     for name in RECIPES:
