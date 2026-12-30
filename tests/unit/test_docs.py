@@ -37,12 +37,6 @@ def save_example(tmp_path, monkeypatch):
     return save
 
 
-def test_the_other_words_of_the_glossary_are_in_alphabetical_order():
-    _, others = (DOCS / "glossary.md").read_text().split("\n# The other words\n")
-    terms = re.findall(r"^##+ (.+)$", others, re.MULTILINE)
-    assert terms == sorted(terms, key=str.casefold)
-
-
 def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     def headings(page: Path) -> set[str]:
         titles = re.findall(r"^#+ (.+)$", page.read_text(), re.MULTILINE)

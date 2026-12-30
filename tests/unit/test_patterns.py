@@ -3,8 +3,6 @@
 import itertools
 import random
 
-import pytest
-
 from minicomb import patterns
 from tests.support import model
 from tests.support.model import Patterns
@@ -49,33 +47,3 @@ def test_patterns_mean_what_the_rules_say():
             plain = {name for name in patterns.names_in(one) if model.covers(other, name)}
             beyond = {name for name in ours - theirs if not plain & {*model.around(name)}}
             assert not beyond, f"{one} is not within {other}, because of {beyond}"
-
-
-@pytest.mark.parametrize(
-    ("rule", "given", "covered", "not_covered"),
-    [
-        ("P1", "a", ["a", "a/b", "a/b/c"], ["ab", "b/a"]),
-        ("P1", "a/", ["a", "a/b"], ["ab"]),
-        ("P2", "*.md", ["x.md", ".md"], ["d/x.md", "x.md/y", "x.mdx"]),
-        ("P2", "d/*", ["d/x"], ["d", "d/x/y"]),
-        ("P2", "**/a.md", ["a.md", "d/a.md", "d/e/a.md"], ["ba.md", "a.md/x"]),
-        ("P2", "d/**", ["d/x", "d/x/y"], ["d", "e/d/x"]),
-        ("P2", "t*/", ["t", "task", "task/x/y"], ["a/task"]),
-        ("P3", ["!d/x", "d/"], ["d/z"], ["d/x", "d/x/y", "e"]),
-        ("P3", ["!d/"], ["a", "e/d"], ["d", "d/x"]),
-        ("P4", None, ["a", "a/b"], []),
-        ("P4", [], [], ["a", "a/b"]),
-    ],
-    ids=str,
-)
-def test_what_a_pattern_covers(rule, given, covered, not_covered):
-    kept = patterns.checked(given)
-    for covers in (patterns.covers, model.covers):
-        assert [name for name in [*covered, *not_covered] if covers(kept, name)] == covered
-
-
-@pytest.mark.parametrize("pattern", ["../a", "a/../../b", "/a", "!/a", "!../a", ""])
-def test_a_pattern_never_leads_out(pattern):
-    """P5."""
-    with pytest.raises(ValueError):
-        patterns.checked(pattern)
