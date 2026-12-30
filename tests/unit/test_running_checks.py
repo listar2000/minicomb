@@ -3,23 +3,32 @@
 import asyncio
 import functools
 import threading
-import time
 
 import pytest
 
 from minicomb import (
+    Check,
     CheckResult,
     Reject,
-    Workspace,
-    WorkspaceBusy,
     check,
     json_matches,
     open_sandbox,
     step,
-    unchanged,
     verify,
 )
-from tests.support.world import write_files
+from tests.support.world import World
+
+
+async def judged(world: World, check: Check, files=None) -> CheckResult:
+    """What a check finds in these files."""
+
+    @step
+    async def pipeline(ws):
+        return await check.judge(ws)
+
+    item = await world.run_one(pipeline, files)
+    assert item.status == "done", item.reason
+    return item.value
 
 
 async def test_an_error_in_one_check_of_a_group_stops_the_others(world):
@@ -65,7 +74,7 @@ async def test_checks_that_run_at_the_same_time_do_not_see_each_others_files(wor
 
 
 async def test_later_entries_see_evidence_but_a_rejection_leaves_none(world):
-    @check(keeps="logs/")
+    @check(writes="logs/")
     def counted(ws):
         ws.remove("logs/old.log")
         ws.write("logs/new.log", "Three birds.")
@@ -81,7 +90,7 @@ async def test_later_entries_see_evidence_but_a_rejection_leaves_none(world):
             await verify(ws, [counted, possible])
         except Reject as rejection:
             assert rejection.reason == "logs/new.log"
-        return ws.files("logs/")
+        return await ws.files("logs/")
 
     items = await world.run(pipeline, {"fine": {"logs/old.log": ""}, "gives-up": {"logs/old.log": "", "hopeless": ""}})
 
@@ -90,7 +99,7 @@ async def test_later_entries_see_evidence_but_a_rejection_leaves_none(world):
 
 
 async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
-    @check(keeps="logs/")
+    @check(writes="logs/")
     def counted(ws):
         ws.write("logs/count.log", "Two birds.")
         yield "there are too few birds"
@@ -100,7 +109,7 @@ async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
         report = await verify(ws, [counted.at("list")])
         for problem in report.problems:
             yield problem
-        yield ws.read("list/logs/count.log")
+        yield await ws.read("list/logs/count.log")
 
     @step
     async def pipeline(ws):
@@ -112,98 +121,31 @@ async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
     assert list(item.files) == ["guide/list/birds.md"]
 
 
-async def test_a_step_cannot_change_a_workspace_that_is_being_checked(world):
-    @check
-    async def slow(ws):
-        await asyncio.Event().wait()
-
-    @step
-    async def draft(ws):
-        ws.write("draft.md", "Lost?")
-
-    @step
-    async def pipeline(ws):
-        with pytest.raises(WorkspaceBusy):
-            await asyncio.gather(verify(ws, [slow]), draft(ws))
-
-    item = await world.run_one(pipeline)
-
-    assert item.status == "done", item.reason
-
-
-async def test_a_cancelled_verify_ends_only_when_the_evidence_is_there(world, monkeypatch):
-    loop, copying = asyncio.get_running_loop(), asyncio.Event()
-    adopt = Workspace.adopt
-
-    def slow_adopt(ws, other, *patterns):
-        if "logs/count.log" in patterns:
-            loop.call_soon_threadsafe(copying.set)
-            time.sleep(0.05)
-        adopt(ws, other, *patterns)
-
-    @check(keeps="logs/")
-    def counted(ws):
-        ws.write("logs/count.log", "Three birds.")
-
-    @step
-    async def pipeline(ws):
-        checking = asyncio.create_task(verify(ws, [counted]))
-        await copying.wait()
-        checking.cancel()
-        await asyncio.wait([checking])
-        return [checking.cancelled(), ws.files()]
-
-    monkeypatch.setattr(Workspace, "adopt", slow_adopt)
-    item = await world.run_one(pipeline)
-
-    assert item.value == [True, ["logs/count.log"]], item.reason
-
-
-async def read(ws, name):
-    return ws.read(name)
-
-
-async def test_an_unreadable_file_is_a_problem_also_in_a_task_group(tmp_path):
+async def test_an_unreadable_file_is_a_problem_also_in_a_task_group(world):
     @check
     async def complete(ws):
         yield "the title is too long"
         async with asyncio.TaskGroup() as outer:
             async with asyncio.TaskGroup() as inner:
-                inner.create_task(read(ws, "wren.md"))
-            outer.create_task(read(ws, "robin.md"))
+                inner.create_task(ws.read("wren.md"))
+            outer.create_task(ws.read("robin.md"))
 
-    title, missing = (await complete.at("guide").judge(Workspace(tmp_path))).problems
+    title, missing = (await judged(world, complete.at("guide"))).problems
 
     assert title == "guide: the title is too long"
     assert missing.startswith("guide: ") and "wren.md" in missing
-
-
-async def test_unchanged_notices_links_and_the_executable_bit(tmp_path):
-    write_files(tmp_path, {"run.sh": "", "wren.md": "Small.", "robin.md": "Small.", "june.md": "Rain."})
-    (tmp_path / "latest.md").symlink_to("june.md")
-    ws = Workspace(tmp_path)
-    pinned = unchanged(ws, "run.sh", "wren.md", "latest.md")
-    assert (await pinned.judge(ws)).passed
-
-    (tmp_path / "run.sh").chmod(0o755)
-    (tmp_path / "wren.md").unlink()
-    (tmp_path / "wren.md").symlink_to("robin.md")
-    ws.write("june.md", "Sun.")
-
-    told = (await pinned.judge(ws)).problems
-    assert [problem.split()[0] for problem in told] == ["latest.md", "run.sh", "wren.md"]
 
 
 class Titled:
     """A check that is not made with `check`."""
 
     name = "titled"
-    keeps = "logs/"
+    writes = "logs/"
 
     async def judge(self, ws):
-        ws.write("logs/titled.log", "Looked.")
+        await ws.write("logs/titled.log", "Looked.")
         async with asyncio.TaskGroup() as tasks:
-            title = tasks.create_task(read(ws, "title.txt"))
+            title = tasks.create_task(ws.read("title.txt"))
         return CheckResult(self.name, title.result() != "")
 
     def at(self, folder):
@@ -245,9 +187,9 @@ MANY = [f"heron {n}" for n in range(999)]
         (LONG, False, "False schema does not allow 'heron", "… (the value has length 6000, and the schema says False)"),
     ],
 )
-async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(tmp_path, value, schema, found, asked):
-    write_files(tmp_path, {"birds.json": {"seen": value}})
-    result = await json_matches("birds.json", {"properties": {"seen": schema}}).judge(Workspace(tmp_path))
+async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(world, value, schema, found, asked):
+    matches = json_matches("birds.json", {"properties": {"seen": schema}})
+    result = await judged(world, matches, {"birds.json": {"seen": value}})
 
     [problem] = result.problems
     assert problem.removeprefix("birds.json at $").removeprefix(".seen").startswith(f": {found}")
@@ -264,9 +206,9 @@ async def test_what_does_not_match_a_schema_is_told_briefly_however_much_it_is(t
         ({"a": LONG}, {"additionalProperties": False}, "Additional properties are not allowed ('a' was unexpected)"),
     ],
 )
-async def test_a_short_value_and_an_ordinary_rule_are_told_whole(tmp_path, value, schema, problem):
-    write_files(tmp_path, {"birds.json": {"seen": value}})
-    result = await json_matches("birds.json", {"properties": {"seen": schema}}).judge(Workspace(tmp_path))
+async def test_a_short_value_and_an_ordinary_rule_are_told_whole(world, value, schema, problem):
+    matches = json_matches("birds.json", {"properties": {"seen": schema}})
+    result = await judged(world, matches, {"birds.json": {"seen": value}})
     assert result.problems == (f"birds.json at $.seen: {problem}",)
 
 
@@ -277,10 +219,10 @@ async def test_a_short_value_and_an_ordinary_rule_are_told_whole(tmp_path, value
         ([{"type": "string"}, {"minLength": 9}], "… is valid under each of {'minLength': 9}, {'type': 'string'}"),
     ],
 )
-async def test_whether_a_long_value_matches_none_or_several_of_the_schemas_is_told(tmp_path, schemas, why):
+async def test_whether_a_long_value_matches_none_or_several_of_the_schemas_is_told(world, schemas, why):
     """The first needs another value, and the second a value or a schema that is more exact."""
-    write_files(tmp_path, {"birds.json": {"seen": LONG}})
-    result = await json_matches("birds.json", {"properties": {"seen": {"oneOf": schemas}}}).judge(Workspace(tmp_path))
+    matches = json_matches("birds.json", {"properties": {"seen": {"oneOf": schemas}}})
+    result = await judged(world, matches, {"birds.json": {"seen": LONG}})
     [problem] = result.problems
     assert why in problem
 
@@ -304,7 +246,7 @@ def test_the_fields_of_a_result_keep_their_order():
     assert (result.scores, result.reasons, result.note) == ({"clear": 1}, {"clear": "It has none."}, "Look at june.md.")
 
 
-async def test_an_async_check_may_be_wrapped_by_a_plain_function(tmp_path):
+async def test_an_async_check_may_be_wrapped_by_a_plain_function(world):
     async def short(ws):
         return "draft.md is too long"
 
@@ -313,14 +255,39 @@ async def test_an_async_check_may_be_wrapped_by_a_plain_function(tmp_path):
     def wrapped(ws):
         return short(ws)
 
-    assert (await wrapped.judge(Workspace(tmp_path))).problems == ("draft.md is too long",)
+    assert (await judged(world, wrapped)).problems == ("draft.md is too long",)
 
 
 @pytest.mark.parametrize("answer", [False, (True, "draft.md is too long")])
-async def test_an_answer_that_is_not_text_is_an_error_and_not_a_problem(tmp_path, answer):
+async def test_an_answer_that_is_not_text_is_an_error_and_not_a_problem(world, answer):
     @check
     def short(ws):
         return answer
 
-    with pytest.raises(TypeError):
-        await short.judge(Workspace(tmp_path))
+    @step
+    async def pipeline(ws):
+        with pytest.raises(TypeError):
+            await verify(ws, [short])
+
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+
+
+async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_other(world):
+    """The files are read in a few threads that are shared, and checks that took them all would wait for ever."""
+    everyone_reads = threading.Barrier(100)
+
+    @check
+    def short(ws, page=0):
+        everyone_reads.wait(20)
+        if len(ws.read("page.md")) > 9:
+            yield f"page.md is too long for {page}"
+
+    @step
+    async def pipeline(ws):
+        return len((await verify(ws, [tuple(short.bind(page=n) for n in range(100))])).problems)
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade."})
+
+    assert item.value == 100, item.reason
