@@ -60,7 +60,7 @@ jobs:
         run: |
           mkdir -p tests/unit
           # Pytest exits with 5 when there are no tests.
-          uv run pytest tests/unit || [ $? -eq 5 ]
+          uv run pytest -n auto tests/unit || [ $? -eq 5 ]
       - name: Package
         run: |
           uv build
@@ -80,19 +80,11 @@ jobs:
       - run: uv sync --locked
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv run pytest tests/core
+      - run: uv run pytest -n auto tests/core
 
   # On a machine with root, an item's history uses mounts, namespaces and iptables. The other jobs do not reach that. The
   # machine of a job is thrown away, so the tests may do this to it. Without root or crun they fail, and are not skipped.
   layers:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Each takes about as long as the others, and none takes five minutes.
-        tests:
-          - tests/core tests/unit/test_interruptions.py -k layers
-          - tests/unit/test_layers.py -k test_what
-          - tests/unit/test_layers.py -k "not test_what"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -103,12 +95,13 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-      - run: uv sync --locked
+          cache-suffix: extras
+      - run: uv sync --locked --all-extras
       - name: Install crun, as minicomb does on a machine
         run: |
           .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
           /usr/local/lib/minicomb/crun --version
-      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest ${{ matrix.tests }}
+      - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n auto -k layers tests/core tests/unit
 
   core-suite:
     if: github.event_name == 'pull_request'
