@@ -11,8 +11,11 @@ from minicomb.engine.history import ViewSpec, new_id
 from minicomb.engine.plain import PlainCommits
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import SandboxEnded, TransientError
-from minicomb.protocols import SandboxSpec
+from minicomb.protocols import ExecResult, SandboxSpec
 from tests.support.fakes import FakeSandbox
+
+HANGS = "a command that hangs"
+LATE = "while sleep 0.01; do echo >> late; done"
 
 
 class Slow(FakeSandbox):
@@ -22,6 +25,9 @@ class Slow(FakeSandbox):
     is_gone = False
 
     async def exec(self, command, **options):
+        if command == HANGS:  # As in a container, only the command itself ends.
+            await asyncio.sleep(options["timeout_s"] or 60)
+            return ExecResult(124, "", "")
         await asyncio.sleep(self.delay_s)
         return await super().exec(command, **options)
 
@@ -49,6 +55,12 @@ class Provider:
 
 async def once(operation):
     return await operation()
+
+
+async def goes_on(view) -> bool:
+    """Whether something in the view still writes."""
+    sizes = await view.exec("touch late; wc -c < late; sleep 0.2; wc -c < late")
+    return len({*sizes.stdout.split()}) == 2
 
 
 @pytest.fixture
@@ -94,7 +106,7 @@ async def test_a_command_on_its_way_does_not_start_after_its_turn(opened, end):
     first = (await view.commit(new_id())).commit
     await view.exec("true")
     sandbox.delay_s = 0.3
-    running = asyncio.create_task(view.exec("while sleep 0.01; do echo >> late; done"))
+    running = asyncio.create_task(view.exec(LATE))
     await asyncio.sleep(0.01)
 
     await (view.commit(new_id()) if end == "commit" else view.move(first))
@@ -102,10 +114,24 @@ async def test_a_command_on_its_way_does_not_start_after_its_turn(opened, end):
     assert running.done()
     await asyncio.gather(running, return_exceptions=True)
     sandbox.delay_s = 0
-    count = "cat late 2> /dev/null | wc -l"
-    before = (await view.exec(count)).stdout
-    await asyncio.sleep(0.2)
-    assert (await view.exec(count)).stdout == before and not lost.is_set()
+    assert not await goes_on(view) and not lost.is_set()
+
+
+@pytest.mark.parametrize("how", ["too long", "cancelled"])
+async def test_a_command_that_is_cut_off_ends_all_of_its_turn(opened, how):
+    _, view, _, lost = opened
+    await view.exec(f"echo 1 > a; ({LATE}) > /dev/null 2>&1 &")
+    await view.exec("exit 124", timeout_s=5)
+    assert await goes_on(view), "a command that ends with 124 by itself was not cut off"
+
+    if how == "too long":
+        assert (await view.exec(HANGS, timeout_s=0.1)).exit_code == 124
+    else:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(view.exec(HANGS), 0.1)
+
+    assert not await goes_on(view) and not lost.is_set()
+    assert (await view.exec("cat a")).stdout == "1\n", "the turn goes on with its files"
 
 
 async def test_a_sandbox_that_ends_with_a_turn_is_lost(opened):

@@ -146,6 +146,9 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
         f"{room}; ln -sfn {target} {one}",
         f"rm -rf {one}; {room}; ln -s {target} {one}",
         f"ln {one} {two}",
+        f"ln -f {one} {two} && [ -f {two} ] && echo {text} >> {two}",
+        f"[ -f {one} ] && echo -n {text} | dd of={one} bs=1 seek={chance.randrange(9)} conv=notrunc status=none",
+        f"[ -f {one} ] && truncate -s {chance.randrange(9)} {one}",
         f"chmod {chance.choice(['+x', '-x', '600', '755', '444'])} {one}",
         f"[ -f {one} ] && cp -p {one} t && echo {text} > {one}; touch -r t {one}; rm -f t",
         f"touch -h {one}",
@@ -263,8 +266,11 @@ class Work:
 
         async def one(call: Step, place: int) -> None:
             nonlocal onto
-            end, only, folder = await self._call(base, call)
+            end, only, folder, view = await self._call(base, call)
             await turns[place].wait()
+            if view:  # What the others did meanwhile changed nothing in it.
+                await view.check()
+                await view.close()
             if call["lands"]:
                 self.story.append(f"land what changed from {base[:4]} to {end[:4]} on {onto[:4]}, {only=} {folder=}")
                 try:
@@ -279,7 +285,8 @@ class Work:
                 start(one(call, place))
         return onto
 
-    async def _call(self, base: CommitId, call: Step) -> tuple[CommitId, Patterns, str]:
+    async def _call(self, base: CommitId, call: Step) -> tuple[CommitId, Patterns, str, View | None]:
+        """Where its line ends, what of it lands, and its view, if it has one."""
         chance = random.Random(call["seed"])
         there = self.item.trees[base]
         if "steps" in call:
@@ -287,19 +294,19 @@ class Work:
             end = base
             for step in call["steps"]:
                 end = await self._step(end, step)
-            return end, None if chance.random() < 0.5 else some_patterns(chance, there), "."
+            return end, None if chance.random() < 0.5 else some_patterns(chance, there), ".", None
         spec = some_spec(chance, there)
         other = chance.choice(self.known)
         reading = {"other": Reading(other)} if chance.random() < 0.1 else {}
         self.story.append(f"open {base[:4]} with {spec}")
         view = await self.item.open(base, **spec, reading=reading)
         if reading:
-            result = await view.do("tar -C /reading/other -cf - --hard-dereference . | base64 -w0")
-            assert unpack(result.stdout)[0] == self.item.trees[other], "S6: /reading is not the commit"
+            assert unpack(await view.packed("/reading/other"))[0] == self.item.trees[other], (
+                "S6: /reading is not the commit"
+            )
         for turn in call["turns"]:
             await self._turn(view, turn)
-        await view.close()
-        return view.commit, None, "."
+        return view.commit, None, ".", view
 
     async def _turn(self, view: View, turn: Step) -> None:
         self.count["turns"] += 1
@@ -379,6 +386,7 @@ class Work:
                     continue
                 raise AssertionError(f"{name!r} was read, and is no file inside") from None
             assert await self.item.history.read(commit, name) == content
+        await (await self.item.open(commit)).close()  # Which compares what is really there.
         folder = chance.choice([".", *sorted({folder for name in there for folder in model.around(name)})])
         with tempfile.TemporaryDirectory(dir=self._local) as to:
             await self.item.history.fetch(commit, some, Path(to), folder)
@@ -513,6 +521,8 @@ async def shrink(maker: Maker, folder: Path, steps: list[Step], until: float) ->
         except Failure as error:
             last = error
             return True
+        except TimeoutError:  # Too many steps to do them again.
+            return False
         return False
 
     if not await fails(steps):
