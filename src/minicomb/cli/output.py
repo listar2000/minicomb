@@ -75,11 +75,15 @@ def print_note(text: str) -> None:
 def _print_told(mark: tuple[str, str], text: str) -> None:
     """An indented line is a command, so it has to work when pasted."""
     console = _console(stderr=True)
-    lines = []
-    for line in text.split("\n"):
-        command = line.startswith("  ") and console.is_terminal
-        lines += [f"  {part}" for part in in_shell_lines(line[2:], console.width - 2)] if command else [line]
-    console.print(Text.assemble(mark, typed("\n".join(lines))), soft_wrap=not console.is_terminal)
+    width = console.width if console.is_terminal else ENDLESS
+    first, *rest = text.split("\n")
+    console.print(Text.assemble(mark, typed(first)), soft_wrap=not console.is_terminal)
+    for line in rest:
+        if line.startswith("  "):
+            for part in in_shell_lines(line[2:], width - 2):
+                console.print(typed(f"  {part}"), soft_wrap=True)
+        else:
+            console.print(typed(line), soft_wrap=not console.is_terminal)
 
 
 def print_bug(error: Exception) -> None:

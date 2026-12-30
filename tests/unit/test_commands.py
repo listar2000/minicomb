@@ -593,12 +593,14 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, m
 
     monkeypatch.setattr("minicomb.engine.record.FORMAT", now["format"] + 1)
     monkeypatch.setenv("FORCE_COLOR", "1")
-    monkeypatch.setenv("COLUMNS", "70")
-    assert main(["show", "june"]) == 2
-    command = Text.from_ansi(capsys.readouterr().err).plain.partition("\n\n")[2]
-    assert "\\\n" in command, "it is wider than the terminal"
     source = "git+https://github.com/listar2000/minicomb@v0.1.1"
-    assert shlex.split(command.replace("\\\n", "")) == ["uvx", "--from", source, "minicomb", "show", "june"]
+    for width in ("70", "40"):  # The address alone is wider than the second.
+        monkeypatch.setenv("COLUMNS", width)
+        assert main(["show", "june"]) == 2
+        command = Text.from_ansi(capsys.readouterr().err).plain.partition("\n\n")[2]
+        assert command.count("\n") > 1, "it is wider than the terminal"
+        assert shlex.split(command.replace("\\\n", "")) == ["uvx", "--from", source, "minicomb", "show", "june"]
+        assert command.count("\n") == command.count("\\\n") + 1, "a shell reads it as one command"
 
 
 def test_dry_names_each_setting_as_set_takes_it(capsys):
