@@ -207,8 +207,7 @@ async def test_a_reply_that_was_retried_or_ran_out_of_time_says_so(world):
     async def writer(reply):
         if len(world.replies("writer")) == 1:
             raise TransientError("the line is busy")
-        if reply.number == 1:
-            await asyncio.Event().wait()
+        await asyncio.Event().wait()
 
     world.agent("writer", writer, reply_timeout_s=0.1)
     await world.run_one(pipeline)
