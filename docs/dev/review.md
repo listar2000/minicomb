@@ -10,7 +10,7 @@ branch → pull request → CI and reviewer → fixes → both pass → author m
 
 1. Branch from the latest `main`. Name the branch `<area>/<what-it-does>`.
 2. Make one change. If you find something else to fix, note it, or make another pull request.
-3. Before you open the pull request, run the formatter, the linter, the type checker, your tests, and `scripts/progress.py --against origin/main`. Read your own diff once as if someone else wrote it.
+3. Before you open the pull request, run the formatter, the linter, the type checker and [all tests](testing.md). Read your own diff once as if someone else wrote it.
 4. Search the diff and the messages for keys. Include only what was written for this repository or is already public.
 5. Open the pull request with the template. Fill in every section, and keep it short.
 6. Ask for a review from an agent that has not worked on the change. Give it the pull request's number and the [reviewer's instructions](../../.agents/skills/review-branch/SKILL.md), and nothing else. Do not explain or defend the change: if the diff and its description don't make sense alone, that is a finding.
@@ -44,7 +44,8 @@ The reviewer posts one comment with its findings, and then sets the commit statu
 | Status | It fails when |
 | --- | --- |
 | `checks` | Formatting, linting, types, unit tests or the package build fail, or the title has the wrong form. |
-| `core` | A core test that passes on `main` no longer passes. It also shows how many pass. |
+| `core` | A core test fails. |
+| `layers` | A core test or a rule of an item's history fails on a real machine. |
 | `core-suite` | An existing core test or fake was changed without the maintainer's approval. |
 | `review` | The reviewer found something blocking. It is missing until the reviewer is done. |
 
@@ -52,7 +53,7 @@ When a check fails, find out why. Do not rerun it hoping for a pass. A test that
 
 ## Merging
 
-The author merges, with a squash, as soon as all four statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
+The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
 
 When merging, leave links and comments that only concern the author's tools out of the commit message (`gh pr merge --squash --body-file FILE`), but keep an approval line, because CI on `main` reads it.
 
@@ -63,7 +64,5 @@ These need the maintainer's approval first:
 - a new dependency;
 - a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
 - anything that spends money or publishes a release.
-
-After merging, run `scripts/progress.py` on `main` and report the number.
 
 If `main` is broken, fixing or reverting comes before all other work.

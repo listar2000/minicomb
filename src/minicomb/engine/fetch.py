@@ -9,15 +9,15 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
 from minicomb.engine import item
 from minicomb.engine.copies import Copies
 from minicomb.engine.home import History
+from minicomb.engine.kept import Save
 from minicomb.engine.plugins import spec_of
-from minicomb.engine.record import Record, Save
+from minicomb.engine.record import Record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import CommitId
 from minicomb.engine.waiting import to_the_end
@@ -56,13 +56,13 @@ def _find(record: Record, id: str, version: str) -> CommitId:
 
 
 async def _fetch_from_save(record: Record, id: str, commit: CommitId, to: Path, left: set[str]) -> None:
-    short, save = commit[:7], record.save(id)
+    short, save = commit[:7], record.item(id).kept.save
     while save and time.time() < save.until:
         try:
             if await _try(record, id, save, commit, to, left):
                 return
         except SaveGone:
-            before, save = save, record.save(id)
+            before, save = save, record.item(id).kept.save
             if save != before:  # A run that goes on has made a newer one meanwhile.
                 continue
             raise MinicombError(
@@ -100,7 +100,6 @@ async def _try(record: Record, id: str, save: Save | None, commit: CommitId, to:
         repeat=_repeat,
         saved=save.id if save else None,
         on_machine=lambda id, runs: left.add(id) if runs else left.discard(id),
-        on_start=lambda _: nullcontext(),
         on_saved=lambda *_: None,
         on_lost=lose,
         reads_only=True,

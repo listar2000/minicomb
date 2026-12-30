@@ -80,7 +80,8 @@ def doubts_about_saves(settings: Settings, out: Path | None, items: Collection[s
     use, provider = settings.sandbox(DEFAULT).use, Plugins(settings).get("sandbox", DEFAULT)
     if provider.mounts and not provider.saves:
         found.append(f"{use} cannot save a sandbox, so when that of an item is lost, all its work is made again")
-    expired = {id: Record(out).expired(id, time.time()) for id in items} if out else {}
+    known = Record(out).state().items if out else {}
+    expired = {id: known[id].kept.expired(time.time()) for id in items if id in known}
     if gone := [id for id, calls in expired.items() if calls]:
         whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
         found.append(

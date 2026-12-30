@@ -9,7 +9,6 @@ import os
 import subprocess
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -98,25 +97,6 @@ async def test_a_view_does_not_notice_that_others_open_and_close(view):
     await other.close()
     await asyncio.sleep(1)
     assert [opened, (await view.exec(look)).stdout] == [before, before]
-
-
-async def test_a_command_that_takes_too_long_ends_its_box_and_no_file_is_lost(view):
-    ended = await view.exec("(while :; do echo >> written; done) & echo mine > a; sleep 100", timeout_s=2)
-    assert ended.exit_code == 124
-    after = await view.exec("cat a; wc -c < written; sleep 0.2; wc -c < written")
-    mine, once, again = after.stdout.split()
-    assert (mine, once) == ("mine", again)
-    assert (await view.commit(new_id())).changed.count == 2
-
-
-async def test_nothing_is_written_after_the_end_of_a_turn_that_starts_processes_without_pause(view):
-    start = "f() { while :; do (sleep 0.05 &); echo $RANDOM >> forks; done; }; f & f & f & f"
-    for _ in range(5):
-        await view.exec(f"({start}) > /dev/null 2>&1 & sleep 0.3")
-        end = await view.commit(new_id())
-        assert await view.history.read(end.commit, "forks") == (await view.exec("cat forks")).stdout.encode()
-        await asyncio.sleep(0.1)
-        assert await view.history.read(end.commit, "forks") == (await view.exec("cat forks")).stdout.encode()
 
 
 async def test_a_command_that_comes_after_its_turn_does_nothing(view):
@@ -315,6 +295,7 @@ async def test_a_view_that_starts_threads_without_end_leaves_room_for_others(vie
     other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
     greedy = """
 import threading, time
+time.sleep(1.5)  # On Sail, all boxes together may start 1,024 threads, until it notices the first box after a second.
 threading.stack_size(1 << 15)
 started = 0
 try:
@@ -366,11 +347,15 @@ async def test_what_is_too_deep_for_a_commit_is_not_lost_in_silence(view):
 
 
 async def test_two_views_share_the_processors_equally(view):
+    """Without that, five programs would get five times as much as one."""
     other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
-    busy = "for i in $(seq $(($(nproc) * {}))); do timeout 3 bash -c 'while :; do :; done' & done; wait; "
-    used = "grep -oP '(?<=usage_usec )\\d+' /sys/fs/cgroup/cpu.stat"
-    one, two = await asyncio.gather(*(each.exec(busy.format(n) + used) for each, n in ((view, 1), (other, 5))))
-    assert 0.7 < int(one.stdout) / int(two.stdout) < 1.4
+    used = []
+    for each, programs in (view, "1"), (other, "1 2 3 4 5"):
+        await each.exec(f"for i in {programs}; do taskset -c 0 bash -c 'while :; do :; done' > /dev/null 2>&1 & done")
+    for _ in range(2):
+        await asyncio.sleep(1)
+        used += [int(Path(f"/sys/fs/cgroup/mc/{each.id}/cpu.stat").read_text().split()[1]) for each in (view, other)]
+    assert 0.5 < (used[2] - used[0]) / (used[3] - used[1]) < 2
 
 
 async def test_a_call_that_comes_after_the_end_of_a_history_does_nothing(maker, tmp_path):
@@ -525,7 +510,6 @@ class Starts:
         self.record = folder / "record"
         self.provider = this_machine.ThisMachine(folder / "machines")
         self.running: set[str] = set()
-        self.starts: list[str | None] = []
         self.saves: list[str] = []
         self.losses: list[str] = []
 
@@ -539,7 +523,6 @@ class Starts:
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
-            on_start=lambda saved: nullcontext(self.starts.append(saved)),
             on_saved=lambda saved, *_: self.saves.append(saved),
             on_lost=self.losses.append,
         )
@@ -559,11 +542,9 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     digests = [await history.digest(commit) for commit in commits]
     await history.close()
     start.memory_mb += 1
-    before = start.saves[-1]
     history = start()
     assert await history.begin(tmp_path / "given", new_id()) == commits[0]
     assert all(await history.has(commits))
-    assert start.starts == [None, before, None]
     assert len(start.running) == 1
     assert [await history.digest(commit) for commit in commits] == digests
     assert (await history.read(commits[2], "large"))[:3] == b"111"

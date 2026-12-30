@@ -96,22 +96,6 @@ def test_an_item_shows_the_attempt_and_the_retry_of_a_step_that_still_runs():
     assert (item.attempt, item.attempts) == (0, 0), "the outer step has had no loop yet"
 
 
-def test_an_item_shows_that_its_machine_is_starting_until_it_is_there():
-    state = fold([*started("a"), event("machine_starting", "a", save=None)])
-    item = state.items["a"]
-    assert (item.starting, item.from_save) == (1, False)
-    state.apply(event("machine_started", "a", error=None))
-    assert item.starting == 0
-
-    state.apply(event("machine_lost", "a"))
-    state.apply(event("item_started", "a"))
-    state.apply(event("machine_starting", "a", save="s1"))
-    assert (item.starting, item.from_save) == (1, True)
-
-    state.apply(event("item_started", "a"))
-    assert item.starting == 0, "an earlier run was killed while a machine was starting"
-
-
 def test_an_attempt_belongs_to_the_step_whose_loop_it_is():
     state = fold(
         [

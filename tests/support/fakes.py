@@ -123,6 +123,9 @@ class FakeSandbox:
     the sandbox. What a program prints after the command that started it has ended is lost, and may end the program.
     """
 
+    names: Sequence[str] = (WORKSPACE[1:], READING[1:], MEMORY[1:])
+    """Folders of its root that a command may name before they exist."""
+
     def __init__(self, spec: SandboxSpec, root: Path) -> None:
         self.id = root.name
         self.spec = spec
@@ -144,7 +147,7 @@ class FakeSandbox:
         self._check_running()
         if current and current.command_errors:
             raise current.command_errors.pop(0)
-        folders = {WORKSPACE[1:], READING[1:], MEMORY[1:], *(path.name for path in self._root.iterdir())}
+        folders = {*self.names, *(path.name for path in self._root.iterdir())}
         names = "|".join(re.escape(name) for name in folders)
         folder = self._local(cwd or "/")
         program = ["bash", "-c", re.sub(rf"(?<![\w./-])/(?=({names})\b)", f"{self._root}/", command)]
@@ -152,7 +155,10 @@ class FakeSandbox:
             self._box = self._box or box.Box()
             program = self._box.join(folder, *program)
 
-        async def start() -> asyncio.subprocess.Process:
+        process: asyncio.subprocess.Process | None = None
+
+        async def start() -> None:
+            nonlocal process
             process = await asyncio.create_subprocess_exec(
                 *program,
                 cwd=folder,
@@ -163,12 +169,11 @@ class FakeSandbox:
                 start_new_session=True,
             )
             self._running.add(process)
-            return process
 
         try:
             # When a start is cancelled, asyncio in Python 3.12 waits for all that the program has started itself.
-            process = await to_the_end(start())
-            assert process.stdin and process.stdout and process.stderr
+            await to_the_end(start())
+            assert process and process.stdin and process.stdout and process.stderr
             output = asyncio.gather(_collect(process.stdout, on_output), _collect(process.stderr, None))
             process.stdin.write((stdin or "").encode())
             process.stdin.close()
@@ -179,12 +184,13 @@ class FakeSandbox:
                         await asyncio.sleep(0.002)
             except TimeoutError:
                 exit_code = 124
-                self._end_all()
+                self._cut_off(process)
             await asyncio.wait([output], timeout=LATE_S)
             process._transport.close()  # Nothing else closes it while a program in the background holds the output.
             stdout, stderr = await output
         except BaseException:
-            self._end_all()
+            if process:
+                self._cut_off(process)
             raise
         self._running.discard(process)
         self._check_running()
@@ -219,11 +225,12 @@ class FakeSandbox:
         self.stopped = True
         self._end_all()
 
+    def _cut_off(self, command: asyncio.subprocess.Process) -> None:
+        self._end_all()
+
     def _end_all(self) -> None:
         for process in self._running:  # On a Mac, this is all that can be ended.
-            if process.returncode is None:
-                with suppress(ProcessLookupError, PermissionError):
-                    os.killpg(process.pid, signal.SIGKILL)
+            kill(process)
         self._running.clear()
         if self._box:
             self._box.end()
@@ -235,6 +242,12 @@ class FakeSandbox:
     def _check_running(self) -> None:
         if self.stopped:
             raise SandboxEnded("this sandbox has ended")
+
+
+def kill(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 async def _collect(stream: asyncio.StreamReader, on_output: Callable[[str], None] | None) -> str:

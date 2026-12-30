@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb import Agent, Reject, TransientError, check, step, verify
+from minicomb import Agent, Reject, TransientError, Version, check, step, verify
 from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
@@ -206,7 +206,7 @@ async def test_results_hold_only_what_the_pipeline_writes_and_only_for_items_tha
     enough = 2
     await world.run(pipeline, items, redo=["count"])
     assert [path.name for path in (world.out / "results").iterdir()] == ["lake"]
-    assert open_record(world.out).item("pond").results is None
+    assert "results" not in open_record(world.out).folders("pond")
 
 
 async def test_a_link_in_the_results_becomes_the_file_that_the_pipeline_had(world, tmp_path):
@@ -291,33 +291,6 @@ async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
     assert record.state().items["item"].status == "done"
 
 
-async def test_a_call_that_a_crash_left_beside_its_successor_is_never_used(world, monkeypatch):
-    attempts, crashed = [], []
-
-    async def loop(ws, start):
-        used = start.attempts if start else 0
-        attempts.append(used)
-        while used < 3:
-            used += 1
-            await save_turn(ws, used, "")
-            if used == 2 and not crashed:
-                crashed.append(True)
-                raise RuntimeError("the process dies here")
-        return len(attempts)
-
-    @step
-    async def pipeline(ws):
-        return [await saved_call("writer.work", ws, {}, loop) for _ in range(2)]
-
-    # As if it was killed each time between saving a call and deleting the one that it replaces.
-    monkeypatch.setattr("minicomb.engine.record._delete", lambda folder: None)
-    await world.run_one(pipeline)
-    item = await world.run_one(pipeline)
-
-    assert attempts == [0, 2, 0], "the first call goes on from its second attempt, and the other one starts afresh"
-    assert item.value == [2, 3]
-
-
 async def test_nothing_that_one_item_does_ends_the_others(world):
     @step
     async def call_a_tool(ws):
@@ -393,12 +366,12 @@ async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
 
 async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
     saving = threading.Event()
-    save_call = ItemWriter.save_call
+    write_chats = ItemWriter.write_chats
 
     def slowly(self, call, *others, **named):
         saving.set()
         time.sleep(0.05)
-        return save_call(self, call, *others, **named)
+        return write_chats(self, call, *others, **named)
 
     @step
     async def draft(ws):
@@ -406,7 +379,7 @@ async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_a
 
     @step
     async def pipeline(ws):
-        monkeypatch.setattr(ItemWriter, "save_call", slowly)
+        monkeypatch.setattr(ItemWriter, "write_chats", slowly)
         drafting = asyncio.create_task(draft(ws))
         await asyncio.to_thread(saving.wait)
         drafting.cancel()
@@ -487,63 +460,6 @@ async def test_a_solver_may_be_an_agent_that_only_harbor_knows():
 
     settings = Settings(agents={"solver": AgentSettings("solver", harness="terminus-2")})
     assert (await check_run(pipeline, None, settings)).items
-
-
-async def test_a_step_that_takes_any_arguments_is_made_again_when_one_changes(world):
-    now = {"number": 1}
-
-    @step
-    async def double(*given):
-        return given[1] * 2
-
-    @step
-    async def pipeline(ws):
-        value = await double(ws, now["number"])
-        if now["number"] == 1:
-            raise RuntimeError("a bug in the first run")
-        return value
-
-    await world.run_one(pipeline)
-    now["number"] = 5
-    assert (await world.run_one(pipeline)).value == 10
-
-
-async def test_two_functions_from_one_line_are_two_arguments(world):
-    ways = {"up": lambda number: number + 1, "down": lambda number: number - 1}
-    now = {"way": "up"}
-
-    @step
-    async def move(ws, way):
-        return way(10)
-
-    @step
-    async def pipeline(ws):
-        value = await move(ws, ways[now["way"]])
-        if now["way"] == "up":
-            raise RuntimeError("a bug in the first run")
-        return value
-
-    await world.run_one(pipeline)
-    now["way"] = "down"
-    assert (await world.run_one(pipeline)).value == 9
-
-
-async def test_a_step_that_changes_its_arguments_does_so_again_or_is_refused(world):
-    @step
-    async def look(ws, seen):
-        seen.append("heron")
-
-    @step
-    async def pipeline(ws):
-        seen = []
-        await look(ws, seen)
-        if not world.state.items:
-            raise RuntimeError("a bug in the first run")
-        return seen
-
-    first = await world.run_one(pipeline)
-    item = await world.run_one(pipeline)
-    assert item.value == ["heron"] or "seen" in first.reason, item
 
 
 async def test_an_item_whose_folder_is_gone_does_not_run_on_an_empty_one(world):
@@ -635,45 +551,6 @@ async def test_a_record_among_the_items_is_no_item(world):
         assert list(state.items) == ["heron"]
 
 
-async def test_a_step_that_puts_another_version_into_its_argument_is_refused(world):
-    @step
-    async def improve(ws, best):
-        await ws.write("page.md", "Better.")
-        best["page"] = ws.version
-
-    @step
-    async def pipeline(ws):
-        best = {"page": ws.version}
-        await improve(ws, best)
-        if not world.state.items:
-            raise RuntimeError("a bug in the first run")
-        return await best["page"].read("page.md")
-
-    first = await world.run_one(pipeline, {"page.md": "Good."})
-    item = await world.run_one(pipeline, {"page.md": "Good."})
-    assert item.value == "Better." or "best" in first.reason, item
-
-
-async def test_a_step_that_changes_its_arguments_and_rejects_is_refused(world):
-    @step
-    async def look(ws, seen):
-        seen.append("heron")
-        raise Reject("only one bird")
-
-    @step
-    async def pipeline(ws):
-        seen = []
-        with contextlib.suppress(Reject):
-            await look(ws, seen)
-        if not world.state.items:
-            raise RuntimeError("a bug in the first run")
-        return seen
-
-    first = await world.run_one(pipeline)
-    item = await world.run_one(pipeline)
-    assert item.value == ["heron"] or "seen" in first.reason, item
-
-
 async def test_a_rejection_with_a_key_is_the_same_in_every_run(world):
     told = []
 
@@ -710,21 +587,18 @@ async def test_a_damaged_commit_of_one_item_does_not_end_the_others(world):
     assert items["heron"].status == "done"
 
 
-@pytest.mark.parametrize("name", ["run.json", "items/item/calls/*/call.json", "items/item/outcome.json"])
-async def test_a_damaged_file_of_the_record_is_named(world, name):
-    @step
-    async def look(ws):
-        pass
-
+@pytest.mark.parametrize(
+    ("name", "told"), [("run.json", "run.json is damaged"), ("events.jsonl", "line 1, is damaged")]
+)
+async def test_a_damaged_file_of_the_record_is_named(world, name, told):
     @step
     async def pipeline(ws):
-        await look(ws)
         raise RuntimeError("a bug")
 
     await world.run_one(pipeline)
-    (damaged,) = world.out.glob(name)
-    damaged.write_bytes(damaged.read_bytes()[:40])
-    with pytest.raises(MinicombError, match=damaged.name):
+    damaged = world.out / name
+    damaged.write_bytes(damaged.read_bytes()[4:])
+    with pytest.raises(MinicombError, match=told):
         await world.run_one(pipeline)
 
 
@@ -741,56 +615,6 @@ async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch
         item = await world.run_one(pipeline)
         assert "No space left on device" in item.reason
         assert "damaged" not in item.reason
-
-
-async def test_a_check_that_changes_what_it_was_bound_to_does_so_again_or_is_refused(world):
-    is_wrong = True
-    found = []
-
-    @check
-    async def has_one(ws, seen):
-        seen.append(await ws.read("a.txt"))
-
-    @step
-    async def pipeline(ws):
-        seen: list[str] = []
-        await verify(ws, [has_one.bind(seen=seen)])
-        found.append(seen)
-        if is_wrong:
-            raise RuntimeError("a bug")
-
-    first = await world.run_one(pipeline, {"a.txt": "one"})
-    is_wrong = False
-    await world.run_one(pipeline, {"a.txt": "one"})
-    assert "a bug" not in first.reason or found == [["one"], ["one"]]
-
-
-def times(number):
-    def multiply(value):
-        return value * number
-
-    return multiply
-
-
-@pytest.mark.parametrize("make", [times, lambda n: lambda value, n=n: value * n], ids=["closure", "default"])
-async def test_a_function_that_holds_another_value_is_another_argument(world, make):
-    number = 2
-
-    @step
-    async def change(ws, way):
-        return way(10)
-
-    @step
-    async def pipeline(ws):
-        value = await change(ws, make(number))
-        if number == 2:
-            raise RuntimeError("a bug")
-        return value
-
-    await world.run_one(pipeline)
-    number = 3
-    item = await world.run_one(pipeline)
-    assert item.value == 30 or "minicomb cannot save" in (item.reason or "")
 
 
 async def test_a_check_is_made_again_when_the_judge_that_its_class_inherits_changes(world, tmp_path, monkeypatch):
@@ -836,23 +660,6 @@ async def test_a_check_may_inherit_from_the_protocol_of_checks(world):
 
     item = await world.run_one(pipeline)
     assert item.value is True, item.reason
-
-
-async def test_a_check_is_made_again_when_a_function_in_it_holds_another_value(world):
-    number = 2
-
-    @step
-    async def pipeline(ws):
-        report = await verify(ws, [Fits(times(number))])
-        if number == 2:
-            raise RuntimeError("a bug")
-        return report.passed
-
-    first = await world.run_one(pipeline)
-    assert "a bug" in first.reason
-    number = 3
-    item = await world.run_one(pipeline)
-    assert item.value is False, item
 
 
 @pytest.mark.parametrize("how", ["kept", "in a task"])
@@ -909,33 +716,13 @@ async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_w
 
     assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
 
-    (world.out / "items/item/outcome.json").unlink()  # As if it was killed before it wrote this.
+    events = world.out / "events.jsonl"  # As if it was killed before it wrote the last ones.
+    events.write_text(
+        "".join(line for line in events.open() if '"item_ended"' not in line and '"run_ended"' not in line)
+    )
     item = await world.run_one(pipeline)
 
     assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})
-
-
-async def test_a_check_is_made_again_when_the_default_of_an_argument_changes(world):
-    now = {"minimum": 1}
-
-    def long_enough():
-        @check
-        def is_long(ws, minimum=now["minimum"]):
-            if len(ws.read("page.md").split()) < minimum:
-                yield f"page.md needs {minimum} words"
-
-        return is_long
-
-    @step
-    async def pipeline(ws):
-        report = await verify(ws, [long_enough()])
-        if now["minimum"] == 1:
-            raise RuntimeError("a bug in the first run")
-        return report.passed
-
-    await world.run_one(pipeline, {"page.md": "Herons."})
-    now["minimum"] = 5
-    assert (await world.run_one(pipeline, {"page.md": "Herons."})).value is False
 
 
 async def test_a_text_as_the_problems_of_a_rejection_is_one_problem(world):
@@ -1021,3 +808,108 @@ async def test_a_solver_that_only_harbor_can_make_stops_no_agent(world):
     item = await world.run_one(pipeline)
 
     assert (item.status, item.files) == ("done", {"page.md": "Rain."}), item.reason
+
+
+# What a later run takes for the same call
+
+
+@step
+async def double(*given):
+    return given[1] * 2
+
+
+@step
+async def of_ten(ws, way):
+    return way(10)
+
+
+def times(number):
+    return lambda value: value * number
+
+
+def at_least(number):
+    @check
+    def is_long(ws, minimum=number):
+        if minimum > 1:
+            yield "too short"
+
+    return is_long
+
+
+async def passes(ws, check):
+    return (await verify(ws, [check])).passed
+
+
+@pytest.mark.parametrize(
+    ("use", "expected"),
+    [
+        (lambda ws, number: double(ws, number), 4),
+        (lambda ws, number: of_ten(ws, [lambda value: value + 1, lambda value: value - 1][number - 1]), 9),
+        (lambda ws, number: of_ten(ws, times(number)), 20),
+        (lambda ws, number: of_ten(ws, lambda value, by=number: value * by), 20),
+        (lambda ws, number: passes(ws, Fits(times(number + 1))), False),
+        (lambda ws, number: passes(ws, at_least(number)), False),
+    ],
+    ids=["any arguments", "of one line", "a closure", "a default", "a closure in a check", "a default of a check"],
+)
+async def test_a_call_with_another_argument_is_made_again(world, use, expected):
+    number = 1
+
+    @step
+    async def pipeline(ws):
+        value = await use(ws, number)
+        if number == 1:
+            raise RuntimeError("a bug")
+        return value
+
+    assert "a bug" in (await world.run_one(pipeline)).reason
+    number = 2
+    assert (await world.run_one(pipeline)).value == expected
+
+
+@step
+async def appends(ws, seen):
+    seen.append("heron")
+
+
+@step
+async def appends_and_rejects(ws, seen):
+    seen.append("heron")
+    raise Reject("only one bird")
+
+
+@step
+async def appends_a_version(ws, seen):
+    await ws.write("a.txt", "two")
+    seen.append(ws.version)
+
+
+@check
+async def appends_in_a_check(ws, seen):
+    seen.append(await ws.read("a.txt"))
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        appends,
+        appends_and_rejects,
+        appends_a_version,
+        lambda ws, seen: verify(ws, [appends_in_a_check.bind(seen=seen)]),
+    ],
+)
+async def test_a_call_that_changes_its_arguments_does_so_again_or_is_refused(world, use):
+    found = []
+
+    @step
+    async def pipeline(ws):
+        seen = []
+        with contextlib.suppress(Reject):
+            await use(ws, seen)
+        found.append([await one.read("a.txt") if isinstance(one, Version) else one for one in seen])
+        if len(found) == 1:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline, {"a.txt": "one"})
+    await world.run_one(pipeline, {"a.txt": "one"})
+    assert "a bug" not in first.reason or found[0] == found[1], (first, found)

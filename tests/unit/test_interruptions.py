@@ -17,12 +17,12 @@ import pytest
 from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
 from minicomb.engine.call import current_call
 from minicomb.engine.context import save_turn, saved_call
+from minicomb.engine.kept import Kept
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.store import Store
 from minicomb.harbor import solve
-from tests.support import fakes, this_machine
-from tests.support.machine import history_for
+from tests.support import this_machine
 from tests.support.world import KEY, World, score, write_files
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
@@ -115,7 +115,7 @@ def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
 
         assert item.files == {"page.md": "The key is [secret]."}
         assert len({*item.value}) == 2 and all(draft.endswith(", twice") for draft in item.value), (moment, item)
-        calls = [call.name for call in open_record(world.out).item("item").calls]
+        calls = [call.name for call in open_record(world.out).item("item").kept.calls.values()]
         assert calls == ["writer.work", "writer.work", "publish"]
         done = (world.folder / "work.log").read_text().splitlines()
         assert len(done) <= 5 + 1, (moment, done, "only the work that was interrupted is done again")
@@ -209,11 +209,15 @@ def paid_pipeline_in(world):
     return pipeline
 
 
+def kept_in(world):
+    items = Record(world.out).state().items
+    return items["item"].kept if items else Kept()
+
+
 def last_save(world):
-    """The file or folder in which the provider keeps the last save, or none."""
-    machine = world.out / "items/item/machine.json"
-    if save := json.loads(machine.read_text())["save"] if machine.exists() else None:
-        return world.folder / ("machines/saves" if world.history == "layers" else "saves") / save["id"]
+    """The folder in which the provider keeps the last save, or none."""
+    if save := kept_in(world).save:
+        return world.folder / "machines/saves" / save.id
 
 
 def note_what_is_there(world):
@@ -222,7 +226,7 @@ def note_what_is_there(world):
     folder = world.out / "items/item/history"
     commits = {path.stem: json.loads(path.read_text()) for path in folder.glob("commits/*.json")}
     save = last_save(world)
-    held = json.loads((save / "safe.json" if save.is_dir() else save).read_text()) if save and save.exists() else ()
+    held = json.loads((save / "safe.json").read_text()) if save and save.exists() else ()
 
     def contents(commit):
         return {file[1] for file in commits[commit]["changed"].values() if file and file[3] is None}
@@ -234,7 +238,7 @@ def note_what_is_there(world):
         return here and (not (parent := commits[commit]["parent"]) or is_there(parent))
 
     there, whole = {}, {commit for commit in commits if is_there(commit)}
-    for call in Record(world.out).saved_calls("item"):
+    for call in kept_in(world).calls.values():
         if left := call.left_with(whole):
             there[call.place] = len(left.turns) or 1
     with (world.folder / "work.log").open("a") as lines:
@@ -275,7 +279,8 @@ def go_on(world, how, after_s, saves):
 
 
 def has_ended(world):
-    return (world.out / "items/item/outcome.json").exists()
+    items = Record(world.out).state().items
+    return bool(items and items["item"].ended)
 
 
 def check_work(world):
@@ -293,18 +298,9 @@ def check_work(world):
 
 
 @pytest.mark.timeout(3600)
-@pytest.mark.parametrize("history", ["copies", "machine", *(["layers"] if this_machine.is_ready() else [])])
-def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history, monkeypatch):
+@pytest.mark.parametrize("history", ["copies", *(["layers"] if this_machine.is_ready() else [])])
+def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, history):
     """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""
-    if history == "machine":
-        monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
-    save = this_machine.OneFolder.save
-
-    async def save_later(self, *given):
-        await fakes.current.may_save.wait()
-        return await save(self, *given)
-
-    monkeypatch.setattr(this_machine.OneFolder, "save", save_later)
     seed = int(os.environ.get("MINICOMB_SEED", 1))
     breaks = int(os.environ.get("MINICOMB_BREAKS", 4 if history == "layers" else 12))  # Real machines take longer.
     choose = random.Random(seed)
@@ -328,7 +324,7 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
     while broken < breaks:
         items += 1
         world = new_world(items)
-        while not has_ended(world) or open_record(world.out).machines():  # The next run stops a machine that is left.
+        while not has_ended(world) or kept_in(world).machines:  # The next run stops a machine that is left.
             go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s), choose.random() < 0.7)
             if choose.random() < 0.1 and (gone := last_save(world)) and not has_ended(world):
                 shutil.rmtree(gone) if gone.is_dir() else gone.unlink(missing_ok=True)
@@ -336,5 +332,5 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
         broken += check_work(world)
         assert world.outcomes()["item"] == whole, (seed, items)
         assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
-        assert not open_record(world.out).machines()
+        assert not kept_in(world).machines
     print(f"{broken} breaks in {items} items")

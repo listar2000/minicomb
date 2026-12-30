@@ -1,6 +1,7 @@
 """A whole run: items side by side, how each ends, stopping, the pipeline's arguments, and the record."""
 
 import asyncio
+import json
 
 import pytest
 
@@ -308,20 +309,20 @@ async def test_a_record_tells_how_an_item_went(world):
     world.agent("critic", lambda turn: "I would rather not.")
     await world.run(pipeline, {"rainy-day": {}})
     record = open_record(world.out)
-    item = record.item("rainy-day")
+    item, folders = record.item("rainy-day"), record.folders("rainy-day")
 
     assert item.status == "rejected"
     assert item.problems and "review.md" in item.problems[0]
-    assert item.results is None
-    assert read_files(item.workspace) == {"draft.md": "The end"}
-    assert [(call.name, call.outcome) for call in item.calls] == [
+    assert "results" not in folders
+    assert read_files(folders["workspace"]) == {"draft.md": "The end"}
+    assert [(call.name, call.outcome) for call in item.kept.calls.values()] == [
         ("writer.work", "done"),
         ("count", "done"),
         ("critic.work", "rejected"),
     ]
-    writing = item.calls[0]
-    assert [message.role for message in writing.messages] == ["user", "assistant", "user", "assistant"]
-    assert "draft.md has no end" in writing.messages[2].text
+    messages = json.loads((folders["calls"] / next(iter(item.kept.calls)) / "chat.json").read_text())
+    assert [message["role"] for message in messages] == ["user", "assistant", "user", "assistant"]
+    assert "draft.md has no end" in messages[2]["text"]
     assert record.state().items["rainy-day"].status == "rejected"
     with pytest.raises(MinicombError, match="rainy-day"):
         record.item("nobody")

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from contextlib import nullcontext
 from functools import partial
 from itertools import chain
 from pathlib import Path
@@ -60,7 +59,6 @@ class Machines:
             repeat=repeat,
             saved=self._saves[record][0] if record in self._saves else None,
             on_machine=on_machine,
-            on_start=nullcontext,
             on_saved=lambda save, seconds: self._saves.update({record: (save, time.monotonic() - seconds)}),
             on_lost=on_lost,
         )
