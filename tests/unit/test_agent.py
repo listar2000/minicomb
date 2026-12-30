@@ -124,7 +124,7 @@ async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):
 
     assert item.files == {"page.md": "Try 3", "plan.md": "One page."}, item.reason
     first, second, third_message = [turn.message for turn in world.turns("writer")]
-    assert "Only this is kept when you stop: page.md." in first
+    assert "What you write to page.md is kept when you stop." in first
     assert "again as they were: plan.md." in second
     assert "build/" in second and "build/1.html" not in second, "one name for the whole folder"
     assert "40 files in all" in second and len(second) < 1000
@@ -143,7 +143,7 @@ async def test_an_agent_is_not_told_a_name_that_it_does_not_see(world):
     assert item.status == "done", item.reason
     blind, seeing = [turn.message for turn in world.turns("writer")]
     assert "key.md" not in blind and "index.md" not in blind
-    assert "pages/, but not pages/index.md" in seeing
+    assert "Do not change pages/index.md." in seeing
 
 
 async def test_a_file_that_the_agent_did_not_make_is_a_problem_for_it_and_not_a_check_of_the_pipeline(world):

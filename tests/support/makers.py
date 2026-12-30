@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from minicomb.engine.history import CommitId, History
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import TransientError
 from minicomb.protocols import SandboxProvider, SandboxSpec
-from tests.support.twice import KEY
-
-
-async def repeat[T](operation: Callable[[], Awaitable[T]]) -> T:
-    """As the engine does it: again and again, for a while."""
-    for wait in (0.1, 0.5, 2, 5):
-        try:
-            return await operation()
-        except TransientError:
-            await asyncio.sleep(wait)
-    return await operation()
+from tests.support.twice import KEY, repeat
 
 
 class Machines:

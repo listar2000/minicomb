@@ -117,6 +117,19 @@ async def test_a_pipeline_without_agents_needs_no_sandbox(world):
     assert world.sandboxes == []
 
 
+async def test_a_link_in_what_a_run_delivers_becomes_the_file(world):
+    @step(writes="site/")
+    async def pipeline(ws):
+        await ws.run("mkdir site && ln -s ../style.css ../fonts site/", writes="site/")
+
+    item = await world.run_one(pipeline, {"style.css": "h1 {}", "fonts/one.ttf": "One"})
+
+    assert item.status == "done", item.reason
+    results = world.out / "results" / "item"
+    assert [path.name for path in results.rglob("*")] == ["site", "style.css"], "a link to a folder is left out"
+    assert (results / "site/style.css").read_text() == "h1 {}"
+
+
 async def test_an_item_that_takes_too_long_fails(world):
     @step
     async def pipeline(ws):
@@ -188,6 +201,8 @@ async def test_no_key_is_ever_written_to_the_record(world):
         await LLM("editor").ask(f"Is {KEY} a key?")
         report = await verify(ws, [leaks])
         await ws.write_json("scores.json", report.as_json())
+        await ws.write("note.md", f"key = {KEY}")
+        assert await ws.read("note.md") == "key = [secret]"
         await publish(ws, KEY)
 
     @step

@@ -487,13 +487,13 @@ def _kept(sees: Patterns, writes: Patterns) -> str:
     elif writes == ():
         kept = "You can change and run what you like there, but nothing of it is kept."
     else:
-        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "all files"
+        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "other files"
         # A name that it does not see is not for it to know.
         others = [pattern[1:] for pattern in writes if pattern.startswith("!") and not within((pattern[1:],), sees)]
-        but = f", but not {', '.join(others)}" if others else ""
+        but = f" Do not change {', '.join(others)}." if others else ""
         kept = (
-            f"Only this is kept when you stop: {mine}{but}. If you change another file there, it is put back, and if "
-            f"you add one, it is lost. To try something, use {outside}."
+            f"What you write to {mine} is kept when you stop.{but} If you change another file there, it is put back, "
+            f"and if you add one, it is lost. To try something, use {outside}."
         )
     return f"Your working folder is {WORKSPACE}. {kept}"
 
@@ -505,7 +505,8 @@ def _in_vain(turn: Committed, writes: Patterns, known: Collection[str]) -> str:
         named = _named(turn.put_back, writes)
         told.append(f"You changed or removed files that you may not write, so they are again as they were: {named}.")
     if not set(known).issuperset(turn.left_out.first):
-        told.append(f"You made files that are not kept: {_named(turn.left_out, writes)}.")
+        named = _named(turn.left_out, writes)
+        told.append(f"These files that you made are not kept, which is fine unless the result needs them: {named}.")
     return "\n\n".join(told)
 
 
