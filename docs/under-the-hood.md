@@ -93,7 +93,7 @@ We once ended a machine on purpose while 20 agents worked on it. Eight had finis
 
 When the item is done, the files that the pipeline's own step `writes` are copied to `results/<item>/`, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files. So if you want to pass on a single folder of them, let a check refuse links that lead out of it. For a Harbor task, `valid` does that.
 
-The record also has a list of the files of every version, and for each `agent.work`, the thoughts and commands that the harness reports. Their contents stay at the provider, in the item's last save, for 30 days, and `minicomb fetch` gets those that you want to see.
+The record also has a list of the files of every version. The provider keeps the last save for 30 days. `minicomb fetch` gets the versions still available. For `agent.work`, the record can also have the thoughts and commands of the latest session, as the harness reports them.
 
 **So for you:** name in the pipeline's `writes` only what you want to pass on. Large files in between may stay in the folder, and never travel.
 
