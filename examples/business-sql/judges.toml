@@ -19,14 +19,14 @@ query scales by whether its work grows in step with the rows, and not by whether
 
 [judge.request]
 scores = "wording"
-reading = ["request.txt"]
+sees = ["request.txt"]
 instruction = """
 You are an expert product analyst who writes and reviews natural, human-like data requests. Evaluate the quality of \
 the request in request.txt."""
 
 [judge.query]
 scores = "craft"
-reading = ["request.txt", "database.sql", "query.sql"]
+sees = ["request.txt", "database.sql", "query.sql"]
 instruction = """
 You are a SQL data expert. Grade the quality of the SQL in query.sql, based on the request in request.txt and the \
 database in database.sql.
@@ -39,7 +39,7 @@ When scoring, pay special attention to:
 
 [judge.database]
 scores = "craft"
-reading = ["request.txt", "database.sql"]
+sees = ["request.txt", "database.sql"]
 instruction = """
 You are a SQL database architect. Evaluate the quality of the database (SQLite) in database.sql, which was generated \
 for the request in request.txt.
@@ -53,7 +53,7 @@ When scoring, verify:
 
 [judge.data_quality]
 scores = "cleaning"
-reading = ["request.txt", "database.sql", "query.sql"]
+sees = ["request.txt", "database.sql", "query.sql"]
 instruction = """
 You are an expert in data quality and validation. Score how the SQL in query.sql, written for the request in \
 request.txt, handles the messy data in database.sql.
@@ -62,7 +62,7 @@ The data quality challenge is: {data_quality_challenge} / {data_quality_concept}
 
 [judge.knowledge]
 scores = "inference"
-reading = ["request.txt", "database.sql", "query.sql"]
+sees = ["request.txt", "database.sql", "query.sql"]
 instruction = """
 You are an expert in business intelligence and semantic interpretation. Score how the SQL in query.sql, written for \
 the request in request.txt and the database in database.sql, applies implicit business knowledge.
