@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from minicomb.engine.trees import CommitId, Committed, File, Names, new_id  # noqa: F401
+from minicomb.engine.trees import CommitId, Committed, File
 from minicomb.patterns import Patterns
 from minicomb.protocols import ExecResult
 

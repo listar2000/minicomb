@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from minicomb.engine.history import Bring, Change, CommitId, Copy, Reading, Remove, ViewSpec, Write, new_id
-from minicomb.engine.trees import Committed, Names
+from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write
+from minicomb.engine.trees import CommitId, Committed, Names, new_id
 from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
@@ -950,19 +950,20 @@ async def _a_round(item: Item, view: View, number: int) -> None:
 
 async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     """F1, F4 and F7."""
-    lost = asyncio.Event()
-    item = Item(await maker.make(tmp_path / "record", on_lost=lambda why: lost.set()))
+    losses = asyncio.Queue()
+    item = Item(await maker.make(tmp_path / "record", on_lost=losses.put_nowait))
     first = await item.begin(tree({"a": "1"}))
     made_here = await item.change(first, Write("b", b"2"))
     view = await item.open(made_here, writes=None)
     for number in range(5):
         await view.do(f"echo {number} > n{number}")
         await view.end_turn()
+    await item.change(view.commit, Write("b", b"3"))
     waiting = [asyncio.create_task(view.view.exec("sleep 60"))]
     await asyncio.sleep(0.2)
     save_began = await maker.lose(item.history)
     waiting += [asyncio.create_task(view.view.commit(new_id()))]
-    await asyncio.wait_for(lost.wait(), 60)
+    await asyncio.wait_for(losses.get(), 60)
     waiting += [asyncio.create_task(item.history.read(view.commit, "a"))]
     done, _ = await asyncio.wait(waiting, timeout=1)
     assert not done, f"F4: a call on a lost machine gave an answer: {done}"
@@ -970,6 +971,7 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     await asyncio.wait_for(item.history.close(), 30)
     ended = await asyncio.wait_for(asyncio.gather(*waiting, return_exceptions=True), 10)
     assert all(isinstance(each, asyncio.CancelledError) for each in ended), ended
+    assert losses.empty(), "a loss is told once"
 
     item.history = await maker.make(tmp_path / "record")
     assert await item.begin(tree({"a": "1"})) == first

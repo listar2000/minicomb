@@ -17,12 +17,13 @@ import pytest_asyncio
 
 import minicomb
 from minicomb.engine import layers
-from minicomb.engine.history import Bring, ViewSpec, Write, new_id
+from minicomb.engine.history import Bring, ViewSpec, Write
 from minicomb.engine.home import History
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import name_of
+from minicomb.engine.trees import new_id
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
@@ -420,6 +421,28 @@ async def test_a_second_name_of_a_file_is_another_file_after_the_turn(view):
     await reader.exec("ln a b")
     assert (await reader.commit(new_id())).left_out.first == ("b",)
     assert (await reader.exec("echo 2 > b; cat a; cp b a && cat a")).stdout == "1\n2\n"
+    await reader.exec("ln -f b a")
+    end = await reader.commit(new_id())
+    await reader.exec("echo 3 > b")
+    assert await view.history.read(end.commit, "a") == b"2\n"
+
+
+async def test_reading_many_small_files_is_one_journey(view, monkeypatch):
+    """One after the other, or all at once."""
+    await view.exec("mkdir d e; for i in $(seq 40); do echo d$i > d/$i; echo e$i > e/$i; done")
+    at = (await view.commit(new_id())).commit
+    journeys, bring = [], view.history.views.bring
+
+    async def count(files: Any) -> None:
+        journeys.append(files)
+        await bring(files)
+
+    monkeypatch.setattr(view.history.views, "bring", count)
+    for number in range(1, 41):
+        assert await view.history.read(at, f"d/{number}") == f"d{number}\n".encode()
+    assert len(journeys) == 1
+    await asyncio.gather(*(view.history.read(at, f"e/{number}") for number in range(1, 41)))
+    assert len(journeys) == 2
 
 
 async def test_what_is_too_deep_for_a_commit_is_not_lost_in_silence(view):
@@ -660,17 +683,19 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
 
 
 async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
-    """`KEPT_S`: such an item starts from nothing."""
+    """`KEPT_S`: such an item starts from nothing, and takes in its own files again too."""
     start = Starts(tmp_path)
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "a").write_text(KEY)
+    for name, content in ("docs", KEY), ("given", "1"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a").write_text(content)
     spec = ViewSpec(writes=None, reading={"docs": tmp_path / "docs"})
     for start.keys in ([], [KEY]):
         history = start()
         try:
             async with asyncio.timeout(20):
-                view = await history.open(await history.begin(None, new_id()), spec)
-                assert (await view.exec("cp /reading/docs/a .; cat a")).stdout == Secrets(start.keys).clean(KEY)
+                view = await history.open(await history.begin(tmp_path / "given", new_id()), spec)
+                assert (await view.exec("cat a /reading/docs/a")).stdout == "1" + Secrets(start.keys).clean(KEY)
+                await view.exec("touch b")
                 await view.commit(new_id())
         finally:
             await history.close()

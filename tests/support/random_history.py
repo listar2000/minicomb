@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from minicomb import patterns
-from minicomb.engine.history import Bring, Change, CommitId, Copy, Reading, Remove, ViewSpec, Write
+from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write
 from minicomb.engine.history import View as RealView
 from minicomb.engine.home import History
+from minicomb.engine.trees import CommitId
 from minicomb.errors import FileProblem
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Tree
@@ -47,7 +48,7 @@ def random_step(chance: random.Random, depth: int = 0) -> Step:
         step["calls"] = [_random_call(chance, depth) for _ in range(count)]
         if depth == 0:
             step["crash"] = [round(chance.random(), 2) for _ in range(chance.choice([0, 0, 0, 1, 3]))]
-            step["lose"] = round(chance.random() * 2, 2) if chance.random() < 0.04 else None
+            step["lose"] = round(chance.random() * 2, 2) if chance.random() < 0.1 else None
     return step
 
 
@@ -109,7 +110,8 @@ def some_change(chance: random.Random, there: Tree, others: Mapping[CommitId, Tr
     kind = chance.choice(["write", "write", "copy", "copy from", "bring", "remove"])
     name = some_name(chance, there)
     if kind == "write":
-        return Write(name, chance.choice([b"", b"%d" % _seed(chance), f"{KEY}!".encode()]))
+        links = [model.as_bytes(what.to) for what in there.values() if isinstance(what, Link)]
+        return Write(name, chance.choice([b"", b"%d" % _seed(chance), f"{KEY}!".encode(), *links[:2]]))
     if kind == "remove":
         return Remove(some_patterns(chance, there, 2))
     if kind == "bring":
@@ -129,10 +131,12 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     # Nothing can be written through the last one.
     targets += [f"{KEY}/x", *(["/workspace/a", "/tmp", "..", "."] if own_system else [])]
     target = quoted(chance.choice(targets), "")
+    link = quoted(chance.choice([what.to for what in there.values() if isinstance(what, Link)] or targets), "")
     write = f"[ -p {one} ] || echo {text}"  # To write into a pipe would wait for a reader.
     acts = [
         f"{room}; {write} > {one}",
         f"{room}; {write} > {one}",
+        f"{room}; [ -p {one} ] || printf %s {link} > {one}",  # A link and a file with the same text are not equal.
         f"{write} >> {one}",
         f"rm -rf {one}",
         f"rm -rf {one}; {room}; echo {text} > {one}",
@@ -323,7 +327,8 @@ class Work:
             await view.do("".join(commands[half:]))
         mine = await view.end_turn()
         if turn["evidence"] is not None and view.model.evidence:
-            await view.move(await self._evidence(view, mine, random.Random(turn["evidence"])))
+            chance = random.Random(turn["evidence"])
+            await view.move(await self._evidence(view, mine, chance), ends_at_once=chance.random() < 0.3)
 
     async def _cut(self, view: View, how: str | None) -> None:
         """W10: end the box in the middle of the turn. The files stay as they are."""

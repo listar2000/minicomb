@@ -21,14 +21,14 @@ from minicomb.engine.codec import versions_in
 from minicomb.engine.context import on_made, repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
-from minicomb.engine.history import KEPT_S, File, new_id
+from minicomb.engine.history import KEPT_S
 from minicomb.engine.home import History
 from minicomb.engine.kept import Machine, worth
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
-from minicomb.engine.trees import committed, digest_of, file_at, kinds_of
+from minicomb.engine.trees import File, committed, digest_of, file_at, kinds_of, new_id
 from minicomb.errors import FileProblem, MinicombError, Reject, told_by
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
 from minicomb.patterns import Patterns
@@ -291,7 +291,7 @@ async def _fetch(history: History, version: Version, patterns: Patterns, to: Pat
     if isinstance(version.source, KeptFolder):
         await in_thread(copy_folder, version.source.path / version.folder, to)
     else:
-        await history.fetch(await commit_of(version), patterns, to, version.folder)
+        await history.fetch(commit_of(version), patterns, to, version.folder)
 
 
 async def _replace_links(history: History, end: Version, results: Path) -> None:
@@ -305,7 +305,7 @@ async def _replace_links(history: History, end: Version, results: Path) -> None:
         return names
 
     if names := await in_thread(take_out):
-        commit = await commit_of(end)
+        commit = commit_of(end)
         tree = {file.name: file for file in await history.files(commit)}
         for name in names:
             with suppress(FileProblem):

@@ -21,10 +21,9 @@ from minicomb.cli.item_page import live_item_page
 from minicomb.cli.run_page import final_page, live_page, to_follow
 from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState, fold
-from minicomb.engine.history import File
 from minicomb.engine.kept import Kept, Machine, Save
 from minicomb.engine.shortfall import Shortfall
-from minicomb.engine.trees import committed, kinds_of
+from minicomb.engine.trees import File, committed, kinds_of
 
 
 def console(width: int = 100, height: int = 24, *, terminal: bool = False) -> Console:

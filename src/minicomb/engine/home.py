@@ -199,7 +199,7 @@ class History:
 
     Whatever breaks off on the way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the
     turn may be sent again. On a machine that is lost, every call waits until its task is cancelled or the history is
-    closed, and then raises `CancelledError`. `close` returns at once.
+    closed, and then raises `CancelledError`, and `close` waits for no save.
     """
 
     def __init__(
@@ -223,14 +223,7 @@ class History:
     async def begin(self, files: Path | None, id: CommitId) -> CommitId:
         """The first commit, with what is in `files`, or empty. An item that goes on gets the one it had if it began
         with the same files, and `id` is not used."""
-
-        async def begin() -> CommitId:
-            before = self._first.read_text() if self._first.exists() else None
-            if before and not (await self._have([before]))[0]:
-                before = None
-            return await in_thread(self._begin, files, id, before)
-
-        return await self._home.do(begin())
+        return await self._home.do(in_thread(self._begin, files, id))
 
     async def has(self, commits: Sequence[CommitId]) -> Sequence[bool]:
         """Which of these commits are there, for an item that goes on."""
@@ -241,8 +234,7 @@ class History:
         return await self._home.do(in_thread(lambda: trees.covered(self._store.tree(at), patterns)))
 
     async def digest(self, at: CommitId, patterns: Patterns = None) -> str:
-        """A hash of the names, contents, links and modes of what `patterns` cover. Every implementation gives the
-        same."""
+        """A hash of the names, contents, links and modes of what `patterns` cover (C3)."""
         return trees.digest_of(await self.files(at, patterns))
 
     async def tree(self, at: CommitId) -> Tree:
@@ -386,9 +378,9 @@ class History:
         if missing := await in_thread(self._home.missing, files):
             await self._views.bring(missing)
 
-    def _begin(self, files: Path | None, id: CommitId, before: CommitId | None) -> CommitId:
-        new = self._take_in(files and files.resolve())
-        if before and self._store.tree(before) == new:
+    def _begin(self, files: Path | None, id: CommitId) -> CommitId:
+        new = self._take_in(files and files.resolve())  # So its contents are here in any case.
+        if self._first.exists() and self._store.tree(before := self._first.read_text()) == new:
             return before
         self._store.make(id, None, new)
         with self._store.work() as work:
@@ -451,7 +443,7 @@ class History:
 
         files = files.resolve()
         id = await in_thread(_looks_of, files, self._run)
-        if not (await self._have([id]))[0]:
+        if not self._store.has(id):  # Then its contents are here too, because only `close` forgets some.
             await in_thread(lambda: self._store.make(id, None, self._take_in(files)))
         return Reading(id)
 

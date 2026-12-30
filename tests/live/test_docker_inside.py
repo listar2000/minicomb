@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.engine.history import ViewSpec, new_id
+from minicomb.engine.history import ViewSpec
 from minicomb.engine.layers import Layers
+from minicomb.engine.trees import new_id
 from minicomb.protocols import ExecResult, SandboxSpec
 from minicomb.settings import load_plugin
 from tests.live.needs import CLOUDS, needs

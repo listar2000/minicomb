@@ -34,9 +34,9 @@ from minicomb.engine.context import (
     settings,
     variables_for,
 )
-from minicomb.engine.history import Committed, Names
 from minicomb.engine.kept import Turn
 from minicomb.engine.line import OpenView, claiming, missing, open_view
+from minicomb.engine.trees import Committed, Names
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
 from minicomb.pipeline.checks import Checks, Report, mismatches, require_checks, run_checks, seen_by, written_by

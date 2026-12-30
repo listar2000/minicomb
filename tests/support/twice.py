@@ -22,8 +22,9 @@ from typing import Protocol
 import pytest
 
 from minicomb.engine import history as real
-from minicomb.engine.history import CommitId, ViewSpec, new_id
+from minicomb.engine.history import ViewSpec
 from minicomb.engine.home import History
+from minicomb.engine.trees import CommitId, new_id
 from minicomb.errors import FileProblem, TransientError, WorkspaceBusy
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe, Tree
@@ -277,9 +278,10 @@ class View:
             elif name not in found and isinstance(what, Pipe):
                 del self.model.beside[name]
 
-    async def end_turn(self) -> CommitId:
-        """End the turn and compare the commit, the names, and what the next turn finds."""
-        left, id, before = await self.look(), new_id(), self.commit
+    async def end_turn(self, left: Tree | None = None) -> CommitId:
+        """End the turn and compare the commit, the names, and what the next turn finds. If it is known what the turn
+        `left`, nothing runs before its end."""
+        left, id, before = await self.look() if left is None else left, new_id(), self.commit
         top = "" if self.model.folder == "." else f"{self.model.folder}/"
         written = {name: line for name, line in self.writers.items() if model.covers(self.model.writes, name)}
         # If the answer never comes, this is what the commit has to hold, if there is one.
@@ -297,16 +299,20 @@ class View:
         assert told.commit == (id if expected.changed else before)
         self.item.trees[told.commit] = expected.commit
         await self.item.check(told.commit)
+        assert await self.item.history.has([told.commit, new_id()]) == [True, False]
         self.commit = told.commit
         await self.check()
         return told.commit
 
-    async def move(self, to: CommitId) -> None:
-        """As the engine does it: a look at the files is a turn too, so it is ended first."""
+    async def move(self, to: CommitId, ends_at_once: bool = False) -> None:
+        """As the engine does it: a look at the files is a turn too, so it is ended first. The next turn may end before
+        anything has run in it."""
         await self.view.commit(new_id())
         await self.view.move(to)
         self.model.move(self.item.trees[to])
         self.commit = to
+        if ends_at_once:
+            await self.end_turn(self.model.shown())
         await self.check()
 
     async def close(self) -> None:

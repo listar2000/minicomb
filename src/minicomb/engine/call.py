@@ -18,7 +18,6 @@ from weakref import WeakKeyDictionary
 
 from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
-from minicomb.engine.history import CommitId, Committed
 from minicomb.engine.kept import SavedCall, Turn
 from minicomb.engine.line import (
     branch,
@@ -34,6 +33,7 @@ from minicomb.engine.line import (
 )
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, RecordWriter, Session
+from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
@@ -261,7 +261,7 @@ class Call:
         except Reject as rejection:
             if self._is_whole():
                 self._check_given(before)
-                left = await commits(mine) if mine and self.life.left is mine else None
+                left = commits(mine) if mine and self.life.left is mine else None
                 if (saved := await self._save_rejection(rejection, left)) is not rejection:
                     raise saved from rejection
             raise
@@ -270,7 +270,7 @@ class Call:
                 await end(mine)
         if self._is_whole() and (how_long := reuse(value)) != "never":
             self._check_given(before)
-            changed = await commits(mine) if mine else None
+            changed = commits(mine) if mine else None
             if await self._save("done", value, changed=changed, until_again=how_long == "until_again"):
                 value = self._as_saved(value)
         if mine:
@@ -348,7 +348,7 @@ class Call:
     async def save_turn(self, mine: Workspace, attempts: int, text: str) -> None:
         """Save where a loop goes on if it is cut off after this."""
         if self.key:
-            self.turns.append(Turn(*await commits(mine), attempts, text))
+            self.turns.append(Turn(*commits(mine), attempts, text))
             await self._save("cut off")
 
     async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
@@ -372,7 +372,7 @@ class Call:
         result."""
         told: dict[int, dict[str, str]] = {}
         for version in versions_in(vars(result) if isinstance(result, Reject) else result):
-            told[id(version)] = await self._place_of(version)
+            told[id(version)] = self._place_of(version)
         rejection, problems = None, ()
         if isinstance(result, Reject):
             rejection, encoded = encode_rejection(result, lambda version: told[id(version)])
@@ -406,12 +406,12 @@ class Call:
         await in_thread(self.item.write_chats, folder, chat, [*self.sessions.values()])
         return self.saved.result != encoded
 
-    async def _place_of(self, version: Version) -> dict[str, str]:
+    def _place_of(self, version: Version) -> dict[str, str]:
         """How the record names a version."""
         if not isinstance(version.source, KeptFolder):
             assert self.life.workspace
             check_own(version, self.life.workspace)
-            return {"commit": await commit_of(version), "folder": version.folder}
+            return {"commit": commit_of(version), "folder": version.folder}
         if path := self.item.path_of(version.source.path):
             return {"path": path, "folder": version.folder}
         raise TypeError(f"minicomb cannot save a version of {version.source.path}, which is not in the record")

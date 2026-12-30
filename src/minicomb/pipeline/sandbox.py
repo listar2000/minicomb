@@ -10,10 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from minicomb.engine.context import emit, plugin, retrying, settings
-from minicomb.engine.history import File
 from minicomb.engine.line import entries
 from minicomb.engine.plugins import spec_of
 from minicomb.engine.record import readable
+from minicomb.engine.trees import File
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
