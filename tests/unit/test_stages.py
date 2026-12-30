@@ -124,7 +124,8 @@ async def test_stages_at_the_same_time_stand_in_one_column(world):
     assert stages[scout].then == {painter: 1, writer: 1}
     assert stages[painter].then == stages[writer].then == {checks: 1}
     assert not any(stage.back for stage in stages.values())
-    assert 0.05 <= stages[writer].median_s(0) < 0.09, "what runs at once takes its time once"
+    took = [part.ended_at - part.started_at for part in stages[writer].parts["item"]]
+    assert max(took) <= stages[writer].median_s(0) < sum(took), "what runs at once takes its time once"
     rows = draw(world).splitlines()
     assert next(row for row in rows if "scout" in row).count("│") > 2
     assert sum("painter" in row and "writer" in row for row in rows) == 0, "one above the other"
