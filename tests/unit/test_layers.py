@@ -85,8 +85,9 @@ async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
     said = new_id()
     other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
     await other.exec(f"echo {said}")
-    either = f"-name '*{other.id}*' -print -o -type f -exec grep -lF {said} {{}} +"
-    programs = "-path /proc -o -path /usr -o -path /opt"  # On GitHub's machines, they have tens of gigabytes.
+    # A file that has what was just said was just written. GitHub's machines have too many others to read them all.
+    either = f"-name '*{other.id}*' -print -o -type f -mmin -10 -exec grep -lF {said} {{}} +"
+    programs = "-path /proc -o -path /usr -o -path /opt"
     assert (await view.exec(f"find / -xdev \\( {programs} \\) -prune -o \\( {either} \\)")).stdout == ""
 
 
