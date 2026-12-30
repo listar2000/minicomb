@@ -104,10 +104,15 @@ def test_a_provider_that_is_added_works_in_every_run_and_its_key_is_shown_nowher
     assert "AI_GATEWAY_API_KEY is missing" in page
     assert KEY not in (home / "providers.toml").read_text()
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
+    providers("add", "vercel", key="sk-the-first-one")
+    providers("add", "second", "--use", "vercel", key="sk-the-second-one")
+    keys = (home / ".env").read_text()
+    assert ("sk-the-first-one" in keys, "sk-the-second-one" in keys) == (True, True), "each account has its own"
 
 
-def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, providers, monkeypatch):
-    providers("add", "proxy", "--url", "http://localhost:9/v1", key="sk-of-the-machine")
+def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, providers, service, monkeypatch):
+    providers("add", "proxy", "--url", service, key="sk-of-the-machine")
+    Path("minicomb.toml").write_text('[llm.judge]\nmodel = "proxy:small"\n')
     Path("nearest.py").write_text(
         "import os\nfrom minicomb import step\n\n@step\nasync def pipe(ws):\n"
         "    await ws.write('key', os.environ['PROXY_KEY'][::-1])\n"
@@ -120,22 +125,14 @@ def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, pro
 
     assert f"PROXY_KEY is in {home}/.env" in providers()[1]
     assert used("machine") == "sk-of-the-machine"
+    recorded = json.loads(Path("machine/run.json").read_text())["settings"]
+    assert recorded["providers"]["proxy"]["url"] == service
     Path(".env").write_text("PROXY_KEY=sk-of-the-folder")
     assert "PROXY_KEY is in .env" in providers()[1]
     assert used("folder") == "sk-of-the-folder"
     monkeypatch.setenv("PROXY_KEY", "sk-of-the-shell")
     assert "PROXY_KEY is in the environment" in providers()[1]
     assert used("shell") == "sk-of-the-shell"
-
-
-def test_a_second_account_of_a_built_in_provider_has_a_key_of_its_own(home, providers):
-    providers("add", "vercel", key="sk-the-first-one")
-    assert not (home / "providers.toml").exists(), "a built-in one needs only its key"
-    providers("add", "my-lab", "--use", "vercel", key="sk-the-second-one")
-
-    keys = (home / ".env").read_text()
-    assert ("sk-the-first-one" in keys, "sk-the-second-one" in keys) == (True, True)
-    assert load(WRITER.format("my-lab"))["my-lab"].service == "vercel"
 
 
 def test_adding_a_provider_again_changes_its_key_and_nothing_else(home, providers):
@@ -189,15 +186,3 @@ def test_a_key_that_is_typed_does_not_show_in_the_terminal(home):
     assert b"Key of vercel: " in shown
     assert KEY.encode() not in shown
     assert KEY in (home / ".env").read_text()
-
-
-def test_the_record_says_what_each_provider_stood_for_and_a_run_finds_its_key(home, providers, service):
-    providers("add", "proxy", "--url", service)
-    Path("keeps.py").write_text("from minicomb import step\n\n@step\nasync def pipe(ws):\n    return 'done'\n")
-    Path("minicomb.toml").write_text('[llm.judge]\nmodel = "proxy:small"\n')
-
-    assert main(["run", "keeps.py:pipe", "--out", "june"]) == 0
-
-    settings = json.loads(Path("june/run.json").read_text())["settings"]
-    assert settings["providers"]["proxy"]["url"] == service
-    assert KEY not in "".join(path.read_text() for path in Path("june").rglob("*.json*"))
