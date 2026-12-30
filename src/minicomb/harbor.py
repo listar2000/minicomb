@@ -24,6 +24,7 @@ from minicomb.engine.context import (
     retrying,
     saved_call,
 )
+from minicomb.engine.preflight import not_for_a_solver
 from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.folders import copy_folder, new_folder
 from minicomb.patterns import checked
@@ -77,15 +78,8 @@ async def solve(
     if not isinstance(solver, Agent | None):
         raise TypeError(f'a solver has to be an agent, as in `Agent("solver")`, and not {solver!r}')
     name = solver.name if solver else "solution"
-    if solver and agent_settings(solver.name).pass_env:
-        raise SettingsError(
-            f"agent.{solver.name}: a solver cannot have `pass_env`, because Harbor makes its sandbox; name what Harbor "
-            "needs in `pass_env` in [trials]"
-        )
-    if solver and agent_settings(solver.name).env:
-        raise SettingsError(
-            f"agent.{solver.name}: a solver cannot have `env`, because Harbor makes its sandbox; leave it out"
-        )
+    if solver and (problem := not_for_a_solver(agent_settings(solver.name))):
+        raise SettingsError(f"agent.{solver.name}: {problem}")
     files = version_of(task)
 
     async def body(*_: object) -> tuple[Sequence[Trial], Version]:

@@ -10,7 +10,7 @@ from minicomb import Agent, Rubric, check, open_sandbox, step
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import solve
-from minicomb.protocols import Trial
+from minicomb.protocols import Trial, TurnEvent
 from minicomb.settings import TrialSettings
 from tests.support.fakes import FakeHarness
 from tests.support.world import KEY, score, write_files
@@ -84,6 +84,34 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world):
     assert [path for path, text in written.items() if TOKEN in text] == []
     assert TOKEN not in str(shown)
     assert "I used [secret]" in "".join(event.data["text"] for event in shown if event.kind == "text")
+
+
+class FailingHarness(FakeHarness):
+    """Its program explains at length why it fails, so that the key lies where the text is cut."""
+
+    run = f"""
+        long=$(printf '%0990d' 0)
+        [[ $MODEL != told/* ]] || {{ echo "{{\\"fail\\": \\"$long${NAME}\\"}}"; exit; }}
+        echo "${NAME}$long" >&2
+        exit 3
+    """
+
+    async def read(self, output):
+        async for line in output:
+            yield TurnEvent("failed", json.loads(line)["fail"])
+
+
+@pytest.mark.parametrize("agent", ["told", "broken"])
+async def test_no_part_of_a_key_is_left_where_an_error_is_cut(world, agent):
+    @step
+    async def pipeline(ws):
+        await Agent(agent).chat(ws).say("Deploy it.")
+
+    world.agent(agent, harness=f"{__name__}:FailingHarness", pass_env=[NAME])
+    item = await world.run_one(pipeline)
+
+    assert "0" * 900 in item.reason
+    assert TOKEN[:4] not in item.reason and TOKEN[-4:] not in item.reason
 
 
 def as_json(text):

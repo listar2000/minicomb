@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from minicomb import Agent, Reject, TransientError, Version, check, step, verify
+from minicomb.engine import item
 from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
@@ -913,3 +914,47 @@ async def test_a_call_that_changes_its_arguments_does_so_again_or_is_refused(wor
     first = await world.run_one(pipeline, {"a.txt": "one"})
     await world.run_one(pipeline, {"a.txt": "one"})
     assert "a bug" not in first.reason or found[0] == found[1], (first, found)
+
+
+async def test_a_late_item_does_not_end_the_others(world, monkeypatch):
+    """Once its pipeline has ended in time, bringing its files here may take as long as it needs."""
+
+    async def slowly(*given):
+        await asyncio.sleep(1.1)
+        await fetch(*given)
+
+    fetch = item._fetch
+    monkeypatch.setattr(item, "_fetch", slowly)
+    world.limits["item_timeout_s"] = 1
+
+    @step
+    async def pipeline(ws):
+        await ws.write("page.md", "Rain.")
+
+    ended = await world.run(pipeline, {"a": {}, "b": {}})
+
+    assert {id: (one.status, one.files) for id, one in ended.items()} == dict.fromkeys(
+        "ab", ("done", {"page.md": "Rain."})
+    )
+
+
+async def test_a_run_that_is_stopped_while_a_late_item_cleans_up_does_not_end_the_item(world):
+    cleaning, cleaned = asyncio.Event(), []
+
+    @step
+    async def pipeline(ws):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cleaning.set()
+            await asyncio.sleep(0.2)
+            cleaned.append(True)
+
+    world.limits["item_timeout_s"] = 0.1
+    run = await world.start(pipeline, {"a": {}}, until=cleaning)
+    run.cancel()
+    await asyncio.wait([run])
+
+    assert run.cancelled()
+    assert open_record(world.out).state().items["a"].status == "waiting"
+    assert cleaned == [True], "it is not cancelled a second time"

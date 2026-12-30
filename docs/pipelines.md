@@ -176,7 +176,7 @@ An error in a check means that the check is broken, so the item fails, and the a
 
 ## Running commands
 
-`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed or started for itself. `writes` makes no folder, so begin the command with `mkdir -p logs` if it writes to a new one.
+`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed or started for itself. `writes` makes no folder, so begin the command with `mkdir -p logs` if it writes to a new one. When its machine or the connection fails, it runs again from the start, with the files as they were. So what it does outside the sandbox may happen twice.
 
 To prove that something works where nobody has touched anything, open a new sandbox, here from the Dockerfile in `site/`:
 

@@ -1,7 +1,9 @@
 """The machine of an item and its saves: what a run says and does when one is left, gone or somewhere else."""
 
+import asyncio
 import json
 import time
+from contextlib import suppress
 
 import pytest
 
@@ -10,7 +12,7 @@ from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import check_run
-from minicomb.errors import SettingsError, TransientError
+from minicomb.errors import MinicombError, SettingsError, TransientError
 from tests.support import fakes
 from tests.support.this_machine import ThisMachine, WorldMachines
 from tests.support.world import add_event, only_layers
@@ -126,3 +128,31 @@ async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(worl
     assert main(["show", str(world.out), "item", str(number), "--json"]) == 0
     [turn] = json.loads(capsys.readouterr().out)["turns"]
     assert turn["files"]["put_back"] == {"count": 1, "first": ["notes.md"]}
+
+
+@pytest.mark.parametrize("pause_s", [0, 0.5], ids=["while its history closes", "later"])
+async def test_a_run_that_is_stopped_while_a_lost_item_cleans_up_starts_no_new_machine(world, pause_s):
+    cleaning, cleaned = asyncio.Event(), asyncio.Event()
+
+    @step
+    async def pipeline(ws):
+        await ws.run("true")
+        world.lose_machines()
+        try:
+            with suppress(MinicombError):
+                await ws.run("true")
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(pause_s)
+            cleaning.set()
+            await asyncio.sleep(0.5)
+            cleaned.set()
+
+    run = await world.start(pipeline, {"item": {}}, until=cleaning)
+    run.cancel()
+    await asyncio.wait([run])
+
+    assert run.cancelled()
+    assert cleaned.is_set()
+    assert [event.kind for event in open_record(world.out).events()].count("item_started") == 1
+    assert len(world.sandboxes) == 1

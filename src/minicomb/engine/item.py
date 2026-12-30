@@ -27,7 +27,7 @@ from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
 from minicomb.engine.trees import committed, digest_of, file_at, kinds_of
-from minicomb.errors import FileProblem, MinicombError, Reject
+from minicomb.errors import FileProblem, MinicombError, Reject, told_by
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import SandboxProvider
@@ -108,7 +108,8 @@ class _Item:
         self._why_lost = ""
         limit_s = run.settings.run.item_timeout_s
         self._until = None if limit_s is None else asyncio.get_running_loop().time() + limit_s
-        """When its time is up, by the clock of the event loop."""
+        """When its time is up, by the clock of the event loop. Once its pipeline has ended, it has as long as it
+        needs."""
 
     async def run(self) -> None:
         while True:
@@ -138,7 +139,8 @@ class _Item:
                 end = await self._carry(life, history, self._call_pipeline(life, history))
             except TimeoutError:
                 end = _End("failed", f"it took longer than {self._run.settings.run.item_timeout_s:g} s")
-                is_late, self._until = True, None
+                is_late = True
+            self._until = None
             try:
                 end = await self._carry(life, history, self._bring_home(life, history, end))
             except _MachineLostError:
@@ -183,12 +185,16 @@ class _Item:
 
     async def _carry[T](self, life: Life, history: History, work: Coroutine[Any, Any, T]) -> T:
         """What `work` gives. It is cancelled, and this raises when it has ended, if the time is up, if the run stops,
-        or if the machine is lost. Then the history is closed at once, because some work goes on until that happens."""
+        or if the machine is lost. Then the history is closed at once, because some work goes on until that happens.
+
+        If the run stops while `work` still cleans up, that is what counts, and nothing starts again."""
         working, losing = asyncio.create_task(work), asyncio.create_task(life.settled.wait())
         broke_off: BaseException | None = None
         while not working.done():
             why: BaseException | None = None
             try:
+                if losing.done():
+                    await self._close(life, history)
                 async with asyncio.timeout_at(None if broke_off else self._until):
                     both = {working} if losing.done() else {working, losing}
                     await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
@@ -197,10 +203,9 @@ class _Item:
             if losing.done() and not working.done():
                 why = why or _MachineLostError()
             if why and not broke_off:  # A second cancellation would interrupt it while it cleans up.
-                broke_off = why
                 working.cancel()
-            if losing.done():
-                await self._close(life, history)
+            if not broke_off or isinstance(why, asyncio.CancelledError):
+                broke_off = why
         losing.cancel()
         if broke_off:
             raise broke_off from None if working.cancelled() else working.exception()
@@ -261,7 +266,7 @@ class _Item:
         except Exception as error:
             if end.status == "done":
                 return _end_after(error)
-            return replace(end, reason=f"{end.reason}\nIts files could not be brought here: {error}")
+            return replace(end, reason=f"{end.reason}\nIts files could not be brought here: {told_by(error)}")
         return end
 
     async def _end(self, end: _End) -> None:
@@ -316,8 +321,7 @@ def _end_after(error: BaseException) -> _End:
     if isinstance(error, asyncio.CancelledError):
         told = f"a task that the pipeline waited for was cancelled{_place_in_pipeline(error)}"
         return _End("failed", told, error=error)
-    told = str(error) if isinstance(error, MinicombError) else f"{type(error).__name__}: {error}"
-    return _End("failed", told + _place_in_pipeline(error), error=error)
+    return _End("failed", told_by(error) + _place_in_pipeline(error), error=error)
 
 
 # `inspect` shows where Python's own library is. With Homebrew's Python, `sysconfig` names another path to it.

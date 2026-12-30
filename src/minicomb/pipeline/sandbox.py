@@ -9,10 +9,11 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from minicomb.engine.context import plugin, retrying, settings
+from minicomb.engine.context import emit, plugin, retrying, settings
 from minicomb.engine.history import File
 from minicomb.engine.line import entries
 from minicomb.engine.plugins import spec_of
+from minicomb.engine.record import readable
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
@@ -98,6 +99,9 @@ async def _opened(name: str, spec: SandboxSpec, *, from_settings: bool) -> Async
             raise SettingsError(f"sandbox.{name}: `build` does not build: {problem.reason}") from problem
         raise
     try:
+        # If this process is killed, the next run finds the sandbox in the record and stops it.
+        table = settings().sandbox(name)
+        emit("machine_runs", id=sandbox.id, use=table.use, options=readable(table.options))
         yield _RetryingSandbox(sandbox)
     finally:
         await _stop(sandbox)
@@ -148,6 +152,7 @@ async def _stop(sandbox: Sandbox) -> None:
             await asyncio.wait_for(sandbox.stop(), STOP_LIMIT_S)
         except TimeoutError as error:
             raise TransientError(f"a sandbox did not stop within {STOP_LIMIT_S} seconds") from error
+        emit("machine_stopped", id=sandbox.id)
 
     try:
         await retrying(lambda: to_the_end(stop()))

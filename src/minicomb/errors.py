@@ -66,6 +66,15 @@ class WorkspaceBusy(MinicombError):
     or give each its own fork."""
 
 
+def told_by(error: BaseException) -> str:
+    """What to tell a person about an error: its text, and its kind too if it is not one of minicomb's or has no
+    text."""
+    text, kind = str(error), type(error).__name__
+    if not text:
+        return kind
+    return text if isinstance(error, MinicombError) else f"{kind}: {text}"
+
+
 def closest(name: str, known: Iterable[str]) -> str | None:
     """The name that someone probably meant who wrote `name`, or the beginning of one."""
     by_letters = {each.lower(): each for each in known}
