@@ -13,7 +13,7 @@ import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 from typing import NoReturn
 
@@ -51,7 +51,8 @@ class Copies:
         repeat: Repeat,
         saved: str | None,
         on_machine: Callable[[str, bool], None],
-        on_saved: Callable[[str, Sequence[CommitId]], None],
+        on_start: Callable[[str | None], AbstractContextManager[None]],
+        on_saved: Callable[[str, Sequence[CommitId], float], None],
         on_lost: Callable[[], None],
     ) -> None:
         self.commits = PlainCommits(folder, secrets)
@@ -59,6 +60,7 @@ class Copies:
         self._provider = provider
         self._spec = spec
         self._on_machine = on_machine
+        self._on_start = on_start
         self._on_lost = on_lost
         self.is_lost = False
         self._closed = asyncio.Event()
@@ -109,7 +111,8 @@ class Copies:
         if any(way in tree for way in (*trees.around(spec.folder), spec.folder)):
             raise FileProblem(f"{spec.folder} is not a folder")
         try:
-            sandbox = await self.repeat(lambda: self._provider.create(self._spec(spec.sandbox)))
+            with self._on_start(None):
+                sandbox = await self.repeat(lambda: self._provider.create(self._spec(spec.sandbox)))
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.{spec.sandbox}: `build` does not build: {problem.reason}") from problem
         self._on_machine(sandbox.id, True)
