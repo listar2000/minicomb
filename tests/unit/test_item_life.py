@@ -296,9 +296,10 @@ async def test_a_long_reply_is_saved_while_it_goes_on(world, monkeypatch):
         return await Agent("writer").session(ws).say("Write page.md.")
 
     def is_saved():
-        kept = open_record(world.out).item("item").kept.save
-        views = world.folder / "machines" / "saves" / (kept.id if kept else "none") / "views"
-        return [*views.glob("*/workspace/up/page.md")]
+        with suppress(MinicombError):  # There is no record yet.
+            kept = open_record(world.out).item("item").kept.save
+            views = world.folder / "machines" / "saves" / (kept.id if kept else "none") / "views"
+            return any(views.glob("*/workspace/up/page.md"))
 
     async def lose_later():
         while not is_saved():
