@@ -75,6 +75,10 @@ def real_name(tree: Tree, name: str, *, folder: str = ".", follow_last: bool = T
     """Where a name in `folder` leads when each link on the way is followed, and with `follow_last` one at its end too,
     as seen from the top. Nothing need be there. Raise `FileProblem` when it leads out of `folder`, and when no file can
     have such a name."""
+    try:
+        os.fsencode(f"{folder}/{name}")
+    except UnicodeEncodeError:
+        raise FileProblem(f"{name[:300]!r} cannot be the name of a file") from None
     top = [] if folder == "." else folder.split("/")
     waiting, done, links = name.split("/")[::-1], list(top), 0
     if name.startswith("/"):

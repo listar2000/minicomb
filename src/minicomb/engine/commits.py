@@ -6,16 +6,21 @@ A commit never changes, so nothing here has to be asked for again.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
 import posixpath
 import shutil
 from collections import OrderedDict, defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 from minicomb.engine import trees
-from minicomb.engine.history import Change, CommitId, Copy, File, History, Remove, new_id
+from minicomb.engine.history import Bring, Change, CommitId, Copy, File, History, Remove, new_id
+from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Tree
 from minicomb.engine.waiting import in_thread
-from minicomb.folders import new_folder
+from minicomb.folders import files_and_links, new_folder
 from minicomb.patterns import Patterns, covers
 
 _MOST_KEPT = 8_000_000
@@ -30,6 +35,56 @@ _SMALL = 64_000
 _MOST_NEIGHBOURS = 200
 
 
+@dataclass(frozen=True)
+class Held:
+    """A file or a small folder of this computer, as it was when the pipeline copied it, and without keys. The history
+    gets it as a `Bring`."""
+
+    what: File | Tree
+    contents: Mapping[str, bytes]
+    """By their hash."""
+    to: str = "."
+
+    def lay_out(self, place: Path) -> Bring:
+        if isinstance(self.what, File):
+            self._write(self.what, place)
+        else:
+            place.mkdir()
+            for name, file in self.what.items():
+                (place / name).parent.mkdir(parents=True, exist_ok=True)
+                self._write(file, place / name)
+        return Bring(place, self.to)
+
+    def _write(self, file: File, path: Path) -> None:
+        if file.link is not None:
+            path.symlink_to(file.link)
+        else:
+            path.write_bytes(self.contents[file.hash])
+            path.chmod(0o755 if file.executable else 0o644)
+
+
+def hold(source: Path, secrets: Secrets, most: int) -> Held | None:
+    """What is there now, unless it is more than `most` bytes, or neither a file nor a folder."""
+    if source.is_dir() and not source.is_symlink():
+        paths = {name: source / name for name in files_and_links(source)}
+    elif source.is_symlink() or source.is_file():
+        paths = {"": source}
+    else:
+        return None
+    if sum(path.lstat().st_size for path in paths.values()) > most:
+        return None
+    files, contents = {}, {}
+    for given, path in paths.items():
+        name, link = secrets.clean(given), secrets.clean(os.readlink(path)) if path.is_symlink() else None
+        content = secrets.clean_content(path.read_bytes()) if link is None else os.fsencode(link)
+        hash = hashlib.sha256(content).hexdigest()
+        executable = link is None and bool(path.stat().st_mode & 0o100)
+        files[name] = File(name, len(content), hash, executable, link)
+        if link is None:
+            contents[hash] = content
+    return Held(files if "" not in paths else files[""], contents)
+
+
 class Commit:
     """A commit that is there, or one that will be made when somebody needs it."""
 
@@ -37,7 +92,7 @@ class Commit:
         self.id = id
         self.needs = [*needs]
         """Which commits it is made from, the one that it changes first. Empty once it is there."""
-        self.changes: list[Change] = []
+        self.changes: list[Change | Held] = []
         self.tree: Tree | None = None
         """Its files, if they are known and it is not made yet."""
         self.size = 0
@@ -91,12 +146,26 @@ class Commits:
                 continue
             async with last.lock:
                 if last.needs:
-                    await self.history.change(last.needs[0].id, tuple(last.changes), last.id)
+                    await self._change(last.needs[0].id, last.changes, last.id)
                     if last.tree is not None:
                         self._trees.keep(last.id, last.tree, len(last.tree))
                     last.needs, last.changes, last.tree = [], [], None
             waiting.pop()
         return commit.id
+
+    async def _change(self, at: CommitId, changes: Sequence[Change | Held], id: CommitId) -> None:
+        folder = new_folder()
+
+        def lay_out() -> list[Change]:
+            return [
+                change.lay_out(folder / str(number)) if isinstance(change, Held) else change
+                for number, change in enumerate(changes)
+            ]
+
+        try:
+            await self.history.change(at, await in_thread(lay_out), id)
+        finally:
+            await in_thread(shutil.rmtree, folder)
 
     async def tree(self, commit: Commit) -> Tree:
         if (known := self._known_tree(commit)) is not None:

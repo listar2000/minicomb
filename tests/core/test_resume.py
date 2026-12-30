@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from minicomb import LLM, Agent, Reject, Version, check, step, verify
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
-from tests.support.fakes import FakeHarness
+from tests.support.fakes import FakeHarness  # noqa: F401  (a test names it in the settings)
+from tests.support.this_machine import Harness  # noqa: F401  (the same)
 
 
 class Bug:
@@ -62,6 +63,7 @@ if sys.argv[2] == "machine":
     from tests.support.machine import history_for
     minicomb.engine.item.history_for = history_for
 world = World(Path(sys.argv[1]))
+world.history = sys.argv[2]
 world.agent("scout", scout)
 world.agent("writer", lambda turn: os._exit(7))
 asyncio.run(world.run_one(research_then_write()))
@@ -86,10 +88,6 @@ async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     assert item.files["page.md"].startswith("Facts by ")
     assert item.files["page.md"] != f"Facts by {os.getpid()}."
     assert open_record(world.out).state().items["item"].status == "done"
-
-
-class OtherHarness(FakeHarness):
-    """The same harness under another name."""
 
 
 async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(world):
@@ -157,7 +155,7 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     table["options"] = {"effort": "high"}
     world.agent("writer", writer, **table)
     assert await calls_with() == (7, 3)
-    table["harness"] = f"{__name__}:OtherHarness"
+    table["harness"] = f"{__name__}:{world.harness.split(':')[1]}"  # The same one under another name.
     world.agent("writer", writer, **table)
     assert await calls_with() == (8, 3)
     world.llm("clerk", clerk, model="clerk/2")
@@ -203,14 +201,17 @@ async def test_a_call_does_not_depend_on_files_that_it_says_it_does_not_see(worl
 
 async def test_a_command_that_succeeded_is_not_run_again(world):
     bug = Bug()
-    log = world.folder / "commands.log"
+    built, tested = [], []
 
     @step
     async def pipeline(ws):
-        build = "echo build >> $LOG; echo $RANDOM$RANDOM$RANDOM > built.txt"
-        assert (await ws.run(build, writes="built.txt", env={"LOG": str(log)})).exit_code == 0
-        assert (await ws.run("echo test >> $LOG; exit 1", env={"LOG": str(log)})).exit_code == 1
+        differ = "echo $RANDOM$RANDOM$RANDOM"
+        assert (await ws.run(f"{differ} > built.txt", writes="built.txt")).exit_code == 0
+        built.append(await ws.read("built.txt"))
         await Agent("writer").work(ws, "Write page.md.")
+        test = await ws.run(f"{differ}; exit 1")
+        assert test.exit_code == 1
+        tested.append(test.stdout)
         bug.strike()
 
     world.agent("writer", lambda turn: turn.write("page.md", "Page."))
@@ -218,7 +219,8 @@ async def test_a_command_that_succeeded_is_not_run_again(world):
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
-    assert sorted(log.read_text().split()) == ["build", "test", "test"]
+    assert built[0] == built[1]
+    assert tested[0] != tested[1], "one that failed is run again"
     assert len(world.turns("writer")) == 1, "a build differs each time, and everything after it depends on it"
 
 
