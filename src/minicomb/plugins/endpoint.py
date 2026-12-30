@@ -167,7 +167,7 @@ class _Answer:
     halves: codecs.IncrementalDecoder = field(
         default_factory=lambda: codecs.getincrementaldecoder("utf-16-le")("replace")
     )
-    """Joins a surrogate pair that a service split over two chunks. No other half can be sent back in the chat."""
+    """Joins a surrogate pair that a service split over two chunks. No other half can be sent back in the session."""
 
     def add(self, chunk: Mapping[str, Any]) -> str:
         """Take in one chunk, and return the text in it."""

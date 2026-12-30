@@ -15,7 +15,7 @@ options = { defaultThinkingLevel = "medium" }
 [agent.solver]  # only tries the finished tasks
 harness = "pi"
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
-turn_timeout_s = 900
+reply_timeout_s = 900
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [trials]

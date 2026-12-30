@@ -30,10 +30,10 @@ from minicomb.protocols import (
     CompletionRequest,
     Endpoint,
     ExecResult,
+    ReplyEvent,
     Sandbox,
     SandboxSpec,
     Trial,
-    TurnEvent,
     Usage,
 )
 from minicomb.settings import AgentSettings
@@ -47,19 +47,20 @@ current: World = None  # type: ignore[assignment]
 """The world of the test that is running. Creating a `World` sets it."""
 
 type Script = Callable[[Any], Any] | list[Any]
-"""What an agent, an LLM or the trials do. A function gets the turn, request or trial and returns the reply; it may be
-async, and it may raise. A list holds the replies in order, and an exception in it is raised."""
+"""What an agent, an LLM or the trials do. A function gets the `AgentReply`, request or trial and returns the reply; it
+may be async, and it may raise. A list holds the replies in order, and an exception in it is raised."""
 
 
 @dataclass(frozen=True)
-class AgentTurn:
-    """One turn, as an agent's script sees it."""
+class AgentReply:
+    """One reply, as an agent's script sees it."""
 
     agent: str
-    chat: int
-    """1 for the first chat with this agent, 2 for the second."""
+    session: int
+    """1 for the first session with this agent, 2 for the second."""
     number: int
-    """1 for the first turn of the chat. A turn sent again after an error keeps its number, and a stopped one counts."""
+    """1 for the first reply of the session. One that is asked for again after an error keeps its number, and a
+    stopped one counts."""
     message: str
     folder: Path
     """The local folder that stands for `/workspace`."""
@@ -92,7 +93,7 @@ class TrialRun:
 
 
 async def play(script: Script, moment: Any) -> Any:
-    """Follow a script for one turn, request or trial."""
+    """Follow a script for one reply, request or trial."""
     reply = script(moment) if callable(script) else script.pop(0)
     if inspect.isawaitable(reply):
         reply = await reply
@@ -312,7 +313,7 @@ class FakeSandboxProvider:
 class FakeHarness:
     """Runs a program that repeats its message, and then follows the script of the agent that the model is named after.
 
-    It notes each turn in `$MEMORY`, so an agent's script sees whether minicomb takes care of that folder.
+    It notes each reply in `$MEMORY`, so an agent's script sees whether minicomb takes care of that folder.
     """
 
     install = "true"
@@ -320,30 +321,30 @@ class FakeHarness:
 mkdir -p {READING}
 echo "$MODEL"; echo "$MEMORY"; pwd; cd {READING}; pwd
 cat; echo ."""
-    session = "turns.jsonl"
+    session = "replies.jsonl"
 
     def __init__(self) -> None:
         self._world = current
 
-    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         model, *folders = [await anext(output) for _ in range(4)]
         memory, workspace, reading = map(Path, folders)
         message = "\n".join([line async for line in output]).removesuffix("\n.").removesuffix(".")
         agent = model.split("/")[0]
-        with (memory / FakeHarness.session).open("a+") as turns:
-            turns.seek(0)
-            number = len(turns.readlines()) + 1
-            print(json.dumps({"turn": number, "message": message}), file=turns)
-        turn = AgentTurn(agent, self._world.count_chat(agent, memory), number, message, workspace, reading)
+        with (memory / FakeHarness.session).open("a+") as replies:
+            replies.seek(0)
+            number = len(replies.readlines()) + 1
+            print(json.dumps({"reply": number, "message": message}), file=replies)
+        reply = AgentReply(agent, self._world.count_session(agent, memory), number, message, workspace, reading)
         try:
-            text = as_text(await self._world.take_turn(turn) or "Done.")
+            text = as_text(await self._world.take_reply(reply) or "Done.")
         except TransientError as error:
-            yield TurnEvent("failed", str(error), may_pass=True)
+            yield ReplyEvent("failed", str(error), may_pass=True)
             return
         for part in halves(text):
-            yield TurnEvent("text", part)
-        yield TurnEvent("usage", usage=Usage(input_tokens=100, output_tokens=20, cost_usd=0.01))
-        yield TurnEvent("reply", text)
+            yield ReplyEvent("text", part)
+        yield ReplyEvent("usage", usage=Usage(input_tokens=100, output_tokens=20, cost_usd=0.01))
+        yield ReplyEvent("done", text)
 
 
 class FakeEndpoint:

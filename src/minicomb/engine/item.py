@@ -106,7 +106,7 @@ class _Item:
         self._source = source
         self._input: str | None = None
         self._found: list[int] = []
-        """How many finished calls and turns each start found."""
+        """How many finished calls and replies each start found."""
         self._why_lost = ""
         limit_s = run.settings.run.item_timeout_s
         self._until = None if limit_s is None else asyncio.get_running_loop().time() + limit_s

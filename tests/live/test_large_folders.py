@@ -1,7 +1,7 @@
 """Large folders, and many agents at once, on real machines at Sail.
 
-The limits are a few times what was measured when they were written. An agent's turn takes a view, a box and a commit as
-a command does, so commands do for both.
+The limits are a few times what was measured when they were written. An agent's reply takes a view, a box and a commit
+as a command does, so commands do for both.
 """
 
 import asyncio
@@ -49,7 +49,7 @@ async def run(pipeline: Step, folder: Path) -> None:
         ),
     ],
 )
-async def test_a_turn_takes_little_time_and_space_in_a_large_folder(tmp_path, make, limit_s):
+async def test_a_reply_takes_little_time_and_space_in_a_large_folder(tmp_path, make, limit_s):
     took, used_mb = [], []
 
     @step
@@ -57,14 +57,14 @@ async def test_a_turn_takes_little_time_and_space_in_a_large_folder(tmp_path, ma
         await ws.run(make, writes="data/")
         for number in range(10):
             began = time.monotonic()
-            turn = await ws.run(f"echo {number} > data/new; df --output=used -BM . | tr -dc 0-9", writes="data/")
+            reply = await ws.run(f"echo {number} > data/new; df --output=used -BM . | tr -dc 0-9", writes="data/")
             took.append(time.monotonic() - began)
-            used_mb.append(int(turn.stdout))
+            used_mb.append(int(reply.stdout))
 
     memory_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     await run(pipeline, tmp_path)
     grown_mb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - memory_kb) / 1024
-    print(f"\n{median(took):.2f} s for a turn, disk in MB {used_mb}, {grown_mb:.0f} MB of memory here")
+    print(f"\n{median(took):.2f} s for a reply, disk in MB {used_mb}, {grown_mb:.0f} MB of memory here")
     assert median(took) < limit_s
     assert used_mb[-1] - used_mb[1] < 100, "each version takes space for the whole folder"
     assert grown_mb < 500, "minicomb holds the files in its memory"

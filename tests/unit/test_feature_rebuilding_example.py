@@ -109,35 +109,35 @@ def good_work(
     each has one run. After the three loops come two and four.
     """
 
-    def designer(turn):
-        turn.write("start/shop.py", SHOP)
+    def designer(reply):
+        reply.write("start/shop.py", SHOP)
         for name in ("test_discount.py", "table.py"):
-            (turn.folder / "start" / name).unlink(missing_ok=True)
-        turn.write("setup.sh", "true\n")
-        turn.write("instruction.md", STATEMENT)
-        turn.write("feature.json", json.dumps(FEATURE))
+            (reply.folder / "start" / name).unlink(missing_ok=True)
+        reply.write("setup.sh", "true\n")
+        reply.write("instruction.md", STATEMENT)
+        reply.write("feature.json", json.dumps(FEATURE))
 
-    def tester(turn):
-        turn.write("tests/run.sh", "\n".join(COVERAGE))  # The names that the trials below print.
-        turn.write("tests/coverage.json", json.dumps(COVERAGE))
+    def tester(reply):
+        reply.write("tests/run.sh", "\n".join(COVERAGE))  # The names that the trials below print.
+        reply.write("tests/coverage.json", json.dumps(COVERAGE))
 
-    def reviewer(turn):
-        turn.write("review.json", json.dumps({"changed": [], "needs_private_symbol": list(needs)}))
+    def reviewer(reply):
+        reply.write("review.json", json.dumps({"changed": [], "needs_private_symbol": list(needs)}))
 
-    def cleaner(turn):
-        (turn.folder / "start/old/price_cuts.py").unlink(missing_ok=True)
-        turn.write("feature.json", json.dumps(FEATURE | {"left_out": ["test_discount.py", "old/price_cuts.py"]}))
+    def cleaner(reply):
+        (reply.folder / "start/old/price_cuts.py").unlink(missing_ok=True)
+        reply.write("feature.json", json.dumps(FEATURE | {"left_out": ["test_discount.py", "old/price_cuts.py"]}))
 
-    def judge(turn):
-        if "leak.json" in turn.message:
-            assert (turn.reading / "attack" / REPORT).read_text() == report
-            turn.write("leak.json", json.dumps({"confirmed": leak, "why": "old/price_cuts.py has it."}))
-        elif "audit.json" in turn.message:
+    def judge(reply):
+        if "leak.json" in reply.message:
+            assert (reply.reading / "attack" / REPORT).read_text() == report
+            reply.write("leak.json", json.dumps({"confirmed": leak, "why": "old/price_cuts.py has it."}))
+        elif "audit.json" in reply.message:
             found = [{"trial": f"trial-{n}", "right": ok, "why": "Read it."} for n, ok in enumerate(right, 1)]
-            turn.write("audit.json", json.dumps({"test_faults": list(faults), "trials": found}))
+            reply.write("audit.json", json.dumps({"test_faults": list(faults), "trials": found}))
         else:
             found = [{"test": "refuses 101", "other_reading": other_reading, "why": "'Over 100' may be 101 or 100.5."}]
-            turn.write("failures.json", json.dumps({"tests": found}))
+            reply.write("failures.json", json.dumps({"tests": found}))
 
     start, original, tries = iter(starts), iter(references), iter((1, 1, 0, 1, *screened))
     numbers, graded = count(1), {}
@@ -180,44 +180,44 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     search = checks.SEARCH
     scripts, trial = good_work(world, starts=(1,))  # The first tests that run also pass without the feature.
 
-    def designer(turn):
-        scripts["designer"](turn)
-        if turn.number == 1:  # Nothing is taken out, something is left behind, and the statement names nothing.
-            turn.write("start/shop.py", WITH_DISCOUNT)
-            turn.write("start/table.py", ORIGINAL["table.py"])
-            turn.write("start/build.log", "ok")
-            turn.write("instruction.md", "I want lower prices.")
+    def designer(reply):
+        scripts["designer"](reply)
+        if reply.number == 1:  # Nothing is taken out, something is left behind, and the statement names nothing.
+            reply.write("start/shop.py", WITH_DISCOUNT)
+            reply.write("start/table.py", ORIGINAL["table.py"])
+            reply.write("start/build.log", "ok")
+            reply.write("instruction.md", "I want lower prices.")
         else:
-            (turn.folder / "start/build.log").unlink(missing_ok=True)
-        if turn.number == 2:
-            turn.write("start/shop.py", "import discount\n" + SHOP)
+            (reply.folder / "start/build.log").unlink(missing_ok=True)
+        if reply.number == 2:
+            reply.write("start/shop.py", "import discount\n" + SHOP)
 
-    def tester(turn):
-        scripts["tester"](turn)
-        if turn.number == 1:
-            (turn.folder / "tests/run.sh").unlink()
-        if turn.number == 2:
-            turn.write("tests/coverage.json", json.dumps({name: ["R1", "R9"] for name in COVERAGE}))
-        if turn.number == 4:
-            turn.write("tests/run.sh", "\n".join(COVERAGE) + "|refuses a share of 101")
+    def tester(reply):
+        scripts["tester"](reply)
+        if reply.number == 1:
+            (reply.folder / "tests/run.sh").unlink()
+        if reply.number == 2:
+            reply.write("tests/coverage.json", json.dumps({name: ["R1", "R9"] for name in COVERAGE}))
+        if reply.number == 4:
+            reply.write("tests/run.sh", "\n".join(COVERAGE) + "|refuses a share of 101")
 
-    def reviewer(turn):
-        scripts["reviewer"](turn)
+    def reviewer(reply):
+        scripts["reviewer"](reply)
         examples = [SHOWN, STATEMENT.replace("\n", f"\n{SHOWN}\n"), f"{STATEMENT}\n\n{SHOWN}"]
-        turn.write("instruction.md", examples[min(turn.number, 3) - 1])
-        turn.write("tests/run.sh", "\n".join([*COVERAGE, "adds two prices"][: 4 if turn.number == 3 else 3]))
+        reply.write("instruction.md", examples[min(reply.number, 3) - 1])
+        reply.write("tests/run.sh", "\n".join([*COVERAGE, "adds two prices"][: 4 if reply.number == 3 else 3]))
 
-    def cleaner(turn):
+    def cleaner(reply):
         # The first search ends like one that takes too long.
-        monkeypatch.setattr(checks, "SEARCH", "exit 124" if turn.number == 1 else search)
-        if turn.number == 3:
-            scripts["cleaner"](turn)
+        monkeypatch.setattr(checks, "SEARCH", "exit 124" if reply.number == 1 else search)
+        if reply.number == 3:
+            scripts["cleaner"](reply)
 
-    def judge(turn):
-        scripts["judge"](turn)
-        if "audit.json" in turn.message and turn.number == 1:
+    def judge(reply):
+        scripts["judge"](reply)
+        if "audit.json" in reply.message and reply.number == 1:
             only_one = [{"trial": "trial-1", "right": True, "why": "Yes."}]
-            turn.write("audit.json", json.dumps({"test_faults": [], "trials": only_one}))
+            reply.write("audit.json", json.dumps({"test_faults": [], "trials": only_one}))
 
     attacks = []
 
@@ -237,7 +237,7 @@ async def test_the_checks_send_faults_back_until_the_task_is_right(world, pipeli
     assert done.value == {"feature": "discounts", "passed": 4, "trials": 8, "reference_lines": 18, "tests": 3}
 
     def told(agent):
-        return [turn.message for turn in world.turns(agent)][1:]
+        return [reply.message for reply in world.replies(agent)][1:]
 
     assert "such as build.log" in told("designer")[0]
     assert "no feature was taken out" in told("designer")[0]
@@ -288,7 +288,7 @@ async def test_another_archive_is_refused_and_one_that_did_not_arrive_is_a_failu
 
     assert ended.status == status
     assert reason in ended.reason
-    assert not world.turns("designer")
+    assert not world.replies("designer")
 
 
 def test_no_date_shows_which_files_the_designer_has_edited(tmp_path):

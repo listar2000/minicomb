@@ -95,11 +95,11 @@ async def test_what_a_view_shows(shared, tmp_path, case):
     await view.close()
 
 
-# What becomes of a turn
+# What becomes of a reply
 
 
 @dataclass(frozen=True)
-class Turn:
+class Reply:
     rule: str
     what: str
     given: Files
@@ -110,137 +110,138 @@ class Turn:
     put_back: Collection[str] = ()
     left_out: Collection[str] = ()
     beside: Files | None = None
-    """What the next turn finds that is not in the commit."""
+    """What the next reply finds that is not in the commit."""
     sees: Patterns = None
     folder: str = "."
 
 
 TURNS = [
     # What it may write
-    Turn("W1", "changed, added and gone", D, "echo -n 3 > d/a; rm d/b; echo -n 4 > c", {"d/a": "3", "c": "4"}),
-    Turn("W1", "only what is covered", D, "echo -n 3 > d/a; rm d/b", {**D, "d/a": "3"}, ("d/a",), ["d/b"]),
-    Turn("W1", "a file moved to another folder", D, "mkdir e; mv d/a e/a", {"d/b": "2", "e/a": "1"}),
-    Turn("W1", "a folder moved", D, "mv d e", {"e/a": "1", "e/b": "2"}, ("d/", "e/")),
-    Turn("W1", "a folder cleared and made again", D, "rm -r d; mkdir d; echo -n 3 > d/c", {"d/c": "3"}, ("d/",)),
-    Turn("W1", "a file in place of a folder", D, "rm -r d; echo -n 3 > d", {"d": "3"}, ("d",)),
-    Turn("W1", "a folder in place of a file", {"a": "1"}, "rm a; mkdir a; echo -n 2 > a/b", {"a/b": "2"}, ("a",)),
-    Turn("W1", "an empty file", {"a": "1"}, ": > a", {"a": ""}),
-    Turn("W1", "the same length", {"a": "1"}, "echo -n 2 > a", {"a": "2"}),
-    Turn("W1", "the same length and time", {"a": "1"}, "cp -p a t; echo -n 2 > a; touch -r t a; rm t", {"a": "2"}),
-    Turn("W1", "a hard link", {"a": "1"}, "ln a b; echo -n 2 > b", {"a": "2", "b": "2"}),
-    Turn(
+    Reply("W1", "changed, added and gone", D, "echo -n 3 > d/a; rm d/b; echo -n 4 > c", {"d/a": "3", "c": "4"}),
+    Reply("W1", "only what is covered", D, "echo -n 3 > d/a; rm d/b", {**D, "d/a": "3"}, ("d/a",), ["d/b"]),
+    Reply("W1", "a file moved to another folder", D, "mkdir e; mv d/a e/a", {"d/b": "2", "e/a": "1"}),
+    Reply("W1", "a folder moved", D, "mv d e", {"e/a": "1", "e/b": "2"}, ("d/", "e/")),
+    Reply("W1", "a folder cleared and made again", D, "rm -r d; mkdir d; echo -n 3 > d/c", {"d/c": "3"}, ("d/",)),
+    Reply("W1", "a file in place of a folder", D, "rm -r d; echo -n 3 > d", {"d": "3"}, ("d",)),
+    Reply("W1", "a folder in place of a file", {"a": "1"}, "rm a; mkdir a; echo -n 2 > a/b", {"a/b": "2"}, ("a",)),
+    Reply("W1", "an empty file", {"a": "1"}, ": > a", {"a": ""}),
+    Reply("W1", "the same length", {"a": "1"}, "echo -n 2 > a", {"a": "2"}),
+    Reply("W1", "the same length and time", {"a": "1"}, "cp -p a t; echo -n 2 > a; touch -r t a; rm t", {"a": "2"}),
+    Reply("W1", "a hard link", {"a": "1"}, "ln a b; echo -n 2 > b", {"a": "2", "b": "2"}),
+    Reply(
         "W1", "names that are no text", {ODD: "1"}, r"mv $'\xff\xfe' $'\xfe'; echo -n 2 > $'a\nb'",
         {"\udcfe": "1", "a\nb": "2"},
     ),
     # What it may not write
-    Turn("W2", "changed", {"a": "1"}, "echo -n 2 > a", {"a": "1"}, (), ["a"]),
-    Turn("W2", "removed", D, "rm -r d", D, (), ["d/a", "d/b"]),
-    Turn("W2", "made executable", {"a": "1"}, "chmod +x a", {"a": "1"}, (), ["a"]),
-    Turn("W2", "ends as it began", {"a": "1"}, "rm a; echo -n 1 > a", {"a": "1"}, ()),
-    Turn("W2", "a link in place of a file", {"a": "1", "b": "1"}, "ln -sf b a", {"a": "1", "b": "1"}, (), ["a"]),
-    Turn("W2", "an empty folder in place of a file", {"a": "1"}, "rm a; mkdir a", {"a": "1"}, (), ["a"]),
-    Turn("W2", "a file in place of a folder", D, "rm -r d; echo -n 3 > d", D, (), ["d/a", "d/b"], ["d"]),
-    Turn("W2", "moved away", D, "mv d/a c", {**D, "c": "1"}, ("c",), ["d/a"]),
-    Turn("W2", "what it does not see", {"a": "1", "h/x": "2"}, "rm -r *", {"h/x": "2"}, ("a",), sees=()),
-    Turn("W2", "names that are no text", {ODD: "1"}, r"rm $'\xff\xfe'", {ODD: "1"}, (), [ODD]),
-    Turn("W3", "new", {"a": "1"}, "mkdir n; echo -n 2 > n/x", {"a": "1"}, (), [], ["n/x"], {"n/x": "2"}),
-    Turn("W3", "in a folder made again", D, "rm -r d; mkdir d; touch d/c", D, (), ["d/a", "d/b"], ["d/c"], {"d/c": ""}),
-    Turn("W3", "a link", {"a": "1"}, "ln -s a l", {"a": "1"}, (), [], ["l"], {"l": Link("a")}),
-    Turn("W3", "a hidden file's name", {"h": "2"}, "echo -n 3 > h", {"h": "2"}, (), [], ["h"], {"h": "3"}, sees=()),
-    Turn("W3", "a hidden folder's name", {"h/x": "2"}, "echo -n 3 > h", {"h/x": "2"}, (), [], ["h"], {"h": "3"}, ()),
+    Reply("W2", "changed", {"a": "1"}, "echo -n 2 > a", {"a": "1"}, (), ["a"]),
+    Reply("W2", "removed", D, "rm -r d", D, (), ["d/a", "d/b"]),
+    Reply("W2", "made executable", {"a": "1"}, "chmod +x a", {"a": "1"}, (), ["a"]),
+    Reply("W2", "ends as it began", {"a": "1"}, "rm a; echo -n 1 > a", {"a": "1"}, ()),
+    Reply("W2", "a link in place of a file", {"a": "1", "b": "1"}, "ln -sf b a", {"a": "1", "b": "1"}, (), ["a"]),
+    Reply("W2", "an empty folder in place of a file", {"a": "1"}, "rm a; mkdir a", {"a": "1"}, (), ["a"]),
+    Reply("W2", "a file in place of a folder", D, "rm -r d; echo -n 3 > d", D, (), ["d/a", "d/b"], ["d"]),
+    Reply("W2", "moved away", D, "mv d/a c", {**D, "c": "1"}, ("c",), ["d/a"]),
+    Reply("W2", "what it does not see", {"a": "1", "h/x": "2"}, "rm -r *", {"h/x": "2"}, ("a",), sees=()),
+    Reply("W2", "names that are no text", {ODD: "1"}, r"rm $'\xff\xfe'", {ODD: "1"}, (), [ODD]),
+    Reply("W3", "new", {"a": "1"}, "mkdir n; echo -n 2 > n/x", {"a": "1"}, (), [], ["n/x"], {"n/x": "2"}),
+    Reply("W3", "in a folder made anew", D, "rm -r d; mkdir d; touch d/c", D, (), ["d/a", "d/b"], ["d/c"], {"d/c": ""}),
+    Reply("W3", "a link", {"a": "1"}, "ln -s a l", {"a": "1"}, (), [], ["l"], {"l": Link("a")}),
+    Reply("W3", "a hidden file's name", {"h": "2"}, "echo -n 3 > h", {"h": "2"}, (), [], ["h"], {"h": "3"}, sees=()),
+    Reply("W3", "a hidden folder's name", {"h/x": "2"}, "echo -n 3 > h", {"h/x": "2"}, (), [], ["h"], {"h": "3"}, ()),
     # A file and a folder of one name
-    Turn("W4", "a folder on the way becomes a file", D, "rm -r d; echo 3 > d", {"d/b": "2"}, ("d/a",), ["d/b"], ["d"]),
-    Turn(
+    Reply("W4", "a folder on the way becomes a file", D, "rm -r d; echo 3 > d", {"d/b": "2"}, ("d/a",), ["d/b"], ["d"]),
+    Reply(
         "W4", "a folder on the way becomes a link", {**D, "e/a": "5"}, "rm -r d; ln -s e d", {"d/b": "2", "e/a": "5"},
         ("d/a",), ["d/b"], ["d"],
     ),
-    Turn("W4", "a file on the way", {"a": "1"}, "rm a; mkdir a; echo 2 > a/b", {"a": "1"}, ("a/b",), ["a"], ["a/b"]),
-    Turn(
+    Reply("W4", "a file on the way", {"a": "1"}, "rm a; mkdir a; echo 2 > a/b", {"a": "1"}, ("a/b",), ["a"], ["a/b"]),
+    Reply(
         "W4", "a hidden file on the way", {"a": "1"}, "mkdir a; echo -n 2 > a/b", {"a": "1"}, ("a/b",), [], ["a/b"],
         {"a/b": "2"}, sees=(),
     ),
-    Turn(
+    Reply(
         "W4", "a folder in the way", {"x.md/a": "1"}, "rm -r x.md; echo 2 > x.md", {"x.md/a": "1"}, ("*.md",),
         ["x.md/a"], ["x.md"],
     ),
     # Links, modes, and what is no file
-    Turn(
+    Reply(
         "W5", "links wherever they lead", {}, "ln -s /etc/passwd x; ln -s ../../y y; ln -s none z",
         {"x": Link("/etc/passwd"), "y": Link("../../y"), "z": Link("none")},
     ),
-    Turn("W5", "a link that leads somewhere else", {"l": Link("a")}, "ln -sfn b l", {"l": Link("b")}, ("l",)),
-    Turn("W5", "a link to a folder", {**D, "l": Link("d")}, "rm l; mv d l", {"l/a": "1", "l/b": "2"}, ("d", "l")),
-    Turn(
+    Reply("W5", "a link that leads somewhere else", {"l": Link("a")}, "ln -sfn b l", {"l": Link("b")}, ("l",)),
+    Reply("W5", "a link to a folder", {**D, "l": Link("d")}, "rm l; mv d l", {"l/a": "1", "l/b": "2"}, ("d", "l")),
+    Reply(
         "W5", "through a link to a folder", {**D, "l": Link("d")}, "echo 3 > l/a", {**D, "l": Link("d")}, ("l/",),
         ["d/a"],
     ),
-    Turn("W5", "a pipe", {"a": "1"}, "rm a; mkfifo a p", {}, None, [], ["a", "p"]),
-    Turn(
+    Reply("W5", "a pipe", {"a": "1"}, "rm a; mkfifo a p", {}, None, [], ["a", "p"]),
+    Reply(
         "W6", "executable or not", {"a": "1", "b": RUN}, "chmod 700 a; chmod 644 b",
         {"a": File(b"1", True), "b": File(b"run")},
     ),
-    Turn("W6", "the rest of a mode", {"a": "1", "b": RUN}, "chmod 611 a; chmod 700 b", {"a": "1", "b": RUN}),
-    Turn("W6", "the rest of a mode outside", {"a": "1"}, "chmod 640 a; touch -d 2001-01-01 a", {"a": "1"}, ()),
-    Turn("W6", "an empty folder", {"a": "1"}, "mkdir -p e/f; rm a; mkdir a", {}),
-    # Turns without a change
-    Turn("W7", "nothing done", {"a": "1"}, "true", {"a": "1"}),
-    Turn("W7", "touched and written again", {"a": "1"}, "touch a; cp a b; mv b a", {"a": "1"}),
-    Turn(
+    Reply("W6", "the rest of a mode", {"a": "1", "b": RUN}, "chmod 611 a; chmod 700 b", {"a": "1", "b": RUN}),
+    Reply("W6", "the rest of a mode outside", {"a": "1"}, "chmod 640 a; touch -d 2001-01-01 a", {"a": "1"}, ()),
+    Reply("W6", "an empty folder", {"a": "1"}, "mkdir -p e/f; rm a; mkdir a", {}),
+    # Replies without a change
+    Reply("W7", "nothing done", {"a": "1"}, "true", {"a": "1"}),
+    Reply("W7", "touched and written again", {"a": "1"}, "touch a; cp a b; mv b a", {"a": "1"}),
+    Reply(
         "W7", "only outside", {"a": "1", "b": "2"}, "echo 3 > b; echo -n 4 > c", {"a": "1", "b": "2"}, ("a",),
         ["b"], ["c"], {"c": "4"},
     ),
     # Keys
-    Turn("W9", "a content", {}, f"echo -n x{KEY}{KEY}y > a", {"a": "x[secret][secret]y"}),
-    Turn("W9", "a link", {}, f"ln -s b/{KEY} a", {"a": Link("b/[secret]")}),
-    Turn(
+    Reply("W9", "a content", {}, f"echo -n x{KEY}{KEY}y > a", {"a": "x[secret][secret]y"}),
+    Reply("W9", "a link", {}, f"ln -s b/{KEY} a", {"a": Link("b/[secret]")}),
+    Reply(
         "W9", "a name", {}, f"mkdir d-{KEY}; echo -n 1 > d-{KEY}/a; ln -s x l-{KEY}; echo -n 2 > b", {"b": "2"}, None,
         [], [f"d-{KEY}/a", f"l-{KEY}"], {f"d-{KEY}/a": "1", f"l-{KEY}": Link("x")},
     ),
-    Turn("W9", "it stays executable", {"a": RUN}, f"echo -n {KEY} > a", {"a": File(b"[secret]", True)}),
+    Reply("W9", "it stays executable", {"a": RUN}, f"echo -n {KEY} > a", {"a": File(b"[secret]", True)}),
     # From a folder
-    Turn(
+    Reply(
         "S8", "what is around it stays", {"a": "1", **D, "dd": "3"}, "rm *; echo -n 4 > a",
         {"a": "1", "d/a": "4", "dd": "3"}, folder="d",
     ),
-    Turn(
+    Reply(
         "S8", "names from its folder", {"a": "1", **D}, "rm *; echo -n 4 > c", {"a": "1", **D}, (), ["a", "b"], ["c"],
         {"c": "4"}, folder="d",
     ),
-    Turn("S8", "a folder that was not there", {"a": "1"}, "echo -n 2 > b", {"a": "1", "d/e/b": "2"}, folder="d/e"),
+    Reply("S8", "a folder that was not there", {"a": "1"}, "echo -n 2 > b", {"a": "1", "d/e/b": "2"}, folder="d/e"),
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize("case", TURNS, ids=named)
-async def test_what_becomes_of_a_turn(shared, tmp_path, case):
+async def test_what_becomes_of_a_reply(shared, tmp_path, case):
     at = await commit_of(shared, case.given, tmp_path)
     view = await shared.open(at, case.sees, case.writes, folder=case.folder)
     result = await view.do(case.do)
     assert result.exit_code == 0, result.stderr
     expected = model.View(view.model.at, case.sees, case.writes, (), case.folder, view.model.clean)
-    turn = expected.end_turn(await view.look())
-    assert turn.commit == tree(case.commit), "the model is wrong"
-    assert (sorted(turn.put_back), sorted(turn.left_out)) == (sorted(case.put_back), sorted(case.left_out))
+    reply = expected.end_reply(await view.look())
+    assert reply.commit == tree(case.commit), "the model is wrong"
+    assert (sorted(reply.put_back), sorted(reply.left_out)) == (sorted(case.put_back), sorted(case.left_out))
     assert {n: w for n, w in expected.beside.items() if not isinstance(w, Pipe)} == tree(case.beside or {})
-    await view.end_turn()
+    await view.end_reply()
     await view.close()
 
 
-async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
-    """W3 and W8: the commit, and beside it what is in no commit, which is named after each turn."""
+async def test_later_replies_find_what_earlier_ones_left(shared, tmp_path):
+    """W3 and W8: the commit, and beside it what is in no commit, which is named after each reply."""
     at = await commit_of(shared, {"a": "1", "b": "2"}, tmp_path)
     view = await shared.open(at, writes=("a",))
     await view.do("echo -n 3 > a; echo -n x > note; echo -n y > note2")
-    await view.end_turn()
+    await view.end_reply()
     await view.do("cat note >> a; rm note2; echo -n 5 > b")
-    assert shared.trees[await view.end_turn()] == tree({"a": "3x", "b": "2"})
+    assert shared.trees[await view.end_reply()] == tree({"a": "3x", "b": "2"})
     assert view.model.beside == tree({"note": "x"})
-    await view.end_turn()  # Nothing was done, and `left_out` still names it, which `end_turn` compares.
+    await view.end_reply()  # Nothing was done, and `left_out` still names it, which `end_reply` compares.
     await view.close()
 
 
-async def test_a_turn_in_which_nothing_ran_changes_nothing(shared, tmp_path):
-    """W7 and W8: also when a file that an earlier turn left (W4) would fit into the commit to which the view has moved.
-    Where that has such a file, the one of the turn is gone, also from the commits to which the view moves then."""
+async def test_a_reply_in_which_nothing_ran_changes_nothing(shared, tmp_path):
+    """W7 and W8: also when a file that an earlier reply left (W4) would fit into the commit to which the view has
+    moved. Where that has such a file, the one of the reply is gone, also from the commits to which the view moves
+    then."""
     at = await commit_of(shared, {"d": "1"}, tmp_path)
     fits = await shared.change(at, Remove(("d",)))
     to = await shared.change(fits, Write("d/x", b"2"))
@@ -255,7 +256,7 @@ async def test_a_turn_in_which_nothing_ran_changes_nothing(shared, tmp_path):
 
 
 async def test_a_view_cannot_be_of_a_folder_with_a_key_in_its_name(shared, tmp_path):
-    """W9 and S8: else every file that a turn makes there would have such a name in the commit."""
+    """W9 and S8: else every file that a reply makes there would have such a name in the commit."""
     at = await commit_of(shared, {}, tmp_path)
     with pytest.raises(FileProblem, match="its name holds a key"):
         await shared.history.open(at, ViewSpec(folder=f"d-{KEY}"))
@@ -265,9 +266,9 @@ async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path)
     """W2 and W3: programs like tar and cp take two names with the same inode for one file."""
     view = await shared.open(await commit_of(shared, D, tmp_path))
     await view.do("mv d/a moved")
-    await view.end_turn()
+    await view.end_reply()
     await view.do("[ ! d/a -ef moved ] && echo -n two > moved")
-    await view.end_turn()
+    await view.end_reply()
     assert view.model.beside == tree({"moved": "two"})
     await view.close()
 
@@ -279,7 +280,7 @@ async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_
     view = await shared.open(at, sees=("a",), writes=("a",), evidence=(("r/", ODD),))
     name = "".join(rf"\x{byte:02x}" for byte in model.as_bytes(left))
     await view.do(f"{'mkdir r;' if '/' in left else ''} echo -n 2 > a; echo -n mine > $'{name}'")
-    mine = await view.end_turn()
+    mine = await view.end_reply()
     assert view.model.beside == tree({left: "mine"})
     landed = await shared.change(mine, Write(evidence, b"theirs"))
     await view.move(landed)
@@ -290,8 +291,8 @@ async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_
 
 
 @pytest.mark.parametrize("way", ["commit", "close", "too long", "cancelled"])
-async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way):
-    """W10: what a turn left running changes neither the commit nor what the next turn finds, and all else goes on."""
+async def test_a_reply_ends_with_all_that_it_started(maker, shared, tmp_path, way):
+    """W10: what a reply left running changes neither the commit nor what the next reply finds, and all else goes on."""
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
     view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
     mark = f"left-{new_id()}"
@@ -340,7 +341,7 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
 
 
 @pytest.mark.parametrize("way", ["too long", "cancelled"])
-async def test_a_command_that_is_cut_off_ends_the_others_of_its_turn(shared, tmp_path, way):
+async def test_a_command_that_is_cut_off_ends_the_others_of_its_reply(shared, tmp_path, way):
     """W10. How the others end is left open, but not that they succeed."""
     view = await shared.open(await commit_of(shared, {}, tmp_path), writes=None)
     await view.do("echo 1 > a")
@@ -355,12 +356,12 @@ async def test_a_command_that_is_cut_off_ends_the_others_of_its_turn(shared, tmp
         assert (await asyncio.wait_for(other, 10)).exit_code != 0
     await view.do("echo 4 > d")
     assert await view.look() == tree({"a": "1\n", "b": "2\n", "c": "3\n", "d": "4\n"})
-    await view.end_turn()
+    await view.end_reply()
     await view.close()
 
 
 async def test_what_was_added_and_what_is_gone(shared, tmp_path):
-    """Both are a part of what changed. `end_turn` compares them too, after each turn of these tests."""
+    """Both are a part of what changed. `end_reply` compares them too, after each reply of these tests."""
     at = await commit_of(shared, {"a": "1", "b": "2", "keep": "3"}, tmp_path / "one")
     other = await commit_of(shared, {"a": "1", "b": "2", "c": "4"}, tmp_path / "other")
     view = await shared.open(at, writes=("!keep",))
@@ -380,7 +381,7 @@ async def test_what_was_added_and_what_is_gone(shared, tmp_path):
 async def test_a_very_long_list_of_names_is_cut(shared, tmp_path):
     view = await shared.open(await commit_of(shared, {}, tmp_path), writes=("d/",))
     await view.do("mkdir d; touch d/{1..250}; touch {1..130}")
-    await view.end_turn()
+    await view.end_reply()
     await view.close()
 
 
@@ -558,13 +559,13 @@ async def test_a_long_line_lands_like_a_short_one(shared, tmp_path):
     base = await commit_of(shared, {**D, "e/a": "1", "stays": "1"}, tmp_path)
     view = await shared.open(base, writes=("d/", "e/"))
     await view.do("rm -r d e; mkdir d; echo -n 0 > d/new")
-    end = await view.end_turn()
+    end = await view.end_reply()
     for number in range(40):
         change = Write(f"d/{number % 7}", str(number).encode()), Remove((f"d/{(number + 3) % 7}",))
         end = await shared.change(end, *change)
     await view.move(end)
     await view.do("echo -n last > d/last")
-    end = await view.end_turn()
+    end = await view.end_reply()
     await view.close()
     onto = await shared.change(base, Write("d/other", b"2"), Write("stays", b"2"))
     landed = await shared.land(onto, base, end)
@@ -582,11 +583,11 @@ async def test_a_commit_never_changes(shared, tmp_path):
     first = await commit_of(shared, L, tmp_path)
     view = await shared.open(first, writes=None)
     await view.do("echo 9 >> d/a; rm d/b; chmod +x d/a; echo new > d/c")
-    second = await view.end_turn()
+    second = await view.end_reply()
     await shared.change(second, Remove(None))
     await shared.change(second, Write("d/a", b"other"), Copy("d", "e"))
     await view.do("echo 9 >> d/a; rm d/c")
-    await view.end_turn()
+    await view.end_reply()
     await view.close()
     for commit in (first, second):
         await shared.check(commit)
@@ -612,14 +613,14 @@ WAYS = {
 
 
 async def test_of_a_mode_only_whether_it_is_executable_is_kept(shared, tmp_path):
-    """W6, for files from this computer and for those that a turn left."""
+    """W6, for files from this computer and for those that a reply left."""
     lay_out(tree({"a": "1", "b": RUN, "c": "2"}), tmp_path / "given")
     (tmp_path / "given" / "a").chmod(0o600)
     (tmp_path / "given" / "b").chmod(0o711)
     at = await shared.change(next(iter(shared.trees)), Bring(tmp_path / "given", "."))
     view = await shared.open(at, writes=("d", "e"))
     await view.do("echo 1 > d; chmod 604 d; echo 1 > e; chmod 4750 e; chmod 666 c")
-    end = await view.end_turn()
+    end = await view.end_reply()
     modes = "644 a\n755 b\n644 c\n644 d\n755 e\n"
     later = await shared.open(end)
     assert (await later.do("stat -c '%a %n' *")).stdout == modes
@@ -636,16 +637,16 @@ def build(out: str = "out") -> str:
     return f"if [ a -nt {out} ]; then cat a > {out}; fi; cat {out}"
 
 
-@pytest.mark.parametrize("by", ["a turn", "a change"])
+@pytest.mark.parametrize("by", ["a reply", "a change"])
 async def test_a_build_notices_that_an_older_content_is_back(shared, tmp_path, by):
     """W6, also where equal contents are kept only once."""
     view = await shared.open(await commit_of(shared, {"a": "0"}, tmp_path / "given"), writes=None)
     for content in "12":
         assert (await view.do(f"echo -n {content} > a; {build()}")).stdout == content
-        await view.end_turn()
-    if by == "a turn":
+        await view.end_reply()
+    if by == "a reply":
         await view.do("echo -n 1 > a")
-        await view.end_turn()
+        await view.end_reply()
     else:
         await view.move(await shared.change(view.commit, Write("a", b"1")))
     for each in (view, await shared.open(view.commit, writes=None)):
@@ -660,15 +661,15 @@ async def test_a_build_notices_what_its_view_did_not_write(shared, tmp_path, by,
     at, make = await commit_of(shared, {"a": "0"}, tmp_path / "given"), f"mkdir -p /memory; {build(out)}"
     other, view = await shared.open(at, writes=None), await shared.open(at)
     await other.do("echo -n 1 > a")
-    end = await other.end_turn()
+    end = await other.end_reply()
     if by == "another view":
         assert (await view.do(make)).stdout == "0"
-        await view.end_turn()
+        await view.end_reply()
         await view.move(end)
         assert (await view.do(make)).stdout == "1"
     else:
         assert (await view.do(f"echo -n 5 > a; {make}")).stdout == "5"
-        await view.end_turn()
+        await view.end_reply()
         assert (await view.do(make)).stdout == "0"
     await other.close()
     await view.close()
@@ -679,7 +680,7 @@ async def test_a_build_notices_that_a_key_was_replaced(shared, tmp_path):
     view = await shared.open(await commit_of(shared, {}, tmp_path / "given"), writes=None)
     make = f"mkdir -p /memory; {build('/memory/out')}"
     assert (await view.do(f"echo -n {KEY} > a; {make}")).stdout == KEY
-    await view.end_turn()
+    await view.end_reply()
     assert (await view.do(make)).stdout == "[secret]"
     await view.close()
 
@@ -689,7 +690,7 @@ async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
     at = await commit_of(shared, {"a": "0"}, tmp_path / "given")
     other, view = await shared.open(at, writes=None), await shared.open(at)
     await other.do("chmod +x a; echo 1 > b")
-    end = await other.end_turn()
+    end = await other.end_reply()
     looks = [(await view.do("stat -c %y a")).stdout]
     for to in (at, end):
         await view.move(to)
@@ -700,7 +701,7 @@ async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
 
 
 @pytest.mark.parametrize("way", WAYS)
-async def test_what_a_turn_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path, way):
+async def test_what_a_reply_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path, way):
     """C1 and S4, however commits and views share what is the same in them."""
     many = {"same1": SAME, "same2": SAME, "same3": SAME, "d/same": SAME}
     base = await commit_of(shared, {"a": "1", "run": RUN, "big": "x" * 200_000, "l": Link("a"), **D, **many}, tmp_path)
@@ -712,7 +713,7 @@ async def test_what_a_turn_does_with_a_file_reaches_no_other_commit_or_view(shar
         await view.do(WAYS[way])
         for other in others:
             await other.check()
-        commits.append(await view.end_turn())
+        commits.append(await view.end_reply())
         for commit in commits:
             await (await shared.open(commit)).close()
     for each in (view, *others):
@@ -751,7 +752,7 @@ async def test_two_views_of_one_commit(shared, tmp_path):
     for number, view in enumerate(views):
         await view.do(f"echo -n {number} > d/a; echo -n {number} > new; rm c")
     for number, view in enumerate(views):
-        assert shared.trees[await view.end_turn()] == tree({"d/a": str(number), "d/b": "2", "new": str(number)})
+        assert shared.trees[await view.end_reply()] == tree({"d/a": str(number), "d/b": "2", "new": str(number)})
         await view.close()
 
 
@@ -760,11 +761,11 @@ async def test_the_digest_says_whether_files_are_equal(shared, tmp_path):
     first = await commit_of(shared, {**L, ODD: "1"}, tmp_path)
     view = await shared.open(first, writes=None)
     await view.do("rm -r d; mkdir -p d empty; echo -n 2 > d/b; echo -n 1 > d/a; chmod 600 d/a; echo x > y")
-    other = await view.end_turn()
+    other = await view.end_reply()
     await view.do("chmod +x d/a")
-    executable = await view.end_turn()
+    executable = await view.end_reply()
     await view.do("ln -sfn e l")
-    leads_away = await view.end_turn()
+    leads_away = await view.end_reply()
     await view.close()
     same = await shared.change(other, Remove(("y",)))
     assert shared.trees[same] == shared.trees[first]
@@ -848,7 +849,7 @@ async def test_the_same_id_gives_the_same_answer(shared, tmp_path):
     answers = await asyncio.gather(*(view.commit(turned) for _ in range(3)))
     assert answers == [await view.commit(turned)] * 3
     assert (answers[0].changed.first, answers[0].put_back.first, answers[0].left_out.first) == (("a",), ("b",), ("c",))
-    # A turn that changed nothing has an answer too.
+    # A reply that changed nothing has an answer too.
     nothing = await view.commit(unchanged)
     assert (nothing.commit, await view.commit(unchanged)) == (turned, nothing)
     shared.trees[turned] = tree({"a": "5", "b": "2"})
@@ -875,7 +876,7 @@ async def test_what_was_made_before_the_machine_goes_over_to_it(maker, tmp_path)
     first = await item.land(one, base, two)
     view = await item.open(two, writes=None)  # Only now it has to run something.
     await view.do("echo -n 3 > three; rm d/b")
-    late = await item.land(first, base, await view.end_turn())
+    late = await item.land(first, base, await view.end_reply())
     assert item.trees[late] == tree({"d/one": "1", "two": "2", "three": "3", "l": Link("d")})
     for commit in list(item.trees):
         await item.check(commit)
@@ -946,7 +947,7 @@ async def test_a_commit_is_there_as_a_whole_or_not_at_all(maker, tmp_path):
 async def _a_round(item: Item, view: View, number: int) -> None:
     before = view.commit
     await view.do(f"for n in {{1..200}}; do echo {number} > d/$n; done")
-    end = await view.end_turn()
+    end = await view.end_reply()
     onto = await item.change(before, Copy("d", f"copy{number}"), Write("n", str(number).encode()))
     await view.move(await item.land(onto, before, end))
 
@@ -960,7 +961,7 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     view = await item.open(made_here, writes=None)
     for number in range(5):
         await view.do(f"echo {number} > n{number}")
-        await view.end_turn()
+        await view.end_reply()
     await item.change(view.commit, Write("b", b"3"))
     waiting = [asyncio.create_task(view.view.exec("sleep 60"))]
     await asyncio.sleep(0.2)
@@ -985,7 +986,7 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
         await item.check(commit)
         again = await item.open(commit, writes=None)
         await again.do("echo -n more > more")
-        await again.end_turn()
+        await again.end_reply()
         await again.close()
     await item.history.close()
 
@@ -1013,7 +1014,7 @@ async def test_every_commit_gets_into_a_save(maker, tmp_path):
     item = Item(await maker.make(tmp_path / "record"))
     view = await item.open(await item.begin(tree({"a": "1"})), writes=None)
     await view.do("echo 1 > b")
-    at = await view.end_turn()
+    at = await view.end_reply()
     for number in range(20):  # Without a look at what came of them, so that they come fast.
         before, at = at, await change(item.history, at, Write(f"n{number}", b"1"))
         item.trees[at] = item.trees[before] | tree({f"n{number}": "1"})
@@ -1056,10 +1057,10 @@ async def test_a_view_keeps_its_system_until_it_is_closed(maker, shared, tmp_pat
     view = await shared.open(await commit_of(shared, {"a": "1"}, tmp_path), writes=None)
     places = "/tmp/of-one /usr/local/bin/of-one /memory/of-one"
     await view.do(f"mkdir -p /memory; touch {places}; echo 2 > a")
-    await view.end_turn()
+    await view.end_reply()
     await view.move(await shared.change(view.commit, Write("b", b"1")))
     assert (await view.do(f"ls {places} | wc -l")).stdout.strip() == "3"
-    await view.end_turn()
+    await view.end_reply()
     await view.close()
     later = await shared.open(view.commit)
     assert (await later.do(f"ls {places} 2> /dev/null | wc -l")).stdout.strip() == "0"
@@ -1088,13 +1089,13 @@ async def test_work_leaves_nothing_behind_that_a_view_sees(maker, shared, tmp_pa
     view = await shared.open(at, writes=None)
     for number in range(3):
         await view.do(f"echo {number} | tee a /tmp/{number} /usr/{number}")
-        end = await view.end_turn()
+        end = await view.end_reply()
         await shared.land(await shared.change(end, Write("b", b"1")), end, end)
     await view.close()
     assert await seen() == first
 
 
-async def test_the_commands_of_one_turn_meet(maker, shared, tmp_path):
+async def test_the_commands_of_one_reply_meet(maker, shared, tmp_path):
     """S7."""
     needs_a_system(maker)
     view = await shared.open(await commit_of(shared, {"a": "1"}, tmp_path), writes=None)

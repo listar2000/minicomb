@@ -114,7 +114,7 @@ When the run ends or you stop it, the page has a row for every item: with what t
 
 `honest 2/5` is a criterion of a [rubric](pipelines.md) and its points, and the judge's reason follows. A criterion that has the points it needs is left out, because it does not stop the item. When only the points in all are too few, a line says how many the rubric needs. Below the totals are the commands that you may want next, and you can copy them as they stand.
 
-A cost such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known. Then the totals say which model has no public price, if that is why. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a turn ends.
+A cost such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known. Then the totals say which model has no public price, if that is why. The [harness](harnesses/README.md) decides whether tokens and cost grow with each request to the model, or come when a reply ends.
 
 In a terminal, a text that does not fit ends in `…`, and the page of the item has all of it. When the run has ended, no item, ID, path or command is left out or cut.
 
@@ -195,7 +195,7 @@ Try it again:
   minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
-The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. `writer#2` is the writer's second loop in that step. Outside a loop, a row is a turn of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
+The table has a row for each attempt of a loop, over all runs of the record, with what its checks found, beside it or below it. Its time and cost include those of the judges. `writer#2` is the writer's second loop in that step. Outside a loop, a row is a reply of an agent or an LLM, a `verify`, or a `solve` with how many trials passed. A step that did none of this has a row without a number, unless it only found again what an earlier run had saved.
 
 A row that did not come to its own end says why, such as `failed: the service is down`, and one whose checks stopped at the first problem names those that did not run.
 
@@ -205,7 +205,7 @@ Below that is what the last checks found. When that does not fit on the screen, 
 
 ## The page of an attempt
 
-`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its turn. If a judge had to answer again, the page says why. Then come the checks, and what they found:
+`show` with the number in front of a row shows what each agent did there, one after the other, with its model: every tool it used and all that it wrote, and how long after the start of its reply. If a judge had to answer again, the page says why. Then come the checks, and what they found:
 
 ```text
 ✗ otter   1 problem   row 4   draft   attempt 3 of 3   4:20   $0.24
@@ -231,14 +231,14 @@ clear   4 of 5 points
   Short sentences, and each new word is explained.
 
 started    2026-12-22 10:05:49
-messages   runs/june/items/otter/calls/0003-writer.work/chat.json
+messages   runs/june/items/otter/calls/0003-writer.work/messages.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 Get its files:
   minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
 ```
 
-Below what an agent did are the files that its turn added, changed and deleted, and those that were put back or not kept because its `writes` does not cover them. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, the page only has how the trials ended, and `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials). Most solvers leave there what they did, in `*/agent/trajectory.json`, and `*/verifier/test-stdout.txt` has what the tests printed.
+Below what an agent did are the files that its reply added, changed and deleted, and those that were put back or not kept because its `writes` does not cover them. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session of each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, the page only has how the trials ended, and `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials). Most solvers leave there what they did, in `*/agent/trajectory.json`, and `*/verifier/test-stdout.txt` has what the tests printed.
 
 ## As JSON
 
@@ -249,7 +249,7 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 | [a run](../src/minicomb/engine/events.py) | `record`, `pipeline`, `phase` (`live`, `ended`, or `died` if its process did), `counts` of items by status, `items`, `stages`, `models` with the agents that worked with each, `without_price`, `no_more` with the reason if no more items started because several in a row [failed for it](providers/README.md#when-a-provider-stops-answering), `last_run` with what the last one took if there were others, `resume`, the command that goes on with it if items wait or failed, and `sandboxes_left`, the IDs of those that no run could stop, by item, each with its provider |
 | [an item](../src/minicomb/engine/events.py) | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found, `returned`, `folders` with the path of each [folder](record.md) that is there, `machines_lost`, `unsaved` with the reason if its last save failed, `place` and `cut_off` with where it is or was when the run stopped, `text` with the end of what its agent does now, `retrying`, and `last_at`, when something last happened in it |
 | `show RECORD ITEM` | those of the item, `history` with the rows of its page, `versions` of its files, `spent_by` each agent, and `put_back` with the files that a step changed and that its `writes` does not cover |
-| [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step` with those around it, such as `field_guide/draft`, `agent`, `attempt`, `status` (`running`, `done`, `rejected`, `failed` or `stopped`; one that passed is `done`), `problems`, `results` of its checks, and `turns`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |
+| [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step` with those around it, such as `field_guide/draft`, `agent`, `attempt`, `status` (`running`, `done`, `rejected`, `failed` or `stopped`; one that passed is `done`), `problems`, `results` of its checks, and `replies`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |
 | [a version](../src/minicomb/engine/parts.py) | `id`, who or what it was made `by`, `step`, `agent`, `part`, the number of its row, `parent`, the version that it follows, and `files` |
 | `show RECORD ITEM ATTEMPT` | those of the row, and the paths that the record has `kept`: `messages`, `sessions` and `trials` |
 | [a stage](../src/minicomb/engine/stages.py) | `step`, `agent`, `items` with their status there, `median_seconds`, `attempts`, `sent_back_by` each check, and to which stages items went, `then` or `back` |
@@ -257,7 +257,7 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 | [a problem](../src/minicomb/engine/shortfall.py) | `why`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 | files | those `changed`, and which of these were `added` or `deleted`, each with the `count` and the `first` few names |
 
-A run, an item, a row, a turn and a stage also have `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. `seconds` counts all runs of the record. A time such as `started_at` is in seconds since 1970.
+A run, an item, a row, a reply and a stage also have `tokens`, `cost_usd`, `some_cost_unknown`, which says that the cost may be higher, and `some_cost_estimated`, which says that a part of it comes from public prices. `seconds` counts all runs of the record. A time such as `started_at` is in seconds since 1970.
 
 This prints each rejected item with the criteria that lack points:
 

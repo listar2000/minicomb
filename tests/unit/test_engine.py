@@ -19,7 +19,7 @@ import pytest
 
 from minicomb import Agent, Reject, TransientError, Version, check, step, verify
 from minicomb.engine import item
-from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
+from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_reply, saved_call
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.secrets import Secrets
@@ -113,14 +113,14 @@ async def test_retries_around_retries_do_not_multiply(world):
 
     @step
     async def pipeline(ws):
-        async def turn():
+        async def reply():
             try:
                 await ask("clerk")
             except TransientError:
-                raise TransientError("the turn failed")  # noqa: B904
+                raise TransientError("the reply failed")  # noqa: B904
 
         with pytest.raises(TransientError):
-            await retrying(turn)
+            await retrying(reply)
         try:
             await ask("clerk")
         except TransientError:
@@ -369,12 +369,12 @@ async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
 
 async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
     saving = threading.Event()
-    write_chats = ItemWriter.write_chats
+    write_sessions = ItemWriter.write_sessions
 
     def slowly(self, call, *others, **named):
         saving.set()
         time.sleep(0.05)
-        return write_chats(self, call, *others, **named)
+        return write_sessions(self, call, *others, **named)
 
     @step
     async def draft(ws):
@@ -382,7 +382,7 @@ async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_a
 
     @step
     async def pipeline(ws):
-        monkeypatch.setattr(ItemWriter, "write_chats", slowly)
+        monkeypatch.setattr(ItemWriter, "write_sessions", slowly)
         drafting = asyncio.create_task(draft(ws))
         await asyncio.to_thread(saving.wait)
         drafting.cancel()
@@ -415,7 +415,7 @@ async def test_a_loop_that_goes_on_depends_on_the_model_that_it_began_with(world
         begun.append(start and start.attempts)
         if not start:
             llm_settings("writer")
-            await save_turn(ws, 1, "")
+            await save_reply(ws, 1, "")
             raise RuntimeError("the service is down")
 
     @step
@@ -695,7 +695,7 @@ async def test_a_write_after_the_end_of_a_step_is_not_lost_in_silence(world, how
 
 async def test_an_agent_does_not_start_on_the_workspace_of_a_step_that_has_ended(world):
     kept = []
-    world.agent("writer", lambda turn: turn.write("page.md", "Birds."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Birds."))
 
     @step
     async def draft(ws):
@@ -708,7 +708,7 @@ async def test_an_agent_does_not_start_on_the_workspace_of_a_step_that_has_ended
 
     item = await world.run_one(pipeline)
     assert "has ended" in item.reason
-    assert world.turns("writer") == []
+    assert world.replies("writer") == []
 
 
 async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_was_killed_at_its_end(world):
@@ -801,7 +801,7 @@ class SolverOfHarbor:
 
 
 async def test_a_solver_that_only_harbor_can_make_stops_no_agent(world):
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     world.agent("solver", harness=f"{__name__}:SolverOfHarbor")
 
     @step

@@ -35,7 +35,7 @@ lifetime_s = 21600     # it is stopped after this long; the item then goes on in
 model = "vercel:your/model"  # the provider, and the ID that it has for the model
 harness = "pi"         # or "claude-code"
 sandbox = "default"
-turn_timeout_s = 3600  # a longer turn is stopped, and the checks run on what is there
+reply_timeout_s = 3600  # a longer reply is stopped, and the checks run on what is there
 privileged = false     # true lets it run Docker, but only at Modal and Sail, as their pages say
 
 [agent.judge]
@@ -61,9 +61,9 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 At Modal and Sail, all agents and commands of an item share the sandbox of `[sandbox.default]`, so make it larger if many work at once, or if they build something large. With Docker, each has a sandbox of its own.
 
-On your own computer, minicomb needs about 50 MB of memory, and half a megabyte more for each thousand files that a running item keeps: 35 items with 20,000 files each took 375 MB. A computer with 2 GB does not hold 35 items with 100,000 files each, so lower `at_once` for such folders. What a turn leaves outside its `writes`, such as the output of a build, does not count.
+On your own computer, minicomb needs about 50 MB of memory, and half a megabyte more for each thousand files that a running item keeps: 35 items with 20,000 files each took 375 MB. A computer with 2 GB does not hold 35 items with 100,000 files each, so lower `at_once` for such folders. What a reply leaves outside its `writes`, such as the output of a build, does not count.
 
-A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]`, `[agent.default]` and `[trials]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `turn_timeout_s`, whatever `[agent.default]` says.
+A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]`, `[agent.default]` and `[trials]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
 
 `options` is passed to the plug-in. For an LLM, it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](harnesses/pi.md#settings) or [Claude Code](harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
 
@@ -107,7 +107,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | --- | --- |
 | `model` | The same as for other agents. Harbor's agent gets the provider's address and key. |
 | `harness` | A Harbor agent: its name, such as `terminus-2`, or `package.module:Class`. |
-| `turn_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
+| `reply_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
 | `env`, `pass_env`, `privileged` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
@@ -118,7 +118,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 
 A provider's `key_env` names an environment variable. It can also be in a `.env` file, [beside `minicomb.toml` or on the machine](#what-overrides-what). A run does not start while the key of a provider that its agents and LLMs use is missing. An agent has the key of its provider in [its sandbox](harnesses/README.md#the-key).
 
-The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. It does so in the files of a workspace too, after each turn and whenever your pipeline writes one, so the next call finds `[secret]` there. A file with a key in its name is not kept, and your pipeline cannot make one. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
+The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. It does so in the files of a workspace too, after each reply and whenever your pipeline writes one, so the next call finds `[secret]` there. A file with a key in its name is not kept, and your pipeline cannot make one. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
 
 ### Keys for an agent
 

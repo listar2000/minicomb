@@ -20,4 +20,4 @@ image = "python:3.12"
 
 These three are built in. For any other platform, [write your own](custom.md).
 
-Commands run as root, whatever user the image names. As in a container of Docker with the folders of its image, a program cannot rename a folder that an earlier turn left: `git mv src lib` and `os.rename` fail with "Invalid cross-device link", and `mv` works. The other keys, such as `cpus` and `network`, mean the same with each provider, and [settings](../settings.md) shows them all.
+Commands run as root, whatever user the image names. As in a container of Docker with the folders of its image, a program cannot rename a folder that an earlier reply left: `git mv src lib` and `os.rename` fail with "Invalid cross-device link", and `mv` works. The other keys, such as `cpus` and `network`, mean the same with each provider, and [settings](../settings.md) shows them all.

@@ -37,11 +37,11 @@ def script(world, *, labels=LABELS, tier=2, passes=(8, 6, 5), verdicts=None, sli
     slips = {"build": UNFINISHED} if slips is None else slips
     stage = ""
 
-    def author(turn):
+    def author(reply):
         nonlocal stage
-        if turn.number == 1:
+        if reply.number == 1:
             names = ("rewrite", "build", "evolve", "harden")
-            stage = next(name for name in names if (EXAMPLE / f"prompts/{name}.md").read_text() in turn.message)
+            stage = next(name for name in names if (EXAMPLE / f"prompts/{name}.md").read_text() in reply.message)
         right = {
             "rewrite": {"spec.md": SPECIFICATION},
             "build": {
@@ -55,16 +55,16 @@ def script(world, *, labels=LABELS, tier=2, passes=(8, 6, 5), verdicts=None, sli
                 "variants/3.md": "Variant 3: it is down.",
                 "task/tests/test_outputs.py": TESTS,
             },
-            "harden": {"spec.md": f"{SPECIFICATION} that is harder\n{summary(turn)}"},
+            "harden": {"spec.md": f"{SPECIFICATION} that is harder\n{summary(reply)}"},
         }[stage]
-        wrong = slips.get(stage, {}) if turn.number == 1 else {}
+        wrong = slips.get(stage, {}) if reply.number == 1 else {}
         for name, content in (right | wrong).items():
-            path = turn.folder / name
+            path = reply.folder / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content if isinstance(content, bytes) else content.encode())
 
-    def summary(turn):
-        path = turn.reading / "trials/summary.md"
+    def summary(reply):
+        path = reply.reading / "trials/summary.md"
         return path.read_text() if path.exists() else ""
 
     def judge(request):
@@ -93,8 +93,8 @@ def script(world, *, labels=LABELS, tier=2, passes=(8, 6, 5), verdicts=None, sli
         left[variant - 1] -= 1
         return 1 if left[variant - 1] >= 0 else 0
 
-    def investigator(turn):
-        variant = number_of(turn.folder / "task/instruction.md")
+    def investigator(reply):
+        variant = number_of(reply.folder / "task/instruction.md")
         return {"why": "A test wants a name.", "verdict": (verdicts or {}).get(variant, "hard")}
 
     def number_of(instruction):
@@ -112,7 +112,7 @@ async def test_terminal_tasks_makes_a_simple_task_harder_and_keeps_the_hardest_f
     item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
 
     assert item.status == "done", item.reason
-    repair = world.turns("author")[2].message
+    repair = world.replies("author")[2].message
     assert "environment/site.db is not UTF-8 text" in repair
     assert "1 test functions" in repair
     assert item.value["chosen"] == 2, "variant 3 is solved less often, but because of a flaw in its wording"
@@ -151,7 +151,7 @@ async def test_terminal_tasks_sends_a_mistake_back_to_the_author(world, pipeline
     item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
 
     assert item.status == "done", item.reason
-    repairs = [turn.message for turn in world.turns("author") if turn.number > 1]
+    repairs = [reply.message for reply in world.replies("author") if reply.number > 1]
     assert repairs
     assert all(problem in repair for repair in repairs)
 
@@ -170,7 +170,7 @@ async def test_terminal_tasks_gives_the_author_what_the_judge_found_and_the_tria
     script(world, passes=(8, 6, 0), verdicts={3: "flaw_in_wording"})
     await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
 
-    build, _, evolve, harden = world.turns("author")[1:5]
+    build, _, evolve, harden = world.replies("author")[1:5]
     assert "- complete, 2 of 3: The port is missing." in build.message
     assert "- tested, 3 of 4: No test looks if the site still runs." in evolve.message
     assert "coherent" not in evolve.message, "it got full points"

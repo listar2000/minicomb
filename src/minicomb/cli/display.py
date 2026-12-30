@@ -202,7 +202,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             if event.kind == "save_failed":
                 write(item, event.at, f"its machine is not saved: {cut(clean(event.data['error']), ENDLESS).plain}")
             if event.kind == "calls_gone":
-                lost = f"finished calls and turns: {event.data['count']}"
+                lost = f"finished calls and replies: {event.data['count']}"
                 write(item, event.at, f"makes again what the last save of its machine does not have ({lost})")
             if only and event.kind == "tool":
                 write(item, event.at, cut(f"{clean(item.whose(event))} → {clean(event.data['text'])}", ENDLESS).plain)

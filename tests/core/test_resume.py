@@ -50,8 +50,8 @@ def research_then_write(bug=None):
     return pipeline
 
 
-def scout(turn):
-    turn.write("facts.md", f"Facts by {os.getpid()}.")
+def scout(reply):
+    reply.write("facts.md", f"Facts by {os.getpid()}.")
 
 
 KILLED_RUN = f"""
@@ -63,7 +63,7 @@ from tests.support.world import World
 world = World(Path(sys.argv[1]))
 world.history = sys.argv[2]
 world.agent("scout", scout)
-world.agent("writer", lambda turn: os._exit(7))
+world.agent("writer", lambda reply: os._exit(7))
 asyncio.run(world.run_one(research_then_write()))
 """
 
@@ -78,11 +78,11 @@ async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
         events.write('{"kind": "te')  # A crash can also cut the last line short.
 
     world.agent("scout", scout)
-    world.agent("writer", lambda turn: turn.write("page.md", turn.read("facts.md")))
+    world.agent("writer", lambda reply: reply.write("page.md", reply.read("facts.md")))
     item = await world.run_one(research_then_write())
 
     assert item.status == "done", item.reason
-    assert (len(world.turns("scout")), len(world.turns("writer"))) == (0, 1)
+    assert (len(world.replies("scout")), len(world.replies("writer"))) == (0, 1)
     assert item.files["page.md"].startswith("Facts by ")
     assert item.files["page.md"] != f"Facts by {os.getpid()}."
     assert open_record(world.out).state().items["item"].status == "done"
@@ -128,10 +128,10 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     async def calls_with(**change):
         now.update(change)
         await world.run_one(pipeline, {"topic.md": now["topic"]})
-        return len(world.turns("writer")), len(measured)
+        return len(world.replies("writer")), len(measured)
 
-    def writer(turn):
-        turn.write("draft.md", "Draft.")
+    def writer(reply):
+        reply.write("draft.md", "Draft.")
 
     def clerk(request):
         return "About 20."
@@ -158,7 +158,7 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     assert await calls_with() == (8, 3)
     world.llm("clerk", clerk, model="clerk/2")
     assert await calls_with() == (8, 4)
-    world.agent("writer", writer, **table, turn_timeout_s=60, provider="elsewhere", sandbox="elsewhere")
+    world.agent("writer", writer, **table, reply_timeout_s=60, provider="elsewhere", sandbox="elsewhere")
     world.llm("clerk", clerk, model="clerk/2", provider="elsewhere")
     world.limits["retries"] = 5
     assert await calls_with() == (8, 4), "no call depends on where a model runs, or on the settings of the run"
@@ -184,17 +184,17 @@ async def test_a_call_does_not_depend_on_files_that_it_says_it_does_not_see(worl
             await Agent(name).work(ws.fork(), "Write page.md.", sees="topic.md", writes="page.md", until=[good])
         raise ValueError("a bug that nobody repairs, so the item runs every time")
 
-    async def turns_with(**change):
+    async def replies_with(**change):
         now.update(change)
         await world.run_one(pipeline)
-        return len(world.turns("narrow")), len(world.turns("wide"))
+        return len(world.replies("narrow")), len(world.replies("wide"))
 
     for name in ("narrow", "wide"):
-        world.agent(name, lambda turn: turn.write("page.md", "Page."))
-    assert await turns_with(log="One.", topic="Rain") == (1, 1)
-    assert await turns_with() == (1, 1)
-    assert await turns_with(log="Two.") == (1, 2), "a check that may read everything may judge otherwise now"
-    assert await turns_with(topic="Snow") == (2, 3)
+        world.agent(name, lambda reply: reply.write("page.md", "Page."))
+    assert await replies_with(log="One.", topic="Rain") == (1, 1)
+    assert await replies_with() == (1, 1)
+    assert await replies_with(log="Two.") == (1, 2), "a check that may read everything may judge otherwise now"
+    assert await replies_with(topic="Snow") == (2, 3)
 
 
 async def test_checks_run_again_only_when_a_file_that_they_see_has_changed(world):
@@ -258,14 +258,14 @@ async def test_a_command_that_succeeded_is_not_run_again(world):
         tested.append(test.stdout)
         bug.strike()
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Page."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Page."))
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
     assert built[0] == built[1]
     assert tested[0] != tested[1], "one that failed is run again"
-    assert len(world.turns("writer")) == 1, "a build differs each time, and everything after it depends on it"
+    assert len(world.replies("writer")) == 1, "a build differs each time, and everything after it depends on it"
 
 
 async def test_the_same_call_made_twice_is_two_calls(world):
@@ -283,7 +283,7 @@ async def test_the_same_call_made_twice_is_two_calls(world):
         drafts.append([await fork.read("draft.md") for fork in forks])
         bug.strike()
 
-    world.agent("writer", lambda turn: turn.write("draft.md", f"Draft {turn.chat}"))
+    world.agent("writer", lambda reply: reply.write("draft.md", f"Draft {reply.session}"))
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
@@ -291,7 +291,7 @@ async def test_the_same_call_made_twice_is_two_calls(world):
     first, second = drafts
     assert sorted(first) == ["Draft 1", "Draft 2", "Draft 3"]
     assert second == first
-    assert len(world.turns("writer")) == 3
+    assert len(world.replies("writer")) == 3
 
 
 async def test_a_rejection_that_was_caught_is_raised_again(world):
@@ -311,13 +311,13 @@ async def test_a_rejection_that_was_caught_is_raised_again(world):
         bug.strike()
         return problems
 
-    world.agent("poet", lambda turn: turn.write("draft.md", f"Poem {turn.number}"))
+    world.agent("poet", lambda reply: reply.write("draft.md", f"Poem {reply.number}"))
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
     assert item.value == ["draft.md does not rhyme"], item.reason
     assert item.files == {"draft.md": "Poem 2"}
-    assert len(world.turns("poet")) == 2
+    assert len(world.replies("poet")) == 2
 
 
 async def test_an_item_that_ended_runs_again_only_if_asked_and_goes_on_from_its_last_attempt(world):
@@ -330,8 +330,8 @@ async def test_an_item_that_ended_runs_again_only_if_asked_and_goes_on_from_its_
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write a story in draft.md.", until=[finished], attempts=1)
 
-    def writer(turn):
-        turn.write("draft.md", turn.read("draft.md") + ", the end." if turn.exists("draft.md") else "A start")
+    def writer(reply):
+        reply.write("draft.md", reply.read("draft.md") + ", the end." if reply.exists("draft.md") else "A start")
 
     world.agent("writer", writer)
     items = {"new": {}, "nearly": {"draft.md": "A start"}}
@@ -339,16 +339,16 @@ async def test_an_item_that_ended_runs_again_only_if_asked_and_goes_on_from_its_
     second = await world.run(pipeline, items)
     assert (first["new"].status, first["nearly"].status) == ("rejected", "done")
     assert second == first
-    assert len(world.turns("writer")) == 2
+    assert len(world.replies("writer")) == 2
 
     third = await world.run(pipeline, items, again=["rejected"])
 
     assert third["new"].status == "done", third["new"].reason
     assert third["new"].files == {"draft.md": "A start, the end."}
     assert third["nearly"] == first["nearly"]
-    (turn,) = world.turns("writer")[2:]
-    assert "Write a story in draft.md." in turn.message
-    assert "draft.md has no end" in turn.message
+    (reply,) = world.replies("writer")[2:]
+    assert "Write a story in draft.md." in reply.message
+    assert "draft.md has no end" in reply.message
 
 
 async def test_a_loop_that_was_cut_off_goes_on_from_the_last_attempt_it_finished(world):
@@ -362,23 +362,23 @@ async def test_a_loop_that_was_cut_off_goes_on_from_the_last_attempt_it_finished
     async def pipeline(ws):
         return (await Agent("writer").work(ws, "Write draft.md.", until=[three_lines], attempts=3)).attempts
 
-    def writer(turn):
-        turn.write("draft.md", (turn.read("draft.md") if turn.exists("draft.md") else "") + f"line-{turn.chat} ")
-        if turn.chat == 2 and turn.number == 2:
+    def writer(reply):
+        reply.write("draft.md", (reply.read("draft.md") if reply.exists("draft.md") else "") + f"line-{reply.session} ")
+        if reply.session == 2 and reply.number == 2:
             raise RuntimeError("the harness broke, which cuts the loop off a second time")
 
     world.agent("writer", writer)
-    await world.interrupt(pipeline, {"item": {}}, agent="writer", turn=2)
+    await world.interrupt(pipeline, {"item": {}}, agent="writer", reply=2)
     failed = await world.run_one(pipeline)
     assert failed.status == "failed"
     item = await world.run_one(pipeline)
 
     assert item.files == {"draft.md": "line-1 line-2 line-3 "}, item.reason
-    turns = [(turn.chat, turn.number) for turn in world.turns("writer")]
-    assert turns == [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)]
-    for turn, found in ((world.turns("writer")[2], 1), (world.turns("writer")[4], 2)):
-        assert "Write draft.md." in turn.message
-        assert f"draft.md has {found} lines and needs 3" in turn.message
+    replies = [(reply.session, reply.number) for reply in world.replies("writer")]
+    assert replies == [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)]
+    for reply, found in ((world.replies("writer")[2], 1), (world.replies("writer")[4], 2)):
+        assert "Write draft.md." in reply.message
+        assert f"draft.md has {found} lines and needs 3" in reply.message
     assert item.value == 3
 
 
@@ -402,14 +402,14 @@ async def test_redo_starts_the_items_that_called_the_step_again_even_when_done(w
             await write(ws)
 
     world.agent("scout", scout)
-    world.agent("writer", lambda turn: turn.write("page.md", f"Page {turn.chat}"))
+    world.agent("writer", lambda reply: reply.write("page.md", f"Page {reply.session}"))
     items = {"page": {"wanted": ""}, "facts": {}}
     await world.run(pipeline, items)
     started = world.state.items["facts"].started_at
     outcomes = await world.run(pipeline, items, redo=["write"])
 
     assert outcomes["page"].files["page.md"] == "Page 2", outcomes["page"].reason
-    assert (len(world.turns("scout")), len(world.turns("writer"))) == (2, 2)
+    assert (len(world.replies("scout")), len(world.replies("writer"))) == (2, 2)
     assert world.state.items["facts"].started_at == started, "it never called the step"
 
 
@@ -427,16 +427,16 @@ async def test_what_was_asked_for_again_is_not_forgotten_when_that_run_breaks_of
     async def pipeline(ws):
         await write(ws)
 
-    def writer(turn):
-        if turn.chat == 2:
+    def writer(reply):
+        if reply.session == 2:
             raise RuntimeError("the harness broke")
-        turn.write("draft.md", "A start")
+        reply.write("draft.md", "A start")
 
     world.agent("writer", writer)
     ends = [(await world.run_one(pipeline, **options)).status for options in ({}, asked, {})]
 
     assert ends == ["rejected", "failed", "rejected"]
-    assert len(world.turns("writer")) == 3
+    assert len(world.replies("writer")) == 3
 
 
 async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
@@ -494,7 +494,7 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
 
     @step
     async def measure(ws, writer, rule, sizes):
-        await writer.chat(ws).say("Write measured.md.")
+        await writer.session(ws).say("Write measured.md.")
         await ws.run("true")
         fork = ws.fork()
         await fork.write("draft.md", "Draft.")
@@ -509,12 +509,12 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
         assert unit == "cm" and isinstance(second, Draft)
         return [first.size, second.size, await second.files.files(), await ws.files()]
 
-    world.agent("writer", lambda turn: turn.write("measured.md", "Yes."))
+    world.agent("writer", lambda reply: reply.write("measured.md", "Yes."))
     await world.run_one(pipeline)
     item = await world.run_one(pipeline)
 
     assert item.value == [0.5, 2, ["draft.md", "measured.md"], ["measured.md"]], item.reason
-    assert len(world.turns("writer")) == 1
+    assert len(world.replies("writer")) == 1
 
 
 async def test_verify_and_solve_are_saved_too(world):
@@ -536,7 +536,7 @@ async def test_verify_and_solve_are_saved_too(world):
     world.agent("solver")
     world.trials([1, 1, 1, 0])
     await world.run_one(pipeline, {"task.toml": ""})
-    world.agent("solver", turn_timeout_s=60)
+    world.agent("solver", reply_timeout_s=60)
     await world.run_one(pipeline, {"task.toml": ""})
     assert len(world.trial_runs) == 4, "a solver with another time limit may do better or worse"
     item = await world.run_one(pipeline, {"task.toml": ""})

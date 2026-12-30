@@ -61,8 +61,8 @@ class Rubric:
     ignored if its criterion has a right one, and anything else raises `MinicombError`: a judge that cannot be trusted
     is not a problem with the files.
 
-    Each judgement uses a new chat. An agent finds the files in its working folder, and none of its changes is kept. An
-    LLM gets the files in its message, so they must be text and at most 256 KiB in all. Otherwise the item fails, and
+    Each judgement uses a new session. An agent finds the files in its working folder, and none of its changes is kept.
+    An LLM gets the files in its message, so they must be text and at most 256 KiB in all. Otherwise the item fails, and
     the reason names the file that does not fit. `sees` are patterns for the only files that the judge gets, and one
     that covers nothing is a problem.
     """
@@ -195,21 +195,21 @@ class Rubric:
         """What the judge says about the files it was given, once its quotes are right, and the files it quotes."""
         if isinstance(self._judge, LLM):
             files = _in_message(await self._all_texts(given))
-            chat = self._judge.chat()
+            session = self._judge.session()
         else:
             files = _IN_FOLDER
-            chat = self._judge.chat(given, writes=())
+            session = self._judge.session(given, writes=())
 
         schema = self._schema()
         corrections = 0
         texts: dict[str, str | None] = {}
-        async with chat:
-            verdict = await chat.say(self._question(files), schema=schema)
+        async with session:
+            verdict = await session.say(self._question(files), schema=schema)
             while mistakes := _mistakes(verdict, await self._add_quoted(texts, verdict, given)):
                 if corrections == _CORRECTIONS:
                     break
                 corrections += 1
-                verdict = await chat.say(_correction(mistakes), schema=schema)
+                verdict = await session.say(_correction(mistakes), schema=schema)
 
         unproven = [found for name, found in mistakes.items() if len(found) >= len(verdict[name]["quotes"])]
         if unproven:

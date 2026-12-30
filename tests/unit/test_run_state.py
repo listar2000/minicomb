@@ -17,10 +17,10 @@ def event(
     step: str | None = None,
     *,
     call: str | None = None,
-    turn: int | None = None,
+    reply: int | None = None,
     **data: Any,
 ) -> Event:
-    return Event(kind, 0, item, step, data, call, turn)
+    return Event(kind, 0, item, step, data, call, reply)
 
 
 def started(*ids: str) -> list[Event]:
@@ -45,9 +45,9 @@ def test_steps_that_write_at_once_do_not_mix_their_text():
             *started("a"),
             event("step_started", "a", "pipe/draft"),
             event("step_started", "a", "pipe/draft#2"),
-            event("turn_started", "a", "pipe/draft", agent="writer"),
+            event("reply_started", "a", "pipe/draft", agent="writer"),
             event("text", "a", "pipe/draft", text="The heron "),
-            event("turn_started", "a", "pipe/draft#2", agent="writer"),
+            event("reply_started", "a", "pipe/draft#2", agent="writer"),
             event("text", "a", "pipe/draft#2", text="A river "),
             event("text", "a", "pipe/draft", text="stands still"),
             event("text", "a", "pipe/draft#2", text="runs by."),
@@ -56,10 +56,10 @@ def test_steps_that_write_at_once_do_not_mix_their_text():
     item = state.items["a"]
     assert item.text == "A river runs by."
 
-    state.apply(event("turn_started", "a", "pipe/draft", agent="writer"))
+    state.apply(event("reply_started", "a", "pipe/draft", agent="writer"))
     state.apply(event("text", "a", "pipe/draft", text="It waits."))
     state.apply(event("text", "a", "pipe/draft#2", text=" It is cold."))
-    assert item.text == "It waits.", "the turn that started last"
+    assert item.text == "It waits.", "the reply that started last"
 
     state.apply(event("step_ended", "a", "pipe/draft", outcome="done"))
     assert item.text == "A river runs by. It is cold."
@@ -89,31 +89,31 @@ def test_an_item_that_was_rejected_has_the_problems_that_it_was_rejected_for():
     assert state.items["a"].problems == ()
 
 
-def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
-    def of(call: str | None, turn: int, kind: str, **data: Any) -> Event:
-        return event(kind, "a", "pipe", call=call, turn=turn, **data)
+def test_what_an_item_shows_belongs_to_one_of_the_replies_that_go_on_in_a_step():
+    def of(call: str | None, reply: int, kind: str, **data: Any) -> Event:
+        return event(kind, "a", "pipe", call=call, reply=reply, **data)
 
-    def attempt(agent: str, turn: int, number: int) -> list[Event]:
+    def attempt(agent: str, reply: int, number: int) -> list[Event]:
         call = f"{agent}.work"
         started = event("attempt_started", "a", "pipe", call=call, attempt=number, attempts=3, agent=agent)
-        return [started, of(call, turn, "turn_started", agent=agent), of(call, turn, "text", text=f"I am {agent}.")]
+        return [started, of(call, reply, "reply_started", agent=agent), of(call, reply, "text", text=f"I am {agent}.")]
 
-    def retry(call: str, turn: int) -> Event:
-        return of(call, turn, "retry_started", retry=1, retries=3, wait_s=5, error=f"{call} broke off")
+    def retry(call: str, reply: int) -> Event:
+        return of(call, reply, "retry_started", retry=1, retries=3, wait_s=5, error=f"{call} broke off")
 
-    def trials(call: str, turn: int, ended: int) -> Event:
-        return of(call, turn, "trials_ended", ended=ended, trials=4)
+    def trials(call: str, reply: int, ended: int) -> Event:
+        return of(call, reply, "trials_ended", ended=ended, trials=4)
 
     state = fold([*started("a"), event("step_started", "a", "pipe")])
     item = state.items["a"]
     for events, shown in [
         ([*attempt("heron", 1, 2), *attempt("owl", 2, 1)], ("owl", 1, "I am owl.", None, 0)),
         ([retry("heron.work", 1)], ("heron", 2, "", "heron.work broke off", 0)),
-        ([of(None, 3, "turn_started", agent="namer")], ("heron", 2, "", "heron.work broke off", 0)),
+        ([of(None, 3, "reply_started", agent="namer")], ("heron", 2, "", "heron.work broke off", 0)),
         ([retry("owl.work", 2)], ("owl", 1, "", "owl.work broke off", 0)),
         ([of("owl.work", 2, "retry_ended")], ("heron", 2, "", "heron.work broke off", 0)),
         ([of("heron.work", 1, "retry_ended")], ("namer", 0, "", None, 0)),
-        ([of(None, 3, "turn_ended", agent="namer")], ("owl", 1, "", None, 0)),
+        ([of(None, 3, "reply_ended", agent="namer")], ("owl", 1, "", None, 0)),
         ([event("checks_ended", "a", "pipe", call="owl.work", passed=True, problems=[])], ("heron", 2, "", None, 0)),
         ([of("solve", 4, "solve_started", agent="lynx")], ("lynx", 0, "", None, 0)),
         ([of("solve#2", 5, "solve_started", agent="newt"), trials("solve#2", 5, 1)], ("newt", 0, "", None, 1)),
@@ -125,11 +125,11 @@ def test_what_an_item_shows_belongs_to_one_of_the_turns_that_go_on_in_a_step():
         assert (item.agent, item.attempt, item.text, item.retrying, item.trials_ended) == shown
 
 
-async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
-    def write(turn):
-        if len(world.turns("writer")) == 1:
+async def test_a_real_loop_says_who_works_also_while_a_reply_is_retried(world):
+    def write(reply):
+        if len(world.replies("writer")) == 1:
             raise TransientError("overloaded")
-        turn.write("page.md", "A heron.")
+        reply.write("page.md", "A heron.")
         return "Done."
 
     @check
@@ -161,7 +161,7 @@ async def test_a_real_loop_says_who_works_also_while_a_turn_is_retried(world):
     assert seen == [("writer", False, 0), ("writer", False, 1), ("writer", False, 0), ("", True, 0)]
 
 
-@pytest.mark.parametrize("breaks", ["check", "turn", "inner loop"])
+@pytest.mark.parametrize("breaks", ["check", "reply", "inner loop"])
 async def test_nothing_is_left_of_a_loop_that_the_pipeline_saw_end_with_an_error(world, breaks):
     @check
     async def good(ws):
@@ -177,12 +177,12 @@ async def test_nothing_is_left_of_a_loop_that_the_pipeline_saw_end_with_an_error
             item = state.items["item"]
             return [item.agent, item.checking, item.attempt]
 
-    def write(turn):
-        if breaks == "turn":
+    def write(reply):
+        if breaks == "reply":
             raise MinicombError("the endpoint is down")
 
     world.agent("writer", write)
-    world.agent("reader", lambda turn: "Yes.")
+    world.agent("reader", lambda reply: "Yes.")
     state = RunState()
     item = await world.run_one(pipeline, on_event=state.apply)
     assert item.value == ["", False, 0], item.reason
@@ -246,12 +246,12 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
 def attempt(step: str, agent: str = "writer") -> list[Event]:
     return [
         event("attempt_started", "a", step, attempt=2, attempts=3, agent=agent),
-        event("turn_started", "a", step, agent=agent),
+        event("reply_started", "a", step, agent=agent),
     ]
 
 
 def ends(step: str, outcome: str, agent: str = "writer") -> Event:
-    return event("turn_ended", "a", step, agent=agent, outcome=outcome)
+    return event("reply_ended", "a", step, agent=agent, outcome=outcome)
 
 
 CHECKS = [ends("pipe", "done"), event("checks_started", "a", "pipe")]
@@ -271,13 +271,13 @@ HERON, OWL = (event("checks_started", "a", "pipe", call=f"{agent}.work") for age
         ([], Place("pipe")),
         (attempt("pipe"), Place("pipe", "writer", 2, 3)),
         ([*attempt("pipe"), *CHECKS], Place("pipe", "", 2, 3, checking=True)),
-        ([*attempt("pipe"), *CHECKS, event("turn_started", "a", "pipe", agent="judge")], Place("pipe", "judge", 2, 3)),
+        ([*attempt("pipe"), *CHECKS, event("reply_started", "a", "pipe", agent="judge")], Place("pipe", "judge", 2, 3)),
         ([*attempt("pipe"), *CHECKS, PASSED], Place("pipe")),
         ([*attempt("pipe"), *CHECKS, FAILED], Place("pipe")),
         ([event("solve_started", "a", "pipe", agent="solver")], Place("pipe", "solver")),
         ([event("solve_started", "a", "pipe", agent="s"), event("solve_ended", "a", "pipe", agent="s")], Place("pipe")),
-        ([event("turn_started", "a", "pipe", agent="namer")], Place("pipe", "namer")),
-        ([event("turn_started", "a", "pipe", agent="namer"), ends("pipe", "failed", "namer")], Place("pipe")),
+        ([event("reply_started", "a", "pipe", agent="namer")], Place("pipe", "namer")),
+        ([event("reply_started", "a", "pipe", agent="namer"), ends("pipe", "failed", "namer")], Place("pipe")),
         ([*TWO, OWL, HERON], Place("pipe", "", 2, 3, checking=True)),
         ([*TWO, HERON, OWL], Place("pipe", "", 1, 3, checking=True)),
         ([INNER, *attempt("pipe/one")], Place("pipe/one", "writer", 2, 3)),
@@ -287,7 +287,7 @@ HERON, OWL = (event("checks_started", "a", "pipe", call=f"{agent}.work") for age
             [
                 *[event("step_started", "a", step) for step in ("pipe/one", "pipe/two")],
                 *attempt("pipe/one"),
-                event("turn_started", "a", "pipe/two", agent="namer"),
+                event("reply_started", "a", "pipe/two", agent="namer"),
                 ends("pipe/two", "done", "namer"),
                 event("step_ended", "a", "pipe/two", outcome="done"),
             ],
@@ -295,7 +295,7 @@ HERON, OWL = (event("checks_started", "a", "pipe", call=f"{agent}.work") for age
         ),
     ],
 )
-def test_an_item_is_where_a_turn_started_last_or_else_a_loop_checks_or_a_step(events, place):
+def test_an_item_is_where_a_reply_started_last_or_else_a_loop_checks_or_a_step(events, place):
     state = fold([*started("a"), event("step_started", "a", "pipe"), *events])
     assert state.items["a"].place == place
 
@@ -310,7 +310,7 @@ async def test_a_stopped_run_says_where_its_item_was_even_if_stopping_fails(worl
         await Agent("writer").work(ws, "Write about herons.", until=[Rubric(Agent("judge"), {"clear": "It is."})])
 
     monkeypatch.setattr(FakeSandbox, "stop", stop)
-    world.agent("writer", lambda turn: "Done.")
+    world.agent("writer", lambda reply: "Done.")
     world.agent("judge", [])
     await world.interrupt(pipeline, {"a": {}}, agent=agent)
 

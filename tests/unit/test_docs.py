@@ -37,8 +37,9 @@ def save_example(tmp_path, monkeypatch):
     return save
 
 
-def test_the_glossary_is_in_alphabetical_order():
-    terms = re.findall(r"^##+ (.+)$", (DOCS / "glossary.md").read_text(), re.MULTILINE)
+def test_the_other_words_of_the_glossary_are_in_alphabetical_order():
+    _, others = (DOCS / "glossary.md").read_text().split("\n# The other words\n")
+    terms = re.findall(r"^##+ (.+)$", others, re.MULTILINE)
     assert terms == sorted(terms, key=str.casefold)
 
 
@@ -90,9 +91,9 @@ def readme(tmp_path, monkeypatch) -> dict[str, Any]:
 
 
 async def test_the_first_run_in_the_readme_works(world, readme):
-    def writer(turn):
-        first = len(world.turns("writer")) == 1
-        turn.write("plan.md", "The Castle." if first else "The Castle, then the Aquarium.")
+    def writer(reply):
+        first = len(world.replies("writer")) == 1
+        reply.write("plan.md", "The Castle." if first else "The Castle, then the Aquarium.")
 
     world.agent("writer", writer)
     world.llm("editor", [{name: score(1, ("plan.md", "The Castle")) for name in ("clear", "realistic")}])
@@ -100,14 +101,14 @@ async def test_the_first_run_in_the_readme_works(world, readme):
     item = await world.run_one(readme["day_plan"], {"trip.json": {"days": 2, "stops": ["Castle", "Aquarium"]}})
 
     assert item.status == "done", item.reason
-    assert "never mentions Aquarium" in world.turns("writer")[1].message
+    assert "never mentions Aquarium" in world.replies("writer")[1].message
     assert (set(readme["settings"].agents), set(readme["settings"].llms)) == ({"writer"}, {"editor"})
 
 
 async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_that_every_solver_passes(world, readme):
-    def author(turn):
+    def author(reply):
         for name in ("task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh"):
-            turn.write(name, "" if name == "task.toml" else "Something.")
+            reply.write(name, "" if name == "task.toml" else "Something.")
 
     rewards = iter([1.0] * 5 + [0.0] * 3)  # Of the first four solvers, then of the next four.
 
@@ -121,14 +122,14 @@ async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_that_every_so
     judged = iter([0, 1, 1])  # The first version gives the solution away.
     quote = ("instruction.md", "Something")
     world.agent(
-        "judge", lambda turn: {"open": score(next(judged), quote, why="It names the cause."), "fair": score(1, quote)}
+        "judge", lambda reply: {"open": score(next(judged), quote, why="It names the cause."), "fair": score(1, quote)}
     )
     world.trials(trial)
 
     item = await world.run_one(readme["environment"], {"idea.md": "A lost lease."})
 
     assert (item.status, item.value) == ("done", {"pass_rate": 0.25}), item.reason
-    first, repair, harder = (turn.message for turn in world.turns("author"))
+    first, repair, harder = (reply.message for reply in world.replies("author"))
     assert "A lost lease." in first
     assert "It names the cause." in repair
     assert "All four solvers passed" in harder and "/reading/trials" in harder
@@ -136,7 +137,7 @@ async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_that_every_so
 
 
 MINI = """#!/usr/bin/env python3
-# Does what mini-swe-agent would, without a model: it writes a file, and saves the chat where it is told to.
+# Does what mini-swe-agent would, without a model: it writes a file, and saves the session where it is told to.
 import json, pathlib, sys
 given = dict(zip(sys.argv, sys.argv[1:]))
 pathlib.Path("plan.md").write_text(given["--task"])
@@ -157,8 +158,8 @@ async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, mon
 
     @step
     async def pipeline(ws):
-        chat = Agent("writer").chat(ws)
-        return [await chat.say("Swim."), await chat.say("Then rest.")]
+        session = Agent("writer").session(ws)
+        return [await session.say("Swim."), await session.say("Then rest.")]
 
     item = await world.run_one(pipeline)
 
