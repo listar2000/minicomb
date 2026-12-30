@@ -108,6 +108,26 @@ async def test_output_arrives_while_the_command_runs(sandbox):
     assert "".join(pieces) == result.stdout == "first\nsecond\n"
 
 
+async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider, sandbox):
+    if not provider.saves:
+        pytest.skip("it does not save")
+    pieces: list[str] = []
+    running = asyncio.create_task(
+        sandbox.exec("for _ in {1..100}; do seq 1 30000; sleep 0.1; done", on_output=pieces.append)
+    )
+    while not pieces:
+        await asyncio.sleep(0.1)
+    for _ in range(5):
+        await provider.forget(await sandbox.save("/tmp", keep_s=600))
+    assert not running.done()
+
+    whole = "".join(f"{n}\n" for n in range(1, 30_001)) * 100
+    result = await running
+    assert result.exit_code == 0
+    assert result.stdout == whole
+    assert "".join(pieces) == whole
+
+
 def listing(folder: Path) -> dict[str, tuple[str, object]]:
     """Everything in a folder: links with their targets, folders with their modes, and files with modes and contents."""
     found: dict[str, tuple[str, object]] = {}

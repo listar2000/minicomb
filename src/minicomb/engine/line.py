@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from minicomb.engine import trees
-from minicomb.engine.commits import Commit, Commits, Held, hold
+from minicomb.engine.commits import Commit, Commits, Held, OnMade, hold
 from minicomb.engine.history import (
     Bring,
     Change,
@@ -71,6 +71,8 @@ class _Item:
     secrets: Secrets
     repeat: Repeat
     run: Run
+    on_made: Callable[[], OnMade]
+    """Called when a commit of the pipeline's own code begins, for what is to be told about it once it is there."""
 
 
 @dataclass(frozen=True)
@@ -242,6 +244,7 @@ class _Line(_Files):
             target = _place(tree, folder, self.item.secrets.clean(to))
             _check_whole(folder, target, not source.is_dir())
             after = Commit(new_id(), [self.now()])
+            after.on_made = self.item.on_made()
             after.changes = [Bring(source, target)]
             await self._check_change(tree, await self.item.commits.tree(after))
             self.at = after
@@ -273,12 +276,12 @@ class _Line(_Files):
         async with self._changing():
             onto = await self.item.commits.make(self.now())
             if base.id == end.id:
-                return Committed(onto)
+                return Committed(onto, parent=onto)
             ids = [await self.item.commits.make(commit) for commit in (base, end)]
             done = await self.item.commits.history.land(onto, *ids, new_id(), only=only, folder=folder)
             if done.commit != onto:
                 self.at = Commit(done.commit)
-            return done
+            return replace(done, parent=onto, lands=None if done.commit in (onto, end.id) else end.id)
 
     async def _change(
         self, change: Callable[[dict[str, File]], Change | Held], *, needs: Sequence[Commit] = (), size: int = 0
@@ -293,6 +296,7 @@ class _Line(_Files):
             await self._check_change(before, after)
             if not self.at.is_open:
                 self.at = Commit(new_id(), [self.at], is_open=True)
+                self.at.on_made = self.item.on_made()
             self.at.changes.append(done)
             self.at.needs += needs
             self.at.size += size
@@ -319,10 +323,13 @@ class _Line(_Files):
 # For the engine and the pipeline side. Each `Workspace` and `Version` here is of one item, on a line of this module.
 
 
-def main_workspace(history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run) -> Workspace:
+def main_workspace(
+    history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run, on_made: Callable[[], OnMade]
+) -> Workspace:
     """The workspace of an item, which starts from the commit `at`. `run` does what its `run` is asked, and that of
-    every workspace that comes from it, by calling `run_command` on a branch."""
-    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run), Commit(at)))
+    every workspace that comes from it, by calling `run_command` on a branch. `on_made` is called when the pipeline's
+    own code begins to change files, and what it returns gets the commit of these changes."""
+    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run, on_made), Commit(at)))
 
 
 @contextmanager
@@ -517,10 +524,10 @@ class OpenView:
         return done
 
     async def keep(self) -> Committed:
-        """End the turn, and land what changed since `update`. The names are those of `View.commit`."""
+        """End the turn, and land what changed since `update`, also before a `pause`."""
         done = await self.pause()
-        await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
-        return done
+        landed = await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
+        return replace(landed, put_back=done.put_back, left_out=done.left_out)
 
     async def close(self) -> None:
         """End what still runs. Closing twice is fine."""

@@ -88,6 +88,15 @@ async def test_the_end_of_a_sandbox_ends_all_that_it_left_behind_and_nothing_els
     await neighbour.stop()
 
 
+async def test_a_command_ends_although_a_program_that_it_left_behind_holds_its_output(tmp_path):
+    sandbox = FakeSandbox(SandboxSpec(), tmp_path)
+
+    result = await sandbox.exec("(sleep 0.5; echo late) & echo now")
+
+    assert result.stdout == "now\n", "a real sandbox may lose what comes later"
+    await sandbox.stop()
+
+
 def test_pytest_itself_is_in_a_box():
     assert os.getppid() == 1, "the first process of the box started it"
 
