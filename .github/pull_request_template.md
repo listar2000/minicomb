@@ -27,6 +27,6 @@ comments. See docs/dev/writing.md.
 <!-- What a reviewer should look at twice, what the specification left open, and what you noticed but did not fix.
 Write "Nothing" if there is nothing.
 
-If you changed an existing core test or fake, add this line:
-Core suite change: <what and why>
+If the maintainer approved a change to an existing core test or fake, add this line, with their name:
+Core suite change approved by: <name>
 -->
