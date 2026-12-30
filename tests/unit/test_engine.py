@@ -2,7 +2,9 @@
 
 import asyncio
 import contextlib
+import errno
 import functools
+import importlib
 import os
 import resource
 import shutil
@@ -699,3 +701,104 @@ async def test_a_damaged_file_of_the_record_is_named(world, name):
     damaged.write_bytes(damaged.read_bytes()[:40])
     with pytest.raises(MinicombError, match=damaged.name):
         await world.run_one(pipeline)
+
+
+async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch):
+    def history_for(provider):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    @step
+    async def pipeline(ws):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr("minicomb.engine.item.history_for", history_for)
+    for _ in range(2):  # The second time, the item has a folder in the record.
+        item = await world.run_one(pipeline)
+        assert "No space left on device" in item.reason
+        assert "damaged" not in item.reason
+
+
+async def test_a_check_that_changes_what_it_was_bound_to_does_so_again_or_is_refused(world):
+    is_wrong = True
+    found = []
+
+    @check
+    async def has_one(ws, seen):
+        seen.append(await ws.read("a.txt"))
+
+    @step
+    async def pipeline(ws):
+        seen: list[str] = []
+        await verify(ws, [has_one.bind(seen=seen)])
+        found.append(seen)
+        if is_wrong:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline, {"a.txt": "one"})
+    is_wrong = False
+    await world.run_one(pipeline, {"a.txt": "one"})
+    assert "a bug" not in first.reason or found == [["one"], ["one"]]
+
+
+def times(number):
+    def multiply(value):
+        return value * number
+
+    return multiply
+
+
+@pytest.mark.parametrize("make", [times, lambda n: lambda value, n=n: value * n], ids=["closure", "default"])
+async def test_a_function_that_holds_another_value_is_another_argument(world, make):
+    number = 2
+
+    @step
+    async def change(ws, way):
+        return way(10)
+
+    @step
+    async def pipeline(ws):
+        value = await change(ws, make(number))
+        if number == 2:
+            raise RuntimeError("a bug")
+        return value
+
+    await world.run_one(pipeline)
+    number = 3
+    item = await world.run_one(pipeline)
+    assert item.value == 30 or "minicomb cannot save" in (item.reason or "")
+
+
+async def test_a_check_is_made_again_when_the_judge_that_its_class_inherits_changes(world, tmp_path, monkeypatch):
+    source = """
+from minicomb.pipeline.checks import CheckResult
+
+class Base:
+    async def judge(self, ws):
+        return CheckResult(self.name, PASSES)
+
+    def at(self, folder):
+        return self
+
+class Size(Base):
+    name = "size"
+"""
+    monkeypatch.syspath_prepend(tmp_path)
+
+    def checks(passes):
+        (tmp_path / "checks_of_mine.py").write_text(source.replace("PASSES", passes))
+        sys.modules.pop("checks_of_mine", None)
+        importlib.invalidate_caches()
+        return importlib.import_module("checks_of_mine")
+
+    mine = checks("True")
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [mine.Size()])
+        if report.passed:
+            raise RuntimeError("a bug")
+
+    first = await world.run_one(pipeline)
+    assert "a bug" in first.reason
+    mine = checks("False")
+    assert (await world.run_one(pipeline)).status == "done"
