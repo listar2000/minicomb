@@ -5,7 +5,7 @@ attempts = 5
 [sandbox.default]
 use = "sail"
 build = "workbench"
-cpus = 4         # All agents of an app share one machine: two for each of the five requests at once.
+cpus = 4  # of the machine that all agents of an app share: two for each of up to five requests at once
 memory_mb = 8192
 
 [agent.default]  # the author of everything: requests, database, functions, verifiers, solutions, repairs

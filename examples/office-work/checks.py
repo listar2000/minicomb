@@ -1,12 +1,12 @@
-"""What code can decide about a task before a judge reads it. With `unchanged` and the format of the rubric, these are
-the eight validators of the quality gate."""
+"""What code can decide about a task before a judge reads it. With the format of the rubric, and minicomb's own look
+for a part that is missing, these are the eight validators of the quality gate."""
 
 import json
 import re
 from itertools import pairwise
 from pathlib import PurePosixPath
 
-from minicomb import Workspace, check, open_sandbox
+from minicomb import Workspace, check
 
 REQUEST = "task/instruction.md"
 REFERENCES = "task/environment/files/"
@@ -95,24 +95,20 @@ def rubric_is_weighted(ws: Workspace, facts: float):
         yield f"{RUBRIC}: criteria with a `check` have {by_code} of {total} points; they need at least {facts:.0%}"
 
 
-@check(keeps="text/")
-async def every_file_opens(ws: Workspace):
+@check(writes="text/")
+def every_file_opens(ws: Workspace):
     """Leaves each document as text in `text/`, and beside them which facts code finds, for whoever reads next."""
     ws.remove("text/")
-    office = f"python3 /work/{READER}"
-    async with open_sandbox() as sandbox:
-        await sandbox.upload(ws.path, "/work")
-        for folder, into in ((REFERENCES, "references"), (GOLDEN, "deliverables")):
-            read = await sandbox.exec(f"{office} text /work/{folder} /work/text/{into}", timeout_s=600)
-            if read.exit_code:
-                yield f"A file in {folder} does not open: {read.stderr.strip()[-600:]}"
-            for error in read.stdout.splitlines():
-                yield f"{folder}{error}"
-            facts = await sandbox.exec(f"{office} facts /work/{RUBRIC} /work/{folder}", timeout_s=600)
-            if facts.exit_code:
-                yield f"The checks in {RUBRIC} do not run on {folder}: {facts.stderr.strip()[-600:]}"
-            await sandbox.exec(f"cat > /work/text/facts-{into}.json", stdin=facts.stdout)
-        await sandbox.download("/work/text", ws.path / "text")
+    for folder, into in ((REFERENCES, "references"), (GOLDEN, "deliverables")):
+        read = ws.run(f"python3 {READER} text {folder} text/{into}", writes="text/", timeout_s=600)
+        if read.exit_code:
+            yield f"A file in {folder} does not open: {read.stderr.strip()[-600:]}"
+        for error in read.stdout.splitlines():
+            yield f"{folder}{error}"
+        facts = ws.run(f"python3 {READER} facts {RUBRIC} {folder}", timeout_s=600)
+        if facts.exit_code:
+            yield f"The checks in {RUBRIC} do not run on {folder}: {facts.stderr.strip()[-600:]}"
+        ws.write(f"text/facts-{into}.json", facts.stdout)
 
 
 @check
