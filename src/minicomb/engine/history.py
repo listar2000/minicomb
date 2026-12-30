@@ -153,7 +153,7 @@ class History(Protocol):
 
     A name that leads out of the folder, directly or through a link, raises `FileProblem`, and so does one with a file
     where a folder has to be. An absolute link always leads out. Links on the way are followed. At the end of a name,
-    `read` and `Write` follow one too, and `Copy`, `Bring` and `Remove` take the link itself.
+    `read` and `Write` follow one too, and `Copy` and `Bring` take the link itself. A pattern follows none.
 
     Whatever breaks off on the way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the
     turn may be sent again. On a machine that is lost, every call waits until its task is cancelled, except `close`,
@@ -204,7 +204,8 @@ class History(Protocol):
         folder: str = ".",
     ) -> Committed:
         """Make the commit `id`: what changed from `base` to `end` and is covered by `only`, on top of `onto`. The
-        patterns are relative to `folder`. `changed` names what landed, and `left_out` what `only` does not cover.
+        patterns and the names in the answer are relative to `folder`, and nothing outside it lands. `changed` names
+        what landed, and `left_out` what `only` does not cover.
 
         If `onto` is `base` and all of it lands, the commit is `end` itself, and if nothing lands, it is `onto`. Raise
         `WorkspaceBusy`, naming the files, when one that has to land is different in `onto` than in both `base` and
