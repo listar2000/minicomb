@@ -28,6 +28,7 @@ from minicomb.cli.run_page import (
     to_follow,
 )
 from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, many, pad, reason_of
+from minicomb.cli.version_page import version_line
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.parts import Parts
 from minicomb.engine.stages import Stages
@@ -47,8 +48,8 @@ def display(
     In a terminal it keeps drawing the page of the run or the item, with the `note` below it, and takes it away when the
     block ends. With `watch`, the command that watches this run, the page of the run also says how to follow one item.
     Elsewhere it prints a line for each change and when an item goes quiet, and with an `item` also one for each tool
-    that an agent uses. What happened `earlier` in the same record counts in the state, but no line is printed for it,
-    except to say what is running already.
+    that an agent uses and each new version of its files. What happened `earlier` in the same record counts in the
+    state, but no line is printed for it, except to say what is running already.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
@@ -116,8 +117,8 @@ def _draw(
         live.stop()
 
 
-_ENDS = ("checks_ended", "call_saved", "call_stopped", "step_ended")
-"""Events that get no line, because what comes next says where the item is."""
+_ENDS = ("checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
+"""Events after which no line says where the item is, because what comes next does."""
 
 _LOOK_S = 10
 """How long to wait before looking again whether an item has gone quiet."""
@@ -126,6 +127,7 @@ _LOOK_S = 10
 @contextmanager
 def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
+    history = Parts(only, earlier) if only else None
     printed: dict[str, tuple[object, ...]] = {}
     told: dict[tuple[str, float | None], float] = {}
     """How long an item had been quiet when a line said so, by its ID and when something last happened in it."""
@@ -177,6 +179,11 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         if event.kind == "provider_down":
             print(f"{duration(state.seconds(event.at)):>7}  {no_more(state)}", flush=True)
         item = state.items.get(event.item or "")
+        if history:
+            seen = len(history.versions)
+            history.apply(event)
+            for version in history.versions[seen:]:
+                write(state.items[history.id], event.at, f"new version {version_line(version)}")
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
             if event.kind == "machine_lost":

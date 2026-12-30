@@ -5,7 +5,7 @@ import sqlite3
 
 from grade import fetch, loaded, run, same
 
-from minicomb import Workspace, check
+from minicomb import check
 
 HEADERS = (
     "-- Core Tables",
@@ -66,7 +66,7 @@ def in_order(told: dict) -> bool:
 
 
 @check
-def database_keeps_the_rules(ws: Workspace):
+def database_keeps_the_rules(ws):
     script = ws.read("database.sql")
     if re.findall(r"^--.*?(?= *$)", script, flags=re.M) != list(HEADERS):
         yield f"database.sql needs these four comments, in this order and no others: {', '.join(HEADERS)}"
@@ -112,7 +112,7 @@ def _tables(ddl: str) -> list[str]:
 
 
 @check
-def query_runs(ws: Workspace):
+def query_runs(ws):
     query, database = ws.read("query.sql"), ws.read("database.sql")
     read = set()
     try:
@@ -136,7 +136,7 @@ def query_runs(ws: Workspace):
 
 
 @check
-def deliverable_fits(ws: Workspace):
+def deliverable_fits(ws):
     query, database, told = ws.read("query.sql"), ws.read("database.sql"), ws.json("deliverable.json")
     names, rows = run(database, query)
     if [column["name"] for column in told["columns"]] != names:
@@ -153,7 +153,7 @@ def deliverable_fits(ws: Workspace):
 
 
 @check
-def second_copy_tells_right_from_wrong(ws: Workspace):
+def second_copy_tells_right_from_wrong(ws):
     query, first, draft = ws.read("query.sql"), ws.read("database.sql"), ws.json("second_copy.json")
     second, ordered = second_script(first, draft), in_order(ws.json("deliverable.json"))
     core, distractors, *_ = parts(first)

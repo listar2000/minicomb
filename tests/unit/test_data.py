@@ -116,7 +116,9 @@ async def test_every_page_can_be_had_as_json(world, show):
     (did,) = attempt["turns"][0]["did"]
     assert (did["text"], did["after"] < 60) == ("I wrote it.", True)
     nothing = {"count": 0, "first": []}
-    changed = {"changed": {"count": 1, "first": ["page.md"]}, "put_back": nothing, "left_out": nothing}
+    changed = {"changed": {"count": 1, "first": ["page.md"]}} | dict.fromkeys(
+        ["added", "deleted", "put_back", "left_out"], nothing
+    )
     assert [turn["files"] for turn in attempt["turns"]] == [changed, None]
 
 

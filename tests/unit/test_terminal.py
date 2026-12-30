@@ -19,7 +19,9 @@ from minicomb.cli.display import _draw, display
 from minicomb.cli.run_page import final_page, live_page, render, to_follow
 from minicomb.cli.text import first_lines, last_said
 from minicomb.engine.events import Event, ItemState, Place, RunState, fold
+from minicomb.engine.history import File
 from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.trees import committed, kinds_of
 
 
 def console(width: int = 100, height: int = 24, *, terminal: bool = False) -> Console:
@@ -572,3 +574,24 @@ def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_us
     assert told("a") == tools
     assert told("a", earlier=8) == tools[1:], "who works already is known"
     assert told(None) == []
+
+
+def test_where_there_is_no_terminal_following_an_item_tells_each_new_version(capsys):
+    def made(at: float, id: str, parent: str | None, before: dict, after: dict, **more) -> Event:
+        now = committed(id * 32, kinds_of({*after}, before, after), parent=parent and parent * 32)
+        return Event("committed", at, "a", data=dataclasses.asdict(now), **more)
+
+    page, longer = File("page.md", 5, "a"), File("page.md", 9, "b")
+    begun = [
+        Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}),
+        Event("item_started", 100, "a"),
+        made(100, "1", None, {}, {"page.md": page}),
+        Event("step_started", 100, "a", "pipe"),
+        Event("turn_started", 101, "a", "pipe", {"agent": "writer", "model": "some/model"}, turn=1),
+    ]
+    wrote = made(103, "2", "1", {"page.md": page}, {"page.md": longer, "map.svg": page}, step="pipe", turn=1)
+    with display(begun, item="a") as show:
+        for event in (wrote, wrote):
+            show(event)
+    lines = [line for line in capsys.readouterr().out.splitlines() if "version" in line]
+    assert lines == ["   0:03  a  running   new version 2222222   writer   + map.svg  ~ page.md"]
