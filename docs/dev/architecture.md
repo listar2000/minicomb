@@ -5,11 +5,12 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 ## How a run works
 
 1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
-2. `engine/runner.py` copies each item into a workspace and calls the pipeline, several items at once. It catches what the pipeline raises and gives the item its status.
-3. A step makes a private copy of the workspace, runs your function on it, and swaps it in.
-4. A loop gets a sandbox from the sandbox provider, with the harness installed. It uploads the workspace, and runs the harness's program for a turn. It downloads the files, runs the checks, and sends the problems back.
-5. When a call finishes, it is saved to the record. On a rerun, the saved call is used instead.
-6. Everything that happens is an event. The record stores events. The run state is folded from them, and the page of the run draws the run state.
+2. `engine/runner.py` runs several items at once. For each, `engine/item.py` makes a [history](history.md), whose first commit is the item's folder, and calls the pipeline. It catches what the pipeline raises and gives the item its status.
+3. A step works on a line of its own, from the commit where it starts. Each change makes a commit on that line. At the end, what the step may write lands on the line of its caller.
+4. A loop opens a view of a commit, which is a folder in a sandbox where the harness's program runs for a turn. After the turn, what the agent may write becomes the next commit. The checks look at that commit, and the loop sends the problems back.
+5. When a call finishes, it is saved to the record with the commits before and after it. On a rerun, the saved call is used instead, if the history still has them.
+6. At the end, the files that the item delivers come to the record.
+7. Everything that happens is an event. The record stores events. The run state is folded from them, and the page of the run draws the run state.
 
 ## The folders
 
@@ -38,7 +39,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `protocols.py` | What a plug-in implements. |
 | `providers.py` | What a provider needs, and which kinds minicomb knows. |
 | `settings.py` | Reads the settings and makes plug-ins. |
-| `workspace.py` | Files in a folder. |
+| `workspace.py` | The files that a pipeline works with, and versions of them. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
 | `pipeline/checks.py` | Runs checks and reports. |
 | `pipeline/agent.py` | The loop, and chats. |
@@ -47,18 +48,27 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
 | `engine/history.py` | What the engine needs of the [history of an item](history.md). |
+| `engine/line.py` | A line of commits, on which a step, a loop or a check works, and what lands from it. |
+| `engine/commits.py` | What is known of the commits of an item, for all its lines. |
+| `engine/item.py` | The life of one item: its history, starting again after a lost machine, and what comes to the record at the end. |
+| `engine/copies.py` | A history on this computer, with a sandbox for each view. |
+| `engine/layers.py` | A history on one machine, with all views of the item. |
+| `engine/on_machine.py` | The part of `layers` that runs on the machine. |
+| `engine/plain.py` | Commits as plain folders on this computer. |
+| `engine/trees.py` | Which files a commit has, what a landing makes of them, and what a view shows. |
+| `engine/waiting.py` | Waiting for threads, and for work that a cancellation may not cut in two. |
 | `engine/parts.py` | What an item did, one part after the other, from its events. |
 | `engine/stages.py` | The stages of a pipeline, and how the items move through them, from what they did. |
 | `engine/record.py` | Writes and reads the record. |
 | `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
-| `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends. |
+| `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends or its item's machine is lost. |
 | `engine/plugins.py` | Makes each plug-in of a run once, and reads the keys that the settings name. |
 | `engine/preflight.py` | Asks the plug-ins, before a run starts, whether the settings can work together. |
 | `engine/prices.py` | What tokens cost by public prices, when nobody says it. |
 | `engine/secrets.py` | Finds keys in texts and files, and replaces them. |
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
-| `engine/step.py` | Private copy, and swapping it in. |
+| `engine/step.py` | A line for each call of a step, and landing it. |
 | `engine/runner.py` | Runs a pipeline over items. |
 | `engine/starts.py` | Whether more items may start, or a provider answers nobody any more. |
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
@@ -82,10 +92,11 @@ These keep the parts replaceable. The reviewer checks them.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
 - **`cli/display.py`, `cli/run_page.py`, `cli/graph_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
-- **`workspace.py` knows nothing of runs, agents or sandboxes.** It works on any folder, without a run.
+- **`workspace.py` knows nothing of runs, agents or sandboxes.** It asks a line for files, and says in a small protocol what a line has to do.
+- **Only `copies.py` and `layers.py` know where the files are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
-- **Only `engine/runner.py` decides an item's status,** from the exception that reached it.
+- **Only `engine/item.py` decides an item's status,** from the exception that reached it.
 - **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole turn. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
 
 ## Where new code goes
