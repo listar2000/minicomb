@@ -18,6 +18,7 @@ import pytest
 import pytest_asyncio
 
 from minicomb.engine.history import Bring, Change, CommitId, Copy, Reading, Remove, ViewSpec, Write, new_id
+from minicomb.engine.trees import Committed, Names
 from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
@@ -234,6 +235,19 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     assert shared.trees[await view.end_turn()] == tree({"a": "3x", "b": "2"})
     assert view.model.beside == tree({"note": "x"})
     await view.end_turn()  # Nothing was done, and `left_out` still names it, which `end_turn` compares.
+    await view.close()
+
+
+async def test_a_turn_in_which_nothing_ran_changes_nothing(shared, tmp_path):
+    """W7 and W8: also when the view has moved to a commit with a file where an earlier turn left one (W4)."""
+    at = await commit_of(shared, {"d": "1"}, tmp_path)
+    to = await shared.change(at, Remove(("d",)), Write("d/x", b"2"))
+    view = await shared.history.open(at, ViewSpec(sees=(), writes=("d/*",)))
+    await view.exec("mkdir d; echo mine > d/x; echo built > made")
+    assert (await view.commit(new_id())).left_out.first == ("d/x", "made")
+    await view.move(to)
+    assert await view.commit(new_id()) == Committed(to, left_out=Names(1, ("made",)))
+    assert (await view.exec("[ d/x -nt made ] && cat d/x")).stdout == "2"
     await view.close()
 
 

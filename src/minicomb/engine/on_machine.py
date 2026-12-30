@@ -282,16 +282,18 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
             _finish_commit(view)
             now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
-            _decide(view, now, id, keys)
+            _lay_out(view)  # If nothing has run since the last move, that would count as done by this turn.
+            _decide(view, id, keys)
             _finish_commit(view)
             now = _load(f"{VIEWS}/{view}/view.json")
         done = now["answers"][id]
     return {"done": done, "made": MC.commit(id) if done["commit"] == id else None}
 
 
-def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> None:
+def _decide(view: str, id: str, keys: Sequence[str]) -> None:
     """Sort what the turn left, and write down what becomes of it. Until that is written, nothing is changed that a
     second try would not find as it was."""
+    now = _load(f"{VIEWS}/{view}/view.json")
     up, writes, secrets = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"]), Secrets.of(keys)
     before = trees.inside(MC.tree(now["at"]), now["folder"])
     shown = _shown(before, now)
@@ -442,10 +444,9 @@ def _start(view: str, box: int) -> None:
     """Start a box that shows the view, with what its turn has changed so far."""
     path = f"{VIEWS}/{view}"
     _run([*CRUN, "delete", "--force", view])  # The one before, or what is left of this one if it ended by itself.
+    _lay_out(view)
     now = _load(f"{path}/view.json")
-    if not now["is_laid_out"]:
-        _lay_out(view, now)
-    _store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True, "shows": now["at"]})
+    _store(f"{path}/view.json", {**now, "over": box - 1})
     shown = {"/workspace": "workspace", **{f"/reading/{name}": str(n) for n, name in enumerate(now["reading"])}}
     commands = [
         _overlay(f"{path}/system", "lowerdir=/"),
@@ -545,9 +546,13 @@ def _process(command: Sequence[str], cwd: str, env: Mapping[str, str], privilege
     }
 
 
-def _lay_out(view: str, now: Mapping[str, Any]) -> None:
-    """Let a view show its commit in its workspace. What earlier turns left beside the commit gives way."""
+def _lay_out(view: str) -> None:
+    """Let a view show its commit in its workspace, if it does not yet. What earlier turns left beside the commit gives
+    way."""
     path, folder = f"{VIEWS}/{view}", f"{SHOWN}/{view}/workspace"
+    now = _load(f"{path}/view.json")
+    if now["is_laid_out"]:
+        return
     old, new, left = (_shown(trees.inside(MC.tree(now[at]), now["folder"]), now) for at in ("shows", "at", "left"))
     if now["left"]:  # A build in the view has to notice each content that the last turn did not leave so.
         same = {name for name in new.keys() & left.keys() if left[name].hash == new[name].hash}
@@ -558,6 +563,7 @@ def _lay_out(view: str, now: Mapping[str, Any]) -> None:
     if not now["shows"]:
         shutil.rmtree(folder, ignore_errors=True)
     _show(folder, old, new)
+    _store(f"{path}/view.json", {**now, "is_laid_out": True, "shows": now["at"]})
 
 
 def _show(folder: str, old: Tree, new: Tree) -> None:
