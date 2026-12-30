@@ -57,13 +57,13 @@ When a check fails, find out why. Do not rerun it hoping for a pass. A test that
 
 ## Merging
 
-When the pull request is ready, the author turns on auto-merge. GitHub then squashes it into `main` as soon as all statuses pass on the latest commit and there is no conflict. Never use administrator rights to get past a status.
+When there has been a review and each finding has its answer, the author turns on auto-merge. GitHub then squashes it into `main` as soon as all statuses pass on the latest commit and there is no conflict. Never use administrator rights to get past a status.
 
 ```sh
 gh pr merge N --auto --squash --body-file FILE
 ```
 
-An agent in the cloud may lack this command. It waits until all statuses pass, and merges the commit itself:
+This is only for `main`: on any other branch it merges at once, without waiting. An agent in the cloud may also lack the command. In both cases, wait until all statuses pass, and merge the commit yourself:
 
 ```sh
 gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
