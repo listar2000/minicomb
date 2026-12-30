@@ -171,21 +171,21 @@ class _Line(_Files):
         self.claims: list[Patterns] = []
         """What the calls write that run on this line, as seen from the top (C8)."""
         self._may_change = may_change
-        self._open: tuple[Tree, OnMade] | None = None
-        """The files, if they have changed since the last commit, and who is told when there is one of them."""
+        self._open: tuple[Tree, Tree, OnMade] | None = None
+        """The files of the last commit, those now if they differ, and who is told when there is a commit of them."""
         self._lock = asyncio.Lock()
         self._has_ended = False
 
     def now(self) -> CommitId:
         if self._open:
-            (tree, told), self._open = self._open, None
-            made = self.item.history.make(self.at, tree, new_id())
+            (before, after, told), self._open = self._open, None
+            made = self.item.history.make(self.at, before, after, new_id())
             self.at = made.commit
             told(made)
         return self.at
 
     async def tree(self) -> Tree:
-        return self._open[0] if self._open else await super().tree()
+        return self._open[1] if self._open else await super().tree()
 
     async def end(self) -> None:
         """Let nothing change this line any more. A change that has begun is part of it."""
@@ -281,7 +281,8 @@ class _Line(_Files):
             if after == before:
                 return
             await self._check_change(before, after)
-            self._open = after, self._open[1] if self._open else self.item.on_made()
+            last, _, told = self._open or (before, after, self.item.on_made())
+            self._open = last, after, told
 
     async def _check_change(self, before: Tree, after: Tree) -> None:
         """Raise when the pipeline's own code changes what its step may not write (A3)."""
@@ -348,7 +349,7 @@ async def branch(
         whole = await source.item.history.tree(at)
         kept = {name: file for name, file in whole.items() if any(covers(some, name) for some in shown)}
         if hidden := whole.keys() - kept.keys():
-            at = source.item.history.make(at, kept, new_id()).commit
+            at = source.item.history.make(at, whole, kept, new_id()).commit
         limits = (_Limit(shown, hidden), *limits)
     return Workspace(_Line(source.item, at, limits, may_change=below(folder, may_change)), folder)
 

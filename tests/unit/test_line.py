@@ -89,6 +89,17 @@ async def test_a_hundred_writes_are_one_commit(start):
     assert ws.line.item.history.calls.count("make") == 1
 
 
+async def test_a_commit_of_the_pipelines_own_code_reads_no_table(start, monkeypatch):
+    """It is made on the event loop, where half a second for 100,000 files would hold up all other items."""
+    ws = await start({"a": "1"})
+    await ws.write("b", "2")
+    with monkeypatch.context() as patch:
+        patch.setattr(ws.line.item.history.history._store, "tree", None)
+        fork = ws.fork()
+    assert ws.line.item.history.calls.count("make") == 1
+    assert await files_of(fork) == {"a": "1", "b": "2"}
+
+
 async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tmp_path):
     (tmp_path / "large").write_bytes(bytes(5_000_000))
     ws = await start({"a": "1", "b": "2"})

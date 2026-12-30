@@ -283,20 +283,20 @@ class History:
         """What these files are after a change. No commit has it yet, but the new contents are here."""
         return await self._home.do(in_thread(self._edit, tree, change))
 
-    def make(self, at: CommitId, tree: Tree, id: CommitId) -> Committed:
-        """Make the commit `id`, which follows `at` and has these files."""
-        before = self._store.tree(at)
-        self._store.make(id, at, changed := trees.difference(before, tree))
-        return trees.committed(id, trees.kinds_of({*changed}, before, tree), parent=at)
+    def make(self, at: CommitId, before: Tree, after: Tree, id: CommitId) -> Committed:
+        """Make the commit `id`, which follows `at` and has the files `after`, and `at` has the files `before`. It only
+        writes down what differs, so it needs no thread."""
+        self._store.make(id, at, changed := trees.difference(before, after))
+        return trees.committed(id, trees.kinds_of({*changed}, before, after), parent=at)
 
     async def change(self, at: CommitId, changes: Sequence[Change], id: CommitId) -> None:
         """Make the commit `id` from `at` with these changes, one after the other. All of them, or an error and
         none."""
         if not self._store.has(id):
-            tree = await self.tree(at)
+            after = before = await self.tree(at)
             for change in changes:
-                tree = await self.edit(tree, change)
-            self.make(at, tree, id)
+                after = await self.edit(after, change)
+            self.make(at, before, after, id)
 
     async def land(
         self,
