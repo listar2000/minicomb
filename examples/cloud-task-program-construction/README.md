@@ -18,13 +18,13 @@ What the tests expect comes from running the real program. If the program cannot
 | Curator | Runs the program to learn how it behaves, and writes the guide and the tests | the same | `[agent.curator]` |
 | Judge | Asks if the task is true to the program, covers it, tells right from wrong, and lets a solver find out all that is tested | the same | `[agent.default]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.curator.model=...`.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.curator.model=bedrock:...`.
 
 ## What else you can change
 
 - **Inputs.** An input is one program, and two are here. To add yours, copy [`inputs/ssmsh/`](inputs/ssmsh) under another name. `seed.json` pins the repository and the commit, and `seed.md` says what the task is about. The program has to build into one Linux executable.
 - **Attempts.** `attempts` in `[run]` is how often each agent may try, five by default.
-- **Where it runs.** In Docker on your machine, with models on [Amazon Bedrock](../../docs/endpoints/amazon-bedrock.md).
+- **Where it runs.** In Docker on your machine, with models on [Amazon Bedrock](../../docs/providers/bedrock.md).
 
 ## Run it
 

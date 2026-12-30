@@ -16,11 +16,7 @@ solver_agent = "pi"
 solver_effort = "high"
 solver_timeout_s = 3600
 
-[endpoint.default]
-url = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
-key_env = "AWS_BEARER_TOKEN_BEDROCK"
-
-[endpoint.solver]  # DeepSeek V3.2 has another address
+[provider.mantle]  # the address of Amazon Bedrock that has DeepSeek V3.2
 url = "https://bedrock-mantle.us-east-1.api.aws/v1"
 key_env = "AWS_BEARER_TOKEN_BEDROCK"
 
@@ -32,18 +28,13 @@ memory_mb = 4096
 lifetime_s = 14400
 
 [agent.default]  # writes the task, judges the solver's failures and revises the task
-provider = "amazon-bedrock"
-model = "us.anthropic.claude-opus-5-5"  # or "us.moonshotai.kimi-k3.1"
+model = "bedrock:us.anthropic.claude-opus-5-5"  # or "bedrock:us.moonshotai.kimi-k3.1"
 options = { defaultThinkingLevel = "high" }
 turn_timeout_s = 5400
 
-[agent.default.env]
-AWS_REGION = "us-east-1"
-
 [agent.solver]  # tries to solve the task. Harbor runs it, in its own agent called `pi`
 harness = "pi"
-model = "deepseek.v3.2"
-endpoint = "solver"
+model = "mantle:deepseek.v3.2"
 turn_timeout_s = 3600
 
 [agent.solver.options]
@@ -53,8 +44,8 @@ reasoning_effort = "high"
 context_window = 128000
 max_output_tokens = 16000
 
-# Kimi K3.1 as the solver: here `model` is "us.moonshotai.kimi-k3.1" and `endpoint` is "default", and in [pipeline]
-# `solver_model` is "us.moonshotai.kimi-k3.1".
+# Kimi K3.1 as the solver: here `model` is "bedrock:us.moonshotai.kimi-k3.1", and in [pipeline] `solver_model` is
+# "us.moonshotai.kimi-k3.1".
 
 [trials]
 use = "harbor"  # runs the trials in Docker on this machine

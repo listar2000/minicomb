@@ -19,13 +19,13 @@ When the solver still passes every try, or a failure was the task's fault, the s
 | Editor | Reads what a revision tells the solver | the same | `[agent.default]` |
 | Solver | Tries each version of the task | `deepseek.v3.2` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.steward.model=...`. For another solver, change its name in `[pipeline]` too.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.steward.model=bedrock:...`. For another solver, change its name in `[pipeline]` too.
 
 ## What else you can change
 
 - **Inputs.** None is here. [The notes](NOTES.md#what-a-source-package-has) say what a source package needs.
 - **How hard a task has to be.** In `[pipeline]`, `trials` is how often the solver tries each version, `pass_ceiling` how many of these may pass, and `max_rounds` how many versions there can be.
-- **Where it runs.** In Docker on your machine, with models on [Amazon Bedrock](../../docs/endpoints/amazon-bedrock.md).
+- **Where it runs.** In Docker on your machine, with models on [Amazon Bedrock](../../docs/providers/bedrock.md).
 
 ## Run it
 
