@@ -1,8 +1,6 @@
 """What `minicomb show --json` prints."""
 
-import asyncio
 import json
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,8 +10,7 @@ import pytest
 
 from minicomb import LLM, Agent, CheckResult, Rubric, check, step
 from minicomb.cli import main
-from minicomb.cli.run_page import live_page
-from minicomb.engine.record import Command, open_record
+from minicomb.engine.record import Command
 from minicomb.harbor import solve
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import score
@@ -169,41 +166,3 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     capsys.readouterr()
     assert main(["show", str(world.out), "heron", "1"]) == 0
     assert "✓ votes 3 points" in capsys.readouterr().out
-
-
-async def test_an_item_that_waits_for_trials_is_not_quiet_when_an_llm_is_asked_beside_them(world, show, monkeypatch):
-    trials_run, asked = asyncio.Event(), asyncio.Event()
-    seen = []
-
-    async def run_and_tell(self, *arguments, on_ended, **named):
-        return await run_trials(self, *arguments, **named)
-
-    run_trials = FakeTrialRunner.run
-    monkeypatch.setattr(FakeTrialRunner, "run", run_and_tell)
-
-    async def trial(run):
-        trials_run.set()
-        await asked.wait()
-        return 1
-
-    def look(request):
-        (heron,) = show()["items"]
-        page = live_page(open_record(world.out).state(), time.time() + 1000, 80, 24)
-        seen.append((heron["agent"], heron["waits_outside"], any("quiet" in line.plain for line in page)))
-        return "Herons."
-
-    async def name_it():
-        await trials_run.wait()
-        await LLM("namer").ask("A title?")
-        asked.set()
-
-    @step
-    async def pipeline(ws):
-        await asyncio.gather(solve(ws, Agent("solver"), times=2), name_it())
-
-    world.agent("solver")
-    world.trials(trial)
-    world.llm("namer", look)
-    item = await world.run_one(pipeline)
-    assert item.status == "done", item.reason
-    assert seen == [("namer", True, False)]

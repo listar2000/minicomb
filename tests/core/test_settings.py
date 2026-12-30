@@ -155,31 +155,32 @@ def test_an_override_changes_one_value_and_keeps_the_others(tmp_path):
         [agent.default]
         harness = "claude-code"
         model = "vercel:a/small"
+        options = { reasoning = { effort = "low", summary = true } }
         """,
         {
             "run.at_once": "9",
             "sandbox.default.network": "false",
             "pipeline.tone": '"3"',
+            "agent.judge.options.reasoning.effort": "high",
             "agent.default.model": "vercel:b/large",
-            "agent.judge.model": "vercel:c/huge",
         },
     )
 
     assert settings.run == RunSettings(at_once=9, retries=7)
     assert settings.sandbox("default").network is False
     assert settings.pipeline == {"tone": "3"}
-    assert settings.agent("writer") == AgentSettings("writer", "claude-code", "b/large", "vercel")
-    assert settings.agent("judge").model == "c/huge"
-    assert settings.agent("judge").harness == "claude-code", "judge used the default table, and only its model changed"
+    for name, effort in (("writer", "low"), ("judge", "high")):  # Neither has a table, so both start with `default`.
+        options = {"reasoning": {"effort": effort, "summary": True}}
+        assert settings.agent(name) == AgentSettings(name, "claude-code", "b/large", "vercel", options=options)
 
 
 def test_a_mistake_is_an_error_that_names_the_key_and_the_file(tmp_path):
     for text, key in (
         # Unknown keys
-        ('[agent.writer]\nmodle = "some/model"', "modle"),
+        ('[agent.writer]\nmodle = "some/model"', '"modle"; did you mean "model"?'),
         ("[run]\nat_onse = 2", "at_onse"),
         ('[service.harbor]\nenvironment = "modal"', "environment"),
-        ('[agents.writer]\nmodel = "some/model"', "agents"),
+        ('[agents.writer]\nmodel = "some/model"', '"agents"; did you mean "agent"?'),
         # Wrong types
         ('[run]\nat_once = "many"', "at_once"),
         ("[agent.writer]\nmodel = 3", "model"),
@@ -193,20 +194,23 @@ def test_a_mistake_is_an_error_that_names_the_key_and_the_file(tmp_path):
         assert key in str(error.value)
         assert "minicomb.toml" in str(error.value)
 
-    for key, value in (("run.at_onse", "2"), ("run.at_once", "many")):
-        with pytest.raises(SettingsError, match=key.removeprefix("run.")):
-            load(tmp_path, "", {key: value})
+    for overrides, key in (
+        ({"run.at_onse": "2"}, "at_onse"),
+        ({"run.at_once": "many"}, "at_once"),
+        ({"sandbox.default.image": "debian:12", "sandbox.default.build": "images/tools"}, "choose one"),
+    ):
+        with pytest.raises(SettingsError, match=f"^--set: .*{key}"):
+            load(tmp_path, "", overrides)
 
 
 def test_a_relative_build_folder_starts_at_the_settings_file(tmp_path, monkeypatch):
-    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
-    project.mkdir()
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
+    (tmp_path / "project").mkdir()
+    monkeypatch.chdir(tmp_path)
 
-    settings = load(project, '[sandbox.default]\nbuild = "images/tools"')
+    settings = load(Path("project"), '[sandbox.default]\nbuild = "images/tools"')
 
-    assert settings.sandbox("default").build == project / "images/tools"
+    build = settings.sandbox("default").build
+    assert build == tmp_path / "project/images/tools", "a whole path, because a step may change the current folder"
 
 
 def test_a_plugin_is_named_by_a_built_in_name_or_by_module_and_attribute(tmp_path, monkeypatch):
@@ -228,7 +232,7 @@ def test_a_mistake_in_a_plugins_name_or_options_is_an_error_that_says_what_would
         ("dokcer", {}, ("dokcer", "docker", "modal")),
         ("no_such_module:Provider", {}, ("no_such_module",)),
         ("strict_plugin:Provdier", {}, ("Provdier",)),
-        ("strict_plugin:Provider", {"regoin": "eu"}, ("regoin",)),
+        ("strict_plugin:Provider", {"regoin": "eu"}, ('"regoin"; did you mean "region"?',)),
     ):
         with pytest.raises(SettingsError) as error:
             load_plugin("sandbox", use, options)

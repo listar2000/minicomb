@@ -90,8 +90,8 @@ class Harbor(Service[dict[str, Any]]):
     def check(self) -> None:
         self._runner  # noqa: B018 - Harbor checks its options when it is made.
 
-    def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
-        self._runner.check(agent, provider)
+    async def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
+        await self._runner.check(agent, provider)
 
     async def run(
         self, job: Job, solver: Agent | None, *, times: int, replacements: int = 0, allow_fewer: bool = False

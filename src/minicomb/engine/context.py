@@ -72,10 +72,10 @@ def secrets() -> Secrets:
     return current_call().run.record.secrets
 
 
-def check_works(agent: AgentSettings, url: str) -> None:
+async def check_works(agent: AgentSettings, url: str) -> None:
     """Raise `SettingsError` when the agent cannot work in its sandbox, with its model at `url`."""
     run = current_call().run
-    check_agent(agent, replace(run.settings.provider(agent.provider), url=url), run.plugins)
+    await check_agent(agent, replace(run.settings.provider(agent.provider), url=url), run.plugins)
 
 
 def llm_settings(name: str) -> LLMSettings:

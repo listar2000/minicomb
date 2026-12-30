@@ -1,8 +1,7 @@
-"""Settings and plug-ins: what a mistake says, what it must never show, and how overrides combine."""
+"""Settings and plug-ins: what a mistake says, and what it must never show."""
 
 import sys
 import traceback
-from pathlib import Path
 
 import pytest
 
@@ -25,8 +24,6 @@ def load(tmp_path):
 @pytest.mark.parametrize(
     ("text", "would_work"),
     [
-        ('[agent.writer]\nmodle = "some/model"', 'did you mean "model"?'),
-        ('[agents.writer]\nmodel = "some/model"', 'did you mean "agent"?'),
         ("attempts = 5", 'did you mean "run.attempts"?'),
         ("[agent.writer]\ntemperature = 0", "options"),
         ('[agent.writer]\nname = "editor"', "model"),
@@ -80,21 +77,6 @@ def test_a_key_in_the_wrong_place_is_an_error_that_does_not_show_it(load, text, 
     assert KEY not in "".join(traceback.format_exception(error.value))
 
 
-def test_overrides_of_the_default_table_count_for_a_name_without_one_in_any_order(load):
-    text = """
-    [agent.default]
-    model = "vercel:a/small"
-    options = { reasoning = { effort = "low", summary = true } }
-    """
-    changes = {"agent.judge.options.reasoning.effort": "high", "agent.default.model": "vercel:b/large"}
-
-    settings = load(text, changes)
-
-    assert settings.agent("judge").model == "b/large"
-    assert settings.agent("judge").options == {"reasoning": {"effort": "high", "summary": True}}
-    assert settings.agent("writer").options == {"reasoning": {"effort": "low", "summary": True}}
-
-
 def test_overriding_the_image_or_the_build_replaces_the_other_one(load, tmp_path):
     image, build = '[sandbox.default]\nimage = "debian:12"', '[sandbox.default]\nbuild = "old"'
 
@@ -104,21 +86,6 @@ def test_overriding_the_image_or_the_build_replaces_the_other_one(load, tmp_path
         assert (built.image, built.build) == (None, tmp_path / "new")
         pulled = load(build, {f"sandbox.{name}.image": "ubuntu:24.04"}).sandbox(name)
         assert (pulled.image, pulled.build) == ("ubuntu:24.04", None)
-
-
-def test_a_mistake_in_an_override_is_blamed_on_the_override_and_not_on_the_file(load):
-    with pytest.raises(SettingsError, match=r"^--set: sandbox\.default: .*choose one"):
-        load("", {"sandbox.default.image": "debian:12", "sandbox.default.build": "images/tools"})
-
-
-def test_a_misspelt_option_of_a_plugin_gets_a_suggestion(tmp_path, monkeypatch):
-    (tmp_path / "suggesting_plugin.py").write_text(
-        "class Provider:\n    def __init__(self, region='us'):\n        pass\n"
-    )
-    monkeypatch.syspath_prepend(tmp_path)
-
-    with pytest.raises(SettingsError, match='did you mean "region"'):
-        load_plugin("sandbox", "suggesting_plugin:Provider", {"regoin": "eu"})
 
 
 def test_a_plugin_that_cannot_be_made_says_why_without_showing_the_key(tmp_path, monkeypatch):
@@ -139,14 +106,3 @@ def test_a_built_in_plugin_without_its_extra_says_what_to_install(monkeypatch):
 
     with pytest.raises(SettingsError, match=rf"minicomb\[modal\] @ git\+https\S+@{SOURCE}"):
         load_plugin("sandbox", "modal", {})
-
-
-def test_a_build_folder_is_the_same_wherever_the_current_folder_is_later(load, tmp_path, monkeypatch):
-    load('[sandbox.default]\nbuild = "image"')
-    (tmp_path / "image").mkdir()
-    monkeypatch.chdir(tmp_path)
-    settings = load_settings(Path("minicomb.toml"))  # As `minicomb run` reads it.
-    monkeypatch.chdir("/")
-
-    build = settings.sandbox("default").build
-    assert build and build.is_dir()

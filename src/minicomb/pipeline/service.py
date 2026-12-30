@@ -143,7 +143,7 @@ class Service[O](ABC):
     def check(self) -> None:  # noqa: B027 - Most services need none.
         """Raise `SettingsError` for `options` and `env` that cannot work. It is called before a run starts."""
 
-    def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
+    async def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
         """Raise `SettingsError` for an agent that this service cannot run. It is called before a run starts, for each
         agent whose table names the service."""
         raise SettingsError(f"the service {self.name} runs no agents")

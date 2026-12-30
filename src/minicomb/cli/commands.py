@@ -9,10 +9,11 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.text import Text
@@ -168,7 +169,7 @@ def _run(
             go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
     if dry:
-        plan = asyncio.run(check_run(pipeline, items, settings, out, **chosen))
+        plan = _until_stopped(check_run(pipeline, items, settings, out, **chosen))
         if plan.items:
             doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
@@ -292,6 +293,23 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
         still_busy.cancel()
         for number, handler in before.items():
             signal.signal(number, handler)
+
+
+def _until_stopped[T](work: Coroutine[Any, Any, T]) -> T:
+    """As `asyncio.run`, but `kill` and a closed terminal cancel `work` as Ctrl-C does, so that it stops what it
+    started. However many signals come, it is not interrupted in that."""
+
+    async def wait() -> T:
+        task = asyncio.current_task()
+        assert task
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            asyncio.get_running_loop().add_signal_handler(number, task.cancel)
+        return await work
+
+    try:
+        return asyncio.run(wait())
+    except asyncio.CancelledError:
+        raise KeyboardInterrupt from None
 
 
 def _say(text: str) -> None:
@@ -445,17 +463,7 @@ def _fetch(record: Path, item: str, version: str, to: Path) -> int:
         load_keys((Path(begun.folder) / _settings_file(begun)).parent)
     load_keys(Path())
 
-    async def work() -> list[str]:
-        task = asyncio.current_task()
-        assert task
-        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # However many come, the sandbox is stopped.
-            asyncio.get_running_loop().add_signal_handler(number, task.cancel)
-        return await fetch(opened, id, version, to)
-
-    try:
-        left = asyncio.run(work())
-    except asyncio.CancelledError:
-        return 1
+    left = _until_stopped(fetch(opened, id, version, to))
     print_all(f"The files of {id} are in {path_here(to)}/")
     for sandbox in left:
         print_note(f"the sandbox {sandbox} could not be stopped; it stops by itself within an hour")

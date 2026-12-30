@@ -32,7 +32,7 @@ async def check_settings(plugins: Plugins) -> None:
         if agent.model:
             if not agent.service:
                 _check_sandbox(agent, plugins)
-            _check_agent(agent, plugins)
+            await _check_agent(agent, plugins)
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
     for llm in settings.llms.values():
@@ -46,14 +46,14 @@ async def check_settings(plugins: Plugins) -> None:
             raise SettingsError(f"provider.{alias}: {error}") from None
 
 
-def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> None:
+async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when the agent cannot work with its harness, its sandbox and `provider`."""
     try:
         if agent.service:
             raise SettingsError(f'only {agent.service} can run it, because its table has `service = "{agent.service}"`')
         sandbox = plugins.settings.sandbox(agent.sandbox)
         if not _is_own(agent.harness):
-            _ask(plugins.get("harness", agent.harness), agent, provider)
+            await _ask(plugins.get("harness", agent.harness), agent, provider)
             if provider.is_here and not _is_own(sandbox.use):
                 raise SettingsError(
                     f"it works in a sandbox, where {provider.url} is not this machine; give the provider "
@@ -67,7 +67,7 @@ def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugi
             )
         if not _is_own(sandbox.use):
             hosts = (address.hostname,) if address.hostname else ()
-            _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=hosts))
+            await _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=hosts))
     except SettingsError as error:
         raise SettingsError(f"agent.{agent.name}: {error}") from None
 
@@ -100,7 +100,7 @@ def _check_sandbox(agent: AgentSettings, plugins: Plugins) -> None:
         )
 
 
-def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
+async def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when neither its harness nor the service that runs it can work with the agent."""
     if not agent.service and _is_own(agent.harness):
         return
@@ -108,7 +108,7 @@ def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
     if _is_own(provider.use):  # It may give the agent another address than the settings have.
         provider = replace(provider, url="")
     if not agent.service:
-        return check_agent(agent, provider, plugins)
+        return await check_agent(agent, provider, plugins)
     if agent.service not in services:
         raise SettingsError(f"agent.{agent.name}: this pipeline has no service {agent.service!r}")
     if agent.env or agent.pass_env or agent.privileged:
@@ -116,14 +116,16 @@ def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
             f"agent.{agent.name}: it cannot have `env`, `pass_env` or `privileged`, because {agent.service} runs it"
         )
     try:
-        plugins.get("service", agent.service).check_agent(agent, provider)
+        await plugins.get("service", agent.service).check_agent(agent, provider)
     except SettingsError as error:
         raise SettingsError(f"agent.{agent.name}: {plugins.clean(error)}") from None
 
 
-def _ask(plugin: Any, *given: Any) -> None:
+async def _ask(plugin: Any, *given: Any) -> None:
     if check := getattr(plugin, "check", None):
-        check(*given)
+        waits = check(*given)
+        if waits is not None:  # It asks a program, and a cancellation ends that.
+            await waits
 
 
 def _is_own(use: str) -> bool:

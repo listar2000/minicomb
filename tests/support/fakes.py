@@ -371,7 +371,7 @@ class FakeEndpoint:
 class FakeTrialRunner:
     """Gives each trial the reward that the trials' script returns."""
 
-    def check(self, *_: Any) -> None: ...
+    async def check(self, *_: Any) -> None: ...
 
     def __init__(self, **options: Any) -> None:
         self._world = current
