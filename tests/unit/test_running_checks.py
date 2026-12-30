@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import subprocess
+import sys
 import threading
 import time
 
@@ -432,7 +433,8 @@ def hangs(ws):
 async def pipeline(ws):
     await verify(ws, [hangs])
 """)
-    command = ["minicomb", "run", "pipeline.py:pipeline", "items", "--out", "out"]
+    entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
+    command = [*entry, "run", "pipeline.py:pipeline", "items", "--out", "out"]
 
     before = time.monotonic()
     ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)

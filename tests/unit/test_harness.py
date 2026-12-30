@@ -190,3 +190,27 @@ async def test_a_program_that_was_killed_gets_its_turn_again(world):
 
     world.agent("helper", harness=f"{__name__}:BreaksOff")
     assert (await world.run_one(pipeline)).value == "Yes."
+
+
+class IsKilled(Program):
+    """It does what its first message says, and replies with the second one."""
+
+    run = """
+        message=$(cat)
+        [[ -e ../killed ]] || { touch ../killed; eval "$message"; }
+        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$message"
+    """
+
+
+@pytest.mark.parametrize("work", ["touch page.md", "true"], ids=["with new files", "without"])
+async def test_an_agent_that_killed_its_own_program_hears_that_it_was_killed(world, work):
+    """`pkill node` is enough. If it heard of a service, or the same message again, it would do the same again."""
+
+    @step
+    async def pipeline(ws):
+        return await Agent("helper").chat(ws).say(f"{work}; kill -KILL $$")
+
+    world.agent("helper", harness=f"{__name__}:IsKilled")
+    item = await world.run_one(pipeline)
+
+    assert "was killed" in item.value and "service" not in item.value
