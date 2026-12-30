@@ -126,7 +126,8 @@ class _Files:
     def check_asked(self, tree: Tree, folder: str, patterns: Patterns) -> None:
         """Raise `MinicombError` when a check asks for files of which it says neither that it sees nor that it writes
         any, and finds none (A4)."""
-        for pattern in [None] if patterns is None else [(some,) for some in patterns if not some.startswith("!")]:
+        everything = patterns is None or "." in patterns
+        for pattern in [None] if everything else [(some,) for some in patterns if not some.startswith("!")]:
             asked = below(folder, pattern)
             is_shown = all(any(overlap(asked, some) for some in shown) for shown in self.shown)
             if asked is not None and not is_shown and not any(covers(asked, name) for name in tree):
