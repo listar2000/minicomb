@@ -162,7 +162,7 @@ async def test_a_sandbox_that_ends_is_not_taken_for_a_command_that_fails(status)
 
 async def test_a_command_that_takes_too_long_is_killed_and_gives_124():
     box = LocalBox()
-    result = await sandbox_on(box).exec("echo early; sleep 60", timeout_s=0.3)
+    result = await sandbox_on(box).exec("echo early; sleep 60", timeout_s=1)
     assert (result.exit_code, result.stdout) == (124, "early\n")
     await is_killed(box)
 

@@ -54,16 +54,16 @@ class LocalSandbox:
         """What Modal raises after the first output."""
 
     async def _exec(self, *command: str, workdir: str | None = None, env: Any = None, **_: Any) -> Any:
+        group = Path(command[-1])
+        if KILL in command and group.exists():
+            with suppress(FileNotFoundError, ProcessLookupError):
+                os.killpg(os.getpgid(int((group / "cgroup.procs").read_text())), signal.SIGKILL)
+            shutil.rmtree(group)
         pipe = asyncio.subprocess.PIPE
         environment = {**os.environ, "PATH": f"{self._path}:{os.environ['PATH']}", **(env or {})}
         process = await asyncio.create_subprocess_exec(
             *command, cwd=workdir, env=environment, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
-        if KILL in command:
-            await process.wait()
-            if (Path(command[-1]) / "cgroup.kill").exists():
-                with suppress(ProcessLookupError):
-                    os.killpg(int((Path(command[-1]) / "cgroup.procs").read_text()), signal.SIGKILL)
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 
@@ -109,7 +109,7 @@ async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
         sandbox.exec(
             command,
             cwd=str(tmp_path),
-            timeout_s=0.5 if ending == "timeout" else None,
+            timeout_s=2 if ending == "timeout" else None,
             on_output=lambda _: started.set(),
         )
     )
@@ -132,7 +132,7 @@ async def test_a_command_is_killed_with_everything_it_started(ending, tmp_path):
 async def test_a_timeout_does_not_wait_for_a_process_of_another_group(tmp_path):
     command = "echo early; echo broken >&2; setsid sh -c 'echo $$ > escaped; exec sleep 60' & sleep 60"
     started = time.monotonic()
-    result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=0.5)
+    result = await sandbox_on(LocalSandbox()).exec(command, cwd=str(tmp_path), timeout_s=1)
     assert result == ExecResult(124, "early\n", "broken\n")
     assert time.monotonic() - started < 10
 

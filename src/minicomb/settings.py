@@ -118,6 +118,9 @@ class AgentSettings:
     have any."""
     env: Mapping[str, str] = field(default_factory=dict)
     """Variables for its sandbox that are no secret, such as a region."""
+    privileged: bool = False
+    """Whether it has all rights on the machine of its item, as with `docker run --privileged`, so that Docker works.
+    The other agents of the item share that machine, so it could reach them."""
 
 
 @dataclass(frozen=True)

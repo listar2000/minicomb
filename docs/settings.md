@@ -36,6 +36,7 @@ model = "vercel:your/model"  # the provider, and the ID that it has for the mode
 harness = "pi"         # or "claude-code"
 sandbox = "default"
 turn_timeout_s = 3600  # a longer turn is stopped, and the checks run on what is there
+privileged = false     # true lets it run Docker, but only at Modal and Sail, as their pages say
 
 [agent.judge]
 model = "proxy:another-model"
@@ -107,7 +108,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 | `turn_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
 | `options` | Arguments of the Harbor agent. |
 | `sandbox` | Not used. The task describes its environment, and `[trials]` says where it runs. |
-| `env`, `pass_env` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
+| `env`, `pass_env`, `privileged` | An error when `solve` is called, because Harbor makes the sandbox. `[trials]` has [a `pass_env` of its own](harbor.md#keys) for the keys that Harbor needs. |
 
 [Harbor](harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
 

@@ -65,7 +65,7 @@ a view of its own does not see it."""
 KEEP = r"""
 use strict;
 my ($name, $mark, $folder, @finished) = @ARGV;
-unlink map { "$folder/$_.$name" } @finished;
+unlink map { glob "$folder/$_.$name" } @finished;
 mkdir $folder, 0700;
 my $kept = open my $copy, ">", "$folder/$mark.$name";
 my ($size, $number, $code) = (0, 0, "...");
@@ -126,7 +126,9 @@ class SailProvider:
                     )
                 except NotFoundError as error:
                     raise SaveGone(f"Sail: {error}") from error
-                return SailSandbox(box, spec.env, ends_at=time.monotonic() + spec.lifetime_s)
+                sandbox = SailSandbox(box, spec.env, ends_at=time.monotonic() + spec.lifetime_s)
+                sandbox._finished = ["*"]  # The copies that the save has are of no use any more.
+                return sandbox
             app = await sail.App.find.aio("minicomb", mint_if_missing=True)
             image = await _build(spec)
             # If this is cancelled, Sail's client removes the sandbox that it asked for.

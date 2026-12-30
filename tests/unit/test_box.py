@@ -57,6 +57,11 @@ async def cancel_at_once(sandbox: FakeSandbox) -> None:
         assert command.cancelled(), "it waits for what the command has started"
 
 
+async def kill_all(sandbox: FakeSandbox) -> None:
+    await sandbox.exec("kill -KILL -1")
+    await sandbox.exec("while grep -qs sleep /proc/[0-9]*/comm; do sleep 0.01; done")  # Linux may still be ending it.
+
+
 @pytest.mark.parametrize(
     "end",
     [
@@ -65,7 +70,7 @@ async def cancel_at_once(sandbox: FakeSandbox) -> None:
         lambda sandbox: sandbox.exec("sleep 60", timeout_s=0.1),
         cancel,
         cancel_at_once,
-        lambda sandbox: sandbox.exec("kill -KILL -1"),
+        kill_all,
     ],
     ids=["restart", "stop", "timeout", "cancel", "cancel at once", "kill"],
 )
