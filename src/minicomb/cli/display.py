@@ -28,7 +28,7 @@ from minicomb.cli.run_page import (
     starts_a_sandbox,
     to_follow,
 )
-from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, many, pad, reason_of
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
 from minicomb.cli.version_page import version_line
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.parts import Parts
@@ -200,8 +200,8 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
                 why = cut(clean(event.data["error"]), ENDLESS).plain
                 write(item, event.at, f"it lost its machine, so it starts again on another one: {why}")
             if event.kind == "calls_gone":
-                gone = many(event.data["count"], "finished call")
-                write(item, event.at, f"makes {gone} again, which the last save of its machine does not have")
+                lost = f"finished calls and turns: {event.data['count']}"
+                write(item, event.at, f"makes again what the last save of its machine does not have ({lost})")
             if only and event.kind == "tool":
                 write(item, event.at, cut(f"{clean(item.whose(event))} → {clean(event.data['text'])}", ENDLESS).plain)
 

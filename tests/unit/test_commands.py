@@ -626,17 +626,19 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     assert main(command) == 0
     before = capsys.readouterr().out
     pairs = re.findall(r"options\S+ = \S+", before)
+    assert "image" not in before, "there is no table for a sandbox"
     assert pairs == ['options.environment.type = "modal"', "options.environment.kwargs.idle_s = 60"]
     Path("minicomb.toml").unlink()
     again = [part for pair in pairs for part in ("--set", f"trials.{pair.replace(' ', '')}")]
     assert main([*command, *again]) == 0
     assert capsys.readouterr().out == before
 
-    Path("minicomb.toml").write_text('[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n')
+    kwargs = '[trials.options.environment]\nkwargs = { "10.0.0.1" = 80 }\n'
+    Path("minicomb.toml").write_text(f"{kwargs}[sandbox.default]\ncpus = 4\n")
     assert main(command) == 0
-    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in capsys.readouterr().out, (
-        "--set takes a dot for a table in a table"
-    )
+    said = capsys.readouterr().out
+    assert 'options.environment.kwargs = {"10.0.0.1": 80}' in said, "--set takes a dot for a table in a table"
+    assert re.search(r'image = "python:3.12" +cpus = 4 +memory_mb = 4096', said), "what the run uses, set or not"
 
 
 def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
@@ -649,7 +651,8 @@ def test_what_the_settings_give_the_pipeline_has_to_fit_it(capsys):
         assert main(["run", "fits.py:pipe", "--dry", *options]) == 2
         return capsys.readouterr().err
 
-    assert error("citty=Oslo") == 'error: [pipeline]: pipe takes no "citty"; did you mean "city"?\n'
+    told = error("citty=Oslo")
+    assert '[pipeline]: pipe takes no "citty"; did you mean "city"?' in told and "--settings FILE" in told
     assert "[pipeline] does not fit pipe: missing a required argument: 'city'" in error("days=2")
     Path("fits_nothing.py").write_text("from minicomb import step\n\n@step\nasync def pipe():\n    pass\n")
     assert main(["run", "fits_nothing.py:pipe", "--dry"]) == 2

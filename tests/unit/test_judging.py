@@ -3,6 +3,7 @@
 import pytest
 
 from minicomb import LLM, Agent, Rubric, step, verify
+from minicomb.cli import main
 from tests.support.world import score, write_files
 
 PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."}
@@ -12,7 +13,7 @@ PAGE = {"page.md": "Rain falls\nfrom the clouds.", "private.md": "Snow is cold."
     ("file", "text", "counts"),
     [
         ("page.md", " falls  from\tthe\n", True),
-        ("page.md", "fallsfrom the", False),
+        ("page.md", "fallsfrom the", True),
         ("page.md", "falls from The", False),
         ("page.md", "Rain ... clouds.", False),
         ("page.md", " \n", False),
@@ -29,6 +30,18 @@ async def test_a_quote_may_differ_only_in_white_space_and_names_a_file_the_judge
 
     assert item.status == ("done" if counts else "failed"), item.reason
     assert len(world.requests("judge")) == (1 if counts else 4)
+
+
+async def test_the_page_of_an_attempt_says_why_a_judge_had_to_answer_again(world, capsys):
+    @step
+    async def pipeline(ws):
+        await verify(ws, [Rubric(LLM("judge"), {"clear": "A child can follow it."}, sees="page.md")])
+
+    world.llm("judge", [{"clear": score(1, ("page.md", text))} for text in ("Snow falls", "Rain falls")])
+    assert (await world.run_one(pipeline, PAGE)).status == "done"
+
+    main(["show", str(world.out), "item", "1"])
+    assert 'clear: page.md does not say "Snow falls"' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

@@ -49,6 +49,12 @@ def listed(names: Mapping[str, Any], most: int = 5) -> str:
     return ", ".join(map(clean, first)) + (f" and {more} more" if more else "")
 
 
+def who(agent: str, call: str | None) -> str:
+    """An agent, with the number of its loop in a step that has several."""
+    _, number, n = (call or "").partition("#")
+    return f"{clean(agent)}{number}{n}"
+
+
 def inner_step(step: str) -> str:
     """A step without the pipeline's own, which is around all of them."""
     outer, _, inner = step.partition("/")
