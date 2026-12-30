@@ -55,13 +55,27 @@ TRANSIENT = (
 
 GROUPS = "/sys/fs/cgroup/minicomb"
 """Where each command gets a control group of its own. What a command starts is in its group too, also with a session or
-an environment of its own. The groups stay, because an empty one takes only 10 KB."""
+an environment of its own."""
 
-JOIN = 'mkdir -p "$2" && echo $$ > "$2/cgroup.procs" || exit; set -- "$1"; '
-"""Goes before each script, whose control group is $2."""
+START = """
+mkdir -p "$3" || exit
+exec 3>&2 2> /dev/null
+(echo $BASHPID > "$3/cgroup.procs" && exec bash -c "$1" bash "$2" 2>&3 3>&-)
+code=$?
+rmdir "$3"
+exit $code
+"""
+"""Runs the script $1 with the argument $2 in the new control group $3. The group goes when the script ends, unless
+something that it started goes on, such as a server. An empty group takes only 10 KB."""
 
-KILL = '[[ ! -d $1 ]] || echo 1 > "$1/cgroup.kill"'
-"""Kills everything in the control group $1. Modal's own timeout kills only the first process of a command."""
+KILL = """
+while [[ -d $1 ]]; do
+    echo 1 > "$1/cgroup.kill"
+    rmdir "$1" || sleep 0.02
+done 2> /dev/null
+"""
+"""Kills everything in the control group $1, and waits until nothing is left of it. Modal's own timeout kills only the
+first process of a command."""
 
 RUN = 'ulimit -n 1048576 2> /dev/null; IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input. Modal does not take a command
@@ -323,7 +337,7 @@ class ModalSandbox:
         async with self._errors():
             starting = asyncio.ensure_future(
                 self._sandbox.exec.aio(
-                    "bash", "-c", JOIN + script, "bash", argument, group, workdir=cwd, env=dict(env or {}), text=False
+                    "bash", "-c", START, "bash", script, argument, group, workdir=cwd, env=dict(env or {}), text=False
                 )
             )
             command = asyncio.create_task(follow())
