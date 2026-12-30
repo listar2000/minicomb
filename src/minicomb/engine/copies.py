@@ -359,9 +359,9 @@ class _View:
             tree = dict(commit[1])
             trees.put(tree, self._spec.folder, result)
             self._commits.make(id, tree, [commit, turn])
-        left_out = beside.keys() | (self._no_files - put_back)
-        names = [trees.names_of(some) for some in (changed, put_back, left_out)]
-        return Committed(id if changed else self._at, *names), beside
+        kinds = trees.kinds_of(changed, base, result)
+        kinds |= {"put_back": put_back, "left_out": beside.keys() | (self._no_files - put_back)}
+        return trees.committed(id if changed else self._at, kinds), beside
 
     def _shown(self, tree: Tree) -> dict[str, File]:
         """What this view shows of a commit (S1, S3)."""

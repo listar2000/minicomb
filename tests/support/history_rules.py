@@ -340,6 +340,24 @@ async def test_a_command_that_is_cut_off_ends_the_others_of_its_turn(shared, tmp
     await view.close()
 
 
+async def test_what_was_added_and_what_is_gone(shared, tmp_path):
+    """Both are a part of what changed. `end_turn` compares them too, after each turn of these tests."""
+    at = await commit_of(shared, {"a": "1", "b": "2", "keep": "3"}, tmp_path / "one")
+    other = await commit_of(shared, {"a": "1", "b": "2", "c": "4"}, tmp_path / "other")
+    view = await shared.open(at, writes=("!keep",))
+
+    async def names(do: str) -> tuple[tuple[str, ...], ...]:
+        await view.do(do)
+        told = await view.view.commit(new_id())
+        return told.changed.first, told.added.first, told.deleted.first
+
+    assert await names("mv a d; echo 5 > b; rm keep") == (("a", "b", "d"), ("d",), ("a",)), "what was put back is not"
+    await view.view.move(other)
+    assert await names("rm c; echo 6 > a; echo 7 > d") == (("a", "c", "d"), ("d",), ("c",)), "since the move"
+    assert await names("true") == ((), (), ())
+    await view.close()
+
+
 async def test_a_very_long_list_of_names_is_cut(shared, tmp_path):
     view = await shared.open(await commit_of(shared, {}, tmp_path), writes=("d/",))
     await view.do("mkdir d; touch d/{1..250}; touch {1..130}")

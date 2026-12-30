@@ -99,6 +99,8 @@ async def test_a_turn_that_a_service_broke_off_goes_on_with_the_files_it_left(wo
     assert item.files == {"one.md": "By try 1", "two.md": "By try 2", "three.md": "By try 3"}, item.reason
     first, *others = [turn.message for turn in world.turns("writer")]
     assert all(first in message and message != first for message in others), "it hears that this is not the first try"
+    _, version = open_record(world.out).versions("item")
+    assert version.files["added"] == {"count": 3, "first": ["one.md", "three.md", "two.md"]}, "of all three tries"
 
 
 async def test_an_agent_hears_once_and_briefly_what_it_did_in_vain(world):

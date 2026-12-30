@@ -39,6 +39,7 @@ from minicomb.cli.text import (
     when,
     wrap,
 )
+from minicomb.cli.version_page import short_ids, version_lines
 from minicomb.engine.events import RunState
 from minicomb.engine.parts import Part, Parts, spent_by_agent
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Command, Machine, Record
@@ -292,19 +293,30 @@ def describe_item(record: Record, phase: Phase, state: RunState, history: Parts)
     offers = [("Follow it", f"minicomb watch {here}")] if item.status == "running" else []
     if numbers := [part.number for part in parts if part.number]:
         offers.append((f"See all that happened in row {numbers[-1]}", f"minicomb show {here} {numbers[-1]}"))
+    if history.versions:
+        offers.append(("Get the files of a version", to_fetch(record, history, history.versions[-1].id)))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
         offers.append(("Try it again", _again(record, *options, *only_option(id))))
     below += [Text(), *offered(offers, width)] if offers else []
 
-    page = item_page(item, parts, now, width)
+    page = item_page(item, parts, now, width, versions=history.versions)
     if sys.stdout.isatty():
-        room = max(_console().height, 40) - len(below) - 2
+        # The versions may be many, and then they are not what the problems have to make room for.
+        room = max(_console().height, 40) - len(below) - 2 + len(version_lines(history.versions, width))
         for lines in (12, 8, 6, 4):
             if len(page) <= room:
                 break
-            page = item_page(item, parts, now, width, lines=lines)
+            page = item_page(item, parts, now, width, versions=history.versions, lines=lines)
     return [Text(), *page, *below]
+
+
+def to_fetch(record: Record, history: Parts, version: str) -> str:
+    """The command that brings the files of a version here."""
+    here, id, short = path_here(record.path), history.id, short_ids(history.versions)[version]
+    if id.startswith("-"):  # Everything after `--` is an argument.
+        return f"minicomb fetch {here} --to={shlex.quote(f'{id}-{short}')} {as_argument(id)} {short}"
+    return f"minicomb fetch {here} {as_argument(id)} {short} --to {shlex.quote(f'{id}-{short}')}"
 
 
 def describe_part(record: Record, state: RunState, history: Parts, number: str) -> list[Text]:
@@ -315,6 +327,8 @@ def describe_part(record: Record, state: RunState, history: Parts, number: str) 
     facts = [("started", when(part.started_at))]
     facts += [(name, f"{path_here(path)}{'/' if path.is_dir() else ''}") for name, path in kept]
     below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
+    if made := [version.id for version in history.versions if version.part is part]:
+        below += [Text(), *offered([("Get its files", to_fetch(record, history, made[-1]))], width)]
     return [Text(), *part_page(state.items[history.id], part, time.time(), width), *below]
 
 
