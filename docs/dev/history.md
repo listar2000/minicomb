@@ -1,8 +1,10 @@
 # The history of an item
 
-How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/history.py` or one of its implementations.
+How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or one of the two kinds of views.
 
 An item is one folder with a history. Every call works in a private view of that folder, and what it did becomes a commit. Nothing that failed ever reaches the folder, so nothing has to be cleaned up.
+
+A commit is a small table: which files differ from the commit before it, with their sizes, hashes and times. The tables are always on this computer, so whatever only concerns names, such as landing, happens here. A content is where it was made, and travels only when somebody needs it elsewhere.
 
 Each rule has a number. The tests name the rules that they hold, so if you change a rule, search for its number.
 
