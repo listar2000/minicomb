@@ -18,6 +18,8 @@ The core suite is our definition of done, so it only means something if nobody b
 
 `tests/support` and `tests/conftest.py` hold the fakes and fixtures that the core suite uses. They count as part of the suite.
 
+A fake sandbox runs real commands on your computer, so each has a [box](../../tests/support/box.py), a process namespace of Linux, and pytest runs in one too. A test can end only what is in its box, and what it leaves behind ends with it. If your computer does not allow this, pytest says how to change that, and does not run. A Mac has no such boxes, so there the tests that leave a program behind are skipped.
+
 ## Live tests
 
 They need real keys, so put these in `.env`, which Git ignores. A test whose variables are missing is skipped.
