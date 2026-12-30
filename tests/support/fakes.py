@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem, SandboxEnded, TransientError
 from minicomb.protocols import (
     MEMORY,
     READING,
@@ -218,7 +218,7 @@ class FakeSandbox:
 
     def _check_running(self) -> None:
         if self.stopped:
-            raise TransientError("this sandbox has ended")
+            raise SandboxEnded("this sandbox has ended")
 
 
 async def _collect(stream: asyncio.StreamReader, on_output: Callable[[str], None] | None) -> str:
