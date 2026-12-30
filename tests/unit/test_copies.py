@@ -140,9 +140,12 @@ async def test_a_sandbox_that_ends_with_a_turn_is_lost(opened):
     history, view, sandbox, lost = opened
     await view.exec("echo 1 > a")
     sandbox.is_gone = True
-    commit = asyncio.create_task(view.commit(new_id()))
+    calls = [asyncio.create_task(view.commit(new_id()))]
     await lost.wait()
-    assert not commit.done(), "it waits until the history is closed"
+    missing = new_id()
+    calls += [asyncio.create_task(call) for call in (history.has([missing]), history.files(missing))]
+    done, _ = await asyncio.wait(calls, timeout=0.1)
+    assert not done, "a result or an error came before the history was closed"
     await history.close()
-    with pytest.raises(asyncio.CancelledError):
-        await commit
+    for ended in await asyncio.gather(*calls, return_exceptions=True):
+        assert isinstance(ended, asyncio.CancelledError)

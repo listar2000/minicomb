@@ -24,7 +24,7 @@ from typing import Any
 
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import CommitId, File, Tree, around, folders_of, new_id
-from minicomb.folders import content_of, files_and_links
+from minicomb.folders import files_and_links, pieces_of
 
 _MOST_LISTED = 1_000_000
 """Of how many files the trees used last stay in memory, for all stores together. That is about 450 MB."""
@@ -118,54 +118,56 @@ class Store:
 
     def place(self, hash: str) -> Path:
         """Where the content with this hash is, if it is there. Only read it, whatever its mode says."""
-        # With a longer name, each file that shows it in a view would need 4 KB on the machine's disk.
-        return self.folder / "data" / base64.urlsafe_b64encode(bytes.fromhex(hash)[:16]).decode()[:22]
+        return self.folder / "data" / name_of(hash)
 
     def lacks(self, file: File) -> bool:
         """Whether its content is not there."""
         return file.link is None and not self.place(file.hash).exists()
 
-    def keep(self, path: Path, hash: str) -> None:
+    def keep(self, path: str | Path, hash: str) -> None:
         """Keep the content of the file at `path`, which has this hash. The file may be one more name of what is kept
         then, so nobody may write to it any more. If it has other names already, a copy is kept."""
-        kept = self.place(hash)
-        if kept.exists():
-            return
-        if path.stat().st_nlink == 1:
+        kept = f"{self.folder}/data/{name_of(hash)}"
+        if os.stat(path).st_nlink == 1:
             try:
                 return os.link(path, kept)
-            except FileExistsError:  # Somebody else has just kept the same.
+            except FileExistsError:
                 return
             except OSError:  # It is on another disk, or on one without hard links.
                 pass
-        new = self.folder / "work" / new_id()
-        _copy(path, new)
-        new.replace(kept)
+        if not os.path.exists(kept):
+            new = self.folder / "work" / new_id()
+            _copy(path, new)
+            new.replace(kept)
 
     def take_in(self, folder: Path, secrets: Secrets, names: Iterable[str] | None = None) -> dict[str, File]:
         """The files and links with these names in a folder, or all of them, as a commit has them: without keys, and
         with their contents kept. Nothing changes in the folder, so this can be done again if it was cut off."""
         clean = {name: secrets.clean(name) for name in (files_and_links(folder) if names is None else names)}
-        files = {name: self._take(folder / name, name, secrets) for name in clean if clean[name] == name}
+        files = {name: self._take(f"{folder}/{name}", name, secrets) for name in clean if clean[name] == name}
         for name in clean.keys() - files.keys():  # A name that had a key gives way to what is there.
             new = clean[name]
             if new not in files and new not in folders_of(files) and not any(way in files for way in around(new)):
-                files[new] = self._take(folder / name, new, secrets)
+                files[new] = self._take(f"{folder}/{name}", new, secrets)
         return files
 
-    def _take(self, path: Path, name: str, secrets: Secrets) -> File:
-        status = path.lstat()
+    def _take(self, path: str, name: str, secrets: Secrets) -> File:
+        status = os.lstat(path)
         if stat.S_ISLNK(status.st_mode):
             to = secrets.clean(os.readlink(path))
             hash = hashlib.sha256(os.fsencode(to)).hexdigest()
             return File(name, len(os.fsencode(to)), hash, link=to, time=status.st_mtime_ns)
-        new = self.folder / "work" / new_id()
-        source = new if secrets.clean_copy(path, new) else path
-        about = content_of(source)
-        self.keep(source, about.hash)
-        if source is new:
+        size, hash = status.st_size, hashlib.sha256()
+        if not secrets.are_in(hash.update(piece) or piece for piece in pieces_of(path)):
+            self.keep(path, hash.hexdigest())
+        else:
+            content = secrets.clean_content(b"".join(pieces_of(path)))
+            size, hash = len(content), hashlib.sha256(content)
+            new = self.folder / "work" / new_id()
+            new.write_bytes(content)
+            self.keep(new, hash.hexdigest())
             new.unlink()
-        return File(name, about.size, about.hash, bool(status.st_mode & 0o100), time=status.st_mtime_ns)
+        return File(name, size, hash.hexdigest(), bool(status.st_mode & 0o100), time=status.st_mtime_ns)
 
     def forget(self, commits: Iterable[CommitId]) -> None:
         """Delete the contents that belong to these commits, because they are somewhere else too."""
@@ -176,9 +178,15 @@ class Store:
                         self.place(file.hash).unlink()
 
 
-def _copy(source: Path, to: Path) -> None:
+def name_of(hash: str) -> str:
+    """The name in `data/` of the content with this hash."""
+    # With a longer one, each file that shows it in a view would need 4 KB on the machine's disk.
+    return base64.urlsafe_b64encode(bytes.fromhex(hash)[:16]).decode()[:22]
+
+
+def _copy(source: str | Path, to: Path) -> None:
     """Copy a file with its time. Long stretches of zeros take no space in the copy."""
-    with source.open("rb") as old, to.open("xb") as new:
+    with open(source, "rb") as old, to.open("xb") as new:
         while piece := old.read(1 << 20):
             if piece.count(0) == len(piece):
                 new.seek(len(piece), os.SEEK_CUR)

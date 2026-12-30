@@ -9,6 +9,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from minicomb.folders import pieces_of
+
 _SECRET = "[secret]"
 _SHORTEST = 8
 """A shorter key is a placeholder, such as the `none` that a local service wants. Replacing it would damage files."""
@@ -67,12 +69,17 @@ class Secrets:
         if refused:
             raise refused[0]
 
-    def clean_copy(self, path: Path, to: Path) -> bool:
-        """If the file at `path` holds a key, write what it is without it to the new file `to`, and return True."""
-        if not self.forms or not self._is_in(path):
-            return False
-        to.write_bytes(self.clean_content(path.read_bytes()))
-        return True
+    def are_in(self, pieces: Iterable[bytes]) -> bool:
+        """Whether a content holds a key. It takes a piece at a time, because a search stops all other threads, and
+        all of them, unless it finds one."""
+        keys = [key.encode() for key in self.forms]
+        overlap = max(map(len, keys), default=1) - 1
+        part = b""
+        for piece in pieces:
+            part = part[-overlap:] + piece if overlap else piece
+            if any(key in part for key in keys):
+                return True
+        return False
 
     @classmethod
     def of(cls, forms: Sequence[str]) -> Secrets:
@@ -87,7 +94,7 @@ class Secrets:
             if target != self.clean(target):
                 path.unlink()
                 path.symlink_to(self.clean(target))
-        elif path.is_file() and self._is_in(path):
+        elif path.is_file() and self.are_in(pieces_of(path)):
             self._clean_file(path)
         if path.name != self.clean(path.name):
             path.rename(path.with_name(self.clean(path.name)))
@@ -97,15 +104,3 @@ class Secrets:
         path.unlink()  # It may be read-only.
         path.write_bytes(content)
         path.chmod(stat.S_IMODE(mode))
-
-    def _is_in(self, path: Path) -> bool:
-        """Whether a file holds a key. It reads a part at a time, because a search stops all other threads."""
-        keys = [key.encode() for key in self.forms]
-        overlap = max(map(len, keys)) - 1
-        part = b""
-        with path.open("rb") as file:
-            while more := file.read(1 << 20):
-                part = part[-overlap:] + more
-                if any(key in part for key in keys):
-                    return True
-        return False

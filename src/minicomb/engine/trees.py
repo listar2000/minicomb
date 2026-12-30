@@ -168,7 +168,7 @@ def sort_turn(before: Tree, shown: Tree, writes: Patterns, left: Tree, no_files:
     folders = folders_of(kept)
     new, beside = dict[str, File](), dict[str, File]()
     for name, file in left.items():
-        has_room = name not in folders and not any(way in kept for way in around(name))
+        has_room = name not in folders and not (kept and any(way in kept for way in around(name)))
         if covers(writes, name) and has_room:
             new[name] = file
         elif name not in shown:
@@ -336,7 +336,7 @@ def land(onto: Tree, base: Tree, end: Tree, only: Patterns, folder: str) -> Land
 
 
 def _named(name: str, file: File) -> File:
-    return replace(file, name=name)
+    return file if file.name == name else replace(file, name=name)
 
 
 def _check_free(tree: Tree, real: str, name: str) -> None:
