@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import posixpath
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -76,12 +76,12 @@ class _Item:
 class _Files:
     """The files of a commit, or of a line as it is now."""
 
-    def __init__(self, item: _Item, at: Commit, shown: Sequence[Patterns] | None = None) -> None:
+    def __init__(self, item: _Item, at: Commit, shown: Sequence[Sequence[Patterns]] = ()) -> None:
         self.item = item
         self.at = at
         """Which commit has the files. Take it from `now`, unless it is only to read them."""
         self.shown = shown
-        """What a check says that it sees or writes, as seen from the top, or None if it says nothing."""
+        """What a check says that it sees and writes, as seen from the top, and the same of each check around it."""
 
     def now(self) -> Commit:
         """The commit that has the files as they are now. Nothing is added to it any more."""
@@ -102,14 +102,14 @@ class _Files:
 
     async def _find(self, folder: str, patterns: Patterns) -> list[File]:
         tree = await self.item.commits.tree(self.at)
-        self.check_asked(tree, folder, names_in(patterns))
+        self.check_asked(tree, folder, patterns)
         return await _covered(tree, folder, patterns)
 
     async def read(self, folder: str, name: str) -> bytes:
         at = self.at
         tree = await self.item.commits.tree(at)
         real = _place(tree, folder, name, follow_last=True)
-        self.check_asked(tree, folder, [name])
+        self.check_asked(tree, folder, (posixpath.normpath(name),))
         if real not in tree:
             raise FileProblem(f"{name} is {'not a file' if _is_there(tree, real) else 'missing'}")
         return await self.item.commits.content(at, tree[real])
@@ -117,20 +117,23 @@ class _Files:
     async def fetch(self, folder: str, patterns: Patterns) -> Path:
         at = self.now()
         tree = await self.item.commits.tree(at)
-        self.check_asked(tree, folder, names_in(patterns))
+        self.check_asked(tree, folder, patterns)
         _check_folder(tree, folder)
         to = new_folder()
         await self.item.commits.history.fetch(await self.item.commits.make(at), patterns, to, folder)
         return to
 
-    def check_asked(self, tree: Tree, folder: str, names: Collection[str]) -> None:
-        """Raise `MinicombError` when a check asks for a file by its name that it does not say that it sees (A4)."""
-        if self.shown is None:
-            return
-        for name in names:
-            place = posixpath.normpath(posixpath.join(folder, name))
-            if place != "." and not any(overlap((place,), some) for some in self.shown) and not _is_there(tree, place):
-                raise MinicombError(f"this check asks for {name}, and neither its `sees` nor its `writes` covers that")
+    def check_asked(self, tree: Tree, folder: str, patterns: Patterns) -> None:
+        """Raise `MinicombError` when a check asks for files of which it says neither that it sees nor that it writes
+        any, and finds none (A4)."""
+        for pattern in [None] if patterns is None else [(some,) for some in patterns if not some.startswith("!")]:
+            asked = below(folder, pattern)
+            is_shown = all(any(overlap(asked, some) for some in shown) for shown in self.shown)
+            if asked is not None and not is_shown and not any(covers(asked, name) for name in tree):
+                raise MinicombError(
+                    f"this check asks for {asked[0]}, and its `sees` and `writes`, or those of a check around it, do "
+                    "not cover that"
+                )
 
 
 class _Line(_Files):
@@ -140,7 +143,7 @@ class _Line(_Files):
         self,
         item: _Item,
         at: Commit,
-        shown: Sequence[Patterns] | None = None,
+        shown: Sequence[Sequence[Patterns]] = (),
         *,
         may_change: Patterns = None,
     ) -> None:
@@ -174,7 +177,7 @@ class _Line(_Files):
 
         def change(tree: dict[str, File]) -> Change:
             all = tree if theirs is None else theirs
-            of.check_asked(all, of_folder, [source])
+            of.check_asked(all, of_folder, (posixpath.normpath(source),))
             what = _place(all, of_folder, source)
             found = trees.pick(all, what)
             target = _place(tree, folder, self.item.secrets.clean(to))
@@ -318,8 +321,9 @@ async def branch(
     source, folder = _files(files), files.folder
     at, shown = source.now(), source.shown
     if sees is not None:
-        shown = below(folder, sees), below(folder, () if writes is None else writes)
-        at = await source.item.commits.only(at, *shown)
+        mine = below(folder, sees), below(folder, () if writes is None else writes)
+        at = await source.item.commits.only(at, *mine)
+        shown = (mine, *shown)
     return Workspace(_Line(source.item, at, shown, may_change=below(folder, may_change)), folder)
 
 
@@ -412,7 +416,7 @@ async def open_view(
     *,
     sees: Patterns = None,
     writes: Patterns = None,
-    evidence: Patterns = (),
+    evidence: Sequence[Patterns] = (),
     sandbox: str = "default",
     reading: Mapping[str, Path | Version | Workspace] | None = None,
     env: Mapping[str, str] | None = None,
@@ -420,7 +424,7 @@ async def open_view(
     """A view of `ws` as it is now, for an agent or a command. Close it."""
     line = _line(ws)
     at = line.now()
-    line.check_asked(await line.item.commits.tree(at), ws.folder, names_in(sees))
+    line.check_asked(await line.item.commits.tree(at), ws.folder, sees)
     beside = {name: await _reading(files) for name, files in (reading or {}).items()}
     spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
     return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))

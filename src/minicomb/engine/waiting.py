@@ -25,17 +25,16 @@ async def in_thread[**P, T](work: Callable[P, T], *arguments: P.args, **named: P
 
 
 async def in_own_thread[**P, T](work: Callable[P, T], *arguments: P.args, **named: P.kwargs) -> T:
-    """As `in_thread`, in a new thread. The code of a pipeline waits there for files that `in_thread` reads."""
-    call = partial(copy_context().run, work, *arguments, **named)
+    """Do work in a new thread, such as the code of a pipeline, which waits there for files that `in_thread` reads.
 
-    async def run() -> T:
-        thread = ThreadPoolExecutor(1)
-        try:
-            return await asyncio.get_running_loop().run_in_executor(thread, call)
-        finally:
-            thread.shutdown(wait=False)
-
-    return await to_the_end(run())
+    A cancellation comes through at once, because `work` may hang. The thread then goes on for nothing, so `work` may
+    change only what nobody uses afterwards."""
+    thread = ThreadPoolExecutor(1)
+    try:
+        call = partial(copy_context().run, work, *arguments, **named)
+        return await asyncio.get_running_loop().run_in_executor(thread, call)
+    finally:
+        thread.shutdown(wait=False)
 
 
 async def to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
