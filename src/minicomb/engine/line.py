@@ -14,13 +14,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import posixpath
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from minicomb.engine import trees
-from minicomb.engine.commits import Commit, Commits, Held, hold
+from minicomb.engine.commits import Commit, Commits, Held, OnMade, hold
 from minicomb.engine.history import (
     Bring,
     Change,
@@ -71,17 +71,29 @@ class _Item:
     secrets: Secrets
     repeat: Repeat
     run: Run
+    on_made: Callable[[], OnMade]
+    """Called when a commit of the pipeline's own code begins, for what is to be told about it once it is there."""
+
+
+@dataclass(frozen=True)
+class _Limit:
+    """What a check gets of the files."""
+
+    shown: Sequence[Patterns]
+    """What it says that it sees and writes, as seen from the top."""
+    hidden: Collection[str]
+    """The other files that were there."""
 
 
 class _Files:
     """The files of a commit, or of a line as it is now."""
 
-    def __init__(self, item: _Item, at: Commit, shown: Sequence[Patterns] | None = None) -> None:
+    def __init__(self, item: _Item, at: Commit, limits: Sequence[_Limit] = ()) -> None:
         self.item = item
         self.at = at
         """Which commit has the files. Take it from `now`, unless it is only to read them."""
-        self.shown = shown
-        """What a check says that it sees or writes, as seen from the top, or None if it says nothing."""
+        self.limits = limits
+        """That of the check that has the files, and that of each check around it."""
 
     def now(self) -> Commit:
         """The commit that has the files as they are now. Nothing is added to it any more."""
@@ -89,10 +101,10 @@ class _Files:
         return self.at
 
     def version(self) -> _Files:
-        return _Files(self.item, self.now(), self.shown)
+        return _Files(self.item, self.now(), self.limits)
 
     def fork(self) -> _Line:
-        return _Line(self.item, self.now(), self.shown)
+        return _Line(self.item, self.now(), self.limits)
 
     async def names(self, folder: str, patterns: Patterns) -> list[str]:
         return [file.name for file in await self._find(folder, patterns)]
@@ -102,14 +114,14 @@ class _Files:
 
     async def _find(self, folder: str, patterns: Patterns) -> list[File]:
         tree = await self.item.commits.tree(self.at)
-        self.check_asked(tree, folder, names_in(patterns))
+        self.check_asked(tree, folder, patterns)
         return await _covered(tree, folder, patterns)
 
     async def read(self, folder: str, name: str) -> bytes:
         at = self.at
         tree = await self.item.commits.tree(at)
         real = _place(tree, folder, name, follow_last=True)
-        self.check_asked(tree, folder, [name])
+        self.check_asked(tree, folder, (posixpath.normpath(name),))
         if real not in tree:
             raise FileProblem(f"{name} is {'not a file' if _is_there(tree, real) else 'missing'}")
         return await self.item.commits.content(at, tree[real])
@@ -117,20 +129,29 @@ class _Files:
     async def fetch(self, folder: str, patterns: Patterns) -> Path:
         at = self.now()
         tree = await self.item.commits.tree(at)
-        self.check_asked(tree, folder, names_in(patterns))
+        self.check_asked(tree, folder, patterns)
         _check_folder(tree, folder)
         to = new_folder()
         await self.item.commits.history.fetch(await self.item.commits.make(at), patterns, to, folder)
         return to
 
-    def check_asked(self, tree: Tree, folder: str, names: Collection[str]) -> None:
-        """Raise `MinicombError` when a check asks for a file by its name that it does not say that it sees (A4)."""
-        if self.shown is None:
+    def check_asked(self, tree: Tree, folder: str, patterns: Patterns) -> None:
+        """Raise `MinicombError` when a check finds nothing that it asks for, because it says neither that it sees nor
+        that it writes what is there (A4)."""
+        if not self.limits:
             return
-        for name in names:
-            place = posixpath.normpath(posixpath.join(folder, name))
-            if place != "." and not any(overlap((place,), some) for some in self.shown) and not _is_there(tree, place):
-                raise MinicombError(f"this check asks for {name}, and neither its `sees` nor its `writes` covers that")
+        everything = patterns is None or "." in patterns
+        for pattern in [None] if everything else [(some,) for some in patterns if not some.startswith("!")]:
+            asked = below(folder, pattern)
+            if asked is None or any(covers(asked, name) for name in tree):
+                continue
+            for limit in self.limits:
+                is_shown = any(overlap(asked, some) for some in limit.shown)
+                if not is_shown and any(covers(asked, name) for name in limit.hidden):
+                    raise MinicombError(
+                        f"this check asks for {asked[0]}, which is there, and its `sees` and `writes`, or those of a "
+                        "check around it, do not cover that"
+                    )
 
 
 class _Line(_Files):
@@ -140,16 +161,36 @@ class _Line(_Files):
         self,
         item: _Item,
         at: Commit,
-        shown: Sequence[Patterns] | None = None,
+        limits: Sequence[_Limit] = (),
         *,
         may_change: Patterns = None,
     ) -> None:
-        super().__init__(item, at, shown)
+        super().__init__(item, at, limits)
         self.base = at
         self.claims: list[Patterns] = []
         """What the calls write that run on this line, as seen from the top (C8)."""
         self._may_change = may_change
         self._lock = asyncio.Lock()
+        self._has_ended = False
+
+    async def end(self) -> None:
+        """Let nothing change this line any more. A change that has begun is part of it."""
+        self._has_ended = True
+        async with self._lock:
+            pass
+
+    def check_open(self) -> None:
+        if self._has_ended:
+            raise MinicombError(
+                "this workspace belongs to a step or check that has ended, so a change of it would be lost; work on a "
+                "`fork()` of it, or on the workspace that you have"
+            )
+
+    @asynccontextmanager
+    async def _changing(self) -> AsyncIterator[None]:
+        async with self._lock:
+            self.check_open()
+            yield
 
     async def write(self, folder: str, name: str, content: bytes) -> None:
         content = self.item.secrets.clean_content(content)
@@ -174,7 +215,7 @@ class _Line(_Files):
 
         def change(tree: dict[str, File]) -> Change:
             all = tree if theirs is None else theirs
-            of.check_asked(all, of_folder, [source])
+            of.check_asked(all, of_folder, (posixpath.normpath(source),))
             what = _place(all, of_folder, source)
             found = trees.pick(all, what)
             target = _place(tree, folder, self.item.secrets.clean(to))
@@ -198,11 +239,12 @@ class _Line(_Files):
             for hash, content in held.contents.items():
                 self.item.commits.keep(hash, content)
             return
-        async with self._lock:
+        async with self._changing():
             tree = await self.item.commits.tree(self.at)
             target = _place(tree, folder, self.item.secrets.clean(to))
             _check_whole(folder, target, not source.is_dir())
             after = Commit(new_id(), [self.now()])
+            after.on_made = self.item.on_made()
             after.changes = [Bring(source, target)]
             await self._check_change(tree, await self.item.commits.tree(after))
             self.at = after
@@ -231,21 +273,21 @@ class _Line(_Files):
         """Put what changed from `base` to `end` on top of this line."""
         # Calls that were started together have now all begun, so none of them starts from what another one landed (C7).
         await asyncio.sleep(0)
-        async with self._lock:
+        async with self._changing():
             onto = await self.item.commits.make(self.now())
             if base.id == end.id:
-                return Committed(onto)
+                return Committed(onto, parent=onto)
             ids = [await self.item.commits.make(commit) for commit in (base, end)]
             done = await self.item.commits.history.land(onto, *ids, new_id(), only=only, folder=folder)
             if done.commit != onto:
                 self.at = Commit(done.commit)
-            return done
+            return replace(done, parent=onto, lands=None if done.commit in (onto, end.id) else end.id)
 
     async def _change(
         self, change: Callable[[dict[str, File]], Change | Held], *, needs: Sequence[Commit] = (), size: int = 0
     ) -> None:
         """Collect a change. `change` does it to the files that the line has, or raises."""
-        async with self._lock:
+        async with self._changing():
             before = await self.item.commits.tree(self.at)
             after = dict(before)
             done = change(after)
@@ -254,6 +296,7 @@ class _Line(_Files):
             await self._check_change(before, after)
             if not self.at.is_open:
                 self.at = Commit(new_id(), [self.at], is_open=True)
+                self.at.on_made = self.item.on_made()
             self.at.changes.append(done)
             self.at.needs += needs
             self.at.size += size
@@ -280,10 +323,13 @@ class _Line(_Files):
 # For the engine and the pipeline side. Each `Workspace` and `Version` here is of one item, on a line of this module.
 
 
-def main_workspace(history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run) -> Workspace:
+def main_workspace(
+    history: History, at: CommitId, *, secrets: Secrets, repeat: Repeat, run: Run, on_made: Callable[[], OnMade]
+) -> Workspace:
     """The workspace of an item, which starts from the commit `at`. `run` does what its `run` is asked, and that of
-    every workspace that comes from it, by calling `run_command` on a branch."""
-    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run), Commit(at)))
+    every workspace that comes from it, by calling `run_command` on a branch. `on_made` is called when the pipeline's
+    own code begins to change files, and what it returns gets the commit of these changes."""
+    return Workspace(_Line(_Item(Commits(history), secrets, repeat, run, on_made), Commit(at)))
 
 
 @contextmanager
@@ -291,6 +337,7 @@ def claiming(ws: Workspace, *writes: Patterns) -> Iterator[None]:
     """Say what a call writes on `ws` while it runs, in lists that are each judged by themselves. Raise `WorkspaceBusy`
     when another call that still runs there may write the same (C8)."""
     line, mine = _line(ws), [below(ws.folder, some) for some in writes]
+    line.check_open()
     for other in line.claims:
         if any(overlap(some, other) for some in mine):
             what = "everything" if other is None else ", ".join(other)
@@ -316,11 +363,17 @@ async def branch(
     `writes` None covers nothing. With `may_change`, it is for a step, and the pipeline's own code may change nothing
     else that is there now (A3)."""
     source, folder = _files(files), files.folder
-    at, shown = source.now(), source.shown
+    at, limits = source.now(), source.limits
     if sees is not None:
         shown = below(folder, sees), below(folder, () if writes is None else writes)
-        at = await source.item.commits.only(at, *shown)
-    return Workspace(_Line(source.item, at, shown, may_change=below(folder, may_change)), folder)
+        whole, at = await source.item.commits.tree(at), await source.item.commits.only(at, *shown)
+        limits = (_Limit(shown, whole.keys() - (await source.item.commits.tree(at)).keys()), *limits)
+    return Workspace(_Line(source.item, at, limits, may_change=below(folder, may_change)), folder)
+
+
+async def end(mine: Workspace) -> None:
+    """Refuse every change of a branch from now on, because its step or check is over. Its files can still be read."""
+    await _line(mine).end()
 
 
 async def land(mine: Workspace, ws: Workspace, *, only: Patterns = None) -> Committed:
@@ -412,7 +465,7 @@ async def open_view(
     *,
     sees: Patterns = None,
     writes: Patterns = None,
-    evidence: Patterns = (),
+    evidence: Sequence[Patterns] = (),
     sandbox: str = "default",
     reading: Mapping[str, Path | Version | Workspace] | None = None,
     env: Mapping[str, str] | None = None,
@@ -420,7 +473,7 @@ async def open_view(
     """A view of `ws` as it is now, for an agent or a command. Close it."""
     line = _line(ws)
     at = line.now()
-    line.check_asked(await line.item.commits.tree(at), ws.folder, names_in(sees))
+    line.check_asked(await line.item.commits.tree(at), ws.folder, sees)
     beside = {name: await _reading(files) for name, files in (reading or {}).items()}
     spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
     return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))
@@ -471,10 +524,10 @@ class OpenView:
         return done
 
     async def keep(self) -> Committed:
-        """End the turn, and land what changed since `update`. The names are those of `View.commit`."""
+        """End the turn, and land what changed since `update`, also before a `pause`."""
         done = await self.pause()
-        await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
-        return done
+        landed = await self._line.land(self._base, Commit(done.commit), None, self._spec.folder)
+        return replace(landed, put_back=done.put_back, left_out=done.left_out)
 
     async def close(self) -> None:
         """End what still runs. Closing twice is fine."""

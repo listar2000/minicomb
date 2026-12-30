@@ -19,7 +19,7 @@ from weakref import WeakKeyDictionary
 from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
 from minicomb.engine.history import CommitId, Committed
-from minicomb.engine.line import branch, claiming, commit_of, commits, digest, land, land_commits, version_at
+from minicomb.engine.line import branch, claiming, commit_of, commits, digest, end, land, land_commits, version_at
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, RecordWriter, SavedCall, Session, Turn
 from minicomb.engine.waiting import in_thread, to_the_end
@@ -233,12 +233,12 @@ class Call:
                 pass  # Something in the result is gone, such as a class or a folder, so make the call again.
             else:
                 self.publish("call_reused", name=self.name)
+                if self.saved.end and self.life.left is mine:
+                    self.life.left = version_at(mine, self.saved.end, mine.folder)
                 if isinstance(result, Reject):
                     raise result
                 if self.saved.base and self.saved.end:
-                    if self.life.left is mine:
-                        self.life.left = version_at(mine, self.saved.end, mine.folder)
-                    await land_commits(ws, self.saved.base, self.saved.end, only=only)
+                    self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
         before = self._given_now()
@@ -248,9 +248,13 @@ class Call:
         except Reject as rejection:
             if self._is_whole():
                 self._check_given(before)
-                if (saved := await self._save_rejection(rejection)) is not rejection:
+                left = await commits(mine) if mine and self.life.left is mine else None
+                if (saved := await self._save_rejection(rejection, left)) is not rejection:
                     raise saved from rejection
             raise
+        finally:
+            if mine:
+                await end(mine)
         if self._is_whole() and (how_long := reuse(value)) != "never":
             self._check_given(before)
             changed = await commits(mine) if mine else None
@@ -336,10 +340,10 @@ class Call:
             self.turns.append(Turn(*await commits(mine), attempts, text))
             await self._save("cut off")
 
-    async def _save_rejection(self, rejection: Reject) -> Reject:
+    async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
         """Save it, and return what a later run gets."""
         try:
-            await self._save("rejected", rejection, until_again=True)
+            await self._save("rejected", rejection, changed=left, until_again=True)
         except TypeError:  # A class of the pipeline's own can hold something that minicomb cannot save.
             return rejection
         return self._as_saved(rejection)

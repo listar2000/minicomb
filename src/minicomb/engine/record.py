@@ -24,6 +24,7 @@ from typing import Any, BinaryIO, Literal, NamedTuple
 
 from minicomb.engine.events import Event, RunState, Status, fold
 from minicomb.engine.history import CommitId
+from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
 from minicomb.protocols import Message
@@ -48,6 +49,8 @@ class CallRecord:
     """The chat, for a call that had one."""
     sessions: tuple[Path, ...] = ()
     """A file for each chat with an agent whose harness gives its session."""
+    version: CommitId | None = None
+    """The ID of the files that it left, or None if it changed none."""
 
 
 @dataclass(frozen=True)
@@ -151,9 +154,21 @@ class Record:
         """The saved calls of an item, also those that were cut off and can go on."""
         return _saved_calls(self.path / "items" / id)
 
+    def versions(self, id: str) -> list[ItemVersion]:
+        """Every version of an item's files, in the order they were made, also those of attempts that were rejected."""
+        return Parts(id, self.events()).versions
+
+    def history(self, id: str) -> Path:
+        """The folder with those commits of an item that are on this computer, for `engine/plain.py`."""
+        return self.path / "items" / id / _HISTORY
+
+    def save(self, id: str) -> Save | None:
+        """The last save of an item's history, or None if it has none, as when its history lies in the record."""
+        return _kept(self.path / "items" / id).save
+
     def expired(self, id: str, now: float) -> int:
         """How many finished calls and turns of an item have to be made again, because its last save has expired."""
-        save, calls = _kept(self.path / "items" / id).save, self.saved_calls(id)
+        save, calls = self.save(id), self.saved_calls(id)
         if save is None or now < save.until:
             return 0
         return sum(call.worth for call in calls) - sum(left.worth for call in calls if (left := call.left_with(())))
@@ -236,7 +251,8 @@ class SavedCall:
     """Whether `--again rejected` makes it again."""
     base: CommitId | None = None
     end: CommitId | None = None
-    """What it changed lies between these two. Both are None if it changed nothing."""
+    """What it changed lies between these two. Both are None if it changed nothing. Of what a call left that raised a
+    `Reject`, only the pipeline's own step has them, for the files of the item."""
     versions: Sequence[CommitId] = ()
     """The commits that `result` names."""
     turns: Sequence[Turn] = ()
@@ -288,6 +304,7 @@ class SavedCall:
             tuple(self.problems),
             tuple(Message(**message) for message in messages),
             tuple(sorted(self.folder.glob("sessions/*"), key=_number)),
+            self.end or (self.turns[-1].commit if self.turns else None),
         )
 
 
@@ -325,7 +342,7 @@ class ItemWriter:
 
     def __init__(self, folder: Path, secrets: Secrets) -> None:
         self.id = folder.name
-        self.history = folder / "history"
+        self.history = folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
         self._folder = folder
         self._results = folder.parents[1] / "results" / self.id
@@ -593,7 +610,7 @@ def steps_in(path: str) -> set[str]:
 RESULTS, WORKSPACE, LAST_ATTEMPT, CALLS = "results", "workspace", "last-attempt", "calls"
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
-_CALL, _MACHINE = "call.json", "machine.json"
+_CALL, _MACHINE, _HISTORY = "call.json", "machine.json", "history"
 
 
 def _lock(file: BinaryIO, kind: int) -> bool:

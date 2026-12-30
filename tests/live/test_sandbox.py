@@ -52,16 +52,25 @@ async def test_a_command_that_takes_too_long_is_killed_and_gives_124(sandbox):
     assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "the command went on after its timeout"
 
 
-async def test_a_timeout_also_holds_for_a_process_that_hides(sandbox):
-    # `sudo` replaces the environment, and a server may take a session of its own. A provider may look there.
-    started = time.monotonic()
-    late = "bash -c 'sleep 8; touch /tmp/late'"
-    for command in (f"env -i {late} & sleep 60", f"setsid {late} & sleep 60", "exec env -i sleep 60"):
-        result = await sandbox.exec(f"echo early; {command}", timeout_s=2)
-        assert (result.exit_code, result.stdout) == (124, "early\n")
-    assert time.monotonic() - started < 25
-
-    assert (await sandbox.exec("sleep 8; ls /tmp/late")).exit_code != 0, "a process went on after the timeout"
+@pytest.mark.parametrize("how", ["timeout", "cancel"])
+async def test_whatever_a_command_started_is_gone_when_it_was_cut_off(sandbox, how):
+    # In the background, in a session of its own, with another environment, as `sudo` gives it, and with all of these.
+    late = "bash -c 'while sleep 0.1; do echo >> /tmp/late; done'"
+    hidden = f"(env -i setsid nohup {late} > /dev/null 2>&1 < /dev/null &)"
+    command = f"{late} & (setsid {late} &); {hidden}; sleep 0.5; echo started; exec env -i {late}"
+    if how == "timeout":
+        cut_off = await sandbox.exec(command, timeout_s=4)
+        assert (cut_off.exit_code, cut_off.stdout) == (124, "started\n")
+    else:
+        started = asyncio.Event()
+        running = asyncio.create_task(sandbox.exec(command, on_output=lambda _: started.set()))
+        await asyncio.wait_for(started.wait(), 30)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    first, second = (await sandbox.exec("wc -l < /tmp/late; sleep 1; wc -l < /tmp/late")).stdout.split()
+    assert int(first) > 0
+    assert first == second, "something still writes"
 
 
 async def test_a_process_left_in_the_background_does_not_hold_up_the_call(sandbox):

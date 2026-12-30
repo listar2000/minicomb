@@ -1,10 +1,10 @@
 """What code can decide about an idea, so that the judge does not have to."""
 
-from minicomb import Workspace, check
+from minicomb import check
 
 
 @check
-def each_quote_is_in_its_source(ws: Workspace):
+def each_quote_is_in_its_source(ws):
     sources = ws.files("sources/")
     used = set()
     for number, part in enumerate(ws.json("idea.json")["story"], start=1):
@@ -29,7 +29,7 @@ def _words(text: str) -> str:
 
 
 @check
-def only_uses_what_works(ws: Workspace):
+def only_uses_what_works(ws):
     features = ws.json("emulator.json")["features"]
     for name in ws.json("idea.json")["task"]["uses"]:
         if name not in features:

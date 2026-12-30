@@ -73,6 +73,7 @@ async def test_a_call_can_be_awaited_later_and_with_others(ws):
     async with asyncio.timeout(1):
         assert await asyncio.gather(later, ws.read("a")) == ["A", "A"]
     assert await asyncio.wait_for(ws.read("a"), 1) == "A"
+    assert "finished" in repr(task), "asyncio can show it, for example when nobody asks for its error"
     assert task.result() == {"b": 1}
 
 

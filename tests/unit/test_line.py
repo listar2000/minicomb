@@ -20,11 +20,13 @@ from tests.support.twice import KEY
 
 
 class Counted:
-    """A history that notes the name of each method that is called."""
+    """A history that notes the name of each method that is called, and what is said of its commits."""
 
     def __init__(self, history):
         self.history = history
         self.calls = []
+        self.made = []
+        """What was said of each commit of the pipeline's own code."""
 
     def __getattr__(self, name):
         self.calls.append(name)
@@ -56,7 +58,9 @@ async def start(world, tmp_path):
             else:
                 path.write_text(content)
         first = await history.begin(tmp_path / f"files-{len(histories)}" if files else None, new_id())
-        ws = line.main_workspace(history, first, secrets=Secrets([KEY]), repeat=repeat, run=run)
+        ws = line.main_workspace(
+            history, first, secrets=Secrets([KEY]), repeat=repeat, run=run, on_made=lambda: history.made.append
+        )
         history.calls.clear()
         return ws
 
@@ -83,6 +87,29 @@ async def test_a_hundred_writes_are_one_commit(start):
 
     assert (await ws.run("cat more/7; ls many | wc -l")).stdout == "789\n"
     assert ws.line.item.commits.history.calls.count("change") == 1
+
+
+async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tmp_path):
+    (tmp_path / "large").write_bytes(bytes(5_000_000))
+    ws = await start({"a": "1", "b": "2"})
+    made = ws.line.item.commits.history.made
+    first = await line.commit_of(ws)
+    await ws.write("a", "3")
+    await ws.write("c", "4")
+    await ws.write("d", "5")
+    await ws.remove(["b", "d"])
+    assert made == [], "until somebody needs the commit, there is none"
+
+    second = await line.commit_of(ws)
+    await ws.copy(tmp_path / "large")
+    third = await line.commit_of(ws)
+    await line.commit_of(ws)
+
+    told = [(one.parent, one.commit, one.changed.first, one.added.first, one.deleted.first) for one in made]
+    assert told == [
+        (first, second, ("a", "b", "c"), ("c",), ("b",)),
+        (second, third, ("large",), ("large",), ()),
+    ]
 
 
 async def test_what_is_collected_is_written_when_it_gets_large(start):
@@ -393,6 +420,8 @@ async def test_only_what_changed_and_may_land_does(start):
 
     names = done.changed.first, done.put_back.first, done.left_out.first
     assert names == (("a", "d/new"), ("b", "d/x"), ("d/scratch",))
+    assert (done.added.first, done.deleted.first) == (("d/new",), ())
+    assert done.lands == await line.commit_of(mine)
     assert done.commit == await line.commit_of(ws)
     assert await files_of(ws) == {"a": "mine", "b": "2", "d/new": "mine", "d/other": "4", "d/x": "3"}
 
@@ -539,11 +568,15 @@ async def test_a_check_has_only_what_it_sees_or_writes(start):
 
     assert await check.files() == ["d/a", "e/x", "l"]
     assert (await check.run("find . -type f | sort", writes=None)).stdout == "./d/a\n./e/x\n"
-    assert not await check.exists("h/*")
     assert not await check.exists("d/new"), "that would be covered"
+    assert not await check.exists("app") and not await check.files("app/*"), "nobody hides it"
+    whole = check.fork()
+    await whole.copy(".", "z", of=check)
+    assert await whole.files("z") == ["z/d/a", "z/e/x", "z/l"]
     for hidden in [
         check.read("a"),
         check.exists("d/b"),
+        check.exists("h/*"),
         check.files("h/"),
         check.hashes("h/a"),
         check.fetch("h/"),
@@ -575,6 +608,33 @@ async def test_what_a_check_starts_from_is_in_the_history_too(start, sees):
     expected = await ws.files(*sees) if sees else []
     assert await check.files() == expected
     assert [file.name for file in await check.line.item.commits.history.files(await line.commit_of(check))] == expected
+
+
+async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp_path):
+    ws = await start({"a": "1"})
+    (tmp_path / "new").write_text("2")
+    mine = await line.branch(ws)
+    writing = [asyncio.create_task(mine.at("d").write(f"{number}", "x")) for number in range(3)]
+    await asyncio.sleep(0)
+    await line.end(mine)
+    written = [
+        f"d/{number}" for number, done in enumerate(await asyncio.gather(*writing, return_exceptions=True)) if not done
+    ]
+    for change in [
+        mine.write("late", "x"),
+        mine.at("d").write_json("late", 1),
+        mine.copy("a", "late"),
+        mine.copy(tmp_path / "new"),
+        mine.remove("a"),
+        line.land(await line.branch(mine), mine),
+    ]:
+        with pytest.raises(MinicombError, match="has ended"):
+            await change
+
+    assert await mine.read("a") == "1"
+    await mine.fork().write("a", "Nobody sees it.")
+    await line.land(mine, ws)
+    assert await ws.files() == ["a", *written], "whoever was told that it is written finds it"
 
 
 # Views
@@ -663,3 +723,21 @@ async def test_half_an_emoji_as_models_write_it_is_a_file_problem(start, use):
     with pytest.raises(FileProblem) as told:
         await use(ws)
     str(told.value).encode()
+
+
+async def test_a_copy_for_python_has_a_link_that_leads_to_the_workspace_itself(start):
+    ws = await start({"index.js": "x", "node_modules/birds": Path("..")})  # As npm makes it.
+    assert await ws.read("node_modules/birds/index.js") == "x"
+    folder = await ws.fetch()
+    assert (folder / "node_modules/birds/index.js").exists()
+    assert not (await ws.at("node_modules").fetch() / "birds").is_symlink(), "it leads out of what is copied"
+
+
+async def test_what_cannot_land_is_not_blamed_on_a_call_that_never_was(start):
+    ws = await start({"x": "a file"})
+    mine = await line.branch(ws)
+    await mine.remove("x")
+    await mine.write("x/page.md", "Page.")
+    with pytest.raises(WorkspaceBusy) as busy:
+        await line.land(mine, ws, only=("x/**",))
+    assert "another call" not in str(busy.value)

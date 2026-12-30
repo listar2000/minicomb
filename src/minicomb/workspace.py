@@ -65,20 +65,24 @@ class NotAwaited[T](Coroutine[Any, Any, T]):
     def __getattr__(self, name: str) -> NoReturn:
         raise AttributeError(f"`await` is missing before {self.told}")
 
+    def __bool__(self) -> bool:
+        return self._begun is not None or self._refuse()  # asyncio asks this of the call that a task runs.
+
     __hash__ = object.__hash__
-    __bool__ = __str__ = __format__ = __len__ = __iter__ = __contains__ = __getitem__ = _refuse
+    __str__ = __format__ = __len__ = __iter__ = __contains__ = __getitem__ = _refuse
     __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = __add__ = __radd__ = _refuse
 
 
 def awaited[**P, T](method: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, NotAwaited[T]]:
-    """Make an async method return a `NotAwaited`."""
+    """Make an async function return a `NotAwaited`."""
 
     @functools.wraps(method)
     def call(*args: P.args, **kwargs: P.kwargs) -> NotAwaited[T]:
         caller = sys._getframe(1)
         about = repr(args[1])[:60] if len(args) > 1 and isinstance(args[1], str) else ""
         place = f"{Path(caller.f_code.co_filename).name}:{caller.f_lineno}"
-        return NotAwaited(f"{call.__name__}({about}) at {place}", lambda: method(*args, **kwargs))
+        name = call.__name__ if call.__name__ != "__call__" else getattr(args[0], "name", "")
+        return NotAwaited(f"{name}({about}) at {place}", lambda: method(*args, **kwargs))
 
     return call
 
@@ -208,7 +212,8 @@ class Workspace:
 
     @awaited
     async def write_json(self, name: str, value: Any) -> None:
-        content = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+        """Write a value as `json` reads it. Raise `ValueError` for not-a-number and infinity, which JSON lacks."""
+        content = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         await self.line.write(self.folder, name, _encoded(name, content))
 
     @awaited
@@ -465,6 +470,19 @@ def _text(name: str, content: bytes) -> str:
 
 def _json(name: str, content: bytes) -> Any:
     try:
-        return json.loads(_text(name, content))
-    except (ValueError, RecursionError) as error:
+        return strict_json(_text(name, content))
+    except ValueError as error:
         raise FileProblem(f"{name} is not valid JSON: {error}") from error
+
+
+def strict_json(text: str) -> Any:
+    """The JSON value. Raise `ValueError` for anything else, also for `NaN` and `Infinity`, which Python would read, and
+    for a value that is nested too deeply for Python."""
+
+    def refuse(constant: str) -> None:
+        raise ValueError(f"{constant} is not a JSON value")
+
+    try:
+        return json.loads(text, parse_constant=refuse)
+    except RecursionError as error:
+        raise ValueError("it is nested too deeply") from error

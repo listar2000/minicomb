@@ -6,10 +6,9 @@ import asyncio
 import json
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
-from dataclasses import dataclass
-from itertools import chain
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -47,7 +46,7 @@ from minicomb.pipeline.harness import HarnessChat, TimeIsUp
 from minicomb.pipeline.sandbox import version_of
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, TurnEvent, Usage
 from minicomb.settings import AgentSettings, LLMSettings
-from minicomb.workspace import Version, Workspace
+from minicomb.workspace import Version, Workspace, awaited, strict_json
 
 _BROKE_OFF = """\
 Your last turn broke off because a service failed, and you do not remember it. The files are as it left them, so look \
@@ -59,12 +58,15 @@ _PROBLEMS = f"{READING}/problems.md"
 _LONGEST_LIST = 20_000
 """How many characters of problems a message may have. More would fill the chat, which the agent keeps in mind."""
 
+_MOST_FAULTS = 50
+"""How many mismatches of a reply go back."""
+
 _MOST_NAMES = 6
 """How many files or folders a message names of those that were put back, and of those that are not kept."""
 
 type Reading = Mapping[str, Workspace | Version | Path]
 """Folders an agent may read beside its workspace, by name. It finds each at `/reading/<name>`, and its first message
-says so."""
+says so. Each has to hold a file when the agent starts."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ class Chat:
         self._closed = False
         at_end(self.close)
 
+    @awaited
     async def say(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
         """Send a message and return the reply's text.
 
@@ -149,6 +152,7 @@ class Agent:
 
     name: str
 
+    @awaited
     async def work(
         self,
         ws: Workspace,
@@ -175,9 +179,13 @@ class Agent:
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
         problems and the last attempt's files. A turn that takes longer than `turn_timeout_s` is stopped, and the
         checks run on what is there. A turn that a service broke off is sent again, with the files that it left.
-        `patience` ends the loop early after that many attempts in a row with the same problems. With `check_first`, the
-        checks run before the first turn, which is skipped if they pass and otherwise carries their problems.
+        `patience` ends the loop early after that many attempts in a row with the same problems. In a run that goes on
+        with a loop, the last attempt before counts, and none before that. With `check_first`, the checks run before the
+        first turn, which is skipped if they pass and otherwise carries their problems.
         """
+        for name, number in {"attempts": attempts, "patience": patience}.items():
+            if number is not None and number < 1:
+                raise ValueError(f"`{name}` has to be at least 1, and it is {number}")
         # Nothing may be awaited before `saved_call`, so that calls of one `gather` start from the same files.
         require_checks(until)  # Here too, because the first turn costs money and comes before the checks.
         seen, written = _limits(sees, writes)
@@ -186,7 +194,7 @@ class Agent:
 
         async def loop(mine: Workspace, start: Turn | None) -> Work:
             used = start.attempts if start else 0
-            last = max(used + 1, settings().run.attempts if attempts is None else attempts)
+            last = max(used, settings().run.attempts if attempts is None else attempts)
             message, text = prompt, start.text if start else ""
             found: list[tuple[str, ...]] = []
 
@@ -195,6 +203,13 @@ class Agent:
             async with aclosing(agent):
                 report = await run_checks(mine, until, writes=written) if start or check_first else None
                 while not (report and report.passed):
+                    if report and used:  # Also when an earlier run made the attempt.
+                        found.append(report.problems)
+                        stuck = patience and found[-patience:] == [report.problems] * patience
+                        if used >= last or stuck:
+                            reason = f"{self.name} left problems after attempt {used} of {last}: "
+                            reason += "".join(report.problems[:1])
+                            raise Reject(reason, problems=report.problems, version=mine.version)
                     used += 1
                     if not is_in_check():  # There, all of it is a part of the attempt that is checked.
                         emit("attempt_started", attempt=used, attempts=last, agent=self.name)
@@ -202,14 +217,7 @@ class Agent:
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
                     await save_turn(mine, used, text)
-
                     report = await run_checks(mine, until, writes=written)
-                    found.append(report.problems)
-                    stuck = patience and found[-patience:] == [report.problems] * patience
-                    if not report.passed and (used == last or stuck):
-                        reason = f"{self.name} left problems after attempt {used} of {last}: "
-                        reason += "".join(report.problems[:1])
-                        raise Reject(reason, problems=report.problems, version=mine.version)
                     message = reply.unfinished
 
             # The result about `writes` is not one of the pipeline's checks.
@@ -253,6 +261,7 @@ class LLM:
 
     name: str
 
+    @awaited
     async def ask(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
         """One message and its reply, as `Chat.say` gives it."""
         return await self.chat().say(message, schema=schema)
@@ -295,7 +304,7 @@ class _OpenAgent:
         self._is_new = True
         self._news = ""
         """What the agent should know about its last turn, besides what the checks found."""
-        self._not_kept: Collection[str] = ()
+        self._not_kept = Names()
         """The files beside those that are kept, after its last turn."""
 
     async def send(
@@ -306,15 +315,17 @@ class _OpenAgent:
 
         When a service breaks the turn off, the next try goes on with the files that it left."""
         mine = agent_settings(self.name)
-        broke_off = False
+        broken: list[Committed] = []
 
         async def turn() -> _Reply:
-            nonlocal broke_off
             try:
                 told = await self._whole(message, schema, found, view)
-                return await self._try(f"{_BROKE_OFF}\n\n{told}" if broke_off else told, view, mine, shown)
+                if any(done.changed.count for done in broken):
+                    in_vain = _in_vain(_after(broken), self._writes, self._not_kept)
+                    told = "\n\n".join(filter(None, [_BROKE_OFF, told, in_vain]))
+                return await self._try(told, view, mine, shown)
             except TransientError:
-                broke_off = (await view.pause()).changed.count > 0 or broke_off
+                broken.append(await view.pause())
                 raise
 
         with claiming(self._ws, self._writes), _shown(mine) as shown:
@@ -322,10 +333,10 @@ class _OpenAgent:
             reply = await retrying(turn)
             shown.unfinished = reply.unfinished
             kept = await view.keep()
-            emit_commit(kept)
+            emit_commit(_after([*broken, kept]))
         if self._writes != ():  # Otherwise it knows already that nothing is kept.
             self._news = _in_vain(kept, self._writes, self._not_kept)
-            self._not_kept = kept.left_out.first
+            self._not_kept = kept.left_out
         self._is_new = False
         return reply
 
@@ -335,14 +346,17 @@ class _OpenAgent:
             await self._view.update()
             return self._view
         check_works(mine, plugin("provider", mine.provider).url)
+        await self._ws.files(*(self._sees or ()))  # In a check, this raises for what the check does not see.
         if absent := await missing(self._ws, self._sees):
             raise FileProblem(f"{self.name} cannot start without {', '.join(absent)}")
+        for name, files in self._reading.items():
+            if not await files.exists("**"):
+                raise FileProblem(f"{self.name} cannot start, because there is no file in what it reads as {name}")
         self._view = await open_view(
             self._ws,
             sees=self._sees,
             writes=self._writes,
-            # As one list, a `!` of one check can hide what another leaves, but nothing shows that should not.
-            evidence=None if None in self._evidence else tuple(chain(*filter(None, self._evidence))),
+            evidence=self._evidence,
             sandbox=mine.sandbox,
             reading=self._reading,
             env=variables_for(mine),
@@ -361,7 +375,7 @@ class _OpenAgent:
             parts.append(f"Reply with only a JSON value that matches this JSON Schema:\n{wanted}")
         if found:
             parts.append(await _told(found, view))
-        return "\n\n".join(filter(None, parts))
+        return _text("\n\n".join(filter(None, parts)))
 
     async def _try(self, message: str, view: OpenView, mine: AgentSettings, shown: _Shown) -> _Reply:
         if self._chat is None:
@@ -392,6 +406,7 @@ class _OpenLLM:
 
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
         mine = llm_settings(self.name)
+        message = _text(message)
         messages = (*self._messages, Message("user", message))
         with _shown(mine) as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
@@ -469,6 +484,9 @@ def _limits(sees: str | Sequence[str] | None, writes: str | Sequence[str] | None
 
 
 def _versions(reading: Reading | None) -> dict[str, Version]:
+    for name in reading or {}:
+        if name in ("", ".", "..") or "/" in name:
+            raise ValueError(f"{name!r} in `reading` has to be the name of one folder, because it is in {READING}")
     return {name: version_of(folder) for name, folder in (reading or {}).items()}
 
 
@@ -483,27 +501,43 @@ def _kept(sees: Patterns, writes: Patterns) -> str:
     elif writes == ():
         kept = "You can change and run what you like there, but nothing of it is kept."
     else:
-        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "other files"
+        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "everything in it"
         # A name that it does not see is not for it to know.
         others = [pattern[1:] for pattern in writes if pattern.startswith("!") and not within((pattern[1:],), sees)]
-        but = f" Do not change {', '.join(others)}." if others else ""
+        but = f", but not to {', '.join(others)}" if others else ""
         kept = (
-            f"What you write to {mine} is kept when you stop.{but} If you change another file there, it is put back, "
-            f"and if you add one, it is lost. To try something, use {outside}."
+            f"You may write to {mine}{but}. What you write there is kept when you stop. Everything else in the folder "
+            "is only for you to read: if you change a file, it is put back, and if you add one, it is lost. To try "
+            f"something, use {outside}."
         )
     return f"Your working folder is {WORKSPACE}. {kept}"
 
 
-def _in_vain(turn: Committed, writes: Patterns, known: Collection[str]) -> str:
+def _in_vain(turn: Committed, writes: Patterns, known: Names) -> str:
     """What an agent did in its folder that was not kept, without what is `known` to it."""
     told = []
     if turn.put_back.count:
         named = _named(turn.put_back, writes)
         told.append(f"You changed or removed files that you may not write, so they are again as they were: {named}.")
-    if not set(known).issuperset(turn.left_out.first):
+    if turn.left_out.count > known.count or not set(known.first).issuperset(turn.left_out.first):
         named = _named(turn.left_out, writes)
         told.append(f"These files that you made are not kept, which is fine unless the result needs them: {named}.")
     return "\n\n".join(told)
+
+
+def _after(tries: Sequence[Committed]) -> Committed:
+    """The last try of a turn, with what was put back and what was not kept in all of them. A name may be in several,
+    so the counts are the least that they can be."""
+
+    def all_of(names: Iterable[Names]) -> Names:
+        first = sorted({name for some in names for name in some.first})
+        return Names(max([len(first), *(some.count for some in names)]), tuple(first[:100]))
+
+    return replace(
+        tries[-1],
+        put_back=all_of([done.put_back for done in tries]),
+        left_out=all_of([done.left_out for done in tries]),
+    )
 
 
 def _named(names: Names, writes: Patterns) -> str:
@@ -524,6 +558,11 @@ def _named(names: Names, writes: Patterns) -> str:
     return f"{', '.join(short[:_MOST_NAMES])} and more, {names.count:,} files in all"
 
 
+def _text(message: str) -> str:
+    """The message with `?` for what is no text and cannot be sent, such as some bytes in the name of a file."""
+    return message.encode(errors="replace").decode()
+
+
 def _exchange(message: str, reply: str) -> tuple[Message, ...]:
     """A turn's messages. Some services refuse a message that is empty or blank, so such a reply is left out."""
     question = Message("user", message)
@@ -535,8 +574,7 @@ async def _told(found: Report, view: OpenView) -> str:
     notes = [result.note for result in found.results if result.note]
     told = "\n\n".join([f"The files have these problems:\n{_listed(found.problems)}", *notes])
     if len(told) > _LONGEST_LIST:
-        text = told.encode(errors="replace").decode()  # A file's name can have bytes that are no text.
-        written = await view.exec(f"mkdir -p {READING} && cat > {_PROBLEMS}", stdin=text)
+        written = await view.exec(f"mkdir -p {READING} && cat > {_PROBLEMS}", stdin=_text(told))
         if written.exit_code:
             raise MinicombError(f"the problems could not be written into the sandbox: {written.stderr.strip()}")
         told = f"The files have problems. Their list is too long for a message, so read it in {_PROBLEMS}."
@@ -551,12 +589,9 @@ def _json_in(reply: str, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
     """The JSON value in a reply, which may be in a code block, and why it does not match."""
     blocks = re.findall(r"^```\w*\n(.*?)^```", reply, re.DOTALL | re.MULTILINE)
     try:
-        value = json.loads(blocks[-1] if blocks else reply, parse_constant=_refuse)
+        value = strict_json(blocks[-1] if blocks else reply)
     except ValueError as error:
         return None, [f"it is not JSON: {error}"]
-    return value, [*mismatches(value, schema)]
-
-
-def _refuse(constant: str) -> None:
-    """Python would read `NaN` and `Infinity`, and `NaN` is within every `maximum`."""
-    raise ValueError(f"{constant} is not a JSON value")
+    faults = [*mismatches(value, schema)]
+    more = [f"and {len(faults) - _MOST_FAULTS:,} more"] if len(faults) > _MOST_FAULTS else []
+    return value, faults[:_MOST_FAULTS] + more

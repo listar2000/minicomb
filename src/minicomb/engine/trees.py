@@ -11,8 +11,9 @@ import os
 import posixpath
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
-from minicomb.engine.history import File, Names
+from minicomb.engine.history import CommitId, Committed, File, Names
 from minicomb.errors import FileProblem, WorkspaceBusy
 from minicomb.patterns import Patterns, covers
 
@@ -71,6 +72,16 @@ def names_of(names: Collection[str]) -> Names:
     return Names(len(names), tuple(os.fsencode(name).decode(errors="replace") for name in first))
 
 
+def kinds_of(changed: set[str], before: Tree, after: Tree) -> dict[str, set[str]]:
+    """The files that `changed`, by the names that `Committed` has for them."""
+    return {"changed": changed, "added": changed - before.keys(), "deleted": changed - after.keys()}
+
+
+def committed(id: CommitId, kinds: Mapping[str, Collection[str]], *, parent: CommitId | None = None) -> Committed:
+    names: dict[str, Any] = {kind: names_of(some) for kind, some in kinds.items()}
+    return Committed(id, parent=parent, **names)
+
+
 def real_name(tree: Tree, name: str, *, folder: str = ".", follow_last: bool = True) -> str:
     """Where a name in `folder` leads when each link on the way is followed, and with `follow_last` one at its end too,
     as seen from the top. Nothing need be there. Raise `FileProblem` when it leads out of `folder`, and when no file can
@@ -98,10 +109,10 @@ def real_name(tree: Tree, name: str, *, folder: str = ".", follow_last: bool = T
             if found.link.startswith("/"):
                 raise FileProblem(f"{name} leads out of the folder")
             if links > _MOST_LINKS:
-                raise _Endless(f"{name} leads through links that never end")
+                raise _Inside(f"{name} leads through links that never end")
             waiting += found.link.split("/")[::-1]
     if len(done) == len(top):
-        raise FileProblem(f"{name} is the folder itself")
+        raise _Inside(f"{name} is the folder itself")
     if "\0" in name or any(len(os.fsencode(part)) > 255 for part in done) or len(os.fsencode("/".join(done))) > 3000:
         raise FileProblem(f"{name[:300]!r} cannot be the name of a file")
     return "/".join(done)
@@ -169,12 +180,11 @@ def fetched(tree: Tree, patterns: Patterns, folder: str) -> list[File]:
 
 @dataclass(frozen=True)
 class Landing:
-    """What comes of a landing. The names are relative to the folder that landed."""
+    """What comes of a landing."""
 
     tree: Tree
-    changed: Collection[str]
-    put_back: Collection[str]
-    left_out: Collection[str]
+    kinds: Mapping[str, Collection[str]]
+    """For `committed`, with names relative to the folder that landed."""
 
 
 def land(onto: Tree, base: Tree, end: Tree, only: Patterns, folder: str) -> Landing:
@@ -188,11 +198,19 @@ def land(onto: Tree, base: Tree, end: Tree, only: Patterns, folder: str) -> Land
     busy = {name for name in landing if onto.get(name) not in (base.get(name), end.get(name))}
     tree = {name: file for name, file in onto.items() if name not in landing}
     tree |= {name: end[name] for name in landing if name in end}
-    folders = folders_of(tree)
-    busy |= {name for name in landing if name in end and (name in folders or any(way in tree for way in around(name)))}
     if busy:
         raise WorkspaceBusy(f"another call changed this meanwhile: {_listed(busy)}")
-    return Landing(tree, *({name[len(top) :] for name in some} for some in (landing, put_back, behind - put_back)))
+    folders = folders_of(tree)
+    blocked = {
+        name for name in landing if name in end and (name in folders or any(way in tree for way in around(name)))
+    }
+    if blocked:
+        raise WorkspaceBusy(
+            f"there is no place for {_listed(blocked)}, because a file is where a folder has to be, or the other way "
+            "round; if this call removed what is in the way, its `writes` has to cover that too"
+        )
+    kinds = kinds_of(landing, base, end) | {"put_back": put_back, "left_out": behind - put_back}
+    return Landing(tree, {kind: [name[len(top) :] for name in some] for kind, some in kinds.items()})
 
 
 def _named(name: str, file: File) -> File:
@@ -207,14 +225,14 @@ def _check_free(tree: Tree, real: str, name: str) -> None:
         raise FileProblem(f"{name} cannot be written, because it is a folder")
 
 
-class _Endless(FileProblem):
-    """A link leads to itself, so it leads nowhere."""
+class _Inside(FileProblem):
+    """A name leads to no file, but not out of the folder either."""
 
 
 def _stays_inside(tree: Tree, name: str) -> bool:
     try:
         real_name(tree, name)
-    except _Endless:
+    except _Inside:
         return True
     except FileProblem:
         return False

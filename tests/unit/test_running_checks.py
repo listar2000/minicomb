@@ -9,6 +9,7 @@ import pytest
 from minicomb import (
     Check,
     CheckResult,
+    MinicombError,
     Reject,
     check,
     json_matches,
@@ -120,6 +121,25 @@ async def test_a_check_can_run_others_whose_evidence_stays_with_it(world):
 
     assert item.value == ["guide: list: there are too few birds", "guide: Two birds."], item.reason
     assert list(item.files) == ["guide/list/birds.md"]
+
+
+async def test_what_is_written_after_the_end_of_a_check_is_refused(world):
+    kept = []
+
+    @check(writes="found.md")
+    async def finds(ws):
+        kept.append(ws)
+        await ws.write("found.md", "Two birds.")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [finds])
+        with pytest.raises(MinicombError, match="has ended"):
+            await kept[0].write("found.md", "Three birds.")
+        return await ws.read("found.md")
+
+    item = await world.run_one(pipeline)
+    assert item.value == "Two birds.", item.reason
 
 
 async def test_an_unreadable_file_is_a_problem_also_in_a_task_group(world):
@@ -292,3 +312,20 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.value == 100, item.reason
+
+
+async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):
+    """`next(...)` for the line that has a title is an easy slip. Any other error names the check."""
+
+    @check
+    def has_title(ws):
+        title = next(line for line in ws.read("page.md").splitlines() if line.startswith("# "))
+        return f"{title} is too long" if len(title) > 80 else None
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [has_title])
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade."})
+
+    assert item.status == "failed" and "in has_title" in item.reason, item.reason

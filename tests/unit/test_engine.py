@@ -11,20 +11,44 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from minicomb import Reject, TransientError, check, step, verify
+from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.waiting import in_thread
 from minicomb.errors import MinicombError, SettingsError
+from minicomb.pipeline.checks import Checker, CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
 from tests.support.world import KEY, read_files, write_files
+
+
+class Named(Checker):
+    name = "named"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, True)
+
+    def at(self, folder):
+        return self
+
+
+@dataclass
+class Fits:
+    way: Callable[[int], int]
+    name: str = "fits"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, self.way(10) == 20)
+
+    def at(self, folder):
+        return self
 
 
 class TooFewBirds(Reject):
@@ -802,3 +826,89 @@ class Size(Base):
     assert "a bug" in first.reason
     mine = checks("False")
     assert (await world.run_one(pipeline)).status == "done"
+
+
+async def test_a_check_may_inherit_from_the_protocol_of_checks(world):
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [Named()])).passed
+
+    item = await world.run_one(pipeline)
+    assert item.value is True, item.reason
+
+
+async def test_a_check_is_made_again_when_a_function_in_it_holds_another_value(world):
+    number = 2
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [Fits(times(number))])
+        if number == 2:
+            raise RuntimeError("a bug")
+        return report.passed
+
+    first = await world.run_one(pipeline)
+    assert "a bug" in first.reason
+    number = 3
+    item = await world.run_one(pipeline)
+    assert item.value is False, item
+
+
+@pytest.mark.parametrize("how", ["kept", "in a task"])
+async def test_a_write_after_the_end_of_a_step_is_not_lost_in_silence(world, how):
+    kept, late = [], []
+
+    @step
+    async def draft(ws):
+        async def write():
+            await asyncio.sleep(0.02)
+            await ws.write("notes.md", "Late.")
+            late.append("written")
+
+        kept.append(ws)
+        if how == "in a task":
+            late.append(asyncio.create_task(write()))
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        if how == "kept":
+            await kept[0].write("notes.md", "Late.")
+            late.append("written")
+        await asyncio.sleep(0.05)
+        return await ws.exists("notes.md")
+
+    item = await world.run_one(pipeline)
+    assert item.value or "written" not in late, (item, late)
+
+
+async def test_an_agent_does_not_start_on_the_workspace_of_a_step_that_has_ended(world):
+    kept = []
+    world.agent("writer", lambda turn: turn.write("page.md", "Birds."))
+
+    @step
+    async def draft(ws):
+        kept.append(ws)
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        await Agent("writer").work(kept[0], "Write page.md.", writes="page.md")
+
+    item = await world.run_one(pipeline)
+    assert "has ended" in item.reason
+    assert world.turns("writer") == []
+
+
+async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_was_killed_at_its_end(world):
+    @step
+    async def pipeline(ws):
+        await ws.write("page.md", "Herons wade.")
+        raise Reject("no photo of a heron")
+
+    assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
+
+    (world.out / "items/item/outcome.json").unlink()  # As if it was killed before it wrote this.
+    item = await world.run_one(pipeline)
+
+    assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})

@@ -12,7 +12,7 @@ from typing import Any
 from minicomb.cli.output import Phase, asked_for, count_left, kept_of, to_resume
 from minicomb.cli.text import MARKS, reason_of
 from minicomb.engine.events import ItemState, RunState, Spent
-from minicomb.engine.parts import Part, Parts, Turn, spent_by_agent
+from minicomb.engine.parts import ItemVersion, Part, Parts, Turn, spent_by_agent
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.stages import Stage, Stages
@@ -87,6 +87,7 @@ def history_data(record: Record, item: ItemState, history: Parts, now: float) ->
         "spent_by": {agent: _spent(spent) for agent, spent in spent_by_agent(history.parts).items()},
         "put_back": [{"step": step, **names} for step, names in history.put_back.items()],
         "history": [part_data(part, now) for part in history.parts],
+        "versions": [_version(version) for version in history.versions],
     }
 
 
@@ -131,8 +132,27 @@ def _turn(turn: Turn, now: float) -> dict[str, Any]:
         **_spent(turn),
         "trials": turn.trials,
         "error": turn.error,
-        "files": {kind: turn.files[kind] for kind in ("changed", "put_back", "left_out")} if turn.files else None,
+        "version": turn.files["commit"] if turn.files else None,
+        "files": {kind: turn.files[kind] for kind in _KINDS} if turn.files else None,
         "did": [{did.kind: did.text, "after": round(did.at - turn.started_at, 1)} for did in turn.did],
+    }
+
+
+_KINDS = ("changed", "added", "deleted", "put_back", "left_out")
+
+
+def _version(version: ItemVersion) -> dict[str, Any]:
+    return {
+        "id": version.id,
+        "run": version.run,
+        "made_at": _iso(version.at),
+        "made_by": version.by,
+        "step": version.step or None,
+        "agent": version.agent or None,
+        "row": version.part.number if version.part else None,
+        "follows": version.parent,
+        "lands": version.lands,
+        "files": version.files,
     }
 
 

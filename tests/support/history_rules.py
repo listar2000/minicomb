@@ -56,7 +56,7 @@ class Shows:
     shown: Collection[str]
     sees: Patterns = None
     writes: Patterns = ()
-    evidence: Patterns = ()
+    evidence: Sequence[Patterns] = ()
     folder: str = "."
 
 
@@ -68,8 +68,11 @@ SHOWS = [
     Shows("S1", "nothing", {"a": "1", "d/b": "2"}, [], sees=()),
     Shows("S1", "no name of a hidden folder", {"d/hidden/c": "1", "d/e/a.md": "2"}, ["d/e/a.md"], sees=("**/*.md",)),
     Shows("S1", "names that are no text", {f"d/{ODD}": "1", ODD: "2"}, [f"d/{ODD}"], sees=("d/*",)),
-    Shows("S3", "evidence", {"a": "1", "report/x": "2", "b": "3"}, ["a", "report/x"], ("a",), evidence=("report/",)),
-    Shows("S3", "evidence beside a !", {"a": "1", "r": "2", "b": "3"}, ["a", "r"], sees=("!b",), evidence=("r",)),
+    Shows("S3", "evidence", {"a": "1", "report/x": "2", "b": "3"}, ["a", "report/x"], ("a",), evidence=(("report/",),)),
+    Shows("S3", "evidence beside a !", {"a": "1", "r": "2", "b": "3"}, ["a", "r"], sees=("!b",), evidence=(("r",),)),
+    Shows(
+        "S3", "evidence of two", {"a": "1", "b": "2", "c": "3"}, ["a", "b"], (), evidence=(("*", "!b", "!c"), ("b",))
+    ),
     Shows("S8", "only its folder", {"a": "1", "d/a": "2", "d/e/b": "3"}, ["a", "e/b"], folder="d"),
     Shows("S8", "patterns from its folder", {"b": "1", "d/b": "2", "d/d/b": "3"}, ["b"], sees=("b",), folder="d"),
     Shows("S8", "a folder that is not there yet", {"a": "1"}, [], folder="d/e"),
@@ -252,7 +255,7 @@ async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path)
 async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_path, left, evidence):
     """W8."""
     at = await commit_of(shared, {"a": "1"}, tmp_path)
-    view = await shared.open(at, sees=("a",), writes=("a",), evidence=("r/", ODD))
+    view = await shared.open(at, sees=("a",), writes=("a",), evidence=(("r/", ODD),))
     name = "".join(rf"\x{byte:02x}" for byte in model.as_bytes(left))
     await view.do(f"{'mkdir r;' if '/' in left else ''} echo -n 2 > a; echo -n mine > $'{name}'")
     mine = await view.end_turn()
@@ -271,7 +274,7 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
     view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
     mark = f"left-{new_id()}"
-    await other.do(left_running("echo >> ticks", "in the background"))
+    await other.do("while [ $SECONDS -lt 300 ]; do echo >> ticks; sleep 0.002; done > /dev/null 2>&1 &")
     for number, how in enumerate(LEFT):
         act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
         await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
@@ -307,8 +310,9 @@ async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way
             assert await shared.history.files(told.commit) == files, "the commit went on changing"
             assert seen["b"] == File(b"2")
             assert {file.name for file in files} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
-        ticks = (await other.do("wc -l < ticks; sleep 0.3; wc -l < ticks")).stdout.split()
-        assert len(set(ticks)) == 2, "a process of another view ended"
+        more = "[ $(wc -l < ticks) -gt $n ] && echo more && break"
+        goes_on = await other.do(f"n=$(wc -l < ticks); for i in {{1..50}}; do sleep 0.1; {more}; done; true")
+        assert goes_on.stdout == "more\n", "a process of another view ended"
         assert not stranger.done(), "a process that belongs to no view ended"
     finally:
         await cut_off(stranger)
@@ -333,6 +337,24 @@ async def test_a_command_that_is_cut_off_ends_the_others_of_its_turn(shared, tmp
     await view.do("echo 4 > d")
     assert await view.look() == tree({"a": "1\n", "b": "2\n", "c": "3\n", "d": "4\n"})
     await view.end_turn()
+    await view.close()
+
+
+async def test_what_was_added_and_what_is_gone(shared, tmp_path):
+    """Both are a part of what changed. `end_turn` compares them too, after each turn of these tests."""
+    at = await commit_of(shared, {"a": "1", "b": "2", "keep": "3"}, tmp_path / "one")
+    other = await commit_of(shared, {"a": "1", "b": "2", "c": "4"}, tmp_path / "other")
+    view = await shared.open(at, writes=("!keep",))
+
+    async def names(do: str) -> tuple[tuple[str, ...], ...]:
+        await view.do(do)
+        told = await view.view.commit(new_id())
+        return told.changed.first, told.added.first, told.deleted.first
+
+    assert await names("mv a d; echo 5 > b; rm keep") == (("a", "b", "d"), ("d",), ("a",)), "what was put back is not"
+    await view.view.move(other)
+    assert await names("rm c; echo 6 > a; echo 7 > d") == (("a", "c", "d"), ("d",), ("c",)), "since the move"
+    assert await names("true") == ((), (), ())
     await view.close()
 
 
@@ -649,12 +671,17 @@ async def test_the_files_that_patterns_cover(shared, tmp_path):
 async def test_fetching_leaves_out_links_that_lead_away(shared, tmp_path):
     files = {"d/run": RUN, "d/in": Link("e/x"), "d/e/x": "2", "d/none": Link("missing"), f"d/{ODD}": "4"}
     away = {"a": "1", "d/up": Link("../a"), "d/etc": Link("/etc/passwd"), "d/out": Link("../../a")}
+    away |= {"d/whole": Link(".."), "d/e/whole": Link("..")}  # Out of `d` or to `d` itself, and never out of the top.
     at = await commit_of(shared, {**files, **away}, tmp_path / "given")
     for number, (some, folder) in enumerate([(None, "."), (None, "d"), (("e/", "in", "up"), "d"), (("!d/e/",), ".")]):
         to = tmp_path / str(number)
         to.mkdir()
         await shared.history.fetch(at, some, to, folder)
-        assert look_at(to) == model.fetch(shared.trees[at], some, folder)
+        fetched = look_at(to)
+        assert fetched == model.fetch(shared.trees[at], some, folder)
+        if some is None:
+            whole = {name for name in fetched if name.endswith("whole")}
+            assert whole == ({"d/whole", "d/e/whole"} if folder == "." else {"e/whole"})
 
 
 async def test_an_item_that_goes_on_gets_the_commit_that_it_had(maker, tmp_path):

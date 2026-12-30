@@ -3,10 +3,8 @@
 It needs the `modal` extra, and a token: from `modal token new`, or in `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. Modal
 allows a lifetime of up to 24 hours. Commands run as root, whatever user the image names.
 
-A command that takes too long is killed with everything it started. A process escapes only if its environment was
-replaced, as `sudo` does, and no running process above it has the command's environment. It may then live until the
-sandbox stops, but no call waits for it. A container that the command started goes on too, because it belongs to the
-Docker daemon.
+A command that takes too long is killed with everything it started. Only a container that it started goes on, because
+that belongs to the Docker daemon.
 """
 
 from __future__ import annotations
@@ -55,35 +53,20 @@ TRANSIENT = (
     TimeoutError,
 )
 
-MARK = "MINICOMB_COMMAND"
-"""The environment variable that tells which command a process in the sandbox belongs to."""
+GROUPS = "/sys/fs/cgroup/minicomb"
+"""Where each command gets a control group of its own. What a command starts is in its group too, also with a session or
+an environment of its own. The groups stay, because an empty one takes only 10 KB."""
+
+JOIN = 'mkdir -p "$2" && echo $$ > "$2/cgroup.procs" || exit; set -- "$1"; '
+"""Goes before each script, whose control group is $2."""
+
+KILL = '[[ ! -d $1 ]] || echo 1 > "$1/cgroup.kill"'
+"""Kills everything in the control group $1. Modal's own timeout kills only the first process of a command."""
 
 RUN = 'ulimit -n 1048576 2> /dev/null; IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input. Modal does not take a command
 of more than 64 KiB as an argument. In a virtual machine, a command could otherwise open only 1,024 files, and a
 container that it starts could not go beyond 4,096."""
-
-KILL = """
-exec 2> /dev/null
-find_processes() {
-    found=($(grep -l "$1" /proc/[0-9]*/environ | tr -dc '0-9\\n'))
-    children=()
-    while read -r process parent; do
-        children[parent]+=" $process"
-    done < <(grep ^PPid: /proc/[0-9]*/status | tr -cs '0-9\\n' ' ')
-    for ((i = 0; i < ${#found[@]}; i++)); do found+=(${children[found[i]]}); done
-}
-for pass in {1..20}; do
-    find_processes "$1"
-    [[ ${found[*]} == "$stopped" ]] && break
-    kill -STOP "${found[@]}"
-    stopped=${found[*]}
-done
-kill -KILL "${found[@]}"
-"""
-"""Kills every process that has the mark in its environment, which a process normally passes on to all that it starts,
-and every descendant of one. They are stopped first, so that none can start another one meanwhile. Modal's own timeout
-kills only the first process."""
 
 UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
 NO_FOLDER = 3
@@ -320,15 +303,15 @@ class ModalSandbox:
 
         The end of the sandbox also ends the script, with an exit code or an error that need not say why.
         """
-        mark = uuid.uuid4().hex
+        group = f"{GROUPS}/{uuid.uuid4().hex}"
         errors = bytearray()
 
         async def follow() -> int:
             process = await starting
             try:
-                async with asyncio.TaskGroup() as group:
-                    feeding = group.create_task(_feed(process, given))
-                    group.create_task(_read(process.stderr, errors.extend))
+                async with asyncio.TaskGroup() as tasks:
+                    feeding = tasks.create_task(_feed(process, given))
+                    tasks.create_task(_read(process.stderr, errors.extend))
                     await _read(process.stdout, receive)
                     exit_code = await process.wait.aio()
                     feeding.cancel()
@@ -340,7 +323,7 @@ class ModalSandbox:
         async with self._errors():
             starting = asyncio.ensure_future(
                 self._sandbox.exec.aio(
-                    "bash", "-c", script, "bash", argument, workdir=cwd, env={**(env or {}), MARK: mark}, text=False
+                    "bash", "-c", JOIN + script, "bash", argument, group, workdir=cwd, env=dict(env or {}), text=False
                 )
             )
             command = asyncio.create_task(follow())
@@ -349,29 +332,29 @@ class ModalSandbox:
                 exit_code = await command if done else 124
             except BaseException:
                 with suppress(Exception):
-                    await _to_the_end(self._kill(mark, starting, command))
+                    await _to_the_end(self._kill(group, starting, command))
                 raise
             else:
                 if not done:
-                    await _to_the_end(self._kill(mark, starting, command))
+                    await _to_the_end(self._kill(group, starting, command))
                 return exit_code, bytes(errors)
             finally:
                 command.cancel()
                 await asyncio.wait({asyncio.gather(command, return_exceptions=True)}, timeout=1)
 
     async def _kill(
-        self, mark: str, starting: asyncio.Future[ContainerProcess[bytes]], command: asyncio.Task[int]
+        self, group: str, starting: asyncio.Future[ContainerProcess[bytes]], command: asyncio.Task[int]
     ) -> None:
         """Kill a command and everything it started, and wait a little for the end of its output.
 
-        A process that escapes may keep the output open, so it need not end.
+        A process of another group may hold the output open, such as one in a container, so it need not end.
         """
         async with asyncio.timeout(LIMIT_S):
             await asyncio.wait({starting})
             for _ in range(3):
                 # Modal may still be starting it, so only a look after its end is sure to find everything.
                 ended = command.done()
-                killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", mark, timeout=5)
+                killing = await self._sandbox.exec.aio("bash", "-c", KILL, "bash", group, timeout=5)
                 await killing.wait.aio()
                 if ended:
                     return
