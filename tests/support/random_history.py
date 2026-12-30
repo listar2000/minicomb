@@ -131,7 +131,7 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     targets = [other, f"../{other}", f"../../{other}", name.rpartition("/")[2], "/nowhere/x", "none/none"]
     # Nothing can be written through the last one. A file with a key in its name is only in the table: the rules do not
     # say what becomes of all its relations to a file that has the name without the key.
-    targets += [f"{KEY}/x", *(["/workspace/a", "/tmp"] if own_system else [])]
+    targets += [f"{KEY}/x", *(["/workspace/a", "/tmp", "..", "."] if own_system else [])]
     target = quoted(chance.choice(targets), "")
     write = f"[ -p {one} ] || echo {text}"  # To write into a pipe would wait for a reader.
     acts = [
