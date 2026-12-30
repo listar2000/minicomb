@@ -1,6 +1,6 @@
 # Proxy
 
-A provider of the kind `proxy` is any address with an OpenAI-compatible API: a proxy in front of your subscription plans, a service such as OpenRouter, or a model on your own machine.
+A provider of the kind `proxy` is any address with an OpenAI-compatible API: a service such as OpenRouter, a model on your own machine, or a proxy in front of your plans. [Subscription plans](plans.md) shows the whole way for the last one.
 
 ```sh
 minicomb providers add proxy --url http://127.0.0.1:8317/v1
@@ -12,16 +12,6 @@ model = "proxy:gpt-6.3-astra"
 ```
 
 The `url` is the address without `/chat/completions` at the end. The name `proxy` is only an example. Choose any, and add as many as you need.
-
-## Your subscription plans
-
-Minicomb does not sign in to a plan itself. A program beside it does, and answers at an address like any other service. We have tried [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), which knows the plans of ChatGPT (Codex), Claude, Antigravity, Copilot, Grok, Kimi and others, and changes with them.
-
-1. Install it as [its guide](https://help.router-for.me/) says. In its `config.yaml`, set `host` to `127.0.0.1` and put a key of your own under `access`.
-2. Sign in to each plan once, for example with `cli-proxy-api --codex-login`, and start it.
-3. Register it with the command above, and give that key when it asks for one.
-
-After that, `proxy:` in front of a model uses the plan that has it. When a plan is used up in the middle of a run, [the run ends and the same command goes on later](README.md#when-a-provider-stops-answering).
 
 ## At `localhost`
 
