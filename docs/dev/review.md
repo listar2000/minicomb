@@ -3,7 +3,7 @@
 How a change gets to `main`, without a person having to watch. It covers the author, the independent reviewer, and the merge.
 
 ```text
-branch → pull request → CI and reviewer → fixes → both pass → author merges
+branch → pull request → CI and reviewer → fixes → both pass → GitHub merges
 ```
 
 ## The author
@@ -57,13 +57,15 @@ When a check fails, find out why. Do not rerun it hoping for a pass. A test that
 
 ## Merging
 
-The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
-
-When merging, leave links and comments that only concern the author's tools out of the commit message, but keep an approval line, so that `main` shows who approved:
+When the pull request is ready, the author turns on auto-merge. GitHub then squashes it into `main` as soon as all statuses pass on the latest commit and there is no conflict. Never use administrator rights to get past a status.
 
 ```sh
-gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
+gh pr merge N --auto --squash --body-file FILE
 ```
+
+The file has the commit message. Leave links and comments that only concern the author's tools out of it, but keep an approval line, so that `main` shows who approved.
+
+Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge.
 
 These need the maintainer's approval first:
 

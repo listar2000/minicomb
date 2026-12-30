@@ -11,7 +11,8 @@ gh api --silent --method PATCH 'repos/{owner}/{repo}' --input - <<'JSON'
   "allow_rebase_merge": false,
   "squash_merge_commit_title": "PR_TITLE",
   "squash_merge_commit_message": "PR_BODY",
-  "delete_branch_on_merge": true
+  "delete_branch_on_merge": true,
+  "allow_auto_merge": true
 }
 JSON
 
@@ -56,6 +57,8 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
           { "context": "checks", "integration_id": 15368 },
           { "context": "core", "integration_id": 15368 },
           { "context": "core-suite", "integration_id": 15368 },
+          { "context": "layers (core)", "integration_id": 15368 },
+          { "context": "layers (unit)", "integration_id": 15368 },
           { "context": "review", "integration_id": 15368 }
         ]
       }
