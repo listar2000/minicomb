@@ -179,7 +179,8 @@ def _check_compose() -> None:
     except subprocess.TimeoutExpired:
         raise SettingsError(f"{_COMPOSE}, which does not answer within {_ANSWER_S} seconds") from None
     if asked.returncode:
-        raise SettingsError(f"{_COMPOSE}, which does not work here: {asked.stderr.strip().partition('\n')[0]}")
+        said = asked.stderr.strip().partition("\n")[0].rstrip(".")
+        raise SettingsError(f"{_COMPOSE}, which does not work here: {said}")
 
 
 def _links_out(task: Path) -> list[str]:
