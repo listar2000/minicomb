@@ -205,6 +205,22 @@ async def test_a_build_still_notices_a_new_content_after_a_move_to_a_commit_that
     assert not (await other.exec("[ a -nt built ]")).exit_code
 
 
+async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twice(view):
+    """Because the helper was killed on the way, which is what `shows` tells the next one."""
+    history = view.history
+    first = await change(history, await history.begin(None, new_id()), Write("a", b"1"))
+    end = await change(history, first, Write("a", b"2"))
+    other = await history.open(first, ViewSpec())
+    await other.exec("cp a built")
+    await other.commit(new_id())
+    await other.move(end)
+    await other.exec("true")
+    await other.commit(new_id())
+    about = Path(history.views.machine.place) / "views" / other.id / "view.json"
+    about.write_text(json.dumps({**json.loads(about.read_text()), "shows": None}))
+    assert not (await other.exec("[ a -nt built ]")).exit_code
+
+
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
@@ -256,21 +272,6 @@ async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, m
         await first[0]
 
 
-async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
-    """F1 and F6. It was killed when the answer was there, and before it had cleared away what it had decided."""
-    await view.exec("echo 1 > a; echo 1 > b")
-    first = await view.commit(new_id())
-    place = Path(view.history.views.machine.place) / "views" / view.id
-    done = json.loads((place / "view.json").read_text())["answers"][first.commit]
-    decision = {"id": first.commit, "done": done, "beside": []}
-    (place / "decision.json").write_text(json.dumps(decision))
-    await view.exec("echo 2 > a; rm b")
-    second = await view.commit(new_id())
-    assert set(second.changed.first) == {"a", "b"}
-    assert await view.history.read(second.commit, "a") == b"2\n"
-    assert not (place / "decision.json").exists()
-
-
 KILLED_AT = """
 import signal
 FILES = "rename link symlink remove mkdir rmdir truncate utime setxattr removexattr"
@@ -318,7 +319,8 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         helper.write(KILLED_AT)
 
     async def work(killed: int, step: int) -> tuple[list[Any], bool]:
-        """Three turns. The operation number `killed` is killed at a step. Say what came of it, and if there was one."""
+        """Four turns, of which nothing runs in one. The operation number `killed` is killed at a step. Say what came of
+        it, and if there was one."""
         seen, number, asked = [], itertools.count(), []
 
         def doing(do: str, key: str) -> None:
@@ -355,6 +357,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
         await change(history, end, Write("keep", b"4"), Write("other", b"4"), id=landed)
         doing("move", view.id)
         await view.move(landed)
+        await commit()
         await run("cat d/* s other keep gone/x; ls; echo 5 > d/c; rm d/a")
         await commit()
         doing("close", view.id)
@@ -375,7 +378,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
             if not was_killed:
                 return step
 
-    steps = await asyncio.gather(*map(every_step, range(10)))
+    steps = await asyncio.gather(*map(every_step, range(11)))
     assert min(steps) >= 6, "this tests nothing"
     await history.close()
 

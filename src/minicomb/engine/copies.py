@@ -217,7 +217,7 @@ class _View:
         tree = self._store.tree(at)
         trees.check_folder(tree, self._spec.folder)
         shown = self._shown(tree)
-        beside = trees.beside_of(shown, self._beside)
+        beside = {name: self._beside[name] for name in trees.fitting_beside(shown, self._beside)}
         files = shown | beside
         if self._ended:  # What the turn did not leave like this is newer than all that it built (W2, W8).
             for name, file in files.items():

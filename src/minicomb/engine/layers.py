@@ -142,7 +142,7 @@ class Layers:
         await self.home.reach(lambda: self._bring(machine, files, self.home.brought))
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
-        view = _View(self, at, spec)
+        view = _View(self, spec)
         reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
         shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
         # The rest is for the helper, and for what the provider itself runs there.
@@ -355,11 +355,10 @@ async def _work(store: Store) -> AsyncIterator[Path]:
 class _View:
     """A view on the machine, where `id` is its name."""
 
-    def __init__(self, layers: Layers, at: CommitId, spec: ViewSpec) -> None:
+    def __init__(self, layers: Layers, spec: ViewSpec) -> None:
         self.id = new_id()
         self._layers = layers
         self._home = layers.home
-        self._at = at
         self._spec = spec
         self._box = 1
         """The number of the box in which commands run now. Each turn has a new one."""
@@ -421,7 +420,6 @@ class _View:
             if said["made"]:
                 await in_thread(self._home.store.add, id, said["made"])
                 self._layers.note(id)
-            self._at = done.commit
             return done
 
     async def move(self, to: CommitId) -> None:
@@ -433,7 +431,6 @@ class _View:
             box = self._box
             self._leave(box)
             await self._layers.ask_about([to], "move", view=self.id, to=to, box=box)
-            self._at = to
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
