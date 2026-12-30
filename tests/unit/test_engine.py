@@ -11,6 +11,7 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,9 +23,32 @@ from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.waiting import in_thread
 from minicomb.errors import MinicombError, SettingsError
+from minicomb.pipeline.checks import Checker, CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
 from tests.support.world import KEY, read_files, write_files
+
+
+class Named(Checker):
+    name = "named"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, True)
+
+    def at(self, folder):
+        return self
+
+
+@dataclass
+class Fits:
+    way: Callable[[int], int]
+    name: str = "fits"
+
+    async def judge(self, ws):
+        return CheckResult(self.name, self.way(10) == 20)
+
+    def at(self, folder):
+        return self
 
 
 class TooFewBirds(Reject):
@@ -802,3 +826,29 @@ class Size(Base):
     assert "a bug" in first.reason
     mine = checks("False")
     assert (await world.run_one(pipeline)).status == "done"
+
+
+async def test_a_check_may_inherit_from_the_protocol_of_checks(world):
+    @step
+    async def pipeline(ws):
+        return (await verify(ws, [Named()])).passed
+
+    item = await world.run_one(pipeline)
+    assert item.value is True, item.reason
+
+
+async def test_a_check_is_made_again_when_a_function_in_it_holds_another_value(world):
+    number = 2
+
+    @step
+    async def pipeline(ws):
+        report = await verify(ws, [Fits(times(number))])
+        if number == 2:
+            raise RuntimeError("a bug")
+        return report.passed
+
+    first = await world.run_one(pipeline)
+    assert "a bug" in first.reason
+    number = 3
+    item = await world.run_one(pipeline)
+    assert item.value is False, item
