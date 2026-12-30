@@ -350,7 +350,8 @@ class History:
         there = await in_thread(self._whole, commits, ())
         if not all(there):  # Only now, because it may start a machine.
             try:
-                there = await in_thread(self._whole, commits, await self._views.holds())
+                held = {*await self._views.holds()}  # A copy, because turns add to it meanwhile.
+                there = await in_thread(self._whole, commits, held)
             except SaveGone:
                 if self._home.reads_only:
                     raise
