@@ -96,10 +96,10 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         main(["show", "june", id, "--json"])
         versions = json.loads(capsys.readouterr().out)["versions"]
         assert [version["by"] for version in versions] == ["input", "command", "turn", "turn"]
+        here = [file.read_bytes() for file in (record.history(id) / "data").iterdir()]
+        assert (b"Rain.\n" in here) != provider.mounts, "with a machine for each item, `fetch` has to ask its save"
         pages = []
         for version in versions:
-            is_here = (record.history(id) / version["id"]).exists()
-            assert is_here != provider.mounts
             started, to = time.monotonic(), Path(f"{id}-{version['id'][:7]}")
             assert main(["fetch", "june", id, version["id"][:7], "--to", str(to)]) == 0
             page += f"{version['id'][:7]} fetched in {time.monotonic() - started:.1f} s\n"
