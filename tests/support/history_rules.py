@@ -237,6 +237,13 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     await view.close()
 
 
+async def test_a_view_cannot_be_of_a_folder_with_a_key_in_its_name(shared, tmp_path):
+    """W9 and S8: else every file that a turn makes there would have such a name in the commit."""
+    at = await commit_of(shared, {}, tmp_path)
+    with pytest.raises(FileProblem, match="its name holds a key"):
+        await shared.history.open(at, ViewSpec(folder=f"d-{KEY}"))
+
+
 async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path):
     """W2 and W3: programs like tar and cp take two names with the same inode for one file."""
     view = await shared.open(await commit_of(shared, D, tmp_path))

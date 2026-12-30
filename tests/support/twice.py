@@ -328,6 +328,7 @@ def as_files(files: Tree) -> list[real.File]:
 
 def compare_all_names(told: real.Committed, expected: model.Turn, open: Collection[str] = ()) -> None:
     """`open` are names that a turn may or may not say that it put back or left out."""
+    assert KEY not in str(told)
     for kind in ("changed", "added", "deleted"):
         compare_names(kind, getattr(told, kind), getattr(expected, kind))
     for kind in ("put_back", "left_out"):

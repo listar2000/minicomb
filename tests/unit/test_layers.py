@@ -622,7 +622,7 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     commits = [await history.begin(tmp_path / "given", new_id())]
     view = await history.open(commits[0], ViewSpec(writes=None))
     for number in range(5):
-        await view.exec(f"echo {number} > b; head -c 2000000 /dev/zero | tr '\\0' {number} > large")
+        await view.exec(f"echo {number} > b; head -c 2000000 /dev/zero | tr '\\0' {number} > large-file")
         commits.append((await view.commit(new_id())).commit)
     digests = [await history.digest(commit) for commit in commits]
     await history.close()
@@ -632,15 +632,16 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     assert all(await history.has(commits))
     assert len(start.running) == 1
     assert [await history.digest(commit) for commit in commits] == digests
-    assert (await history.read(commits[2], "large"))[:3] == b"111"
+    assert (await history.read(commits[2], "large-file"))[:3] == b"111"
     again = await history.open(commits[4], ViewSpec())
-    assert (await again.exec("cat b; tail -c 2 large")).stdout == "3\n33"
+    assert (await again.exec("cat b; tail -c 2 large-file")).stdout == "3\n33"
     await history.close()
+    start.keys = ["large-file"]
     history = start()  # The last save is still that of the machine with the old ones.
-    view = await history.open(commits[4], ViewSpec())
+    view = await history.open(commits[4], ViewSpec(writes=None))
     assert not history.views.machine.spec.saved
     await view.exec("touch c")
-    await view.commit(new_id())
+    assert [*await history.tree((await view.commit(new_id())).commit)] == ["a", "b", "large-file", "c"]
     await history.close()
     assert not start.running
     assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1]]

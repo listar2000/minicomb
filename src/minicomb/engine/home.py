@@ -325,6 +325,7 @@ class History:
         async def open() -> View:
             tree = await in_thread(self._store.tree, at)
             trees.check_folder(tree, spec.folder)
+            self._check([spec.folder])
             reading = {name: await self._reading(files) for name, files in spec.reading.items()}
             return await self._views.open(at, replace(spec, reading=reading))
 
