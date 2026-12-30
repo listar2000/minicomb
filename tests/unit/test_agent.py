@@ -1,6 +1,7 @@
 """Loops and chats: what the core suite does not reach."""
 
 import asyncio
+import os
 import re
 from contextlib import suppress
 
@@ -415,3 +416,168 @@ async def test_not_a_number_is_not_a_reply_in_json(world):
     world.llm("editor", ["NaN", "4"])
 
     assert (await world.run_one(pipeline)).value == 4
+
+
+# What nobody has repaired yet
+
+
+@pytest.mark.xfail(strict=True, reason="What a turn did in vain before it broke off is put back, and nobody tells it.")
+async def test_an_agent_hears_what_was_put_back_when_its_turn_broke_off(world):
+    @check
+    def long(ws):
+        if len(ws.read("page.md")) < 9:
+            yield "page.md is too short"
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", writes="page.md", until=[long])
+
+    def writer(turn):
+        tries = len(world.turns("writer"))
+        turn.write("page.md", "Herons." if tries < 3 else "Herons wade.")
+        if tries == 1:
+            turn.write("plan.md", "Mine now.")
+            raise TransientError("the service is overloaded")
+
+    world.agent("writer", writer)
+    item = await world.run_one(pipeline, {"plan.md": "One page."})
+
+    assert item.files["plan.md"] == "One page.", item.reason
+    assert any("again as they were: plan.md" in turn.message for turn in world.turns("writer"))
+
+
+@pytest.mark.xfail(strict=True, reason="A resumed loop forgets the problems of its last attempt, so it takes one more.")
+async def test_patience_counts_the_attempt_before_the_loop_was_cut_off(world):
+    @check
+    def short(ws):
+        yield "page.md is too long"
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[short], attempts=6, patience=2)
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Herons wade."))
+    await world.interrupt(pipeline, {"item": {}}, agent="writer", turn=2)
+    item = await world.run_one(pipeline)
+
+    assert item.reason == "writer left problems after attempt 2 of 6: page.md is too long"
+
+
+@pytest.mark.xfail(strict=True, reason="A resumed loop whose files pass returns no text, although the agent wrote one.")
+async def test_the_last_message_of_an_agent_outlives_a_loop_that_was_cut_off(world):
+    broken = True
+
+    @check
+    def online(ws):
+        if broken:
+            raise RuntimeError("the site does not answer")
+
+    @step
+    async def pipeline(ws):
+        return (await Agent("writer").work(ws, "Write page.md, and say which bird you chose.", until=[online])).text
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Herons wade.") or "The heron.")
+    await world.run_one(pipeline)
+    broken = False
+    item = await world.run_one(pipeline)
+
+    assert item.value == "The heron.", item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="S3: a `!` in what one check writes hides the evidence of another.")
+async def test_an_agent_finds_the_evidence_of_each_check_whatever_another_leaves_out(world):
+    @check(writes=["reports/", "!reports/links.txt"])
+    def spelling(ws):
+        ws.write("reports/spelling.txt", "Heron has one r.")
+        yield "read reports/spelling.txt"
+
+    @check(writes="reports/links.txt")
+    def links(ws):
+        ws.write("reports/links.txt", "Two are dead.")
+        yield "read reports/links.txt"
+
+    @step
+    async def pipeline(ws):
+        checks = [(spelling, links)]
+        await Agent("writer").work(ws, "Write page.md.", sees=[], writes="page.md", until=checks, attempts=2)
+
+    found = []
+
+    def writer(turn):
+        turn.write("page.md", "Herons wade.")
+        found.append([turn.exists(f"reports/{name}.txt") for name in ("spelling", "links")])
+
+    world.agent("writer", writer)
+    await world.run_one(pipeline)
+
+    assert found == [[False, False], [True, True]]
+
+
+@pytest.mark.xfail(strict=True, reason="The item fails with a `UnicodeEncodeError` instead of asking the agent again.")
+async def test_a_problem_can_name_a_file_whose_name_is_no_text(world):
+    @check
+    def named_well(ws):
+        for name in ws.files("page*"):
+            if name != "page.md":
+                yield f"{name} has to be page.md"
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=[named_well])
+
+    def writer(turn):
+        wrong = os.fsencode(turn.folder / "page") + b"\xe9.md"
+        if turn.number == 1:
+            os.close(os.open(wrong, os.O_CREAT))
+        else:
+            os.rename(wrong, turn.folder / "page.md")
+
+    world.agent("writer", writer)
+    item = await world.run_one(pipeline)
+
+    assert (item.status, len(world.turns("writer"))) == ("done", 2), item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="JSON that is nested too deeply raises `RecursionError` and does not go back.")
+async def test_a_reply_that_python_cannot_read_goes_back_like_any_other(world):
+    @step
+    async def pipeline(ws):
+        return await LLM("editor").ask("Which birds?", schema={"type": "array"})
+
+    world.llm("editor", ["[" * 100_000, "[]"])
+    item = await world.run_one(pipeline)
+
+    assert item.value == [], item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="`attempts=0` takes a turn, and `patience=-1` ends the loop after one attempt.")
+@pytest.mark.parametrize("numbers", [{"attempts": 0}, {"patience": -1}])
+async def test_a_number_that_cannot_work_is_an_error_before_the_agent_is_asked(world, numbers):
+    """The settings refuse such a number too."""
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", writes="page.md", **numbers)
+
+    world.agent("writer", [])
+    item = await world.run_one(pipeline)
+
+    assert item.status == "failed" and not world.turns("writer")
+
+
+@pytest.mark.xfail(strict=True, reason="`until=check` is refused with \"'Check' object is not iterable\".")
+async def test_a_check_that_is_not_in_a_list_is_an_error_that_says_what_to_change(world):
+    """`sees` and `writes` take one pattern or a list, so it is an easy slip."""
+
+    @check
+    def short(ws):
+        """Nothing is wrong."""
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.", until=short)
+
+    world.agent("writer", ["Done."])
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done" or "list" in item.reason

@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import threading
+import time
 
 import pytest
 
@@ -292,3 +293,73 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.value == 100, item.reason
+
+
+# What nobody has repaired yet
+
+
+@pytest.mark.xfail(strict=True, reason="`NaN` is not JSON, and Python finds it within every `maximum`, so it passes.")
+async def test_a_file_with_not_a_number_is_not_json(world):
+    limits = {"type": "object", "properties": {"score": {"type": "number", "maximum": 5}}}
+
+    assert not (await judged(world, json_matches("score.json", limits), {"score.json": '{"score": NaN}'})).passed
+
+
+@pytest.mark.xfail(strict=True, reason="The check finds nothing and passes, although it reads more than it says.")
+@pytest.mark.parametrize("look", [lambda ws: ws.at("drafts").files(), lambda ws: ws.files("drafts/*.md")])
+async def test_a_check_that_looks_into_a_folder_that_it_does_not_see_is_an_error(world, look):
+    @check(sees="page.md")
+    def no_drafts(ws):
+        for name in look(ws):
+            yield f"{name} is a draft"
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [no_drafts])
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade.", "drafts/one.md": "Herons."})
+
+    assert item.status == "failed" and "`sees`" in item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="The outer check hides the file, and the problem says that it is missing.")
+async def test_a_check_inside_another_that_sees_more_is_an_error_and_not_a_problem(world):
+    @check(sees="page.md")
+    def short(ws):
+        if len(ws.read("page.md")) > 99:
+            yield "page.md is too long"
+
+    @check(sees="outline.md")
+    async def good(ws):
+        for problem in (await verify(ws, [short])).problems:
+            yield problem
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [good])
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade.", "outline.md": "Birds."})
+
+    assert item.status == "failed" and "`sees`" in item.reason
+
+
+@pytest.mark.xfail(strict=True, reason="Nothing ends the thread of a `def` check, so no time limit counts, nor Ctrl-C.")
+async def test_a_check_that_hangs_does_not_hold_up_an_item_whose_time_is_over(world):
+    goes_on = threading.Event()
+
+    @check
+    def hangs(ws):
+        goes_on.wait(3)
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [hangs])
+
+    world.limits["item_timeout_s"] = 0.1
+    before = time.monotonic()
+    try:
+        item = await world.run_one(pipeline)
+    finally:
+        goes_on.set()
+
+    assert item.status == "failed" and time.monotonic() - before < 2
