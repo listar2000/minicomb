@@ -183,7 +183,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         state.apply(event)
         if resumed:
             print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
-        if event.kind == "provider_down":
+        if event.kind == "no_more_items":
             print(f"{duration(state.seconds(event.at)):>7}  {no_more(state)}", flush=True)
         item = state.items.get(event.item or "")
         if history:

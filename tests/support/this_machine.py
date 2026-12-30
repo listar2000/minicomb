@@ -14,20 +14,16 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from minicomb.engine import layers
-from minicomb.errors import FileProblem, SandboxEnded, SaveGone
-from minicomb.folders import copy_folder
-from minicomb.protocols import ExecResult, SandboxSpec, TurnEvent
+from minicomb.errors import SaveGone
+from minicomb.protocols import SandboxSpec, TurnEvent
 from tests.support import fakes
-from tests.support.box import Box
 
-COMMAND = 'IFS= read -rd "" command; eval "$command"'
 layers.QUIET_S = layers.SAVE_PAUSE = 0
 """Tests take a machine away right after a turn, and here a save holds nothing up."""
 SAVED = ("data", "commits", "safe.json")
@@ -57,7 +53,7 @@ class ThisMachine:
     async def create(self, spec: SandboxSpec) -> OneFolder:
         if spec.saved and not (self._folder / "saves" / spec.saved).exists():
             raise SaveGone(f"there is no save {spec.saved}")
-        sandbox = OneFolder(self._folder / uuid4().hex, self._folder / "saves", spec.env)
+        sandbox = OneFolder(self._folder / uuid4().hex, self._folder / "saves", spec)
         sandbox.place.mkdir(parents=True)
         if spec.saved:
             await _run("cp", "-a", f"{self._folder}/saves/{spec.saved}/.", str(sandbox.place))
@@ -74,125 +70,32 @@ class ThisMachine:
         await asyncio.to_thread(shutil.rmtree, self._folder / "saves" / saved, ignore_errors=True)
 
 
-class OneFolder:
+class OneFolder(fakes.FakeSandbox):
     """A sandbox whose `/mc` is a folder here, `place`."""
 
-    def __init__(self, folder: Path, saves: Path, env: Mapping[str, str]) -> None:
-        self.id = folder.name
+    names = ("mc",)
+
+    def __init__(self, folder: Path, saves: Path, spec: SandboxSpec) -> None:
+        super().__init__(spec, folder)
         self.place = folder / "mc"
-        self.stopped = False
         self._saves = saves
-        self._env = env
-        self._box = Box()
-
-    async def exec(
-        self,
-        command: str,
-        *,
-        cwd: str | None = None,
-        env: Mapping[str, str] | None = None,
-        stdin: str | None = None,
-        timeout_s: float | None = None,
-        on_output: Callable[[str], None] | None = None,
-    ) -> ExecResult:
-        self._check()
-        outputs = _Output(on_output), _Output(None)
-        process = None
-        try:
-            # All of its input is in a file. With a pipe, a start that is cancelled can wait for ever in Python 3.12.
-            with tempfile.TemporaryFile() as given:
-                given.write(f"{command.replace('/mc/', f'{self.place}/')}\0{stdin or ''}".encode())
-                given.seek(0)
-                process = await asyncio.create_subprocess_exec(
-                    *self._box.join(Path(cwd or "/"), "bash", "-c", COMMAND),
-                    env={"PATH": os.environ["PATH"], "HOME": "/root", **self._env, **(env or {})},
-                    stdin=given,
-                    stdout=outputs[0].end,
-                    stderr=outputs[1].end,
-                )
-            async with asyncio.timeout(timeout_s):
-                while process.returncode is None:
-                    await asyncio.sleep(0.002)
-        finally:
-            if process and process.returncode is None:
-                process.kill()
-            texts = [output.close() for output in outputs]
-        self._check()
-        code = process.returncode
-        return ExecResult(code if code >= 0 else 128 - code, *texts)
-
-    async def upload(self, source: Path, target: str) -> None:
-        self._check()
-        place = self._at(target)
-        shutil.rmtree(place, ignore_errors=True)
-        place.mkdir(parents=True)
-        await asyncio.to_thread(copy_folder, source, place)
-
-    async def download(self, source: str, target: Path) -> None:
-        self._check()
-        if not self._at(source).is_dir():
-            raise FileProblem(f"the sandbox has no folder {source}")
-        await asyncio.to_thread(copy_folder, self._at(source), target)
 
     async def save(self, folder: str, keep_s: float) -> str:
-        self._check()
+        self._check_running()
         saved = uuid4().hex
         (self._saves / saved).mkdir(parents=True)
         # While it copies, commits come and go. A real save is of one moment, and so better than this.
-        there = [str(self._at(folder) / name) for name in SAVED if (self._at(folder) / name).exists()]
+        there = [str(self._local(folder) / name) for name in SAVED if (self._local(folder) / name).exists()]
         await _run("cp", "-a", *there, str(self._saves / saved))
-        self._check()
+        self._check_running()
         return saved
 
     async def restart(self) -> None:
         raise NotImplementedError("its provider has `mounts`")
 
-    async def stop(self) -> None:
-        self.lose()
-        await asyncio.to_thread(shutil.rmtree, self.place.parent, ignore_errors=True)
-
-    def lose(self) -> None:
-        """End it without a warning, as a platform may."""
-        self.stopped = True
-        self._box.end()
-
-    def _at(self, folder: str) -> Path:
-        assert folder == "/mc" or folder.startswith("/mc/")
-        return self.place / folder[len("/mc/") :]
-
-    def _check(self) -> None:
-        if self.stopped:
-            raise SandboxEnded("the machine has ended")
-
-
-class _Output:
-    """What a command writes to `end`. It has all of it once the command has ended, although what the command left
-    running may hold `end` open."""
-
-    def __init__(self, receive: Callable[[str], None] | None) -> None:
-        self._from, self.end = os.pipe()
-        os.set_blocking(self._from, False)
-        self._receive = receive
-        self._pieces: list[bytes] = []
-        self._loop = asyncio.get_running_loop()
-        self._loop.add_reader(self._from, self._read)
-
-    def _read(self) -> bool:
-        with contextlib.suppress(BlockingIOError):
-            if piece := os.read(self._from, 1 << 16):
-                self._pieces.append(piece)
-                if self._receive:
-                    self._receive(piece.decode(errors="replace"))
-                return True
-        return False
-
-    def close(self) -> str:
-        while self._read():
-            pass
-        self._loop.remove_reader(self._from)
-        os.close(self._from)
-        os.close(self.end)
-        return b"".join(self._pieces).decode(errors="replace")
+    def _cut_off(self, command: asyncio.subprocess.Process) -> None:
+        """End only this command, because the turns of others run here too."""
+        fakes.kill(command)
 
 
 async def _run(*command: str) -> None:
@@ -216,6 +119,13 @@ class WorldMachines(ThisMachine):
             raise self._world.sandbox_errors.pop(0)
         sandbox = await super().create(spec)
         self._world.sandboxes.append(sandbox)
+        save = sandbox.save
+
+        async def save_when_allowed(folder: str, keep_s: float) -> str:
+            await self._world.may_save.wait()
+            return await save(folder, keep_s)
+
+        sandbox.save = save_when_allowed
         return sandbox
 
 

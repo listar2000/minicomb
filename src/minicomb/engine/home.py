@@ -12,7 +12,7 @@ import posixpath
 import shutil
 import stat
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -44,7 +44,6 @@ class Kind(Protocol):
         spec: Callable[[str], SandboxSpec],
         saved: str | None,
         on_machine: Callable[[str, bool], None],
-        on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, float], None],
     ) -> Views: ...
 
@@ -350,7 +349,8 @@ class History:
         there = await in_thread(self._whole, commits, ())
         if not all(there):  # Only now, because it may start a machine.
             try:
-                there = await in_thread(self._whole, commits, await self._views.holds())
+                held = {*await self._views.holds()}  # A copy, because turns add to it meanwhile.
+                there = await in_thread(self._whole, commits, held)
             except SaveGone:
                 if self._home.reads_only:
                     raise

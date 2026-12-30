@@ -6,20 +6,24 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from minicomb.engine.kept import Kept, Machine
+
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "run_started",  # pipeline: str, only: list[str] that `--only` named, and items and changed: see `Plan`
+    "run_started",  # pipeline: str, only, again and redo: list[str], as given, and items and changed: see `Plan`
     "item_started",  # it comes again when the item starts again after `machine_lost`
-    "machine_starting",  # save: str | None, the one that it starts from; without `mounts`, each turn has a machine
-    "machine_started",  # error: str | None, why it did not start; it comes once after each `machine_starting`
-    "machine_saved",  # save: str, seconds: float, how long it took; what the machine had to do then may have waited
+    "machine_runs",  # id: str, of a sandbox, use: str and options, of its provider
+    "machine_stopped",  # id: str
+    "machine_saved",  # save: str, use: str and options, of the provider that has it, until: float, when it expires, and
+    # seconds: float, how long it took; what the machine had to do then may have waited
     "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
-    "calls_gone",  # count: int, of the finished calls and turns that the last save did not have, so they are made again
+    "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and turns
+    # that need them, so they are made again
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
     "call_reused",  # name: str
-    "call_saved",  # folder: str, its name in `calls/`, in place of the one that the same call had before
+    "call_saved",  # the fields of `kept.SavedCall`, in place of the one with the same folder
     "committed",  # the fields of `history.Committed`, where changed, added, deleted, put_back and left_out each have a
     # count: int and the first: list[str] of the names. An item begins with one that has no parent. Then there is one
     # for what became of the files in a turn, a command, a check or a step, and one for each commit of the pipeline's
@@ -40,8 +44,9 @@ type EventKind = Literal[
     "retry_ended",
     "usage",  # agent and model: str, whose turn or trials it was, input_tokens, output_tokens, cache_read_tokens and
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
-    "item_ended",  # status: Status, reason: str | None
-    "provider_down",  # provider, model and error: str; the provider answers nobody, so no more items start
+    "item_ended",  # status: Status, reason: str | None, problems: list[str], value, as `readable` gives it, and input:
+    # str | None, a hash of the folder that it started from
+    "no_more_items",  # error: str, why several items in a row failed, so no more start
     "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
     "run_ended",
 ]
@@ -158,16 +163,15 @@ class ItemState(Spent):
     """In all loops, over all runs."""
     reason: str | None = None
     """Why the item was rejected or failed."""
+    ended: Mapping[str, Any] = field(default_factory=dict)
+    """What `item_ended` said, unless it runs again since then."""
+    kept: Kept = field(default_factory=Kept)
     reused: int = 0
     """The saved calls it reused."""
     started_at: float | None = None
     ended_at: float | None = None
     earlier_s: float = 0
     """How long it ran in the earlier runs of the record."""
-    starting: int = 0
-    """How many machines are being started for it now."""
-    from_save: bool = False
-    """Whether the last of these starts from a save, after a loss or in a later run."""
     machines_lost: int = 0
     """How often it started again in this run, because its machine had ended."""
     last_at: float | None = None
@@ -203,19 +207,14 @@ class ItemState(Spent):
         data = event.data
         call = event.step, event.call
         turn = *call, event.turn
+        self.kept.apply(event.kind, event.step, data)
         match event.kind:
             case "item_started":
                 self.status = "running"
                 self.started_at = self.started_at or event.at
                 self.steps.clear()  # What went on before its machine was lost.
-                self.starting = 0
                 self._problems.clear()
                 self._forget()
-            case "machine_starting":
-                self.starting += 1
-                self.from_save = bool(data["save"])
-            case "machine_started":
-                self.starting = max(self.starting - 1, 0)
             case "machine_lost":
                 self.machines_lost += 1
             case "step_started":
@@ -272,6 +271,7 @@ class ItemState(Spent):
             case "item_ended":
                 self.status = data["status"]
                 self.reason = data["reason"]
+                self.ended = data
                 self.ended_at = event.at
                 self.steps.clear()
                 self._problems.clear()
@@ -330,9 +330,8 @@ class RunState:
     """That of the last run."""
     started_at: float | None = None
     ended_at: float | None = None
-    provider_down: Mapping[str, str] | None = None
-    """The `provider` that answered nobody any more, the `model` that was asked, and the `error`. No more items of the
-    last run started after that."""
+    no_more: str | None = None
+    """Why the last items failed, if no more items of the last run started after that."""
     models: dict[str, list[str]] = field(default_factory=dict)
     """The agents, LLMs and solvers that worked with each model, over all runs."""
     without_price: list[str] = field(default_factory=list)
@@ -371,11 +370,14 @@ class RunState:
                 self.plan = Plan(event.data["items"], event.data.get("changed", []), replaced)
                 self.started_at = event.at
                 self.ended_at = None
-                self.provider_down = None
+                self.no_more = None
                 self._stopped_at = {}
+                again, redo = event.data.get("again", ()), event.data.get("redo", ())
+                for item in filter(None, map(self.items.get, event.data["items"])):
+                    item.kept.restart(item.status == "rejected" and "rejected" in again, redo)
                 self._set_waiting([*self._running(), *event.data["items"]], self._last_at)
-            case "provider_down":
-                self.provider_down = event.data
+            case "no_more_items":
+                self.no_more = event.data["error"]
             case "run_stopping":
                 self._stopped_at = {id: self.items[id].place for id in self._running()}
             case "run_ended":
@@ -396,6 +398,11 @@ class RunState:
                         self.without_price.append(model)
         self._last_at = event.at
 
+    @property
+    def machines(self) -> dict[str, dict[str, Machine]]:
+        """The sandboxes of each item that nobody has stopped."""
+        return {id: item.kept.machines for id, item in self.items.items() if item.kept.machines}
+
     def _running(self) -> list[str]:
         return [id for id, item in self.items.items() if item.status == "running"]
 
@@ -407,6 +414,7 @@ class RunState:
                 earlier_s=old.seconds(at),
                 checks=old.checks,
                 attempts_used=old.attempts_used,
+                kept=old.kept,
             )
             self.items[id].add(old)
 

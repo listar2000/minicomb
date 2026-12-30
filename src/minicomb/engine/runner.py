@@ -5,20 +5,20 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import re
 import sys
+from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
 from minicomb.engine.call import Run, unwrapped
-from minicomb.engine.events import Event, Plan, RunState
+from minicomb.engine.events import Event, ItemState, Plan, RunState
 from minicomb.engine.item import hash_of, run_item, stop_left_machines
 from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.preflight import check_settings
-from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter
+from minicomb.engine.record import Command, Record, RecordWriter
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.starts import Starts
 from minicomb.engine.step import Step
 from minicomb.engine.waiting import in_thread
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
@@ -63,8 +63,9 @@ async def check_run(
     else:
         record = RecordWriter(out, Secrets(()))
         record.check(pipeline.name)
-        plan = _plan(record, folders, again, _items_that_called(redo, out))
-        _check_saves(record, plan.items, settings)
+        state = _state(out, redo)
+        plan = _plan(state, folders, again, redo)
+        _check_saves(state, plan.items, settings)
     if plan.items:
         await check_settings(plugins)
     return plan
@@ -79,50 +80,56 @@ def items_to_run(
     redo: Collection[str] = (),
 ) -> list[str]:
     """The IDs of the items that `run_pipeline` would run. It takes the same arguments."""
-    record = RecordWriter(out, Secrets(()))
-    redone = _items_that_called(redo, out)
-    chosen = [id for id in _item_folders(items) if not only or id in only]
-    return [id for id in chosen if _has_to_run(record.item(id), again, redone)]
+    state = _state(out, redo)
+    return [id for id in _item_folders(items) if (not only or id in only) and _has_to_run(state, id, again, redo)]
 
 
 def _plan(
-    record: RecordWriter,
+    state: RunState,
     folders: Mapping[str, Path | None],
     again: Collection[Literal["rejected", "failed"]],
-    redone: Collection[str],
+    redo: Collection[str],
 ) -> Plan:
     plan = Plan()
     for id, folder in folders.items():
-        item = record.item(id)
-        if _has_to_run(item, again, redone):
+        if _has_to_run(state, id, again, redo):
             plan.items.append(id)
-        elif folder and _is_changed(item, folder):
+        elif folder and _is_changed(state.items[id], folder):
             plan.changed.append(id)
+    # Those that failed go last, because they may do it again, and then no more start.
+    plan.items.sort(key=lambda id: id in state.items and state.items[id].status == "failed")
     return plan
 
 
-def _is_changed(item: ItemWriter, folder: Path) -> bool:
+def _is_changed(item: ItemState, folder: Path) -> bool:
     """Whether an item that has ended started from something else than what is in its folder now."""
     try:
-        return item.input() not in (None, hash_of(folder))
+        return item.ended["input"] not in (None, hash_of(folder))
     except MinicombError:  # It could be read then.
         return True
 
 
-def _check_saves(record: RecordWriter, items: Iterable[str], settings: Settings) -> None:
+def _check_saves(state: RunState, items: Iterable[str], settings: Settings) -> None:
     """Raise `SettingsError` when another sandbox provider has the files of an item that is about to run."""
     use = settings.sandbox(DEFAULT).use
     for id in items:
-        if (save := record.item(id).save) and save.machine.use != use:
+        if id in state.items and (save := state.items[id].kept.save) and save.machine.use != use:
             raise SettingsError(
                 f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says `{use}` now; go on with "
                 f'`use = "{save.machine.use}"`, or choose another --out to start from nothing'
             )
 
 
-def _has_to_run(item: ItemWriter, again: Collection[Literal["rejected", "failed"]], redone: Collection[str]) -> bool:
-    status = item.status()
-    return status is None or status in again or item.id in redone
+def _has_to_run(
+    state: RunState, id: str, again: Collection[Literal["rejected", "failed"]], redo: Collection[str]
+) -> bool:
+    item = state.items.get(id)
+    return not item or not item.ended or item.status in again or not item.kept.steps.isdisjoint(redo)
+
+
+_ALIKE = 3
+"""After so many items in a row that failed for the same reason, no more start. A service may answer nobody any more, or
+the pipeline has a bug, and each further item would cost time and money only to fail in the same way."""
 
 
 async def run_pipeline(
@@ -140,7 +147,7 @@ async def run_pipeline(
     """Run `pipeline` once for each folder in `items` and keep the record in `out`. See docs/record.md for resuming.
 
     `items` None gives one item named `item` with an empty workspace. The folders in `items` are never changed.
-    One item's rejection or failure does not stop the others. When a provider answers nobody any more, no more items
+    One item's rejection or failure does not stop the others. When several in a row fail in the same way, no more items
     start, and those that did not are left for the next run. An item that already ended keeps its status, unless
     `again` names that status. `redo` names steps whose saved calls are not reused; an item that called one runs again
     however it ended. `command` is what someone typed to start this, and the record keeps it.
@@ -153,34 +160,33 @@ async def run_pipeline(
     record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only, out)
-    redone = await in_thread(_items_that_called, redo, out)
     keys = [key_of(provider) for provider in settings.providers.values()]
     record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
-    if chosen := await in_thread(partial(items_to_run, items, out, only=only, again=again, redo=redo)):
-        _check_saves(RecordWriter(out, Secrets(())), chosen, settings)
+    before = await in_thread(_state, out, redo)
+    if chosen := [id for id in folders if _has_to_run(before, id, again, redo)]:
+        _check_saves(before, chosen, settings)
         await check_settings(plugins)
     run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
 
-    def make_ready() -> Plan:
-        """What to run, after forgetting what it should not reuse."""
-        plan = _plan(record, folders, again, redone)
-        for id in plan.items:
-            item = record.item(id)
-            item.restart(forgive=item.status() == "rejected" and "rejected" in again, redo=redo)
-        return plan
-
     async def run_items(chosen: Sequence[str]) -> None:
-        starts = Starts(run, len(chosen))
+        left, last = {*chosen}, deque[str](maxlen=_ALIKE)
 
         async def run_one(id: str) -> None:
             async with at_once:
-                if await starts.another():
-                    await run_item(run, id, pipeline, folders[id], starts)
+                left.discard(id)
+                if record.state.no_more:
+                    return
+                await run_item(run, id, pipeline, folders[id])
+                item = record.state.items[id]
+                # Without its numbers, such as the time until a service answers again.
+                last.append(re.sub(r"\d+", "", item.reason or "") if item.status == "failed" else "")
+                if left and last.count(last[-1]) == _ALIKE and last[-1] and not record.state.no_more:
+                    run.publish("no_more_items", error=item.reason)
 
         async with asyncio.TaskGroup() as group:
-            left = Record(record.path).machines()
-            tasks = [group.create_task(stop_left_machines(run, record.item(id))) for id in left]
+            held = [id for id, item in record.state.items.items() if item.kept.machines]
+            tasks = [group.create_task(stop_left_machines(run, record.item(id))) for id in held]
             tasks += [group.create_task(run_one(id)) for id in chosen]
             try:
                 if tasks:
@@ -192,9 +198,12 @@ async def run_pipeline(
     try:
         await in_thread(record.open, pipeline.name)
         await in_thread(record.describe, pipeline.name, settings, folders, command)
-        plan = await in_thread(make_ready)
-        run.publish("run_started", pipeline=pipeline.name, items=plan.items, only=list(only), changed=plan.changed)
+        plan = await in_thread(_plan, record.state, folders, again, redo)
+        chose: dict[str, Any] = {"only": [*only], "again": [*again], "redo": [*redo]}
+        run.publish("run_started", pipeline=pipeline.name, items=plan.items, changed=plan.changed, **chose)
         try:
+            for id in plan.items:
+                await in_thread(record.item(id).clear)
             await run_items(plan.items)
         except ExceptionGroup as group:
             raise unwrapped(group) from group
@@ -263,20 +272,15 @@ def _item_folders(items: Path | None) -> dict[str, Path | None]:
     return {folder.name: folder.absolute() for folder in folders}
 
 
-def _items_that_called(steps: Collection[str], out: Path) -> set[str]:
-    """The items in the record that called one of `steps`. Raise `SettingsError` for a step that none called."""
-    if not steps:
-        return set()
-    called: dict[str, set[str]] = {}
-    for event in Record(out).events():
-        if event.kind == "step_started" and event.step and event.item:
-            name = event.step.rpartition("/")[2].partition("#")[0]
-            called.setdefault(name, set()).add(event.item)
-    if unknown := [name for name in steps if name not in called]:
+def _state(out: Path, redo: Collection[str]) -> RunState:
+    """That of the record in `out`. Raise `SettingsError` for a step in `redo` that no item called."""
+    state = Record(out).state()
+    called = sorted(set().union(*(item.kept.steps for item in state.items.values())))
+    if unknown := [name for name in redo if name not in called]:
         raise SettingsError(
             f"no item in {out} has called {', '.join(unknown)}; they called {', '.join(called) or 'none'}"
         )
-    return set().union(*(called[name] for name in steps))
+    return state
 
 
 def _import_file(path: Path) -> Any:

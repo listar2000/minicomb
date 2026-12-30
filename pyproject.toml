@@ -17,7 +17,7 @@ harbor = ["harbor[modal]>=0.31"]
 minicomb = "minicomb.cli:entry"
 
 [dependency-groups]
-dev = ["pre-commit>=4.7", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "ruff>=0.17", "ty>=1.5"]
+dev = ["pre-commit>=4.7", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "pytest-xdist>=3.9", "ruff>=0.17", "ty>=1.5"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -51,7 +51,7 @@ ignore = ["ASYNC240"]  # It refuses every use of the disk, also a quick one. A r
 "contextlib.chdir".msg = "The current folder belongs to the whole process, so this moves every other item. Pass a path."
 
 [tool.ty.src]
-include = ["src", "scripts"]
+include = ["src"]
 
 [tool.ty.rules]
 missing-type-argument = "error"

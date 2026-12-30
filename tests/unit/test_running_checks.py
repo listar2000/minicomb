@@ -5,7 +5,6 @@ import functools
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 
@@ -428,6 +427,7 @@ from minicomb import check, step, verify
 @check
 def hangs(ws):
     time.sleep(15)
+    open("ended", "w")
 
 @step
 async def pipeline(ws):
@@ -436,10 +436,9 @@ async def pipeline(ws):
     entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
     command = [*entry, "run", "pipeline.py:pipeline", "items", "--out", "out"]
 
-    before = time.monotonic()
     ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
 
-    assert "1 failed" in ran.stdout and time.monotonic() - before < 10, ran
+    assert "1 failed" in ran.stdout and not (tmp_path / "ended").exists(), ran
 
 
 async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):

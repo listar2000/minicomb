@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import copy_context
 from dataclasses import replace
 from functools import partial
@@ -101,15 +101,15 @@ class Layers:
         spec: Callable[[str], SandboxSpec],
         saved: str | None,
         on_machine: Callable[[str, bool], None],
-        on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, float], None],
     ) -> None:
         self.home = home
         self._provider = provider
         self._spec = spec
         self._saved = saved
+        self._noted, self._settings = home.store.folder / "settings", ""
+        """Where the last save is noted with the settings of its machine, and those of the machine that runs."""
         self._on_machine = on_machine
-        self._on_start = on_start
         self._on_saved = on_saved
         self._context = copy_context()
         """Starting and saving the machine concern the whole item, and not the call that happens to need it."""
@@ -194,16 +194,18 @@ class Layers:
         self._save_soon()
 
     def _unknown(self, commits: Collection[CommitId]) -> tuple[dict[CommitId, str], dict[str, File]]:
-        """What the machine does not have of these commits and of those that they came from, and the files whose
-        contents are here, by their hashes. The other contents were made in views, so the machine has them."""
-        store, waiting = self.home.store, [*commits]
+        """What the machine does not have of these commits and of those that they came from, the oldest first, and the
+        files whose contents are here, by their hashes. The other contents were made in views, so the machine has
+        them."""
+        store = self.home.store
         new, contents = dict[CommitId, str](), dict[str, File]()
-        while waiting:
-            if (id := waiting.pop()) not in self._commits and id not in new:
-                new[id] = store.commit(id)
-                parent, changed = store.read(id)
-                waiting += [parent] if parent else []
+        for commit in commits:
+            line, at = list[CommitId](), commit
+            while at and at not in self._commits and at not in new:
+                line.append(at)
+                at, changed = store.read(at)
                 contents |= {file.hash: file for file in changed.values() if file and store.place(file.hash).exists()}
+            new |= {id: store.commit(id) for id in reversed(line)}
         return new, contents
 
     async def _give(self, machine: _Machine, commits: Mapping[CommitId, str], contents: Mapping[str, File]) -> None:
@@ -255,12 +257,12 @@ class Layers:
     async def _ready(self) -> _Machine:
         """A machine with what the save has, if there is one. If it ends on the way, this starts again with another one,
         because nobody has worked on it yet."""
-        spec, noted = self._spec("default"), self.home.store.folder / "settings"
-        settings = await in_thread(_settings_of, spec)
+        spec = self._spec("default")
+        self._settings = await in_thread(_settings_of, spec)
         if self._saved:
             try:
                 machine, safe = await self._new_machine(spec, self._saved)
-                if self.home.reads_only or noted.read_text() == settings:
+                if self.home.reads_only or self._noted.read_text() == self._saved + self._settings:
                     self._commits, self._safe = {*safe}, safe
                     return machine
                 try:  # The history goes on with a machine that has the new ones (F9).
@@ -273,9 +275,7 @@ class Layers:
                 if self.home.reads_only:
                     raise
             self._saved = None
-        machine, _ = await self._new_machine(spec, None)
-        await in_thread(noted.write_text, settings)
-        return machine
+        return (await self._new_machine(spec, None))[0]
 
     def _files_of(self, commits: Collection[CommitId]) -> list[File]:
         store = self.home.store
@@ -284,15 +284,14 @@ class Layers:
     async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, list[CommitId]]:
         """A machine that is ready, and the commits that it has."""
         try:
-            with self._on_start(saved):
-                sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
-                self._on_machine(sandbox.id, True)
-                machine = _Machine(sandbox)
-                try:
-                    return machine, await machine.prepare()
-                except BaseException:
-                    await to_the_end(self._stop(machine))
-                    raise
+            sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
+            self._on_machine(sandbox.id, True)
+            machine = _Machine(sandbox)
+            try:
+                return machine, await machine.prepare()
+            except BaseException:
+                await to_the_end(self._stop(machine))
+                raise
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
 
@@ -330,8 +329,9 @@ class Layers:
                     self._is_saved = False
                     return
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
-                older, self._saved, self._safe = self._saved, saved, safe
+                self._noted.write_text(saved + self._settings)  # Before the record names it, so that both fit (F9).
                 self._on_saved(saved, seconds)
+                older, self._saved, self._safe = self._saved, saved, safe
                 if older:
                     with suppress(MinicombError):  # It ends by itself after KEPT_S.
                         await self._provider.forget(older)

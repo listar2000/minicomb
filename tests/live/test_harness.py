@@ -14,7 +14,6 @@ import pytest
 
 from minicomb import Agent, step
 from minicomb.engine.plugins import setup_of
-from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.errors import MinicombError, TransientError
 from minicomb.pipeline.harness import HarnessChat, TimeIsUp
@@ -202,9 +201,9 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     )
     state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)
 
-    item = open_record(tmp_path / "record").item("door")
-    assert item.workspace.read("note.txt").strip() == "The door is blue."
-    assert item.workspace.read("word.txt").strip().lower() == "heron"
-    assert "curl: (" in item.workspace.read("page.txt"), "the sandbox has no other network"
+    made = tmp_path / "record/results/door"
+    assert (made / "note.txt").read_text().strip() == "The door is blue."
+    assert (made / "word.txt").read_text().strip().lower() == "heron"
+    assert "curl: (" in (made / "page.txt").read_text(), "the sandbox has no other network"
     assert state.tokens > 0
     assert state.cost_usd > 0 or name == OWN

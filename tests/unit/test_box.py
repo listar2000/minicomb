@@ -103,7 +103,7 @@ async def test_a_command_ends_although_a_program_that_it_left_behind_holds_its_o
 
 
 def test_pytest_itself_is_in_a_box():
-    assert os.getppid() == 1, "the first process of the box started it"
+    assert os.readlink("/proc/self/ns/pid") != os.environ[box.OUTSIDE]
 
 
 def test_a_run_that_dies_when_a_turn_ends_leaves_nothing_and_ends_nothing_else(tmp_path, outside):

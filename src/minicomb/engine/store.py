@@ -90,18 +90,19 @@ class Store:
 
     def tree(self, id: CommitId | None) -> Tree:
         """All files of a commit."""
-        waiting, at, tree = [], id, None
-        while at and (tree := _trees.get((self.folder, at))) is None:
-            at, changed = self.read(at)
-            waiting.append(changed)
-        if waiting:
-            files: dict[str, File | None] = {**(tree or {})}
-            for changed in reversed(waiting):
-                files.update(changed)
-            tree = {name: file for name, file in files.items() if file}
-        if not id or tree is None:
+        if not id:
             return {}
-        with _trees_lock:
+        with _trees_lock:  # Only one is made at a time, because an unfinished one needs memory too.
+            waiting, at = [], id
+            while at and (self.folder, at) not in _trees:
+                at, changed = self.read(at)
+                waiting.append(changed)
+            tree = _trees[self.folder, at] if at else {}
+            if waiting:
+                files: dict[str, File | None] = {**tree}
+                for changed in reversed(waiting):
+                    files.update(changed)
+                tree = {name: file for name, file in files.items() if file}
             _trees.pop((self.folder, id), None)
             _trees[self.folder, id] = tree  # The last one is the one used last.
             while len(_trees) > 1 and sum(map(len, _trees.values())) > _MOST_LISTED:

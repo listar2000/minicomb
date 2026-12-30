@@ -16,14 +16,11 @@ comments. See docs/dev/writing.md.
 
 ## How it was checked
 
-<!-- The commands you ran and what came out. Say what you did not run. Take the numbers of core tests from
-`uv run python scripts/progress.py --against origin/main`. -->
+<!-- The commands you ran and what came out. Say what you did not run. -->
 
 | Command | Result |
 | --- | --- |
 |  |  |
-
-Core tests that pass: _ of _ before, _ of _ after.
 
 ## Left out or unsure
 

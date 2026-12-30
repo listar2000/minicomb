@@ -29,10 +29,11 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 
@@ -50,15 +51,14 @@ from minicomb.settings import (
     Settings,
     TrialSettings,
 )
-from tests.support import fakes
+from tests.support import fakes, this_machine
 from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, TrialRun, play
 
-if TYPE_CHECKING:
-    from tests.support.machine import FakeMachine
-    from tests.support.this_machine import OneFolder
-
-on_fakes = pytest.mark.parametrize("world", ["copies", "machine"], indirect=True)
+on_fakes = pytest.mark.parametrize("world", ["copies"], indirect=True)
 """For a test that is not about the history and needs something that only the fake sandbox has."""
+
+only_layers = pytest.mark.parametrize("world", ["layers"] if this_machine.is_ready() else [], indirect=True)
+"""For a test about a machine that can get lost while a save is on its way."""
 
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
@@ -82,6 +82,12 @@ class Outcome:
     """The text of every file that the loop which ended the item had."""
 
 
+def add_event(out: Path, kind: str, **data: object) -> None:
+    """As a run writes it for the item `item`."""
+    with (out / "events.jsonl").open("a") as events:
+        events.write(json.dumps({"kind": kind, "at": time.time(), "item": "item", "data": data}) + "\n")
+
+
 class World:
     """Scripts for everything outside minicomb, and a count of what was asked of it."""
 
@@ -90,13 +96,12 @@ class World:
         self.out = folder / "record"
         self.items = folder / "items"
         self.history = "copies"
-        """`machine` if whoever made this world has put `tests.support.machine` in place, and `layers` if its items are
-        to have real machines, which only a computer that nobody needs afterwards can be."""
+        """`layers` if its items are to have real machines, which only a computer that nobody needs afterwards has."""
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
         self.arguments: dict[str, Any] = {}
         """The settings' `pipeline` table."""
-        self.sandboxes: list[FakeSandbox | OneFolder] = []
+        self.sandboxes: list[FakeSandbox] = []
         """Every sandbox created so far."""
         self.sandbox_errors: list[Exception] = []
         """Raised, one for each, by the next sandboxes to be created."""
@@ -107,8 +112,6 @@ class World:
         """What the last run returned."""
         self.endpoints: list[FakeEndpoint] = []
         """Every endpoint made so far."""
-        self.machines: list[FakeMachine] = []
-        """Every machine so far, if this world keeps the histories on machines."""
         self.may_save = asyncio.Event()
         """While a test has cleared it, no machine gets a save finished."""
         self.may_save.set()
@@ -230,8 +233,6 @@ class World:
         """End every sandbox without a warning, as a platform may, and with them the machines that hold histories.
 
         A script that calls this should return, so that minicomb finds out."""
-        for machine in self.machines:
-            machine.lose()
         for sandbox in self.sandboxes:
             sandbox.lose()
         self.may_save.set()

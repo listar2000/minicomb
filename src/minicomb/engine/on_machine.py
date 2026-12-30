@@ -183,7 +183,7 @@ def name_safe() -> dict[str, Any]:
 def take(commits: Mapping[str, str], blobs: Sequence[str], uploaded: str | None) -> dict[str, Any]:
     """Take commits that were made elsewhere, as `Store.add` does. Those of their contents that are not here yet are in
     `blobs`, or in the folder `uploaded` of `/mc/uploads`. Only one upload is on its way at a time."""
-    with MC.work() as work:
+    with MC.work() as work, contextlib.suppress(FileNotFoundError):  # An earlier try may have ended meanwhile.
         for number, content in enumerate(blobs):
             (work / str(number)).write_bytes(base64.b64decode(content))
         for path in [*_paths(str(work)), *(_paths(f"{UPLOADS}/{uploaded}") if uploaded else [])]:
@@ -295,7 +295,9 @@ def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> 
     before = trees.inside(MC.tree(now["at"]), now["folder"])
     shown = _shown(before, now)
     made, others, gone = _changes(up, shown)
-    kept = {name for name in made if covers(writes, name)}
+    # What stays beside the commit may change again, and a kept content must not.
+    fitting = trees.sort_turn(before, shown, writes, {name: File(name, 0, "") for name in made}, ()).files
+    kept = {name for name in made if name in fitting and covers(writes, name)}
     left = {name: file for name, file in shown.items() if name not in gone}
     for name in made - kept:  # Of what only this view has, nobody needs to know the content.
         left[name] = File(name, *(content_of(Path(up, name)) if name in shown else (0, "")))

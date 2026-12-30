@@ -11,7 +11,7 @@ import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from contextlib import AbstractContextManager, suppress
+from contextlib import suppress
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -38,14 +38,12 @@ class Copies:
         spec: Callable[[str], SandboxSpec],
         saved: str | None,
         on_machine: Callable[[str, bool], None],
-        on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, float], None],
     ) -> None:
         self.home = home
         self._provider = provider
         self._spec = spec
         self._on_machine = on_machine
-        self._on_start = on_start
         self._views: set[_View] = set()
 
     async def holds(self) -> Collection[CommitId]:
@@ -61,8 +59,7 @@ class Copies:
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
         try:
-            with self._on_start(None):
-                sandbox = await self.home.repeat(lambda: self._provider.create(self._spec(spec.sandbox)))
+            sandbox = await self.home.repeat(lambda: self._provider.create(self._spec(spec.sandbox)))
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
             raise SettingsError(f"sandbox.{spec.sandbox}: `build` does not build: {problem.reason}") from problem
         self._on_machine(sandbox.id, True)
@@ -190,8 +187,6 @@ class _View:
 
     async def move(self, to: CommitId) -> None:
         async with self._lock:
-            if self._has_begun:
-                await self._end_turn(trees.new_id())  # Nobody asks for this commit, only for what lies beside it.
             await self._show(to)
 
     async def close(self) -> None:

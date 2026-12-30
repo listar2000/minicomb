@@ -134,6 +134,7 @@ async def test_signs_of_life_give_a_model_time_to_think_but_not_forever(monkeypa
         ({"body": "{}", "kind": JSON, "status": 409}, True, "409"),
         ({"body": "{}", "kind": JSON, "status": 402}, False, "402"),
         ({"body": "{}", "kind": JSON, "status": 402, "headers": "Retry-After: 5\r\n"}, True, "402"),
+        ({"body": "{}", "kind": JSON, "status": 429, "headers": "Retry-After: 7194\r\n"}, False, "back in 1:59:54"),
         (
             {
                 "body": '{"error": {"message": "Provider returned error", "metadata": {"raw": "no such tool"}}}',
@@ -151,54 +152,6 @@ async def test_only_a_fault_that_may_go_away_is_transient(answer, transient, rea
             await ask(faulty)
 
     assert isinstance(error.value, TransientError) == transient
-
-
-@pytest.mark.parametrize(
-    ("answer", "says"),
-    [
-        ({"body": stream(chunk("yes", "stop"))}, None),
-        ({"body": '{"error": {"message": "No such model"}}', "status": 404}, None),
-        ({"body": '{"error": {"message": "Bad key"}}', "status": 401}, "HTTP 401: Bad key"),
-        ({"body": '{"error": {"message": "No credit"}}', "status": 402}, "HTTP 402: No credit"),
-        ({"body": '{"error": {"message": "Not for you"}}', "status": 403}, "HTTP 403: Not for you"),
-        (
-            {"body": '{"error": {"message": "Used up"}}', "status": 429, "headers": "Retry-After: 7194\r\n"},
-            "HTTP 429, come back in 1:59:54: Used up",
-        ),
-    ],
-)
-async def test_what_a_service_says_when_it_answers_nobody(answer, says):
-    async with service(**{"kind": JSON if "status" in answer else "text/event-stream", **answer}) as (endpoint, asked):
-        told = await endpoint.outage("some/model", {"max_tokens": 5}, from_sandbox=False)
-
-    assert told == (says and f"{endpoint.url}: {says}")
-    assert (asked[0]["model"], asked[0]["max_tokens"]) == ("some/model", 5)
-
-
-@pytest.mark.parametrize("from_sandbox", [False, True])
-async def test_a_bad_moment_of_a_service_is_no_outage_yet(monkeypatch, from_sandbox):
-    for headers in "", "Retry-After: 30\r\n", "Retry-After: Wed, 30 Dec 2099 07:28:00 GMT\r\n":
-        async with service("{}", kind=JSON, status=429, headers=headers) as (busy, _):
-            with pytest.raises(TransientError, match="HTTP 429: "):
-                await busy.outage("some/model", {}, from_sandbox=from_sandbox)
-
-    clock = Clock(monkeypatch)
-
-    async def say_nothing(_: asyncio.StreamWriter) -> None:
-        while True:
-            await clock.move(STALL_S)
-
-    async with service("", then=say_nothing) as (silent, _):
-        with pytest.raises(TransientError, match=r"no answer within|nothing came for"):
-            await silent.outage("some/model", {}, from_sandbox=from_sandbox)
-
-
-async def test_a_sandbox_may_reach_an_address_that_this_machine_does_not():
-    async with service("") as (gone, _):
-        pass
-    with pytest.raises(TransientError, match="connection"):
-        await gone.outage("some/model", {}, from_sandbox=False)
-    assert await gone.outage("some/model", {}, from_sandbox=True) is None
 
 
 async def test_what_a_service_says_about_a_refused_model_stays_on_one_line():

@@ -23,8 +23,9 @@ from minicomb.cli.commands import _follow, _Stopped
 from minicomb.cli.output import print_all
 from minicomb.cli.text import offered
 from minicomb.engine.events import Event
-from minicomb.engine.record import Machine, RecordWriter, open_record
+from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
+from tests.support.world import add_event
 
 
 @pytest.fixture(autouse=True)
@@ -161,8 +162,7 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     run = start("dies")
     run.kill()
     run.communicate()
-    record = RecordWriter(Path("june"), Secrets(()))
-    record.item("item").note_machine("box-1", Machine("docker", {}))
+    add_event(Path("june"), "machine_runs", id="box-1", use="docker", options={})
 
     assert main(["watch", "june"]) == 1
     shown = capsys.readouterr().out
@@ -321,7 +321,7 @@ def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
         assert again in told, "owl has not"
     said()
     assert main(["show", "june", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["changed"] == ["heron"]
+    assert json.loads(capsys.readouterr().out)["plan"]["changed"] == ["heron"]
     assert "changed" not in said("--only", "owl", "--dry"), "nobody asked for heron"
 
     Path("items/newt/topic.md").write_text("ice")

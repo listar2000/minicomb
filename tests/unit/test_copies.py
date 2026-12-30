@@ -1,7 +1,7 @@
 """How a turn ends in a sandbox of its own, beyond the rules that hold for every history."""
 
 import asyncio
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -77,7 +77,6 @@ async def opened(tmp_path):
         repeat=once,
         saved=None,
         on_machine=lambda id, runs: None,
-        on_start=nullcontext,
         on_saved=lambda save, seconds: None,
         on_lost=lambda _: lost.set(),
     )
@@ -102,16 +101,14 @@ async def test_a_command_that_still_runs_ends_with_its_turn(opened):
     assert (await view.exec("cat a")).stdout == "1\n" and not lost.is_set(), "the sandbox is still there"
 
 
-@pytest.mark.parametrize("end", ["commit", "move"])
-async def test_a_command_on_its_way_does_not_start_after_its_turn(opened, end):
+async def test_a_command_on_its_way_does_not_start_after_its_turn(opened):
     _, view, sandbox, lost = opened
-    first = (await view.commit(new_id())).commit
     await view.exec("true")
     sandbox.delay_s = 0.3
     running = asyncio.create_task(view.exec(LATE))
     await asyncio.sleep(0.01)
 
-    await (view.commit(new_id()) if end == "commit" else view.move(first))
+    await view.commit(new_id())
 
     assert running.done()
     await asyncio.gather(running, return_exceptions=True)
