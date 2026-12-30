@@ -29,7 +29,7 @@ from minicomb.engine.history import View as RealView
 from minicomb.errors import FileProblem
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Tree
-from tests.support.twice import KEY, Item, Maker, View, lay_out, look_at, unpack
+from tests.support.twice import KEY, LEFT, Item, Maker, View, cut_off, lay_out, left_running, look_at, repeat, unpack
 
 type Step = dict[str, Any]
 """One step. `random_step` says which there are."""
@@ -63,6 +63,7 @@ def _random_call(chance: random.Random, depth: int) -> Step:
     call["turns"] = [
         {
             "acts": [_seed(chance) for _ in range(chance.choice([0, 1, 3, 6, 10]))],
+            "cut": chance.choice(["too long", "cancelled"]) if chance.random() < 0.15 else None,
             "evidence": _seed(chance) if chance.random() < 0.5 else None,
         }
         for _ in range(turns)
@@ -157,9 +158,7 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     act = chance.choice(acts)
     if act == "writer":
         file = f"w{_seed(chance)}"
-        # It ends by itself after a while, in case nobody ends it.
-        loop = f"while [ $SECONDS -lt 30 ]; do i=$((i+1)); echo {file} $i > {file}; sleep 0.002; done"
-        return f"echo {file} 0 > {file}; ({loop}) > /dev/null 2>&1 &", file
+        return f"echo {file} 0 > {file}; {left_running(f'echo {file} $((++i)) > {file}', chance.choice([*LEFT]))}", file
     return act, None
 
 
@@ -295,8 +294,9 @@ class Work:
         self.story.append(f"open {base[:4]} with {spec}")
         view = await self.item.open(base, **spec, reading=reading)
         if reading:
-            result = await view.do("tar -C /reading/other -cf - --hard-dereference . | base64 -w0")
-            assert unpack(result.stdout)[0] == self.item.trees[other], "S6: /reading is not the commit"
+            assert unpack(await view.packed("/reading/other"))[0] == self.item.trees[other], (
+                "S6: /reading is not the commit"
+            )
         for turn in call["turns"]:
             await self._turn(view, turn)
         await view.close()
@@ -312,12 +312,22 @@ class Work:
                 view.writers[file] = f"{file} ".encode()
         self.story.append(f"turn at {view.commit[:4]}:\n{''.join(commands)}")
         half = len(commands) // 2
-        for some in (commands[:half], commands[half:]):
-            if some:
-                await view.do("".join(some))
+        if half:
+            await view.do("".join(commands[:half]))
+        await self._cut(view, turn["cut"])
+        if commands:
+            await view.do("".join(commands[half:]))
         mine = await view.end_turn()
         if turn["evidence"] is not None and view.model.evidence:
             await view.move(await self._evidence(view, mine, random.Random(turn["evidence"])))
+
+    async def _cut(self, view: View, how: str | None) -> None:
+        """W10: end the box in the middle of the turn. The files stay as they are."""
+        if how == "too long":
+            assert (await repeat(lambda: view.view.exec("sleep 60", timeout_s=0.2))).exit_code == 124
+        elif how == "cancelled":
+            await cut_off(view.view.exec("sleep 60"), after=0.1)
+        self.count["boxes cut off"] += how is not None
 
     async def _evidence(self, view: View, at: CommitId, chance: random.Random) -> CommitId:
         """What a check writes: with a command in a view of its own, or from this computer."""

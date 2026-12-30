@@ -37,13 +37,13 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 - **S4.** Two views never see each other's changes, processes, ports, temporary files or variables. They meet only in commits.
 - **S5.** Everything outside `/workspace` is the view's own too, and stays until the view is closed: what a command installs in `/usr`, writes to `/tmp` or keeps in `/memory`.
 - **S6.** Folders passed as `reading` are at `/reading/<name>`. What a view changes there reaches nobody.
-- **S7.** All commands in one view see each other's processes and ports, and a second command can stop the first.
+- **S7.** All commands of one turn see each other's processes and ports, and a second command can stop the first.
 - **S8.** With a workspace that `at` made, `/workspace` is that folder, and nothing around it is there.
 - **S9.** A link is shown if a pattern covers it, also when what it leads to is not shown.
 
 ## What becomes of a turn
 
-When a turn ends, `View.commit` ends every process that it started, and sorts what changed.
+When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts what changed.
 
 - **W1.** What `writes` covers is in the commit as the turn left it: changed, added, or gone.
 - **W2.** A file outside `writes` that was changed or removed is put back, and `put_back` names it. One that ends as it began, with the same content and mode, is not named.
@@ -54,6 +54,7 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **W7.** A turn that changed nothing makes no new commit.
 - **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts.
 - **W9.** A key that minicomb knows never gets into a commit, on no way: neither in a content nor in a name or in what a link leads to. It is replaced, as it is in the record, and the next turn finds the replaced text.
+- **W10.** The commands of a turn run in one box. `commit`, `move` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that turn ends with it, and no other command of the turn that was still running counts as a success. The files stay, and the next command starts a new box.
 
 ## Who may write what
 

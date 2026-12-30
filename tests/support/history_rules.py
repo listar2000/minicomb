@@ -7,7 +7,9 @@ row says what comes out in plain words, so it checks the model of the rules as w
 from __future__ import annotations
 
 import asyncio
+import shlex
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,10 +17,10 @@ import pytest
 import pytest_asyncio
 
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, ViewSpec, Write, new_id
-from minicomb.errors import FileProblem
+from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
-from tests.support.twice import KEY, Item, Maker, View, lay_out, look_at, tree
+from tests.support.twice import KEY, LEFT, Item, Maker, View, cut_off, lay_out, left_running, look_at, tree
 
 type Files = Mapping[str, str | File | Link]
 
@@ -227,6 +229,17 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
     await view.close()
 
 
+async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path):
+    """W2 and W3: programs like tar and cp take two names with the same inode for one file."""
+    view = await shared.open(await commit_of(shared, D, tmp_path))
+    await view.do("mv d/a moved")
+    await view.end_turn()
+    await view.do("[ ! d/a -ef moved ] && echo -n two > moved")
+    await view.end_turn()
+    assert view.model.beside == tree({"moved": "two"})
+    await view.close()
+
+
 @pytest.mark.parametrize(("left", "evidence"), [("r", "r"), ("r", "r/x"), ("r/x", "r"), ("r/x", "r/y"), (ODD, ODD)])
 async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_path, left, evidence):
     """W8."""
@@ -244,21 +257,74 @@ async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_
     await view.close()
 
 
-async def test_a_turn_ends_with_its_processes(shared, tmp_path):
-    """W1 and C1: a process that goes on writing changes neither the commit nor what the next turn finds."""
+@pytest.mark.parametrize("way", ["commit", "move", "close", "too long", "cancelled"])
+async def test_a_turn_ends_with_all_that_it_started(maker, shared, tmp_path, way):
+    """W10: what a turn left running changes neither the commit nor what the next turn finds, and all else goes on."""
     at = await commit_of(shared, {"d/a": "1", "b": "2"}, tmp_path)
-    view = await shared.open(at, writes=("d/",))
-    # They end by themselves after a while, in case nobody ends them.
-    loop = "while [ $SECONDS -lt 20 ]; do i=$((i+1)); for f in d/a d/n$((i%50)) b c; do echo $i > $f; done; done"
-    await view.do(f"({loop}) > /dev/null 2>&1 & (setsid bash -c '{loop}' &) > /dev/null 2>&1; sleep 0.3")
-    told = await view.view.commit(new_id())
-    first = await shared.history.files(told.commit)
-    seen = await view.look()
-    await asyncio.sleep(0.3)
-    assert await shared.history.files(told.commit) == first, "the commit went on changing"
-    assert await view.look() == seen, "a process outlived its turn"
-    assert seen["b"] == File(b"2")
-    assert {file.name for file in first} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
+    view, other = await shared.open(at, writes=("d/",)), await shared.open(at, writes=None)
+    mark = f"left-{new_id()}"
+    await other.do(left_running("echo >> ticks", "in the background"))
+    for number, how in enumerate(LEFT):
+        act = f": {mark}; for f in d/a d/n$((++i % 50)) b c c{number}; do echo $i > $f; done"
+        await view.do(left_running(act, how) + f"until [ -s c{number} ]; do sleep 0.01; done")
+    before = await view.look()
+    await view.do("sleep 0.3")
+    now = await view.look()
+    assert all(before[name] != now[name] for name in map("c{}".format, range(len(LEFT)))), "this tests nothing"
+    stranger = asyncio.create_task(maker.outside(shared.history, "exec sleep 60"))
+    try:
+        await asyncio.sleep(0.2)
+        match way:
+            case "commit":
+                told = await view.view.commit(new_id())
+                files = await shared.history.files(told.commit)
+            case "move":
+                await view.view.move(at)
+            case "close":
+                await view.close()
+            case "too long":
+                assert (await view.view.exec("sleep 60", timeout_s=0.5)).exit_code == 124
+            case "cancelled":
+                await cut_off(view.view.exec("sleep 60"), after=0.5)
+        # Many looks, because one that forks without pause is easy to miss.
+        looks = f"for n in {{1..30}}; do ps -e -o args; done | grep '[l]{mark[1:]}'; true"
+        left = await maker.outside(shared.history, f"bash -c {shlex.quote(looks)}")
+        assert not left, "a process outlived its box"
+        if way != "close":
+            seen = await view.look()
+            await asyncio.sleep(0.3)
+            assert await view.look() == seen, "a process outlived its box"
+            assert {"d/a", "b"} <= seen.keys(), "the files did not stay"
+        if way == "commit":
+            assert await shared.history.files(told.commit) == files, "the commit went on changing"
+            assert seen["b"] == File(b"2")
+            assert {file.name for file in files} == {f"d/{name}" for name in model.inside(seen, "d")} | {"b"}
+        ticks = (await other.do("wc -l < ticks; sleep 0.3; wc -l < ticks")).stdout.split()
+        assert len(set(ticks)) == 2, "a process of another view ended"
+        assert not stranger.done(), "a process that belongs to no view ended"
+    finally:
+        await cut_off(stranger)
+    await view.close()
+    await other.close()
+
+
+@pytest.mark.parametrize("way", ["too long", "cancelled"])
+async def test_a_command_that_is_cut_off_ends_the_others_of_its_turn(shared, tmp_path, way):
+    """W10. How the others end is left open, but not that they succeed."""
+    view = await shared.open(await commit_of(shared, {}, tmp_path), writes=None)
+    await view.do("echo 1 > a")
+    other = asyncio.create_task(view.view.exec("echo 2 > b; sleep 60"))
+    await view.do("until [ -s b ]; do sleep 0.05; done")
+    slow = view.view.exec("echo 3 > c; sleep 60", timeout_s=1 if way == "too long" else None)
+    if way == "too long":
+        assert (await slow).exit_code == 124
+    else:
+        await cut_off(slow, after=1)
+    with suppress(TransientError):
+        assert (await asyncio.wait_for(other, 10)).exit_code != 0
+    await view.do("echo 4 > d")
+    assert await view.look() == tree({"a": "1\n", "b": "2\n", "c": "3\n", "d": "4\n"})
+    await view.end_turn()
     await view.close()
 
 
@@ -670,13 +736,37 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     await item.history.close()
 
 
+async def test_a_machine_that_is_lost_at_once_takes_nothing_with_it(maker, tmp_path):
+    """F7: no save has them yet."""
+    if maker.lose is None:
+        pytest.skip("this history has no machine that can be lost")
+    item = Item(await maker.make(tmp_path / "record"))
+    made = [await item.begin(tree(D))]
+    made += [await item.change(made[0], Write("c", b"3")), await item.change(made[0], Remove(("d/a",)))]
+    await item.open(made[1])
+    await maker.lose(item.history)
+    await item.history.close()
+    item.history = await maker.make(tmp_path / "record")
+    assert all(await item.history.has(made))
+    for commit in made:
+        await item.check(commit)
+        await (await item.open(commit)).close()
+    await item.history.close()
+
+
 async def test_every_commit_gets_into_a_save(maker, tmp_path):
     """F2: also one that was made while another save was running."""
+    if not maker.keeps:
+        pytest.skip("the history ends with its machine, because its provider cannot save")
     item = Item(await maker.make(tmp_path / "record"))
     view = await item.open(await item.begin(tree({"a": "1"})), writes=None)
-    for number in range(8):
-        await view.do(f"echo {number} > n{number}")
-        await view.end_turn()
+    await view.do("echo 1 > b")
+    at = await view.end_turn()
+    for number in range(20):  # Without a look at what came of them, so that they come fast.
+        id = new_id()
+        await item.history.change(at, [Write(f"n{number}", b"1")], id)
+        item.trees[id] = item.trees[at] | tree({f"n{number}": "1"})
+        at = id
     await item.history.close()
     made, item.history = list(item.trees), await maker.make(tmp_path / "record")
     assert all(await item.history.has(made))
@@ -726,7 +816,7 @@ async def test_a_view_keeps_its_system_until_it_is_closed(maker, shared, tmp_pat
     await later.close()
 
 
-async def test_the_commands_of_one_view_meet(maker, shared, tmp_path):
+async def test_the_commands_of_one_turn_meet(maker, shared, tmp_path):
     """S7."""
     needs_a_system(maker)
     view = await shared.open(await commit_of(shared, {"a": "1"}, tmp_path), writes=None)
