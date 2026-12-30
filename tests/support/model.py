@@ -38,7 +38,7 @@ class Refused(Exception):
 
 
 class Endless(Refused):
-    """A link leads to itself."""
+    """It leads nowhere, or to the whole folder, but not out."""
 
 
 class Busy(Exception):
@@ -272,7 +272,7 @@ def real_name(tree: Tree, name: str, follow_last: bool = True) -> str:
             else:
                 done.append(part)
     if not done:
-        raise Refused
+        raise Endless
     return "/".join(done)
 
 

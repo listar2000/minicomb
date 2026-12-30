@@ -98,10 +98,10 @@ def real_name(tree: Tree, name: str, *, folder: str = ".", follow_last: bool = T
             if found.link.startswith("/"):
                 raise FileProblem(f"{name} leads out of the folder")
             if links > _MOST_LINKS:
-                raise _Endless(f"{name} leads through links that never end")
+                raise _Inside(f"{name} leads through links that never end")
             waiting += found.link.split("/")[::-1]
     if len(done) == len(top):
-        raise FileProblem(f"{name} is the folder itself")
+        raise _Inside(f"{name} is the folder itself")
     if "\0" in name or any(len(os.fsencode(part)) > 255 for part in done) or len(os.fsencode("/".join(done))) > 3000:
         raise FileProblem(f"{name[:300]!r} cannot be the name of a file")
     return "/".join(done)
@@ -188,10 +188,17 @@ def land(onto: Tree, base: Tree, end: Tree, only: Patterns, folder: str) -> Land
     busy = {name for name in landing if onto.get(name) not in (base.get(name), end.get(name))}
     tree = {name: file for name, file in onto.items() if name not in landing}
     tree |= {name: end[name] for name in landing if name in end}
-    folders = folders_of(tree)
-    busy |= {name for name in landing if name in end and (name in folders or any(way in tree for way in around(name)))}
     if busy:
         raise WorkspaceBusy(f"another call changed this meanwhile: {_listed(busy)}")
+    folders = folders_of(tree)
+    blocked = {
+        name for name in landing if name in end and (name in folders or any(way in tree for way in around(name)))
+    }
+    if blocked:
+        raise WorkspaceBusy(
+            f"there is no place for {_listed(blocked)}, because a file is where a folder has to be, or the other way "
+            "round; if this call removed what is in the way, its `writes` has to cover that too"
+        )
     return Landing(tree, *({name[len(top) :] for name in some} for some in (landing, put_back, behind - put_back)))
 
 
@@ -207,14 +214,14 @@ def _check_free(tree: Tree, real: str, name: str) -> None:
         raise FileProblem(f"{name} cannot be written, because it is a folder")
 
 
-class _Endless(FileProblem):
-    """A link leads to itself, so it leads nowhere."""
+class _Inside(FileProblem):
+    """A name leads to no file, but not out of the folder either."""
 
 
 def _stays_inside(tree: Tree, name: str) -> bool:
     try:
         real_name(tree, name)
-    except _Endless:
+    except _Inside:
         return True
     except FileProblem:
         return False
