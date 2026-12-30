@@ -247,7 +247,8 @@ def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
     if not any(other.kind is other.VAR_KEYWORD for other in others):
         names = [other.name for other in others]
         if unknown := [name for name in given if name not in names]:  # Python's error does not say what would work.
-            raise SettingsError(f'[pipeline]: {pipeline.name} takes no "{unknown[0]}"; {instead(unknown[0], names)}')
+            told = f'[pipeline]: {pipeline.name} takes no "{unknown[0]}"; {instead(unknown[0], names)}'
+            raise SettingsError(f"{told} (another pipeline can have its own file: --settings FILE)")
     try:
         signature.bind(None, **given)
     except TypeError as error:

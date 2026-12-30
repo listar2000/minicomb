@@ -9,7 +9,7 @@ import shlex
 import sys
 import time
 import traceback
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -46,7 +46,7 @@ from minicomb.engine.parts import Part, Parts, spent_by_agent
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Command, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
-from minicomb.settings import SandboxSettings, Settings
+from minicomb.settings import SandboxSettings, Settings, TrialSettings
 
 type Phase = Literal["live", "ended", "died"]
 """How a run stands. One that died did not write its end."""
@@ -109,21 +109,21 @@ def width_here() -> int:
 
 
 def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Text]:
-    """What a run would do. The settings are named as `--set` names them, without those that keep their default."""
+    """What a run would do, with its settings as `--set` names them."""
     tables: dict[str, list[str]] = {}
     if settings.pipeline:
         tables["pipeline"] = [pair for key, value in settings.pipeline.items() for pair in _pairs(key, value)]
-    tables["run"] = _given(settings.run, always=("at_once", "attempts", "retries"))
-    for kind, named, always in (
-        ("agent", settings.agents, ("harness", "model")),
-        ("llm", settings.llms, ("model",)),
-        ("sandbox", settings.sandboxes, ("use",)),
-        ("provider", settings.providers, ("use",)),
+    tables["run"] = _values(settings.run)
+    for kind, named in (
+        ("agent", settings.agents),
+        ("llm", settings.llms),
+        ("sandbox", settings.sandboxes),
+        ("provider", settings.providers),
     ):
         for key, table in named.items():
-            tables[f"{kind}.{key}"] = _given(table, always=always)
-    if trials := _given(settings.trials):
-        tables["trials"] = trials
+            tables[f"{kind}.{key}"] = _values(table)
+    if settings.trials != TrialSettings():
+        tables["trials"] = _values(settings.trials)
 
     width = min(_console().width, READABLE)
     room = width - max(map(len, tables)) - 3
@@ -136,17 +136,13 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
     return [title, Text(), *flow(first, width), *([Text()] if first else []), *in_columns(*pairs, width=width)]
 
 
-def _given(table: Any, *, always: Collection[str] = ()) -> list[str]:
-    """The values of a settings table that are not the built-in ones, and those that `always` names."""
-    pairs = []
-    for part in dataclasses.fields(table):
-        value = getattr(table, part.name)
-        if part.name == "model" and table.provider:
-            value = f"{table.provider}:{value}"
-        default = part.default_factory() if callable(part.default_factory) else part.default
-        if part.name in always or (value != default and part.name not in ("name", "provider")):
-            pairs += _pairs(part.name, value)
-    return pairs
+def _values(table: Any) -> list[str]:
+    """All values of a settings table, also the built-in ones, but none that is empty."""
+    values = {part.name: getattr(table, part.name) for part in dataclasses.fields(table)}
+    values.pop("name", None)
+    if provider := values.pop("provider", ""):
+        values["model"] = f"{provider}:{values['model']}"
+    return [pair for key, value in values.items() if value not in (None, "", (), {}) for pair in _pairs(key, value)]
 
 
 def _pairs(key: str, value: Any) -> list[str]:
