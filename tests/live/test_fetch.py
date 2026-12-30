@@ -4,6 +4,7 @@ costs a few minutes of small sandboxes."""
 import asyncio
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -67,6 +68,7 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     use: str, provider: SandboxProvider, tmp_path, monkeypatch, capsys
 ):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delitem(sys.modules, "follows", raising=False)  # Each provider gets its own file of that name.
     photo = os.urandom(3_000_000)
     turns = {"turns/1.sh": "echo Rain. > page.md; rm photos/cover"}
     write_files(tmp_path / "items/heron", {**turns, "turns/2.sh": "echo The end. >> page.md"})
