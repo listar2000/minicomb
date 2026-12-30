@@ -312,3 +312,20 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.value == 100, item.reason
+
+
+async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):
+    """`next(...)` for the line that has a title is an easy slip. Any other error names the check."""
+
+    @check
+    def has_title(ws):
+        title = next(line for line in ws.read("page.md").splitlines() if line.startswith("# "))
+        return f"{title} is too long" if len(title) > 80 else None
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [has_title])
+
+    item = await world.run_one(pipeline, {"page.md": "Herons wade."})
+
+    assert item.status == "failed" and "in has_title" in item.reason, item.reason

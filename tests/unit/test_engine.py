@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb import Reject, TransientError, check, step, verify
+from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_turn, saved_call
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
@@ -880,6 +880,24 @@ async def test_a_write_after_the_end_of_a_step_is_not_lost_in_silence(world, how
 
     item = await world.run_one(pipeline)
     assert item.value or "written" not in late, (item, late)
+
+
+async def test_an_agent_does_not_start_on_the_workspace_of_a_step_that_has_ended(world):
+    kept = []
+    world.agent("writer", lambda turn: turn.write("page.md", "Birds."))
+
+    @step
+    async def draft(ws):
+        kept.append(ws)
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        await Agent("writer").work(kept[0], "Write page.md.", writes="page.md")
+
+    item = await world.run_one(pipeline)
+    assert "has ended" in item.reason
+    assert world.turns("writer") == []
 
 
 async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_was_killed_at_its_end(world):
