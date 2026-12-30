@@ -1,5 +1,7 @@
 """The rules of an item's history, for layers on a machine. It has to be one that nobody needs afterwards."""
 
+import os
+
 import pytest
 import pytest_asyncio
 
@@ -8,6 +10,7 @@ from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
 from tests.support.makers import Machines
+from tests.support.random_history import work_at_random
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="module"),
@@ -26,3 +29,11 @@ async def maker(tmp_path_factory):
     )
     yield machines
     await machines.stop_all()
+
+
+SECONDS = float(os.environ.get("MINICOMB_SECONDS", 4))
+
+
+@pytest.mark.timeout(SECONDS + 200)
+async def test_random_work_follows_the_rules(maker, tmp_path):
+    print(await work_at_random(maker, tmp_path, int(os.environ.get("MINICOMB_SEED", 1)), SECONDS))

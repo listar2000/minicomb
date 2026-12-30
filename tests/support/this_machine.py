@@ -1,17 +1,16 @@
 """A sandbox provider for the tests of what needs a machine of its own: `ThisMachine` runs everything on this one.
 
-Its sandboxes are folders, and each has a history of its own. What they run is root here, mounts file systems and makes
-networks. So it is only for a machine that nobody needs afterwards, and that says so with `MINICOMB_THROWAWAY=1`.
+Its sandboxes are folders, each with a box of its own for its processes. What they run is root here, mounts file systems
+and makes networks. So it is only for a machine that nobody needs afterwards, and that says so with
+`MINICOMB_THROWAWAY=1`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import os
 import shutil
-import signal
 import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -21,6 +20,7 @@ from minicomb.engine import layers
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone
 from minicomb.folders import copy_folder
 from minicomb.protocols import ExecResult, SandboxSpec
+from tests.support.box import Box
 
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 SAVED = ("commits", "safe.json", "first.json", "settings.json")
@@ -68,7 +68,7 @@ class OneFolder:
         self.place = folder / "mc"
         self._saves = saves
         self._env = env
-        self._commands: set[asyncio.subprocess.Process] = set()
+        self._box = Box()
         self._has_ended = False
 
     async def exec(
@@ -83,15 +83,12 @@ class OneFolder:
     ) -> ExecResult:
         self._check()
         process = await asyncio.create_subprocess_exec(
-            *("bash", "-c", COMMAND),
-            cwd=cwd or "/",
+            *self._box.join(Path(cwd or "/"), "bash", "-c", COMMAND),
             env={"PATH": os.environ["PATH"], "HOME": "/root", **self._env, **(env or {})},
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
         )
-        self._commands.add(process)
         assert process.stdin and process.stdout and process.stderr
         output: tuple[list[str], list[str]] = ([], [])
         readers = [
@@ -103,17 +100,18 @@ class OneFolder:
                 process.stdin.write(f"{command.replace('/mc/', f'{self.place}/')}\0{stdin or ''}".encode())
                 await process.stdin.drain()
                 process.stdin.close()
-            exit_code = await asyncio.wait_for(process.wait(), timeout_s)
-        except TimeoutError:
-            exit_code = 124
+            async with asyncio.timeout(timeout_s):
+                while process.returncode is None:  # Its `wait` also waits for what holds its output open.
+                    await asyncio.sleep(0.002)
         finally:
-            await self._end(process)
-            # Something in the background may hold the output open.
+            if process.returncode is None:
+                process.kill()
             await asyncio.wait(readers, timeout=0.2)
             for reader in readers:
                 reader.cancel()
         self._check()
-        return ExecResult(exit_code if exit_code >= 0 else 128 - exit_code, *map("".join, output))
+        code = process.returncode
+        return ExecResult(code if code >= 0 else 128 - code, *map("".join, output))
 
     async def upload(self, source: Path, target: str) -> None:
         self._check()
@@ -138,17 +136,12 @@ class OneFolder:
         self._check()
         return saved
 
+    async def restart(self) -> None:
+        raise NotImplementedError("its provider has `mounts`")
+
     async def stop(self) -> None:
-        if self._has_ended:
-            return
         self._has_ended = True
-        for process in list(self._commands):
-            await self._end(process)
-        for view in (self.place / "views").glob("*/view.json"):
-            network = json.loads(view.read_text())["network"]
-            crun = ("/usr/local/lib/minicomb/crun", "--cgroup-manager=cgroupfs", f"--root={self.place}/run/crun")
-            await _run(*crun, "delete", "--force", view.parent.name)
-            await _run("ip", "netns", "del", network)
+        self._box.end()
         await asyncio.to_thread(shutil.rmtree, self.place.parent, ignore_errors=True)
 
     def _at(self, folder: str) -> Path:
@@ -158,13 +151,6 @@ class OneFolder:
     def _check(self) -> None:
         if self._has_ended:
             raise SandboxEnded("the machine has ended")
-
-    async def _end(self, process: asyncio.subprocess.Process) -> None:
-        """End a command, if it has not ended by itself. What it started is in its session."""
-        if process.returncode is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-        self._commands.discard(process)
 
 
 async def _read(output: asyncio.StreamReader, *receivers: Callable[[str], object] | None) -> None:
