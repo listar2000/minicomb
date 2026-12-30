@@ -171,7 +171,8 @@ honest   2 of 5 points, and it needs 4
 
 cost           watcher $0.11   writer $0.70   editor $0.074
 files          runs/june/items/otter/workspace/
-last attempt   runs/june/items/otter/calls/0003-writer.work/files/
+last attempt   runs/june/items/otter/last-attempt/
+calls          runs/june/items/otter/calls/
 
 See all that happened in row 4:
   minicomb show runs/june otter 4
@@ -183,7 +184,7 @@ The table has a row for each attempt of a loop, over all runs of the record, wit
 
 A row that did not come to its own end says why, such as `failed: the service is down`. Checks run in their order until one fails, so a row may also name those that did not run.
 
-Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [makes](record.md), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down.
+Below the table is what the last checks found. When that does not fit on the screen, each problem gets only a few lines, without what was asked for and what the judge quotes, and the page of the attempt has all of it. `files` are those after the last step that finished. For an item that is done, `results` holds only the ones that the pipeline [`writes`](pipelines.md#what-a-call-sees-and-writes), and `returned` is what it returned. When a loop was rejected, `last attempt` holds the files that its checks turned down. `calls` has what the agents were told and what they did. If a step changed files that its `writes` does not cover, `put back` names them.
 
 ## The page of an attempt
 
@@ -196,6 +197,7 @@ writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
   0:04   → read: photos/3.jpg
   1:12   → edit: page.md
   3:41   I took out the claim about the winter, and I say now where each photo was taken.
+  changed: page.md
 
 editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
 
@@ -212,12 +214,11 @@ clear   4 of 5 points
   Short sentences, and each new word is explained.
 
 started    2026-12-22 10:05:49
-files      runs/june/items/otter/calls/0003-writer.work/files/
 messages   runs/june/items/otter/calls/0003-writer.work/chat.json
 sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
-`files` are those that the attempt left. The record keeps them only for the last attempt of a loop whose turn ended. A `verify`, a `solve` and a turn outside a loop have none. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
+Below what an agent did are the files that its turn changed, and those that were put back or not kept because its `writes` does not cover them. The files themselves are only on the page of the item, for the last attempt. Once the loop has ended, `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole chat with each agent, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what the trial runner wrote](harbor.md#looking-into-trials).
 
 ## As JSON
 
@@ -225,14 +226,15 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 | Of | Fields |
 | --- | --- |
-| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `provider_down` with the `provider`, `model` and `error` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, and `resume`, the command that goes on with it, if items wait or failed |
+| a run | `record`, `pipeline`, `status` (`running`, `ended`, `stopped` or `died`), `counts` of items by status, `items`, `models` with the agents that worked with each, `without_price` with the models that have no public price, `provider_down` with the `provider`, `model` and `error` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with its own `seconds`, `tokens` and cost if there were others, `changed` with the items that ended before that and had another folder when it began, `resume`, the command that goes on with it, if items wait or failed, and `sandboxes_left`, which nobody has stopped yet, each with its `item`, its `id` and its provider, `use` |
 | a stage, in `stages` of the run | `step`, `agent`, `items` that came there with the `status` that each has there, `median_seconds`, `attempts`, how many were `sent_back`, `sent_back_by` each check, `then` with the stages to which so many `items` went on, and `back` with those to which an item was sent back so many `times` |
-| an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, `files`, `results` |
+| an item | `id`, `status` (`waiting`, `running`, `done`, `rejected` or `failed`), `reason`, `problems`, `checks` with what the last ones found and `attempts_used`, both over all its loops and runs, `returned`, the folders `results`, `files`, `last_attempt` and `calls`, and `machines_lost`, how many sandboxes ended under it |
 | an item that runs, or was cut off | `at`: its `step`, `agent`, `attempt` and `attempts`, and `checking` |
 | an item that runs | `doing`, the last line that its agent wrote or the last tool it used, `retrying` (the error), `trials` of a `solve` with how many have `ended`, and `quiet_seconds`, for which nothing has happened in it, if it does not wait for trials |
-| `show RECORD ITEM` | those of the item, `last_attempt`, `spent_by` each agent, and `history`, with the rows of its page |
+| `show RECORD ITEM` | those of the item, `spent_by` each agent, `put_back`, with the files that a `step` changed and its `writes` does not cover, and `history`, with the rows of its page |
 | a row | `number`, `run`, `step`, `agent`, `attempt`, `attempts`, `status`, the `error` that ended it, `problems`, `checks`, and for a `solve` its `trials` with how many `passed` and how many are `valid` |
-| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `files`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, and what it `did`: every `text`, `tool` and `retry`, `after` so many seconds |
+| `show RECORD ITEM ATTEMPT` | those of the row, `item`, `messages`, `sessions`, `trial_folders`, and `turns`, each with its `agent`, its `model`, its `error`, its `trials`, what it `did`: every `text`, `tool` and `retry`, `after` so many seconds, and its `files`: those that it `changed`, those that were `put_back`, and those that were `left_out` |
+| some files | their `count`, and the names of the `first` ones |
 | a check | `name`, `passed` (`null` if it did not run, because one before it failed), `problems`, and for a rubric `scores`, the points of each criterion, each `out_of` so many, with the `reasons` and a `note`, which also says how many points are needed in all |
 | a problem | `found`, and for a criterion of a rubric `criterion`, `points`, `of`, what it `needs`, whether that is `enough`, what it `asks`, and `quotes` |
 
