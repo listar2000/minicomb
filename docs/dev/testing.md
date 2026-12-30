@@ -53,21 +53,32 @@ Some live tests need only Docker, so they need no key and cost nothing: those of
 
 ## When to write a test
 
-Write one when you can finish this sentence: "without this test, someone could break ... and not notice". Then check that no test covers it already.
+Each test costs everyone who changes the code after you, so ask four questions first:
 
-- **Test what a user can see.** Go through the public interface. A test that has to change when the code is reorganised is testing the wrong thing.
+1. **Could someone who uses or builds minicomb notice what it catches?** If not, write nothing. This rules out a default value, the text of a prompt, a name that was removed, what the types already exclude, and that a function was called. If you only want to see that your change works, try it and don't commit the test.
+2. **Does our code decide the result?** If a model decides it, such as whether a prompt works or a pipeline makes good items, no test can tell. Run the pipeline for real while you develop, and write in the pull request what came out. A scripted model only repeats what its script says. It is right where the test is about the machine around the model: loops, retries, versions, resuming.
+3. **Does a test already fail when you break it?** Break the code and look. If one fails, you are done.
+4. **Can a test that we have take it?** Add a row to its `parametrize` table, or replace it with one that covers both.
+
+Only then write a new test, in the file whose first line says that it owns the behaviour. A new file is for a new area, never for a pull request.
+
+- **Test what a user can see,** through the public interface. A test that has to change when the code is reorganised is testing the wrong thing.
 - **One behaviour, one test.** Name it as a sentence: `test_a_rejected_loop_leaves_the_workspace_as_it_was`.
 - **A bug gets one test,** at the level where a user would meet it. Watch it fail before you fix the bug.
 - **Prefer a real thing to a fake.** Use real folders, real processes and a real local HTTP server. Fake only what costs money or needs the network, and fake it by implementing its protocol.
-- **Use one table for many cases of one rule,** with `parametrize`.
-
-Do not write a test that:
-
-- repeats the code, such as checking a default value or the text of a prompt;
-- checks that a function was called, rather than what came of it;
-- covers a case that the types already rule out;
-- covers again what a core test covers.
-
-Delete a test when the behaviour it pins is gone or another test pins it. If a pull request adds much more test code than code, its description says why.
+- **The test of an example calls its checks and its grader directly,** on a small folder. It never scripts agents, judges or trials to play the pipeline.
 
 Tests must not depend on order, on the time of day, on the network, or on the machine's own settings. None sleeps for more than a fraction of a second.
+
+`scripts/check_tests.py` holds a pull request to this in CI:
+
+- An example's test that scripts a model or trials is refused.
+- If there are more new test functions than removed ones, the description names each new one and says what would break without it.
+- If the tests grow by more than 100 lines and by more than the code, a line in it begins with `Tests grew:` and says why.
+- If an example changes, or the code that runs agents, a line begins with `Real run:` and says which item ran and how it ended, or why none was needed.
+
+## When to remove one
+
+Delete a test when the behaviour it pins is gone, when another test pins it too, or when the first two questions above would rule it out today.
+
+Before each release, prune the tests of one area. Whoever does it has written none of them. Plant a bug that a test is there to catch: if only this test fails, it stays; if others fail too, merge them or delete the weaker one; if none fails for any bug, repair or delete it. In the end someone else plants bugs of their own, and a test comes back if one that was caught before gets through. There is no limit on the size of the suite and no goal for its coverage, because both make people work for the number.

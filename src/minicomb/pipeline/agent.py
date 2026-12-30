@@ -388,7 +388,7 @@ class _OpenAgent:
 
     async def _open(self, mine: AgentSettings, message: str) -> OpenView:
         """The agent's view, which may have come with a save."""
-        check_works(mine, plugin("provider", mine.provider).url)
+        await check_works(mine, plugin("provider", mine.provider).url)
         await self._ws.files(*(self._sees or ()))  # In a check, this raises for what the check does not see.
         if absent := await missing(self._ws, self._sees):
             raise FileProblem(f"{self.name} cannot start without {', '.join(absent)}")
