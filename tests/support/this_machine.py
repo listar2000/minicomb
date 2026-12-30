@@ -26,6 +26,8 @@ from tests.support import fakes
 from tests.support.box import Box
 
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
+layers.QUIET_S = 0
+"""Tests take a machine away right after a turn, and here a save holds nothing up."""
 SAVED = ("commits", "safe.json", "first.json", "settings.json")
 
 

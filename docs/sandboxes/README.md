@@ -13,7 +13,7 @@ image = "python:3.12"
 | Where sandboxes run | On your machine | In your account at Modal | In your account at Sail |
 | What you need | Docker | An account, and the extra `modal` | An account, and the extra `sail` |
 | What it costs | Nothing | What Modal charges | What Sail charges |
-| Images | Any with bash | Any with bash | Those based on Debian or Ubuntu |
+| Images | Any with bash | Those based on Debian or Ubuntu, or with `python3`, `ip`, `iptables` and `curl` | Those based on Debian or Ubuntu |
 | Docker inside a sandbox | Does not work | Works | Works |
 | An agent with `network = false` | Does not work | Reaches only the service of its model | Reaches only the service of its model |
 

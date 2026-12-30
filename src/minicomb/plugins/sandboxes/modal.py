@@ -22,7 +22,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, get_args
+from typing import BinaryIO
 
 import modal
 from grpclib.exceptions import StreamTerminatedError
@@ -37,7 +37,7 @@ from modal.exception import (
     ServiceError,
 )
 from modal.io_streams import StreamReader
-from modal.types import SandboxRuntime, SandboxState
+from modal.types import SandboxState
 
 from minicomb.archive import pack, unpack
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
@@ -104,12 +104,6 @@ class ModalProvider:
     mounts = True
     saves = True
 
-    def __init__(self, runtime: SandboxRuntime = "vm") -> None:
-        """`runtime` "vm" gives each sandbox its own Linux kernel. "gvisor" imitates one, and Docker fails there."""
-        if runtime not in get_args(SandboxRuntime):
-            raise SettingsError(f'no such runtime "{runtime}"; use {" or ".join(get_args(SandboxRuntime))}')
-        self._runtime: SandboxRuntime = runtime
-
     def check(self, spec: SandboxSpec) -> None:
         _policy(spec)
 
@@ -131,7 +125,7 @@ class ModalProvider:
                     outbound_policy=policy,
                     env=dict(spec.env),
                     timeout=math.ceil(spec.lifetime_s),
-                    runtime=self._runtime,
+                    runtime="vm",  # The other one imitates Linux, and cannot mount what the views of an item need.
                 )
             )
             try:

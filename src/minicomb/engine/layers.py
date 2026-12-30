@@ -892,6 +892,11 @@ class _Machine:
                 raise FileProblem(answer["text"])
             case "image":
                 raise _unfit(answer["text"])
+            case "machine":
+                raise SettingsError(
+                    f"sandbox.default: a view does not start on its machine: {answer['text']}\nIt has to be a virtual "
+                    "machine with a new Linux, as those of Modal and Sail are"
+                )
             case "lost":
                 raise TransientError(answer["text"])
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
