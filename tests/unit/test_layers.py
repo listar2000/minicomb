@@ -85,8 +85,10 @@ async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
     said = new_id()
     other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
     await other.exec(f"echo {said}")
-    either = f"-name '*{other.id}*' -print -o -type f -exec grep -lF {said} {{}} +"
-    assert (await view.exec(f"find / -xdev -not -path '/proc/*' \\( {either} \\)")).stdout == ""
+    # A file that has what was just said was just written. GitHub's machines have too many others to read them all.
+    either = f"-name '*{other.id}*' -print -o -type f -mmin -10 -exec grep -lF {said} {{}} +"
+    programs = "-path /proc -o -path /usr -o -path /opt"
+    assert (await view.exec(f"find / -xdev \\( {programs} \\) -prune -o \\( {either} \\)")).stdout == ""
 
 
 async def test_a_view_does_not_notice_that_others_open_and_close(view):
@@ -510,14 +512,15 @@ async def test_a_call_that_comes_after_the_end_of_a_history_does_nothing(maker, 
 async def test_a_privileged_view_can_do_what_docker_needs(view):
     """And its box ends as any other. That Docker itself runs in one, only a real machine shows."""
     here = "mount -t tmpfs none /mnt && mkdir /sys/fs/cgroup/a && echo 1000000 > /sys/fs/cgroup/a/memory.max; echo $?; "
-    around = "df --output=target /var/lib/docker | tail -1; sysctl -qw net.ipv4.ip_forward=1 && echo set"
+    around = "df --output=target /var/lib/docker | tail -1; echo 1 > /proc/sys/net/ipv4/ip_forward && echo set"
     free = await view.history.open((await view.commit(new_id())).commit, ViewSpec(privileged=True))
     for _ in range(2):
         assert (await free.exec(here + around)).stdout.split() == ["0", "/var/lib/docker", "set"]
         await free.exec("mkdir /run/docker && touch /run/docker.pid; echo kept > /var/lib/docker/image; sleep 1000 &")
         await free.commit(new_id())
     assert (await free.exec("ls -d /mnt/* /run/docker*; cat /var/lib/docker/image")).stdout == "kept\n"
-    assert (await view.exec(here + around)).stdout.split() == ["32"]
+    failed, *rest = (await view.exec(here + around)).stdout.split()
+    assert failed == "32" and rest in ([], ["/"]), "a machine with Docker has the folder, but not as a view's own"
     await free.close()
     assert not Path(f"/sys/fs/cgroup/mc/{free.id}").exists()
 
@@ -541,8 +544,10 @@ async def test_a_command_may_kill_every_other_process_of_its_box(view):
 
 async def test_linux_refuses_what_it_does_not_keep_apart_for_views(view):
     """S4. The ports of the machine itself, the keys of root, and the log, in the order of the calls."""
-    asks = "l = ctypes.CDLL(None); print(l.socket(40, 1, 0), l.syscall(250, 0, -4, 1), l.klogctl(10, None, 0))"
-    assert (await view.exec(f"python3 -c 'import ctypes; {asks}'")).stdout == "-1 -1 -1\n"
+    wide = "l.syscall(41, ctypes.c_uint64(40 | 1 << 32), 1, 0)"  # Linux only reads the lower half.
+    asks = f"l.socket(40, 1, 0), {wide}, l.syscall(250, 0, -4, 1), l.klogctl(10, None, 0)"
+    asked = await view.exec(f"python3 -c 'import ctypes; l = ctypes.CDLL(None); print({asks})'")
+    assert asked.stdout == "-1 -1 -1 -1\n"
 
 
 async def test_a_folder_to_read_may_have_any_name(view, tmp_path):
@@ -649,6 +654,20 @@ async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path
     assert {frozenset(kinds) for kinds in together} == {frozenset(["save"]), frozenset(["copy"])}
 
 
+async def test_a_command_that_the_machine_does_not_answer_ends(view, monkeypatch):
+    machine = view.history.views.machine
+    monkeypatch.setattr(layers, "SAVE_LIMIT_S", 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(layers, "HELPER", "sleep 60")
+        ask = layers._Machine.ask
+        patch.setattr(layers._Machine, "ask", lambda *given, **named: patch.undo() or ask(*given, **named))
+        async with asyncio.timeout(20):
+            with pytest.raises(TransientError, match="did not run to its end"):
+                await view.exec("true", timeout_s=0.1)
+    assert (await view.exec("echo goes on")).stdout == "goes on\n"
+    assert view.history.views.machine is machine
+
+
 class Starts:
     """Starts histories one after the other in the same record, as an item that goes on does."""
 
@@ -661,7 +680,7 @@ class Starts:
         self.saves: list[tuple[str, str]] = []
         self.losses: list[str] = []
 
-    def __call__(self) -> History:
+    def __call__(self, **others: Any) -> History:
         return History(
             Layers,
             folder=self.record,
@@ -673,6 +692,7 @@ class Starts:
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
             on_saved=lambda save, settings, _: self.saves.append((save, settings)),
             on_lost=self.losses.append,
+            **others,
         )
 
 
@@ -782,6 +802,17 @@ async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_pat
     assert not start.running
 
 
+async def test_a_machine_that_cannot_be_noted_is_stopped(tmp_path, monkeypatch):
+    """F9. Such as with a full disk here. Nobody would know of it."""
+    start = Starts(tmp_path)
+    monkeypatch.setattr(start, "running", frozenset())  # Nothing can be added.
+    history = start()
+    with pytest.raises(AttributeError):
+        await history.open(await history.begin(None, new_id()), ViewSpec())
+    assert [sandbox.stopped for sandbox in start.provider._running.values()] == [True]
+    await history.close()
+
+
 async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypatch):
     """Such as a full disk here. Nobody waits for a save, so otherwise the item would go on without any."""
     start = Starts(tmp_path)
@@ -813,6 +844,54 @@ async def test_contents_stay_here_when_a_save_could_not_be_noted(tmp_path, monke
         await history.close()
     await asyncio.wait({made})
     assert await start().has([second]) == [True]
+
+
+async def test_a_save_that_does_not_end_is_tried_again(tmp_path, monkeypatch):
+    save, tries = this_machine.OneFolder.save, []
+
+    async def stuck_at_first(*given: Any) -> str:
+        tries.append(given)
+        if len(tries) == 1:
+            await asyncio.sleep(60)
+        return await save(*given)
+
+    monkeypatch.setattr(this_machine.OneFolder, "save", stuck_at_first)
+    monkeypatch.setattr(layers, "SAVE_LIMIT_S", 1)
+    start = Starts(tmp_path)
+    history = start()
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("touch a")
+    made = (await view.commit(new_id())).commit
+    async with asyncio.timeout(30):
+        await history.close()
+    assert (len(tries), len(start.saves)) == (2, 1)
+    history = start()
+    assert await history.has([made]) == [True]
+    await history.close()
+
+
+async def test_an_older_save_that_cannot_be_deleted_holds_up_no_newer_one(tmp_path, monkeypatch):
+    start = Starts(tmp_path)
+    failures = []
+    history = start(on_unsaved=failures.append)
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    monkeypatch.setattr(start.provider, "forget", lambda saved: asyncio.sleep(60))
+    monkeypatch.setattr(layers, "STOP_LIMIT_S", 1)
+    monkeypatch.setattr(layers, "QUIET_S", 0)
+    monkeypatch.setattr(layers, "SAVE_PAUSE", 0)
+    async with asyncio.timeout(60):
+        for number in range(1, 4):
+            await view.exec(f"touch {number}")
+            made = (await view.commit(new_id())).commit
+            while len(start.saves) < number:
+                await asyncio.sleep(0.01)
+    monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.1)
+    monkeypatch.setattr(layers, "STOP_LIMIT_S", 5)
+    await history.close()
+    assert not failures, "all is saved"
+    history = start()
+    assert await history.has([made]) == [True]
+    await history.close()
 
 
 async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
@@ -879,9 +958,11 @@ async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
         for number in range(1000):
             turn.write(f"notes/{number}.md", "Herons wade.")
         if len(world.turns("logger")) == 1:
-            with contextlib.suppress(OSError), (turn.folder / "run.log").open("wb") as log:
-                while True:
-                    log.write(bytes(1 << 20))
+            with (turn.folder / "run.log").open("wb", buffering=0) as log:
+                for size in 1 << 20, 1 << 12, 1:  # A large write can fail while there is still room for a small one.
+                    with contextlib.suppress(OSError):
+                        while True:
+                            log.write(bytes(size))
 
     world.history = "layers"
     world.agent("logger", logger)

@@ -165,11 +165,15 @@ class _Item:
             about: dict[str, Any] = {"settings": settings, "until": time.time() + KEPT_S, "seconds": seconds}
             self._run.publish("machine_saved", item.id, save=save, **about, **machine)
 
+        def note_unsaved(why: str) -> None:
+            self._run.publish("save_failed", item.id, error=why)
+
         def lose(why: str) -> None:
-            if not life.over.is_set():
-                self._why_lost = why
-                self._run.publish("machine_lost", item.id, error=why)
-                life.lose()
+            if life.over.is_set():  # Only the last save was still going on.
+                return note_unsaved(why)
+            self._why_lost = why
+            life.lose()  # This comes first, because the disk may be too full for the event.
+            self._run.publish("machine_lost", item.id, error=why)
 
         return history_for(provider)(
             folder=item.history,
@@ -181,6 +185,7 @@ class _Item:
             on_machine=note_machine,
             on_saved=note_save,
             on_lost=lose,
+            on_unsaved=note_unsaved,
         )
 
     async def _carry[T](

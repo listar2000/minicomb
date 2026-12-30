@@ -335,6 +335,15 @@ def test_an_item_that_runs_again_still_says_what_its_last_checks_found_and_that_
     assert item.machines_lost == 1
 
 
+def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():
+    failed = event("save_failed", "a", error="refused")
+    save = {"save": "s", "settings": "", "use": "some", "options": {}, "until": 1.0, "seconds": 1.0}
+    assert fold([*started("a"), failed]).items["a"].unsaved == "refused"
+    assert fold([*started("a"), failed, event("run_ended")]).items["a"].unsaved == "refused", "after Ctrl-C"
+    assert not fold([*started("a"), failed, event("machine_saved", "a", **save)]).items["a"].unsaved
+    assert not fold([*started("a"), failed, event("item_started", "a")]).items["a"].unsaved
+
+
 def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():
     def usage(item: str, cost_usd: float | None) -> Event:
         return event("usage", item, "pipe", input_tokens=100, output_tokens=20, cost_usd=cost_usd)

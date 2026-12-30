@@ -84,17 +84,19 @@ ALL_RIGHTS = (
 """In a view that is `privileged`, as with that of Docker."""
 MASKED = ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"]
 READ_ONLY = ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]
+VSOCK = {"index": 0, "value": 0xFFFFFFFF, "valueTwo": 40, "op": "SCMP_CMP_MASKED_EQ"}
+"""`AF_VSOCK` as the first argument, of which Linux only reads the lower half."""
 REFUSED = {
     "defaultAction": "SCMP_ACT_ALLOW",
     "architectures": [f"SCMP_ARCH_{name}" for name in ("X86_64", "X86", "X32", "AARCH64", "ARM")],
     "syscalls": [
         {"names": ["keyctl", "add_key", "request_key", "syslog"], "action": "SCMP_ACT_ERRNO"},
-        {"names": ["socket"], "action": "SCMP_ACT_ERRNO", "args": [{"index": 0, "value": 40, "op": "SCMP_CMP_EQ"}]},
+        {"names": ["socket"], "action": "SCMP_ACT_ERRNO", "args": [VSOCK]},
         # In a program of 32 bits, the rule above would refuse every socket. What Linux logs, it does.
         {"names": ["socketcall"], "action": "SCMP_ACT_LOG"},
     ],
 }
-"""What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK` (40), the ports of the machine."""
+"""What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK`, the ports of the machine."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
@@ -511,9 +513,10 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
                 {"type": "network", "path": f"/run/netns/{view}"},
             ],
             "cgroupsPath": f"/mc/{view}",
-            # When the programs of a view want more, Linux kills the largest of them, and nothing else.
+            # When the programs of a view want more, Linux kills the largest of them, and nothing else. `swap` includes
+            # the memory, so a view gets none, also on a machine that has some.
             "resources": {
-                "memory": {"limit": now["memory_mb"] << 20},
+                "memory": {"limit": now["memory_mb"] << 20, "swap": now["memory_mb"] << 20},
                 "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": is_free, "access": "rwm"}],
             },

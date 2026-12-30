@@ -183,8 +183,8 @@ async def test_the_folder_of_a_trial_is_still_there_after_a_resume(world):
     assert len(world.trial_runs) == 3
 
 
-def lock(folder):
-    for path in folder.glob("*/*"):
+def lock(logs):
+    for path in logs.iterdir():  # The folder of each `solve`, which is what a saved one is reused from.
         path.chmod(0)
 
 

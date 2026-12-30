@@ -97,6 +97,9 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
         head += flow([*filter(None, (Text(f"  {at_work(item)}".rstrip()), *waits))], width)
     elif item.cut_off:
         head.append(Text(f"  {cut_off_at(item)}"))
+    if item.unsaved:
+        told = "Its last save failed. If it starts again, it makes again what it did since the one before"
+        head += [Text(f"  {line}", "yellow") for line in paragraphs(f"{told}: {item.unsaved}", width - 2)]
     reason = reason_of(item)
     if reason in item.problems:  # They stand below.
         return head

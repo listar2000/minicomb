@@ -57,7 +57,13 @@ class Home:
     lost."""
 
     def __init__(
-        self, folder: Path, secrets: Secrets, repeat: Repeat, on_lost: Callable[[str], None], reads_only: bool
+        self,
+        folder: Path,
+        secrets: Secrets,
+        repeat: Repeat,
+        on_lost: Callable[[str], None],
+        on_unsaved: Callable[[str], None],
+        reads_only: bool,
     ) -> None:
         self.store = Store(folder)
         self.brought = Store(new_folder())
@@ -70,6 +76,8 @@ class Home:
         self.secrets = secrets
         self.repeat = repeat
         self._on_lost = on_lost
+        self.on_unsaved = on_unsaved
+        """Told why a save failed."""
         self._tasks: set[asyncio.Task[Any]] = set()
         self.lost, self.closed = asyncio.Event(), asyncio.Event()
 
@@ -211,10 +219,11 @@ class History:
         secrets: Secrets,
         repeat: Repeat,
         on_lost: Callable[[str], None],
+        on_unsaved: Callable[[str], None] = lambda why: None,
         reads_only: bool = False,
         **others: Any,
     ) -> None:
-        self._home = Home(folder, secrets, repeat, on_lost, reads_only)
+        self._home = Home(folder, secrets, repeat, on_lost, on_unsaved, reads_only)
         self._store = self._home.store
         self._first = folder / "first"
         self._run = new_id()
