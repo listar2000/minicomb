@@ -27,7 +27,8 @@ from minicomb.engine.trees import CommitId, File, Tree, around, folders_of, new_
 from minicomb.folders import files_and_links, pieces_of
 
 _KEPT_TREES = 4
-"""How many trees a store keeps in memory. The first one of 100,000 files needs about 45 MB, and each other one 5."""
+"""How many trees a store keeps in memory, those used last. With 100,000 files, the first needs about 45 MB, and each
+other one 5."""
 _making = threading.Lock()
 """Only one tree is made at a time, in all stores together, because an unfinished one needs memory too."""
 
@@ -93,15 +94,17 @@ class Store:
         if (tree := self._trees.get(id)) is None:
             with _making:
                 waiting, at = [], id
-                while at and at not in self._trees:
+                while at and (tree := self._trees.get(at)) is None:
                     at, changed = self.read(at)
                     waiting.append(changed)
-                files: dict[str, File | None] = {**self._trees[at]} if at else {}
+                files: dict[str, File | None] = {**(tree or {})}
                 for changed in reversed(waiting):
                     files.update(changed)
-                tree = self._trees[id] = {name: file for name, file in files.items() if file}
-                for old in [*self._trees][:-_KEPT_TREES]:
-                    del self._trees[old]
+                tree = {name: file for name, file in files.items() if file}
+        self._trees.pop(id, None)  # Another thread that misses it now makes it again.
+        self._trees[id] = tree
+        for unused in [*self._trees][:-_KEPT_TREES]:
+            self._trees.pop(unused, None)
         return tree
 
     def close(self) -> None:
