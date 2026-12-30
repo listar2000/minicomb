@@ -406,21 +406,26 @@ class _Waiting:
         self._loop = loop
 
     def __getattr__(self, name: str) -> Any:
-        found = getattr(self._files, name)
-        if not callable(found):
-            return self._ready(found)
+        if not callable(getattr(type(self._files), name, None)):
+            return self._do(lambda: getattr(self._files, name))
 
         def call(*args: Any, **named: Any) -> Any:
-            return self._ready(found(*map(_plain, args), **{key: _plain(value) for key, value in named.items()}))
+            plain = {key: _plain(value) for key, value in named.items()}
+            return self._do(lambda: getattr(self._files, name)(*map(_plain, args), **plain))
 
         return call
 
-    def _ready(self, found: Any) -> Any:
-        if isinstance(found, NotAwaited):
-            try:
-                return asyncio.run_coroutine_threadsafe(found, self._loop).result()
-            except concurrent.futures.CancelledError:
-                raise asyncio.CancelledError from None  # The other one could be caught as an ordinary error.
+    def _do(self, use: Callable[[], Any]) -> Any:
+        """Do it all in the event loop, because nothing in a line expects two threads."""
+
+        async def do() -> Any:
+            found = use()
+            return await found if isinstance(found, NotAwaited) else found
+
+        try:
+            found = asyncio.run_coroutine_threadsafe(do(), self._loop).result()
+        except concurrent.futures.CancelledError:
+            raise asyncio.CancelledError from None  # The other one could be caught as an ordinary error.
         return _Waiting(found, self._loop) if isinstance(found, Workspace | Version) else found
 
 

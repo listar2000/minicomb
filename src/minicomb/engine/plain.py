@@ -237,7 +237,12 @@ class PlainCommits:
 
 def lay_out(tree: Tree, sources: Sequence[Source], target: Path) -> None:
     """Make the new folder `target` with these files, as hard links to those with the same content in `sources`."""
-    known = {(file.hash, file.executable): top / name for top, files in sources for name, file in files.items()}
+    known = {
+        (file.hash, file.executable): top / name
+        for top, files in sources
+        for name, file in files.items()
+        if file.link is None  # A link to `a` has the same hash as a file with the text `a`.
+    }
     target.mkdir()
     for folder in sorted(trees.folders_of(tree)):
         (target / folder).mkdir()
