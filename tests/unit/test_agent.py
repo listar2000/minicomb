@@ -415,3 +415,23 @@ async def test_not_a_number_is_not_a_reply_in_json(world):
     world.llm("editor", ["NaN", "4"])
 
     assert (await world.run_one(pipeline)).value == 4
+
+
+async def test_the_last_message_of_an_agent_outlives_a_loop_that_was_cut_off(world):
+    broken = True
+
+    @check
+    def online(ws):
+        if broken:
+            raise RuntimeError("the site does not answer")
+
+    @step
+    async def pipeline(ws):
+        return (await Agent("writer").work(ws, "Write page.md, and say which bird you chose.", until=[online])).text
+
+    world.agent("writer", lambda turn: turn.write("page.md", "Herons wade.") or "The heron.")
+    await world.run_one(pipeline)
+    broken = False
+    item = await world.run_one(pipeline)
+
+    assert item.value == "The heron.", item.reason

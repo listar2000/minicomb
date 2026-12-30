@@ -105,7 +105,22 @@ Calls can work on one workspace at the same time if each `writes` something else
 
 Minicomb merges nothing. If two calls could write the same file, also as the evidence of their checks, the second raises `WorkspaceBusy` before it starts. So divide the work by files, and afterwards check what depends on several parts. For several tries at one file, use forks. If many agents work at once, they may need [a larger sandbox](settings.md).
 
-If each part takes several calls, make it a step, which sees nothing of the others until it ends. Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that reads more than it says raises an error.
+If each part takes several calls, give each a [fork](#versions-and-forks), which sees nothing of the others, and copy what it made:
+
+```python
+async def translate(ws, language):
+    part, name = ws.fork(), f"out/{language}.md"
+    await writer.work(part, f"Translate text.md to {language}, in {name}.", writes=name)
+    await editor.work(part, f"Make {name} sound natural.", writes=name, until=[natural])
+    await ws.copy(name, of=part)
+
+
+await gather(translate(ws, "German"), translate(ws, "French"))
+```
+
+Two calls of one step write the same files, so they need a fork each too, or a subfolder each, as in `build(ws.at("apps/1"))`.
+
+Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that reads more than it says raises an error.
 
 ## Versions and forks
 
@@ -150,7 +165,7 @@ An error in a check means that the check is broken, so the item fails, and the a
 
 ## Running commands
 
-`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed or started for itself.
+`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed or started for itself. `writes` makes no folder, so begin the command with `mkdir -p logs` if it writes to a new one.
 
 To prove that something works where nobody has touched anything, open a new sandbox, here from the Dockerfile in `site/`:
 

@@ -27,6 +27,7 @@ from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.prices import price_of
+from minicomb.engine.record import Turn
 from minicomb.engine.waiting import Repeat, in_thread
 from minicomb.errors import MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns
@@ -99,7 +100,7 @@ async def saved_call[T](
     name: str,
     ws: Workspace | None,
     arguments: Mapping[str, Any],
-    body: Callable[[Any, int | None], Awaitable[T]],
+    body: Callable[[Any, Turn | None], Awaitable[T]],
     *,
     sees: Sequence[Patterns] = (None,),
     writes: Sequence[Patterns] = (),
@@ -119,7 +120,7 @@ async def saved_call[T](
     a call has None for `ws`, and gets None for `mine`.
 
     `start` is None, except for a loop that goes on because it was cut off after a `save_turn`, or was rejected and its
-    item now starts again. Then it is how many attempts are used up, and `mine` has the files of its last turn.
+    item now starts again. Then it is its last turn, and `mine` has the files of that.
 
     Reusing a call lands again what it changed, and returns the value or raises the `Reject`. `reuse` says how long to
     do so, given the value: "until_again" for a `verify` that found problems, for example. Without it, that is always.
@@ -150,10 +151,10 @@ async def saved_command(ws: Workspace, command: Command) -> Ran:
     )
 
 
-async def save_turn(mine: Workspace, attempts: int) -> None:
-    """Save where the current loop goes on if it is cut off after this: with the files of `mine`, and that many attempts
-    used up. It finishes that even when it is cancelled."""
-    await current_call().save_turn(mine, attempts)
+async def save_turn(mine: Workspace, attempts: int, text: str) -> None:
+    """Save where the current loop goes on if it is cut off after this: with the files of `mine`, that many attempts
+    used up, and the last message of its agent. It finishes that even when it is cancelled."""
+    await current_call().save_turn(mine, attempts, text)
 
 
 def emit_commit(made: Committed) -> None:

@@ -114,6 +114,8 @@ class Check:
     _source: str
     _arguments: Mapping[str, Any] = field(default_factory=dict)
     _folder: str = "."
+    _defaults: Mapping[str, Any] = field(default_factory=dict)
+    """Those of the function's arguments. The source may have only the name of a value that has changed."""
 
     @property
     def __wrapped__(self) -> Callable[..., Any]:
@@ -211,7 +213,9 @@ def check(function=None, /, *, sees=None, writes=()):
                 f"a check has to be a function made with `def` or `async def`, and {function} is not. To set some of "
                 "its arguments, use `bind` on the check."
             )
-        return Check(name, checked(sees), checked(writes), function, source_of(function))
+        arguments = inspect.signature(function).parameters.items()
+        defaults = {name: each.default for name, each in arguments if each.default is not each.empty}
+        return Check(name, checked(sees), checked(writes), function, source_of(function), _defaults=defaults)
 
     return make(function) if function else make
 

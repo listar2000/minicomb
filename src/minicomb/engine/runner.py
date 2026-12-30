@@ -21,7 +21,7 @@ from minicomb.engine.secrets import Secrets
 from minicomb.engine.starts import Starts
 from minicomb.engine.step import Step
 from minicomb.engine.waiting import in_thread
-from minicomb.errors import SettingsError, instead, nearest
+from minicomb.errors import MinicombError, SettingsError, instead, nearest
 from minicomb.settings import DEFAULT, Settings
 
 
@@ -57,7 +57,7 @@ async def check_run(
 ) -> Plan:
     """What `run_pipeline` would do, in a new record if `out` is None. Start nothing, and raise `SettingsError` for what
     it would."""
-    folders, plugins = _prepare(pipeline, items, settings, only)
+    folders, plugins = _prepare(pipeline, items, settings, only, out)
     if out is None:
         plan = Plan(list(folders))
     else:
@@ -96,9 +96,17 @@ def _plan(
         item = record.item(id)
         if _has_to_run(item, again, redone):
             plan.items.append(id)
-        elif folder and item.input() and item.input() != hash_of(folder):
+        elif folder and _is_changed(item, folder):
             plan.changed.append(id)
     return plan
+
+
+def _is_changed(item: ItemWriter, folder: Path) -> bool:
+    """Whether an item that has ended started from something else than what is in its folder now."""
+    try:
+        return item.input() not in (None, hash_of(folder))
+    except MinicombError:  # It could be read then.
+        return True
 
 
 def _check_saves(record: RecordWriter, items: Iterable[str], settings: Settings) -> None:
@@ -144,7 +152,7 @@ async def run_pipeline(
     On cancellation, save the history of each item, stop every sandbox, tell the trial runner to stop, and end the
     record.
     """
-    folders, plugins = _prepare(pipeline, items, settings, only)
+    folders, plugins = _prepare(pipeline, items, settings, only, out)
     redone = await in_thread(_items_that_called, redo, out)
     keys = [key_of(provider) for provider in settings.providers.values()]
     record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
@@ -198,11 +206,13 @@ async def run_pipeline(
 
 
 def _prepare(
-    pipeline: Step, items: Path | None, settings: Settings, only: Collection[str]
+    pipeline: Step, items: Path | None, settings: Settings, only: Collection[str], out: Path | None
 ) -> tuple[Mapping[str, Path | None], Plugins]:
     """The folder of each item to run, and the plug-ins. Raise `SettingsError` for every mistake that shows without a
     record."""
     folders = _item_folders(items)
+    if items and out and out.resolve().is_relative_to(items.resolve()):
+        raise SettingsError(f"{out} is in {items}, where every folder is an item; choose another --out")
     if unknown := [id for id in only if id not in folders]:
         where = items or "a run without ITEMS"
         parts = unknown[0].split(",")

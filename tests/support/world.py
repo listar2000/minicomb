@@ -34,6 +34,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from minicomb import step
 from minicomb.engine.events import RunState
 from minicomb.engine.runner import run_pipeline
@@ -54,6 +56,9 @@ from tests.support.fakes import AgentTurn, FakeEndpoint, FakeSandbox, Script, Tr
 if TYPE_CHECKING:
     from tests.support.machine import FakeMachine
     from tests.support.this_machine import OneFolder
+
+on_fakes = pytest.mark.parametrize("world", ["copies", "machine"], indirect=True)
+"""For a test that is not about the history and needs something that only the fake sandbox has."""
 
 KEY_ENV = "MINICOMB_TEST_KEY"
 """The variable that holds the fake providers' key. The `world` fixture sets it to `KEY`."""
@@ -137,11 +142,14 @@ class World:
         self._trials = script
 
     @property
+    def harness(self) -> str:
+        """What the settings of its agents name."""
+        return f"tests.support.{'this_machine:Harness' if self.history == 'layers' else 'fakes:FakeHarness'}"
+
+    @property
     def settings(self) -> Settings:
         fake = "tests.support.fakes:Fake"
-        machine = "tests.support.this_machine:"
-        harness = f"{machine}Harness" if self.history == "layers" else f"{fake}Harness"
-        sandbox = f"{machine}WorldMachines" if self.history == "layers" else f"{fake}SandboxProvider"
+        sandbox = "tests.support.this_machine:WorldMachines" if self.history == "layers" else f"{fake}SandboxProvider"
         providers = [
             ProviderSettings(alias, use=f"{fake}Endpoint", url="http://fake.invalid", key_env=KEY_ENV)
             for alias in ("fake", "elsewhere")
@@ -149,8 +157,8 @@ class World:
         return Settings(
             run=RunSettings(**{"retry_wait_s": 0, **self.limits}),
             agents={
-                "default": AgentSettings(harness=harness, model="default/1", provider="fake"),
-                **{name: replace(agent, harness=agent.harness or harness) for name, agent in self._agents.items()},
+                "default": AgentSettings(harness=self.harness, model="default/1", provider="fake"),
+                **{name: replace(agent, harness=agent.harness or self.harness) for name, agent in self._agents.items()},
             },
             llms=self._llms,
             providers={provider.name: provider for provider in providers},

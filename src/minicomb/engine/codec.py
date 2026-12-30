@@ -161,8 +161,17 @@ def source_of(function: Callable[..., Any]) -> str:
     code = getattr(function, "__code__", function)
     # By identity, because Python calls two codes equal that differ only in a default.
     if id(code) not in _sources:
-        _sources[id(code)] = code, inspect.getsource(code)
+        _sources[id(code)] = code, inspect.getsource(code) + _place_in_line(code)
     return _sources[id(code)][1]
+
+
+def _place_in_line(code: Any) -> str:
+    """Which part of its lines a `lambda` is, because there can be several of them in one line."""
+    if getattr(code, "co_name", "") != "<lambda>":
+        return ""
+    lines = code.co_firstlineno
+    spans = [(start - lines, end - lines, *columns) for start, end, *columns in code.co_positions() if start and end]
+    return str(sorted({*spans}))
 
 
 _sources: dict[int, tuple[Any, str]] = {}

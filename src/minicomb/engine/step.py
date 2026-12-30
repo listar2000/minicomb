@@ -51,10 +51,11 @@ class Step:
         `TypeError` for an argument or a value of a type that minicomb cannot save. docs/pipelines.md lists what it can.
         """
         # Nothing may be awaited before `make`, so that calls of one `gather` start from the same files.
-        arguments = {"source": self._source, "writes": self.writes, "arguments": self._arguments(ws, *args, **kwargs)}
+        given = self._arguments(ws, *args, **kwargs)
+        arguments = {"source": self._source, "writes": self.writes, "arguments": given}
 
-        async def work(mine: Workspace, _: int | None) -> Any:
-            with all_awaited():
+        async def work(mine: Workspace, _: object) -> Any:
+            with call.arguments_unchanged(given), all_awaited():
                 value = await self._function(mine, *args, **kwargs)
             await call.end_inner()  # From here on, nothing may write there.
             if absent := await missing(mine, self.writes, onto=ws):
@@ -87,7 +88,10 @@ class Step:
         """Every argument except the workspace, by name, with the defaults."""
         bound = inspect.signature(self._function).bind(*args, **kwargs)
         bound.apply_defaults()
-        return dict(list(bound.arguments.items())[1:])
+        (name, value), *others = bound.arguments.items()
+        if bound.signature.parameters[name].kind is inspect.Parameter.VAR_POSITIONAL:
+            others.append((name, value[1:]))
+        return dict(others)
 
 
 @overload
