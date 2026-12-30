@@ -196,6 +196,7 @@ async def test_a_transient_error_is_retried_and_uses_no_attempt(world):
     replies = world.replies("writer")
     assert [(reply.session, reply.number) for reply in replies] == [(1, 1), (1, 2), (1, 3)], "it remembers each try"
     assert all("Write." in reply.message for reply in replies)
+    assert ["broke off" in reply.message for reply in replies] == [False, True, True]
 
 
 async def test_a_reply_that_takes_too_long_is_stopped_and_what_it_left_is_checked(world):

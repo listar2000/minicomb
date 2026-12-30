@@ -59,8 +59,8 @@ class AgentReply:
     session: int
     """1 for the first session with this agent, 2 for the second."""
     number: int
-    """1 for the first reply of the session. One that is asked for again after an error keeps its number, and a
-    stopped one counts."""
+    """1 for the first reply of the session. One that broke off counts, also when it is asked for
+    again."""
     message: str
     folder: Path
     """The local folder that stands for `/workspace`."""

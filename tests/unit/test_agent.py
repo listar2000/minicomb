@@ -188,6 +188,25 @@ async def test_problems_that_would_fill_the_session_are_in_a_file_that_the_agent
     assert told == [(True, "First is wrong."), (True, "Second is wrong.")], item.reason
 
 
+async def test_an_agent_that_has_not_begun_does_not_hear_that_its_reply_broke_off(world):
+    @check
+    def tests_pass(ws):
+        if not world.replies("fixer"):  # The first command after this writes the problems into the sandbox.
+            world.command_errors.append(TransientError("no connection"))
+            yield "This is wrong.\n" * 5000
+
+    @step
+    async def pipeline(ws):
+        await Agent("fixer").work(ws, "Fix it.", until=[tests_pass], check_first=True)
+
+    world.agent("fixer", lambda reply: "Done.")
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    assert not world.command_errors
+    assert "broke off" not in world.replies("fixer")[0].message
+
+
 @pytest.mark.parametrize(
     ("raised_to", "patience", "reason", "replies"),
     [(1, None, "after attempt 1 of 1", 2), (3, 1, "after attempt 1 of 3", 2), (2, None, "after attempt 2 of 2", 3)],

@@ -327,14 +327,16 @@ class _OpenAgent:
 
         async def answer() -> _Reply:
             nonlocal why
+            told = await self._whole(message, schema, found, view)  # If this fails, the agent has not begun.
+            if why:
+                in_vain = _in_vain(_after(broken), self._writes, self._not_kept) if broken else ""
+                told = "\n\n".join(filter(None, [_BROKE_OFF.format(why=why), told, in_vain]))
             try:
-                told = await self._whole(message, schema, found, view)
-                if why:
-                    in_vain = _in_vain(_after(broken), self._writes, self._not_kept) if broken else ""
-                    told = "\n\n".join(filter(None, [_BROKE_OFF.format(why=why), told, in_vain]))
                 return await self._try(told, view, mine, shown)
             except TransientError as error:
-                why = _KILLED if isinstance(error, ProgramKilled) else _FAILED
+                if isinstance(error, ProgramKilled):
+                    why = _KILLED  # It hears that until it has answered, or it would do the same again.
+                why = why or _FAILED
                 broken.append(await view.pause())
                 raise
 

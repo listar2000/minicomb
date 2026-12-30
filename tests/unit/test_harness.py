@@ -157,6 +157,31 @@ async def test_a_session_remembers_a_reply_that_failed_and_one_that_was_stopped(
     assert notes == ["start", "break", "break", *noted, "end"]
 
 
+class Overloaded(Program):
+    """It is killed in its first reply, a service fails in the second, and it answers the third with its message."""
+
+    run = """
+        message=$(cat)
+        echo >> ../replies
+        case $(wc -l < ../replies) in
+            1) kill -KILL $$ ;;
+            2) echo '{"kind": "failed", "text": "overloaded", "may_pass": true}' ;;
+            *) python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$message" ;;
+        esac
+    """
+
+
+async def test_an_agent_hears_that_it_was_killed_also_when_the_next_try_fails(world):
+    @step
+    async def pipeline(ws):
+        return await Agent("helper").session(ws).say("Hello.")
+
+    world.agent("helper", harness=f"{__name__}:Overloaded")
+    item = await world.run_one(pipeline)
+
+    assert "was killed" in item.value, item.reason
+
+
 class BreaksOff(Program):
     """It ends without a word, as its message says, and answers the next one with that message."""
 
