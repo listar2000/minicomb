@@ -361,7 +361,8 @@ def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
             hidden = f"{stage}/system/up{TOP}"  # So a view does not see where the views are.
             os.makedirs(os.path.dirname(hidden), exist_ok=True)
             os.mknod(hidden, stat.S_IFCHR, 0)
-            now = {**spec, "layers": None, "network": _new_network(), "over": 0, "answers": {}}
+            _new_network(view)
+            now = {**spec, "layers": None, "over": 0, "answers": {}}
             _store(f"{stage}/view.json", now)
             os.rename(stage, f"{VIEWS}/{view}")
     return {}
@@ -383,8 +384,7 @@ def close(view: str) -> dict[str, Any]:
         now = _load(f"{VIEWS}/{view}/view.json")
         if now:
             _run([*CRUN, "delete", "--force", view])
-            subprocess.run(["ip", "link", "del", now["network"]], capture_output=True, check=False)
-            subprocess.run(["ip", "netns", "del", now["network"]], capture_output=True, check=False)
+            _end_network(view)
             _discard(f"{VIEWS}/{view}")
             _sweep()
     return {}
@@ -709,7 +709,7 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
         "linux": {
             "namespaces": [
                 *({"type": kind} for kind in ("pid", "ipc", "uts", "mount", "cgroup")),
-                {"type": "network", "path": f"/run/netns/{now['network']}"},
+                {"type": "network", "path": f"/run/netns/{view}"},
             ],
             "cgroupsPath": f"/mc/{view}",
             # When the programs of a view want more, Linux kills the largest of them, and nothing else.
@@ -773,35 +773,36 @@ def _paths(layers: Iterable[str]) -> list[str]:
     return [f"{COMMITS}/{layer}" for layer in layers]
 
 
-def _new_network() -> str:
+def _new_network(view: str) -> None:
     """A network of its own for a view, with ports of its own and a way out through the machine's."""
-    number = 1
-    while not _is_new_network(f"mc{number}"):
-        number += 1
-    name = f"mc{number}"
+    _end_network(view)  # Of an `open_view` that was broken off.
+    _run(["ip", "netns", "add", view])
+    number = next(number for number in itertools.count(1) if _is_new_link(f"mc{number}", view))
     outer, inner = (f"10.77.{number // 64}.{number % 64 * 4 + end}" for end in (1, 2))
-    commands = f"""\
-        link add {name} type veth peer name eth0 netns {name}
-        addr add {outer}/30 dev {name}
-        link set {name} up"""
-    subprocess.run(["ip", "-batch", "-"], input=commands, capture_output=True, text=True, check=True)
+    _run(["ip", "addr", "add", f"{outer}/30", "dev", f"mc{number}"])
+    _run(["ip", "link", "set", f"mc{number}", "up"])
     commands = f"""\
         addr add {inner}/30 dev eth0
         link set lo up
         link set eth0 up
         route add default via {outer}"""
-    subprocess.run(["ip", "-n", name, "-batch", "-"], input=commands, capture_output=True, text=True, check=True)
-    return name
+    subprocess.run(["ip", "-n", view, "-batch", "-"], input=commands, capture_output=True, text=True, check=True)
 
 
-def _is_new_network(name: str) -> bool:
-    """Make a network, unless there is one of this name."""
-    if os.path.exists(f"/run/netns/{name}"):
+def _is_new_link(name: str, view: str) -> bool:
+    """Make the link from the machine to the network of a view, unless there is one of this name."""
+    if os.path.exists(f"/sys/class/net/{name}"):
         return False
-    made = subprocess.run(["ip", "netns", "add", name], capture_output=True, text=True, check=False)
+    link = ["ip", "link", "add", name, "type", "veth", "peer", "name", "eth0", "netns", view]
+    made = subprocess.run(link, capture_output=True, text=True, check=False)
     if made.returncode and "exists" not in made.stderr:
         raise RuntimeError(f"no network for a view: {made.stderr}")
     return not made.returncode
+
+
+def _end_network(view: str) -> None:
+    """End the network of a view, if there is one. With it goes its link to the machine's."""
+    subprocess.run(["ip", "netns", "del", view], capture_output=True, check=False)
 
 
 # Small things

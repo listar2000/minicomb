@@ -88,36 +88,30 @@ class OneFolder:
         on_output: Callable[[str], None] | None = None,
     ) -> ExecResult:
         self._check()
+        outputs = _Output(on_output), _Output(None)
         process = await asyncio.create_subprocess_exec(
             *self._box.join(Path(cwd or "/"), "bash", "-c", COMMAND),
             env={"PATH": os.environ["PATH"], "HOME": "/root", **self._env, **(env or {})},
             stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stdout=outputs[0].end,
+            stderr=outputs[1].end,
         )
-        assert process.stdin and process.stdout and process.stderr
-        output: tuple[list[str], list[str]] = ([], [])
-        readers = [
-            asyncio.create_task(_read(process.stdout, output[0].append, on_output)),
-            asyncio.create_task(_read(process.stderr, output[1].append, None)),
-        ]
+        assert process.stdin
         try:
             with contextlib.suppress(ConnectionError):
                 process.stdin.write(f"{command.replace('/mc/', f'{self.place}/')}\0{stdin or ''}".encode())
                 await process.stdin.drain()
                 process.stdin.close()
             async with asyncio.timeout(timeout_s):
-                while process.returncode is None:  # Its `wait` also waits for what holds its output open.
+                while process.returncode is None:
                     await asyncio.sleep(0.002)
         finally:
             if process.returncode is None:
                 process.kill()
-            await asyncio.wait(readers, timeout=0.2)
-            for reader in readers:
-                reader.cancel()
+            texts = [output.close() for output in outputs]
         self._check()
         code = process.returncode
-        return ExecResult(code if code >= 0 else 128 - code, *map("".join, output))
+        return ExecResult(code if code >= 0 else 128 - code, *texts)
 
     async def upload(self, source: Path, target: str) -> None:
         self._check()
@@ -163,11 +157,34 @@ class OneFolder:
             raise SandboxEnded("the machine has ended")
 
 
-async def _read(output: asyncio.StreamReader, *receivers: Callable[[str], object] | None) -> None:
-    while piece := await output.read(1 << 16):
-        for receive in receivers:
-            if receive:
-                receive(piece.decode(errors="replace"))
+class _Output:
+    """What a command writes to `end`. It has all of it once the command has ended, although what the command left
+    running may hold `end` open."""
+
+    def __init__(self, receive: Callable[[str], None] | None) -> None:
+        self._from, self.end = os.pipe()
+        os.set_blocking(self._from, False)
+        self._receive = receive
+        self._pieces: list[bytes] = []
+        self._loop = asyncio.get_running_loop()
+        self._loop.add_reader(self._from, self._read)
+
+    def _read(self) -> bool:
+        with contextlib.suppress(BlockingIOError):
+            if piece := os.read(self._from, 1 << 16):
+                self._pieces.append(piece)
+                if self._receive:
+                    self._receive(piece.decode(errors="replace"))
+                return True
+        return False
+
+    def close(self) -> str:
+        while self._read():
+            pass
+        self._loop.remove_reader(self._from)
+        os.close(self._from)
+        os.close(self.end)
+        return b"".join(self._pieces).decode(errors="replace")
 
 
 async def _run(*command: str) -> None:
