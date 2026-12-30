@@ -18,6 +18,7 @@ import os
 import shutil
 import stat
 import threading
+import time
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -139,7 +140,13 @@ class Store:
         if not os.path.exists(kept):
             new = self.folder / "work" / new_id()
             copy_file(path, new)
-            new.replace(kept)
+            try:
+                os.link(new, kept)  # Never over one that another process kept meanwhile, because a save may have that.
+            except FileExistsError:
+                pass
+            except OSError:
+                new.replace(kept)
+            new.unlink(missing_ok=True)
 
     def take_in(
         self, folder: Path, secrets: Secrets, names: Iterable[str] | None = None, *, is_in_use: bool = False
@@ -158,16 +165,16 @@ class Store:
         if is_in_use:
             copy_file(path, new)
             path = new
-        size, hash = os.stat(path).st_size, hashlib.sha256()
+        size, hash, written = os.stat(path).st_size, hashlib.sha256(), status.st_mtime_ns
         if not secrets.are_in(hash.update(piece) or piece for piece in pieces_of(path)):
             self.keep(path, hash.hexdigest())
         else:
             content = secrets.clean_content(b"".join(pieces_of(path)))
-            size, hash = len(content), hashlib.sha256(content)
+            size, hash, written = len(content), hashlib.sha256(content), time.time_ns()
             new.write_bytes(content)
             self.keep(new, hash.hexdigest())
         new.unlink(missing_ok=True)
-        return File(name, size, hash.hexdigest(), bool(status.st_mode & 0o100), time=status.st_mtime_ns)
+        return File(name, size, hash.hexdigest(), bool(status.st_mode & 0o100), time=written)
 
     def forget(self, commits: Iterable[CommitId]) -> None:
         """Delete the contents that belong to these commits, because they are somewhere else too."""

@@ -671,6 +671,16 @@ async def test_a_build_notices_what_its_view_did_not_write(shared, tmp_path, by,
     await view.close()
 
 
+async def test_a_build_notices_that_a_key_was_replaced(shared, tmp_path):
+    """W8 and W9."""
+    view = await shared.open(await commit_of(shared, {}, tmp_path / "given"), writes=None)
+    make = f"mkdir -p /memory; {build('/memory/out')}"
+    assert (await view.do(f"echo -n {KEY} > a; {make}")).stdout == KEY
+    await view.end_turn()
+    assert (await view.do(make)).stdout == "[secret]"
+    await view.close()
+
+
 async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
     """W8: so that nothing is built again without need, also when only its mode changed."""
     at = await commit_of(shared, {"a": "0"}, tmp_path / "given")

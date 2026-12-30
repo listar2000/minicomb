@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import itertools
 import json
 import os
@@ -20,7 +21,7 @@ from minicomb.engine.context import save_turn, saved_call
 from minicomb.engine.kept import Kept
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
-from minicomb.engine.store import Store
+from minicomb.engine.store import Store, copy_file
 from minicomb.harbor import solve
 from tests.support import this_machine
 from tests.support.world import KEY, World, score, write_files
@@ -334,3 +335,20 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
         assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
         assert not kept_in(world).machines
     print(f"{broken} breaks in {items} items")
+
+
+def test_a_content_that_another_process_keeps_meanwhile_is_not_replaced(tmp_path, monkeypatch):
+    """F1. The next save may name it, and what would replace it is not on the disk yet."""
+    store, first = Store(tmp_path / "store"), hashlib.sha256(b"1").hexdigest()
+    store.prepare()
+
+    def copy(source, to):
+        copy_file(source, to)
+        store.place(first).write_text("the other one")
+
+    monkeypatch.setattr("minicomb.engine.store.copy_file", copy)
+    (tmp_path / "a").write_text("1")
+    (tmp_path / "b").hardlink_to(tmp_path / "a")
+    store.keep(tmp_path / "a", first)
+    assert store.place(first).read_text() == "the other one"
+    assert not [*(tmp_path / "store/work").iterdir()]
