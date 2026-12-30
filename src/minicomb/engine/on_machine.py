@@ -46,7 +46,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from patterns import covers  # ty: ignore[unresolved-import]
+from patterns import covers  # ty: ignore[import-not-found]
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 """`/mc`. This file is in `helper/` there."""
