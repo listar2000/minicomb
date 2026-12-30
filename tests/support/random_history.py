@@ -61,7 +61,7 @@ def _random_call(chance: random.Random, depth: int) -> Step:
         {
             "acts": [_seed(chance) for _ in range(chance.choice([0, 1, 3, 6, 10]))],
             "cut": chance.choice(["too long", "cancelled"]) if chance.random() < 0.15 else None,
-            "evidence": _seed(chance) if chance.random() < 0.5 else None,
+            "then": _seed(chance),
         }
         for _ in range(turns)
     ]
@@ -325,9 +325,15 @@ class Work:
         if commands:
             await view.do("".join(commands[half:]))
         mine = await view.end_turn()
-        if turn["evidence"] is not None and view.model.evidence:
-            chance = random.Random(turn["evidence"])
-            await view.move(await self._evidence(view, mine, chance), ends_at_once=chance.random() < 0.3)
+        chance = random.Random(turn["then"])
+        to = await self._evidence(view, mine, chance) if view.model.evidence and chance.random() < 0.5 else mine
+        ways = chance.choices(self.known, k=chance.choice([0, 0, 0, 3]))
+        folder = {*model.around(view.model.folder), view.model.folder}
+        for commit in ways:
+            if not folder & self.item.trees[commit].keys():
+                await view.move(commit, ends_at_once=True)
+        if ways or to != mine:
+            await view.move(to, ends_at_once=chance.random() < 0.3)
 
     async def _cut(self, view: View, how: str | None) -> None:
         """W10: end the box in the middle of the turn. The files stay as they are."""
