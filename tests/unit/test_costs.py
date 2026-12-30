@@ -23,7 +23,8 @@ def test_the_price_of_a_model_is_found_under_the_names_that_services_give_it():
     for name in (f"openai/{KNOWN}", f"{KNOWN}-high", f"{KNOWN}(xhigh)", f"openai/{KNOWN}-low"):
         assert price_of(REQUEST, name) == price
     assert price_of(REQUEST, "claude-haiku-5.5") == price_of(REQUEST, "claude-haiku-5-5")
-    assert price_of(REQUEST, "claude-opus-5-6[1m]") == price_of(REQUEST, "claude-opus-5-6")
+    for name in ("claude-opus-5-6[1m]", "claude-opus-5-6@default"):
+        assert price_of(REQUEST, name) == price_of(REQUEST, "claude-opus-5-6")
     assert price_of(REQUEST, "deepseek/deepseek-v4-flash-0731") == price_of(REQUEST, "deepseek-v4-flash")
     assert price_of(REQUEST, "openai/gpt-5.2-codex") == price_of(REQUEST, "gpt-5.2"), "one model with two names"
     for name in ("gemini-3.1-flash-lite-preview", "mistral/magistral-medium-latest", "mixtral-8x7b-instruct"):
@@ -48,6 +49,7 @@ def test_the_price_of_a_model_is_found_under_the_names_that_services_give_it():
         ("claude-haiku-5-5-max", ""),
         ("anthropic/claude-opus-5.5-fast", ""),
         ("claude-opus-5.6:batch", ""),
+        ("~google/gemini-flash-latest", ""),
         ("DeepSeek-R1-Distill-Llama-8B", ""),
         (f"openai.{KNOWN}", ""),
         ("us.anthropic.claude-opus-5-6-fast", "bedrock"),

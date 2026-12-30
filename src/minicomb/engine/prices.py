@@ -27,7 +27,7 @@ _SHORT = 1_000_000
 _REGION = re.compile(r"^(regional|global|us|us-gov|eu|apac|au|ca|jp|in)\.")
 _VERSION = re.compile(r"-v?\d+:\d+$|-v\d+$")
 """What Amazon puts around the name of a model."""
-_SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct))+$")
+_SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct|default))+$")
 """What a model may or may not have at the end of its name, such as a date."""
 
 
@@ -80,6 +80,10 @@ def _plain(name: str, is_amazon: bool) -> str:
 
 
 def _names(model: str) -> list[str]:
-    """The ID, and what is left of it without the company in front and without what `_THINKING` finds."""
-    names = [model, model.rpartition("/")[2]]
+    """The ID, and what is left of it without the company in front and without what `_THINKING` finds.
+
+    With a `~`, as in `~google/gemini-flash-latest`, OpenRouter chooses the model. What is left may then name another
+    model of the company.
+    """
+    names = [model] if model.startswith("~") else [model, model.rpartition("/")[2]]
     return list(dict.fromkeys([*names, *(_THINKING.sub("", name) for name in names)]))
