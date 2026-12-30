@@ -85,5 +85,6 @@ class Machines:
             await history.machine.exec(self._kill)
 
     async def _lose(self, history: History) -> Sequence[CommitId]:
-        await self._provider.stop(history.machine.id)
+        if history.machine:  # One that is still starting is closed instead.
+            await self._provider.stop(history.machine.id)
         return self._saves.get(self._records[history], ("", ()))[1]
