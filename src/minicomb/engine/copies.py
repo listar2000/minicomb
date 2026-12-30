@@ -187,8 +187,6 @@ class _View:
 
     async def move(self, to: CommitId) -> None:
         async with self._lock:
-            if self._has_begun:
-                await self._end_turn(trees.new_id())  # Nobody asks for this commit, only for what lies beside it.
             await self._show(to)
 
     async def close(self) -> None:

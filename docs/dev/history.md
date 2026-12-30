@@ -57,7 +57,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **W7.** A turn that changed nothing makes no new commit.
 - **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts. A file that the view then shows otherwise than the turn left it, also one that was put back, has the time of the move there, as after a checkout with Git, so that a build in the view notices it.
 - **W9.** A key that minicomb knows never gets into a commit, on no way: neither in a content nor in a name or in what a link leads to. It is replaced, as it is in the record, and the next turn finds the replaced text.
-- **W10.** The commands of a turn run in one box. `commit`, `move` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that turn ends with it, and no other command of the turn that was still running counts as a success. The files stay, and the next command starts a new box.
+- **W10.** The commands of a turn run in one box. `commit` and `close` end it with every process in it, however that was started, and touch nothing outside it. A command that takes too long or is cancelled ends the box too, so everything else of that turn ends with it, and no other command of the turn that was still running counts as a success. The files stay, and the next command starts a new box.
 
 ## Who may write what
 

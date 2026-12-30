@@ -304,6 +304,8 @@ class View:
         return told.commit
 
     async def move(self, to: CommitId) -> None:
+        """As the engine does it: a look at the files is a turn too, so it is ended first."""
+        await self.view.commit(new_id())
         await self.view.move(to)
         self.model.move(self.item.trees[to])
         self.commit = to

@@ -103,7 +103,8 @@ class View(Protocol):
         ...
 
     async def move(self, to: CommitId) -> None:
-        """Show another commit from now on, before the next turn. What the view has beside it stays."""
+        """Show another commit from now on. What the view has beside it stays. This comes only after a `commit`, when no
+        command ran since."""
         ...
 
     async def close(self) -> None:
