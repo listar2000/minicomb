@@ -99,7 +99,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing else is saved or counts as the item's result.
 - **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and turns to reuse, one after the other.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
-- **F7.** Until a save holds them, commits that were made on this computer stay in the record. While they go over to a machine, every other operation on the history waits.
+- **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
 - **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten.
 
