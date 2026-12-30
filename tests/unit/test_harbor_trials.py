@@ -486,10 +486,11 @@ ANOTHER = "sk-another-0123456789"
     "changed",
     [
         {"endpoint": OpenAIEndpoint("https://other.example/v1", ANOTHER)},
+        {"endpoint": OpenAIEndpoint("https://other.example/v1", KEY)},
         {"endpoint": OpenAIEndpoint(ENDPOINT.url, ANOTHER)},
         {"env": {"TOKEN": "two"}},
     ],
-    ids=["another address", "another key", "another key for Harbor"],
+    ids=["another address and key", "another address", "another key", "another key for Harbor"],
 )
 async def test_harbor_starts_anew_with_another_address_or_key(run, tmp_path, changed):
     """The old job would send the new key to the old address, and a finished trial may show the old key."""

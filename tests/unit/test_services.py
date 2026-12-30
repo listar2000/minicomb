@@ -413,6 +413,31 @@ async def test_a_saved_check_depends_on_the_service_that_it_used(world):
     assert (item.value, ran) == (False, [100, 100, 200]), item.reason
 
 
+async def test_a_service_runs_only_one_agent_in_a_call(world):
+    """The call depends on the model of that one, and on no other."""
+
+    class Duel(Service[dict]):
+        name = "duel"
+
+        async def check_agent(self, agent, provider): ...
+
+        async def run(self, job: Job, first: Agent | None, second: Agent | None, *others: Agent) -> None:
+            job.model(others[0])
+
+    world.agent("heron", service="duel")
+    world.agent("owl", service="duel")
+    duel = Duel()
+
+    @step
+    async def pipeline(ws):
+        for agents in (Agent("heron"), Agent("owl")), (Agent("heron"), None, Agent("owl")), (None, None, Agent("owl")):
+            with pytest.raises(TypeError, match="only one agent"):
+                await duel(ws, *agents)
+
+    item = await world.run_one(pipeline)
+    assert item.status == "done", item.reason
+
+
 @dataclass(frozen=True)
 class AllOptions:
     name: str

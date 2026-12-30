@@ -41,7 +41,7 @@ from minicomb.workspace import KeptFolder, NotAwaited, Version, Workspace, await
 class Job:
     """One call of a service, for the class that does the work."""
 
-    def __init__(self, folder: Path, out: Path, service: str) -> None:
+    def __init__(self, folder: Path, out: Path, service: str, agent: Agent | None) -> None:
         self.folder = folder
         """A copy of the files on this computer, for this try alone. No link in it leads out."""
         self.out = out
@@ -53,10 +53,14 @@ class Job:
         """Set it to False when the result says too little, and a later run makes the call again. In a check, that
         changes nothing: its verdict is saved with the loop or the `verify` around it."""
         self._service = service
+        self._agent = agent
         self._owed: AgentSettings | None = None
 
     def model(self, agent: Agent) -> tuple[AgentSettings, Endpoint]:
-        """What an agent's table says, and the address and key of its model, for a program that runs the agent."""
+        """What an agent's table says, and the address and key of its model, for a program that runs the agent.
+        It has to be the one that the call got as an argument, because the call depends only on that one."""
+        if not self._agent or agent.name != self._agent.name:
+            raise TypeError(f"{self._service} can run only one agent in a call, and has to get it as an argument")
         settings = agent_settings(agent.name)
         if settings.service != self._service:
             needs = f'service = "{self._service}"'
@@ -190,7 +194,10 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
     if any(not isinstance(version.source, KeptFolder) for version in versions_in(dict(given))):
         # It would be read from the machine of the item, which may be lost by then.
         raise TypeError(f"{name} gets files only as its first argument; put all that it needs in that folder")
-    agent = next((value for _, value in given if isinstance(value, Agent)), None)
+    agents = [value for _, value in given if isinstance(value, Agent)]
+    if len(agents) > 1:
+        raise TypeError(f"{name} can run only one agent in a call, and has to get it as an argument")
+    agent = agents[0] if agents else None
     settings = agent_settings(agent.name) if agent else None
     reusable = True
 
@@ -203,7 +210,7 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             if does.resumes and not before:
                 await save_start(kept_version(out))
             emit("service_files", folder=f"{group}/{out.name}")
-            job = Job(folder, out, name)
+            job = Job(folder, out, name, agent)
             is_over = True
             try:
                 result = await does.run(job, *args, **kwargs)

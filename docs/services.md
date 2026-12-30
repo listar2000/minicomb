@@ -79,7 +79,7 @@ A service cannot change the workspace. It returns files, and the pipeline decide
 
 ## A service that runs an agent
 
-Some platforms bring agents of their own, as [Harbor](harbor.md) does. Such a service takes an `Agent` as an argument of `run`, and the agent's table names the service:
+Some platforms bring agents of their own, as [Harbor](harbor.md) does. Such a service takes one `Agent` as an argument of `run`, not in a list, and the agent's table names the service:
 
 ```toml
 [agent.solver]
