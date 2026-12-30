@@ -598,3 +598,34 @@ async def test_a_command_that_fails_keeps_what_it_may_write(start):
     ws = await start({"a": "1"})
     ran = await ws.run("echo -n 2 > a; exit 3", writes="a")
     assert (ran.exit_code, ran.changed, await ws.read("a")) == (3, ("a",), "2")
+
+
+async def test_a_link_that_is_copied_without_a_name_keeps_its_own(start, tmp_path, monkeypatch):
+    (tmp_path / "v3.txt").write_text("Three.")
+    (tmp_path / "latest.txt").symlink_to("v3.txt")
+    (tmp_path / "d").mkdir()
+    ws = await start({})
+    await ws.copy(tmp_path / "latest.txt")
+    assert await ws.files() == ["latest.txt"]
+    (tmp_path / "d/a").write_text("1")
+    monkeypatch.chdir(tmp_path / "d")
+    await ws.copy(Path("."))
+    assert await ws.files() == ["d/a", "latest.txt"]
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda ws: ws.write("\ud83d.md", "x"),
+        lambda ws: ws.read("\ud83d.md"),
+        lambda ws: ws.at("\ud83d").read("page.md"),
+        lambda ws: ws.write("page.md", "\ud83d"),
+        lambda ws: ws.write_json("page.json", {"title": "\ud83d"}),
+    ],
+    ids=["a name to write", "a name to read", "a folder", "a text", "JSON"],
+)
+async def test_half_an_emoji_as_models_write_it_is_a_file_problem(start, use):
+    ws = await start({})
+    with pytest.raises(FileProblem) as told:
+        await use(ws)
+    str(told.value).encode()
