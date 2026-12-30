@@ -9,12 +9,12 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from copy import copy as copy_of
 from functools import partial
-from inspect import signature
+from inspect import Parameter, signature
 from pathlib import Path
 from types import get_original_bases
 from typing import Any, ClassVar, Protocol, Self, get_args, get_origin
 
-from minicomb.engine.codec import source_of, versions_in
+from minicomb.engine.codec import sources_of, versions_in
 from minicomb.engine.context import (
     emit,
     kept_folder,
@@ -63,6 +63,9 @@ class _Runs[**P, T](Protocol):
     def run(self, job: Job, /, *args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, T]: ...
 
 
+_BY_PLACE = (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+
+
 class Service[O](ABC):
     """Work that a pipeline has done outside its sandboxes, on a copy of some files. Write a subclass, make one object
     of it beside the pipeline, `render = Render()`, and call that: `await render(ws.at("site"), width=800)`.
@@ -92,6 +95,9 @@ class Service[O](ABC):
             raise TypeError(f'{cls.__name__} needs a `name` of letters, digits, - and _, such as name = "render"')
         if "__init__" in cls.__dict__:
             raise TypeError(f"{cls.__name__} cannot have an `__init__`: the settings are not known yet; use `check`")
+        _, *taken = signature(cls.run).parameters.values()
+        if "run" in cls.__dict__ and (not taken or taken[0].kind not in _BY_PLACE):
+            raise TypeError(f"`run` of {cls.__name__} needs a name for the job, as in `async def run(self, job)`")
         kinds = [get_args(base)[0] for base in get_original_bases(cls) if get_origin(base) is Service]
         if not kinds and not hasattr(cls, "_kind"):
             raise TypeError(
@@ -103,7 +109,7 @@ class Service[O](ABC):
         other = type(services.get(self.name, self))
         if (other.__module__, other.__qualname__) != (type(self).__module__, type(self).__qualname__):
             raise TypeError(f'{type(self).__name__} and {other.__name__} both have the name "{self.name}"')
-        self._source = source_of(type(self))
+        self._source = sources_of(type(self))
         services[self.name] = self
 
     def check(self) -> None:  # noqa: B027 - Most services need none.
@@ -111,8 +117,10 @@ class Service[O](ABC):
 
     @abstractmethod
     async def run(self, job: Job, *args: Any, **kwargs: Any) -> Any:
-        """Do the work, with any arguments and any result that a saved call can have. Raise `TransientError` for what
-        may pass, and minicomb calls it again with a new copy.
+        """Do the work, with any arguments and any result that a saved call can have. A version can be an argument only
+        if a service made it, because any other is on the machine of the item, which may be lost by then.
+
+        Raise `TransientError` for what may pass, and minicomb calls it again with a new copy.
 
         It has to be idempotent: it can start again after an error, Ctrl-C or a crash, also when its work was already
         done and only the result got lost. So starting twice may cost time or money, but must do no harm, such as
