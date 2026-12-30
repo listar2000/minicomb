@@ -75,7 +75,7 @@ When a call has finished, the record has its result. If the run stops, the same 
 | A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. |
 | Your own code in a step | It runs again. |
 
-The machine itself can also get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version and at most about two minutes later. The item then starts again on a new machine by itself. What was newer than the save is made again too.
+The machine itself can also get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version and at most about two minutes later, and every five minutes while an agent works. The item then starts again on a new machine by itself. What was newer than the save is made again too.
 
 We once ended a machine on purpose while 20 agents worked on it. Eight had finished and were saved. The other twelve worked again a few seconds later, and $0.90 of the item's $3.50 was paid twice.
 

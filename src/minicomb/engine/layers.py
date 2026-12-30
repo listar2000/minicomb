@@ -17,7 +17,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import replace
 from functools import partial
@@ -89,6 +89,8 @@ SAVE_PAUSE = 9
 """And not before this many times as long as the last save took, so that saves take at most a tenth of the time."""
 MOST_UNSAVED_S = 120
 """How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
+WORKING_SAVE_S = 300
+"""While an agent works, a save is asked for this long after the last time, although there is no new commit."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
@@ -121,6 +123,8 @@ class Layers:
         self._is_saved = True
         self._next_save = 0.0
         """When another save may begin."""
+        self._asked_at = time.monotonic()
+        """When somebody last asked for one."""
         self._ending = asyncio.Event()
         self._commits: set[CommitId] = set()
         """Those that the machine has with all contents, each with the one before it. A save is only told these."""
@@ -310,9 +314,27 @@ class Layers:
 
     def save_soon(self) -> None:
         """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
+        self._asked_at = time.monotonic()
         self._is_saved = not self._provider.saves
         if not self._is_saved and not self._saving:
             self._saving = self._context.run(asyncio.create_task, self._save())
+
+    @asynccontextmanager
+    async def saving_now_and_then(self) -> AsyncIterator[None]:
+        """Save also what is in no commit yet, while something goes on that takes long."""
+
+        async def ask() -> None:
+            while True:
+                if (wait_s := self._asked_at + WORKING_SAVE_S - time.monotonic()) > 0:
+                    await asyncio.sleep(wait_s)
+                else:
+                    self.save_soon()
+
+        asking = asyncio.create_task(ask())
+        try:
+            yield
+        finally:
+            asking.cancel()
 
     async def _save(self) -> None:
         try:
@@ -397,7 +419,9 @@ class _View:
         machine = await self._layers.running()
         box = self._box
         try:
-            result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
+            # Only a view with a name is of any use to the next machine.
+            async with self._layers.saving_now_and_then() if self._spec.name else nullcontext():
+                result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
         except SandboxEnded as error:
             await self._home.lose(error)
         except TransientError:

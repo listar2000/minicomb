@@ -95,7 +95,7 @@ In a session that was found, each message that is the same as before, on the sam
 - **A reply that was going on** continues with its half-done files. The agent hears that the machine was lost and that it should look at the files first.
 - **Nothing**, when the message or the files are others now. Then the agent answers in the same session, on the files that the workspace has. It may remember more than your pipeline does.
 
-What came after the save is lost, and an agent may do its last step twice. On Sail, the last lines that a program wrote before a save can be missing too. An agent starts a new session when its own is over, after `--redo`, when the settings in `[sandbox.default]` changed, and when the save is gone or its files can't be read. An LLM has no sandbox, so its questions are asked again.
+While an agent works, there is a save at least every five minutes or so. What came after the last one is lost, and an agent may do its last step twice. On Sail, the last lines that a program wrote before a save can be missing too. An agent starts a new session when its own is over, after `--redo`, when the settings in `[sandbox.default]` changed, and when the save is gone or its files can't be read. An LLM has no sandbox, so its questions are asked again.
 
 ### What it cannot see
 

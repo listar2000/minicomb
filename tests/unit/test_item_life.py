@@ -16,6 +16,7 @@ from minicomb.engine import item, layers
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
+from minicomb.protocols import ReplyEvent
 from tests.support import fakes
 from tests.support.this_machine import OneFolder, ThisMachine, WorldMachines
 from tests.support.world import add_event, only_layers
@@ -271,3 +272,42 @@ async def test_a_run_that_is_stopped_while_a_lost_item_cleans_up_starts_no_new_m
     assert cleaned.is_set()
     assert [event.kind for event in open_record(world.out).events()].count("item_started") == 1
     assert len(world.sandboxes) == 1
+
+
+class LongReply:
+    """A harness whose program takes long in its first reply."""
+
+    install = "true"
+    session = None
+    run = """
+        cat > /dev/null
+        if [[ -e $MEMORY/began ]]; then cat page.md; else touch $MEMORY/began; echo Half. > page.md; sleep 60; fi
+    """
+
+    async def read(self, output):
+        yield ReplyEvent("done", "".join([line async for line in output]))
+
+
+async def test_a_long_reply_is_saved_while_it_goes_on(world, monkeypatch):
+    monkeypatch.setattr(layers, "WORKING_SAVE_S", 0.5)
+
+    @step
+    async def pipeline(ws):
+        return await Agent("writer").session(ws).say("Write page.md.")
+
+    def is_saved():
+        kept = open_record(world.out).item("item").kept.save
+        views = world.folder / "machines" / "saves" / (kept.id if kept else "none") / "views"
+        return [*views.glob("*/workspace/up/page.md")]
+
+    async def lose_later():
+        while not is_saved():
+            await asyncio.sleep(0.02)
+        world.lose_machines()
+
+    world.agent("writer", harness=f"{__name__}:LongReply")
+    losing = asyncio.create_task(lose_later())
+    item = await world.run_one(pipeline)
+    await losing
+
+    assert item.value == "Half.", item.reason
