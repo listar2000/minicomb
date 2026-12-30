@@ -111,3 +111,16 @@ These keep other places for views possible. Only two are built: one machine for 
 - **N2.** A file is never close by: every call on the workspace is awaited, and nobody gets a path on a machine.
 - **N3.** How a commit is stored is known only to the implementation.
 - **N4.** A commit can come from somewhere else, with its ID, and land in the same way.
+
+## Before you change the store
+
+These hold for `store.py`, `home.py`, `line.py`, `copies.py`, `layers.py` and `on_machine.py`. A mistake in one of them costs or mixes files, and random tests seldom find it, so read your change once for each.
+
+- **Nothing that can still be written shares its file with a kept content.** That includes a loop device in a privileged view, a file that somebody gave to `copy`, and on a Mac another name for the same file.
+- **A content is found by its hash alone.** So two contents that a view shows differently need different hashes, like a link and a file with the same text.
+- **Whatever names something comes after it.** A commit is written after its contents, a save names it only if its parent is there too, and nothing is deleted before the record names what replaces it.
+- **Anything can be cut off after any line, and is then asked for again.** So a question to the machine writes down what it is going to do before it does it, and its answer is kept.
+- **A turn is compared with what its view showed it**, which is not always the commit that the view has moved to.
+- **What is not certain counts as the worse case.** A machine whose settings nobody knows is replaced, and a file that may be new to a build has a new time.
+
+Then let the [live test](testing.md#live-tests) `test_history.py` do random work on real machines, on several and for ten minutes each, while helpers and machines are killed. `MINICOMB_SEED` gives it other work each time.
