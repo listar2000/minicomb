@@ -662,8 +662,8 @@ def _start(view: str, box: int) -> None:
     folders = {f"/{name}": f"{path}/{name}/all" for name in shown}
     if now["privileged"]:
         folders["/var/lib/docker"] = f"{path}/docker"  # Docker's own layers cannot be on top of an overlay.
-        with contextlib.suppress(FileNotFoundError):  # Docker does not start if it seems to be running.
-            os.unlink(f"{path}/system/up/run/docker.pid")
+        for name in "docker", "docker.pid":  # With what is left there, Docker thinks that it still runs.
+            _discard(f"{path}/system/up/run/{name}")
     with open(f"{path}/config.json", "w") as file:
         json.dump(_config(view, now, folders), file)
     # The mounts are in a mount namespace that only the box has, so they end with it.

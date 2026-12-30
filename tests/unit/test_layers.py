@@ -270,6 +270,19 @@ async def test_two_views_share_the_processors_equally(view):
     assert 0.7 < int(one.stdout) / int(two.stdout) < 1.4
 
 
+async def test_a_call_that_comes_after_the_end_of_a_history_does_nothing(maker, tmp_path):
+    """The next history may use the same folder already, and nobody would stop a machine that starts now."""
+    record = tmp_path / "record"
+    history = await maker.make(record)
+    at = await history.begin(None, new_id())
+    await history.close()
+    before = [*record.rglob("*")]
+    for call in history.begin(record, new_id()), history.open(at, ViewSpec()):
+        with pytest.raises(asyncio.CancelledError):
+            await call
+    assert not history.machine and [*record.rglob("*")] == before
+
+
 async def test_a_privileged_view_can_do_what_docker_needs(view):
     """And its box ends as any other. That Docker itself runs in one, only a real machine shows."""
     here = "mount -t tmpfs none /mnt && mkdir /sys/fs/cgroup/a && echo 1000000 > /sys/fs/cgroup/a/memory.max; echo $?; "
@@ -277,9 +290,9 @@ async def test_a_privileged_view_can_do_what_docker_needs(view):
     free = await view.history.open((await view.commit(new_id())).commit, ViewSpec(privileged=True))
     for _ in range(2):
         assert (await free.exec(here + around)).stdout.split() == ["0", "/var/lib/docker", "set"]
-        await free.exec("echo 1 > /run/docker.pid; echo kept > /var/lib/docker/image; sleep 1000 &")
+        await free.exec("mkdir /run/docker && touch /run/docker.pid; echo kept > /var/lib/docker/image; sleep 1000 &")
         await free.commit(new_id())
-    assert (await free.exec("ls /mnt /run/docker.pid; cat /var/lib/docker/image")).stdout == "/mnt:\nkept\n"
+    assert (await free.exec("ls -d /mnt/* /run/docker*; cat /var/lib/docker/image")).stdout == "kept\n"
     assert (await view.exec(here + around)).stdout.split() == ["32"]
     await free.close()
     assert not Path(f"/sys/fs/cgroup/mc/{free.id}").exists()

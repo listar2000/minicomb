@@ -68,10 +68,11 @@ esac
 if ! lacks_tools; then
     folder=/usr/local/lib/minicomb
     mkdir -p $folder
-    curl -fsSL --retry 5 -o $folder/crun \\
+    curl -fsSL --retry 5 -o $folder/crun.$$ \\
         https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-$name-disable-systemd || exit 1
-    echo "$hash  $folder/crun" | sha256sum -c > /dev/null || exit 1
-    chmod +x $folder/crun
+    echo "$hash  $folder/crun.$$" | sha256sum -c > /dev/null || exit 1
+    chmod +x $folder/crun.$$
+    mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
 """Installs what the machine needs beside its image. `crun` makes and ends the box of each turn. Where something cannot
@@ -379,7 +380,10 @@ class Layers:
         await self._closed.wait()
         raise asyncio.CancelledError
 
-    async def _unless_lost[T](self, work: Awaitable[T]) -> T:
+    async def _unless_lost[T](self, work: Coroutine[Any, Any, T]) -> T:
+        if self._closed.is_set():  # The next history with the same folder may be there already.
+            work.close()
+            raise asyncio.CancelledError
         try:
             result = await work
         except Exception:
