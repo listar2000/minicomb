@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from minicomb import Agent, WorkspaceBusy, check, step
-from tests.support.world import read_files
+from minicomb import LLM, Agent, Rubric, WorkspaceBusy, check, step, verify
+from tests.support.world import read_files, score
 
 
 def names_in(turn) -> list[str]:
@@ -151,6 +151,7 @@ async def test_calls_that_write_different_files_work_on_one_folder_at_once(world
             Agent("one").work(ws, "Answer.", sees="text.md", writes="answers/one.txt"),
             Agent("two").work(ws, "Answer.", writes=["answers/two.txt", "answers/old.txt"]),
             summarise(ws),
+            verify(ws, [Rubric(LLM("judge"), {"clear": "A child can follow it."}, sees="text.md")]),
         )
 
     async def reader(turn):
@@ -163,6 +164,7 @@ async def test_calls_that_write_different_files_work_on_one_folder_at_once(world
 
     world.agent("one", reader)
     world.agent("two", reader)
+    world.llm("judge", lambda request: {"clear": score(1, ("text.md", "Two and two."))})
     item = await world.run_one(pipeline, {"text.md": "Two and two.", "answers/old.txt": "3"})
 
     assert item.status == "done", item.reason

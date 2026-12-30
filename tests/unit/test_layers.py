@@ -221,6 +221,19 @@ async def test_a_build_still_notices_a_new_content_when_the_view_is_laid_out_twi
     assert not (await other.exec("[ a -nt built ]")).exit_code
 
 
+async def test_neither_a_view_nor_a_commit_has_a_copy_of_a_file_that_did_not_change(view, tmp_path):
+    """C11."""
+    (tmp_path / "large").write_bytes(os.urandom(4 << 20))
+    history = view.history
+    at = await change(history, await history.begin(None, new_id()), Bring(tmp_path / "large", "large"))
+    for _ in range(3):
+        other = await history.open(at, ViewSpec(writes=None))
+        await other.exec("cat large >> /dev/null; echo >> small")
+        at = (await other.commit(new_id())).commit
+    used = subprocess.check_output(["du", "-sk", Path(history.views.machine.place).parent])
+    assert int(used.split()[0]) < 2 * 4096
+
+
 async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit

@@ -248,8 +248,6 @@ class _Line(_Files):
 
     async def land(self, base: CommitId, end: CommitId, only: Patterns, folder: str) -> Committed:
         """Put what changed from `base` to `end` on top of this line."""
-        # Calls that were started together have now all begun, so none of them starts from what another one landed (C7).
-        await asyncio.sleep(0)
         async with self._changing():
             onto = self.now()
             if base == end:

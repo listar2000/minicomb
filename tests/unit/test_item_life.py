@@ -133,6 +133,26 @@ async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(worl
     assert turn["files"]["put_back"] == {"count": 1, "first": ["notes.md"]}
 
 
+async def test_an_item_is_done_when_its_files_are_here_whatever_becomes_of_its_last_save(world):
+    """F8."""
+    world.may_save.clear()
+    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write page.md.")
+
+    def lose(event):
+        if event.kind == "item_ended":
+            world.lose_machines()
+
+    item = await world.run_one(pipeline, on_event=lose)
+
+    assert (item.status, item.files) == ("done", {"page.md": "Rain."})
+    kinds = [event.kind for event in open_record(world.out).events()]
+    assert "machine_saved" not in kinds and "machine_lost" not in kinds
+
+
 @pytest.mark.parametrize("pause_s", [0, 0.5], ids=["while its history closes", "later"])
 async def test_a_run_that_is_stopped_while_a_lost_item_cleans_up_starts_no_new_machine(world, pause_s):
     cleaning, cleaned = asyncio.Event(), asyncio.Event()

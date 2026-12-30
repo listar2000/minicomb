@@ -73,10 +73,16 @@ async def test_what_a_step_does_not_write_is_scratch_that_ends_with_it(world):
     assert item.files == {"facts.md": "Rain is water.", "page.md": "Page."}
 
 
-async def test_a_step_that_did_not_write_what_it_promised_changes_nothing(world):
+@pytest.mark.parametrize(
+    "command",
+    ["mkdir charts", "mkdir scratch; echo > scratch/one.svg; ln -s scratch charts"],
+    ids=["empty", "link to what does not land"],
+)
+async def test_a_step_that_did_not_write_what_it_promised_changes_nothing(world, command):
     @step(writes=["notes.md", "charts/"])
     async def report(ws):
         await ws.write("notes.md", "Notes.")
+        await ws.run(command, writes=None)
 
     async def use(ws):
         with pytest.raises(Reject, match="charts"):

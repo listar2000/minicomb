@@ -467,6 +467,7 @@ async def test_a_step_without_a_loop_is_saved_whole_with_the_value_it_returned(w
     @step
     async def measure(ws, writer, rule, sizes):
         await writer.chat(ws).say("Write measured.md.")
+        await ws.run("true")
         fork = ws.fork()
         await fork.write("draft.md", "Draft.")
         return "cm", [Draft(size, fork.version) for size in sizes]
