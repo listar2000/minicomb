@@ -448,7 +448,7 @@ class History:
             return files
 
         id = await in_thread(_looks_of, files, self._run)
-        if not (await self._have([id]))[0]:
+        if not self._store.has(id):  # Then its contents are here too, because only `close` forgets some.
             await in_thread(lambda: self._store.make(id, None, self._take_in(files)))
         return Reading(id)
 

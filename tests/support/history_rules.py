@@ -907,6 +907,7 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     for number in range(5):
         await view.do(f"echo {number} > n{number}")
         await view.end_turn()
+    await item.change(view.commit, Write("b", b"3"))
     waiting = [asyncio.create_task(view.view.exec("sleep 60"))]
     await asyncio.sleep(0.2)
     save_began = await maker.lose(item.history)

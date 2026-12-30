@@ -648,17 +648,19 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
 
 
 async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
-    """`KEPT_S`: such an item starts from nothing."""
+    """`KEPT_S`: such an item starts from nothing, and takes in its own files again too."""
     start = Starts(tmp_path)
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "a").write_text(KEY)
+    for name, content in ("docs", KEY), ("given", "1"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a").write_text(content)
     spec = ViewSpec(writes=None, reading={"docs": tmp_path / "docs"})
     for start.keys in ([], [KEY]):
         history = start()
         try:
             async with asyncio.timeout(20):
-                view = await history.open(await history.begin(None, new_id()), spec)
-                assert (await view.exec("cp /reading/docs/a .; cat a")).stdout == Secrets(start.keys).clean(KEY)
+                view = await history.open(await history.begin(tmp_path / "given", new_id()), spec)
+                assert (await view.exec("cat a /reading/docs/a")).stdout == "1" + Secrets(start.keys).clean(KEY)
+                await view.exec("touch b")
                 await view.commit(new_id())
         finally:
             await history.close()
