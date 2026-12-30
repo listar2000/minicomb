@@ -9,8 +9,8 @@ import shutil
 import sysconfig
 import time
 import traceback
-from collections.abc import Callable, Coroutine, Iterator, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Coroutine, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -21,10 +21,10 @@ from minicomb.engine.context import on_made, repeating, saved_command
 from minicomb.engine.copies import Copies
 from minicomb.engine.events import Status
 from minicomb.engine.history import KEPT_S, CommitId, File, History, new_id
+from minicomb.engine.kept import Machine, worth
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
-from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, Machine, Save, readable
-from minicomb.engine.starts import Starts
+from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
 from minicomb.engine.trees import committed, digest_of, file_at, kinds_of
 from minicomb.engine.waiting import in_thread, to_the_end
@@ -64,18 +64,18 @@ async def stop_left_machines(run: Run, item: ItemWriter) -> None:
         with suppress(Exception):
             provider = load_plugin("sandbox", machine.use, machine.options)
             await repeat(lambda: provider.stop(id))
-            item.note_machine(id, None)
+            run.publish("machine_stopped", item.id, id=id)
 
-    await asyncio.gather(*(stop(id, machine) for id, machine in item.machines.items()))
+    await asyncio.gather(*(stop(id, machine) for id, machine in item.kept.machines.items()))
 
 
-async def run_item(run: Run, id: str, pipeline: Step, source: Path | None, starts: Starts) -> None:
+async def run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> None:
     """Run the pipeline on a copy of the folder `source`, or on an empty one, and write down how the item ended. When
     its machine is lost, it starts again and reuses what it had finished."""
     folder = new_folder()
     scratch.set(folder)
     try:
-        await _Item(run, run.record.item(id), pipeline, source, starts).run()
+        await _Item(run, run.record.item(id), pipeline, source).run()
     finally:
         await in_thread(shutil.rmtree, folder, ignore_errors=True)
 
@@ -97,13 +97,12 @@ class _MachineLostError(Exception):
 
 
 class _Item:
-    def __init__(self, run: Run, item: ItemWriter, pipeline: Step, source: Path | None, starts: Starts) -> None:
+    def __init__(self, run: Run, item: ItemWriter, pipeline: Step, source: Path | None) -> None:
         self._run = run
         self._item = item
         self._pipeline = pipeline
         self._source = source
         self._input: str | None = None
-        self._starts = starts
         self._found: list[int] = []
         """How many finished calls and turns each start found."""
         limit_s = run.settings.run.item_timeout_s
@@ -144,32 +143,24 @@ class _Item:
             except _MachineLostError:
                 if not is_late:  # Otherwise it ends without its files.
                     raise
-            if end.error and end.status == "failed":
-                await self._starts.look_into(end.error, self._item)
             await self._end(end)
         finally:
             await self._close(life, history)
 
     def _history(self, life: Life) -> History:
         item, plugins, table = self._item, self._run.plugins, self._run.settings.sandbox(DEFAULT)
-        provider, machine = plugins.get("sandbox", DEFAULT), Machine(table.use, table.options)
+        provider = plugins.get("sandbox", DEFAULT)
+        machine: dict[str, Any] = {"use": table.use, "options": readable(table.options)}
 
-        @contextmanager
-        def start(save: str | None) -> Iterator[None]:
-            self._run.publish("machine_starting", item.id, save=save)
-            told: str | None = "it was stopped"
-            try:
-                yield
-                told = None
-            except Exception as error:
-                told = str(error)
-                raise
-            finally:
-                self._run.publish("machine_started", item.id, error=told)
+        def note_machine(id: str, runs: bool) -> None:
+            if runs:
+                self._run.publish("machine_runs", item.id, id=id, **machine)
+            else:
+                self._run.publish("machine_stopped", item.id, id=id)
 
         def note_save(save: str, _: Sequence[CommitId], seconds: float) -> None:
-            item.note_save(Save(save, machine, time.time() + KEPT_S))
-            self._run.publish("machine_saved", item.id, save=save, seconds=seconds)
+            until = time.time() + KEPT_S
+            self._run.publish("machine_saved", item.id, save=save, until=until, seconds=seconds, **machine)
 
         def lose() -> None:
             if not life.over.is_set():
@@ -182,9 +173,8 @@ class _Item:
             spec=plugins.spec_for_agents,
             secrets=self._run.record.secrets,
             repeat=repeating(Call(self._run, life)),
-            saved=item.save.id if item.save else None,
-            on_machine=lambda id, runs: item.note_machine(id, machine if runs else None),
-            on_start=start,
+            saved=item.kept.save.id if item.kept.save else None,
+            on_machine=note_machine,
             on_saved=note_save,
             on_lost=lose,
         )
@@ -227,12 +217,14 @@ class _Item:
         try:
             if self._source:
                 self._input = await in_thread(hash_of, self._source)
-            needed = sorted(await in_thread(self._item.start))
+            kept = self._item.kept
+            needed, before = sorted(kept.commits()), worth(kept.calls.values())
             there = await history.has(needed) if needed else []
-            left = {commit for commit, is_there in zip(needed, there, strict=True) if is_there}
-            self._found[-1], gone = await in_thread(self._item.keep_only, left)
-            if gone:
-                self._run.publish("calls_gone", self._item.id, count=gone)
+            if gone := [commit for commit, is_there in zip(needed, there, strict=True) if not is_there]:
+                count = before - worth(kept.without(gone).values())
+                self._run.publish("calls_gone", self._item.id, commits=gone, count=count)
+            self._found[-1] = worth(kept.calls.values())
+            await in_thread(self._item.start)
             first = await history.begin(self._source, new_id())
             files = {file.name: file for file in await history.files(first)}
             begun = committed(first, kinds_of({*files}, {}, files))
@@ -271,9 +263,15 @@ class _Item:
         return end
 
     async def _end(self, end: _End) -> None:
-        # The event first: if a crash separates them, the item runs again, and until then nothing says that it ended.
-        self._run.publish("item_ended", self._item.id, status=end.status, reason=end.reason)
-        await in_thread(self._item.end, end.status, end.reason, end.problems, end.value, input=self._input)
+        ended: dict[str, Any] = {
+            "status": end.status,
+            "reason": end.reason,
+            "problems": end.problems,
+            "value": end.value,
+            "input": self._input,
+        }
+        await in_thread(self._item.end, ended)
+        self._run.publish("item_ended", self._item.id, **ended)
 
 
 def _version(files: Workspace | Version | None) -> Version:

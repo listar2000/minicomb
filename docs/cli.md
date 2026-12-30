@@ -27,7 +27,7 @@ Done before, and without results until done again: heron.
 
 A record of a run with `ITEMS` needs them each time, so that a command that forgets them does not add an item called `item`. An item that ended does not run again when its folder changes. The run says so, and ends with the command that runs it again.
 
-A run can also end before all items have started, when a provider [stops answering](providers/README.md#when-a-provider-stops-answering). It says why, and the same command goes on with the rest.
+A run can also end before all items have started, when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering). It says why, and the same command goes on with the rest.
 
 Ctrl-C stops the sandboxes and keeps the record, so it is safe. Pressing it again does not skip that, because a sandbox left behind costs money. `kill` and closing the terminal do the same as Ctrl-C. To let a run outlive its terminal, start it with `nohup`.
 
@@ -243,7 +243,7 @@ Below what an agent did are the files that its turn added, changed and deleted, 
 
 | Of | Fields |
 | --- | --- |
-| [a run](../src/minicomb/engine/events.py) | `record`, `pipeline`, `phase` (`live`, `ended`, or `died` if its process did), `counts` of items by status, `items`, `stages`, `models` with the agents that worked with each, `without_price`, `provider_down` if a provider [stopped answering](providers/README.md#when-a-provider-stops-answering), `last_run` with what the last one took if there were others, `resume`, the command that goes on with it if items wait or failed, and `sandboxes_left`, the IDs of those that no run could stop, by item |
+| [a run](../src/minicomb/engine/events.py) | `record`, `pipeline`, `phase` (`live`, `ended`, or `died` if its process did), `counts` of items by status, `items`, `stages`, `models` with the agents that worked with each, `without_price`, `no_more` with the reason if no more items started because several in a row [failed for it](providers/README.md#when-a-provider-stops-answering), `last_run` with what the last one took if there were others, `resume`, the command that goes on with it if items wait or failed, and `sandboxes_left`, the IDs of those that no run could stop, by item, each with its provider |
 | [an item](../src/minicomb/engine/events.py) | `id`, `status`, `reason`, `problems`, `checks` with what the last ones found, `returned`, `folders` with the path of each [folder](record.md) that is there, `machines_lost`, `place` and `cut_off` with where it is or was when the run stopped, `text` with the end of what its agent does now, `retrying`, and `last_at`, when something last happened in it |
 | `show RECORD ITEM` | those of the item, `history` with the rows of its page, `versions` of its files, `spent_by` each agent, and `put_back` with the files that a step changed and that its `writes` does not cover |
 | [a row](../src/minicomb/engine/parts.py) | `number`, `run`, `step`, `agent`, `attempt`, `status`, `problems`, `results` of its checks, and `turns`, each with its `agent`, `model`, `error`, `trials`, `files`, and what it `did` |

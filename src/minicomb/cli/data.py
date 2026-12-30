@@ -30,14 +30,18 @@ def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now:
         "counts": {status: state.count(status) for status in MARKS},
         "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
         "resume": to_resume(record, state) if left and record.command else None,
-        "sandboxes_left": {} if phase == "live" else {id: [*machines] for id, machines in record.machines().items()},
+        "sandboxes_left": {} if phase == "live" else _left_behind(state),
         "items": [item_data(record, item, now) for item in state.items.values()],
     }
 
 
+def _left_behind(state: RunState) -> dict[str, dict[str, str]]:
+    return {id: {each: machine.use for each, machine in some.items()} for id, some in state.machines.items()}
+
+
 def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
     more = {"seconds": item.seconds(now), "folders": record.folders(item.id)}
-    return _plain(item) | _plain(more) | {"returned": record.value(item.id)}
+    return _plain(item) | _plain(more) | {"returned": item.ended.get("value")}
 
 
 def history_data(record: Record, item: ItemState, history: Parts, now: float) -> dict[str, Any]:
@@ -67,8 +71,8 @@ def _stage(stage: Stage, now: float) -> dict[str, Any]:
     return _plain(stage) | _plain(more) | {"then": to(stage.then), "back": to(stage.back)}
 
 
-_LEFT_OUT = ("parts",)
-"""What a stage has of its items, which is in their history."""
+_LEFT_OUT = ("parts", "ended", "kept")
+"""What a stage has of its items, which is in their history, and what an item has for the next run."""
 
 
 def _plain(value: Any, name: str = "") -> Any:

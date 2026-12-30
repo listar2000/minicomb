@@ -138,9 +138,9 @@ async def pipe(ws, tone="plain", times=1):
 
     assert code == 0
     record = open_record(Path("runs/june"))
-    pages = [read_files(record.item(id).results) for id in ("a", "b")]
+    pages = [read_files(record.folders(id)["results"]) for id in ("a", "b")]
     assert pages == [{"page.md": "dry a.dry a."}, {"page.md": "dry b.dry b."}]
-    assert record.item("a").value == {"times": 2}
+    assert record.item("a").ended["value"] == {"times": 2}
     assert not Path("items/a/page.md").exists(), "the items are never changed"
 
     alone = pipeline("""
@@ -149,7 +149,7 @@ async def pipe(ws):
     return await ws.files()
 """)
     assert minicomb("run", alone, "--out", "runs/alone") == 0
-    assert open_record(Path("runs/alone")).item("item").value == []
+    assert open_record(Path("runs/alone")).item("item").ended["value"] == []
 
 
 def test_a_mistake_gives_exit_code_2_and_is_named_before_anything_starts(capsys):
@@ -438,6 +438,6 @@ async def pipe(ws):
 
     assert minicomb("run", pipe, "--out", "june", "--settings", "conf/minicomb.toml") == 0
 
-    assert open_record(Path("june")).item("item").value == ["Yes.", "No."]
+    assert open_record(Path("june")).item("item").ended["value"] == ["Yes.", "No."]
     given = {endpoint.key: endpoint.options for endpoint in world.endpoints}
     assert given == {"from-the-file": {}, "from-the-environment": {"region": "eu"}}

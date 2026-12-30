@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import sys
-import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Literal, overload
@@ -23,11 +22,11 @@ from weakref import WeakSet
 from minicomb.engine.call import Call, Reuse, current_call, running_call
 from minicomb.engine.events import EventKind
 from minicomb.engine.history import Committed
+from minicomb.engine.kept import Turn
 from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.prices import price_of
-from minicomb.engine.record import Turn
 from minicomb.engine.waiting import Repeat, in_thread
 from minicomb.errors import MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns
@@ -260,11 +259,6 @@ def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
     )
 
 
-def answered(of: AgentSettings | LLMSettings) -> None:
-    """Remember in `Run.answered` that the model of an agent, LLM or solver answers."""
-    current_call().run.answered[of.provider, of.model] = time.monotonic()
-
-
 def ended_by(error: BaseException) -> tuple[str, str | None]:
     """The outcome and the error for the event about what `error` ended."""
     if isinstance(error, asyncio.CancelledError):
@@ -320,33 +314,6 @@ async def _retry[T](call: Call, operation: Callable[[], Awaitable[T]]) -> T:
     finally:
         if retry:
             call.emit("retry_ended", {})
-
-
-@contextmanager
-def at_work(of: AgentSettings | LLMSettings | None) -> Iterator[None]:
-    """Around what a model does, so that `model_behind` can say which one it was when that fails."""
-    try:
-        yield
-    except MinicombError as error:
-        if of and not isinstance(error, Reject):
-            vars(error).setdefault(_AT_WORK, of)  # An error of someone's own may have no hash, or be frozen.
-        raise
-
-
-_AT_WORK = "_minicomb_at_work"
-
-
-def model_behind(error: BaseException) -> AgentSettings | LLMSettings | None:
-    """Whose model was at work when `error` was raised, or an error that led to it."""
-    left, seen = [error], {id(error)}
-    for error in left:
-        if _AT_WORK in vars(error):
-            return vars(error)[_AT_WORK]
-        for other in (error.__cause__, error.__context__):
-            if other and id(other) not in seen:
-                seen.add(id(other))
-                left.append(other)
-    return None
 
 
 _given_up: WeakSet[BaseException] = WeakSet()

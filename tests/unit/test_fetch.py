@@ -2,7 +2,6 @@
 suite, which does it on real layers too. Here is what can be wrong with a save, and what happens to the sandbox."""
 
 import asyncio
-import json
 import os
 import shutil
 import signal
@@ -18,7 +17,7 @@ from minicomb.engine.record import Record, open_record
 from minicomb.errors import SaveGone
 from tests.support import fakes, this_machine
 from tests.support.machine import history_for
-from tests.support.world import read_files
+from tests.support.world import add_event, read_files
 
 USE = "tests.support.fakes:FakeSandboxProvider"
 TOMORROW = time.time() + 86_400
@@ -40,15 +39,18 @@ def record(world, monkeypatch, tmp_path) -> Record:
     world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
     asyncio.run(world.run_one(one_page))
     shutil.rmtree(world.out / "items/item/history")
-    note_save(open_record(world.out), id="saved-1", until=TOMORROW)
+    note_save(open_record(world.out), save="saved-1", until=TOMORROW)
     return open_record(world.out)
 
 
 def note_save(record: Record, **change: object) -> None:
-    path = record.path / "items/item/machine.json"
-    told = json.loads(path.read_text())
-    told["save"] = told["save"] | change if change else None
-    path.write_text(json.dumps(told))
+    if not change:
+        events = record.path / "events.jsonl"
+        return events.write_text("".join(line for line in events.open() if '"machine_saved"' not in line))
+    save = record.item("item").kept.save
+    add_event(
+        record.path, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change}
+    )
 
 
 async def test_a_version_that_nobody_has_any_more_is_told_with_the_reason(record, monkeypatch, tmp_path):
@@ -76,7 +78,7 @@ async def test_a_version_that_nobody_has_any_more_is_told_with_the_reason(record
 async def test_a_save_that_a_run_replaces_at_that_moment_is_not_the_last_word(record, monkeypatch, tmp_path):
     async def replaced(self, commit, to):
         if self._saved == "saved-1":
-            note_save(record, id="saved-2")
+            note_save(record, save="saved-2")
             raise SaveGone("no such image")
         to.mkdir()
         (to / "page.md").write_text(f"From {self._saved}.")

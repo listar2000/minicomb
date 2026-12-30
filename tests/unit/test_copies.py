@@ -1,7 +1,7 @@
 """How a turn ends in a sandbox of its own, beyond the rules that hold for every history."""
 
 import asyncio
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -76,7 +76,6 @@ async def opened(tmp_path):
         repeat=once,
         saved=None,
         on_machine=lambda id, runs: None,
-        on_start=nullcontext,
         on_saved=lambda save, commits, seconds: None,
         on_lost=lost.set,
     )
