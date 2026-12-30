@@ -40,7 +40,7 @@ A finished task is in `runs/first/results/<item>/task/`. With the default models
 
 ## Source
 
-NVIDIA's [text-to-SQL recipe](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super), which made 96,500 training samples for Nemotron 3 Super. The steps up to the judge follow it closely. The rest is ours, because the recipe ends with a query. [The notes](NOTES.md) compare them step by step.
+NVIDIA's [text-to-SQL recipe](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super), which made 96,500 training samples for Nemotron 3 Super. The steps up to the judge follow it closely. The rest is ours, because the recipe ends with a query. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

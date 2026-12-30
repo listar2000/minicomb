@@ -36,7 +36,7 @@ The requests are the program's own, so you cannot add a field to them, as an LLM
 
 Every harness is installed and runs in a sandbox, with any [sandbox provider](../sandboxes/README.md). You install nothing. Your machine only starts it and reads what it prints, so a small one can look after many agents.
 
-The agents of an item share one sandbox, but each works in a [view](../glossary.md#view) of its own, as if it were alone. It finds neither the files nor the processes, ports, variables and temporary files of another. With Docker, each agent has a sandbox of its own.
+The agents of an item share one sandbox, but each works in a [view](../under-the-hood.md#what-happens-in-an-attempt) of its own. It finds neither the files nor the processes, ports, variables and temporary files of another. With Docker, each agent has a sandbox of its own.
 
 The harnesses of all agents in your settings are installed when the first sandbox starts. The sandbox provider keeps the result for the next run. Each version of minicomb installs a fixed version of the program.
 

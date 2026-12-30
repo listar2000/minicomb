@@ -1,6 +1,6 @@
 # Notes on Terminal tasks
 
-For a reader who wants more than [the overview](README.md): each step, a comparison with the sources, the results of our runs, and where the threads come from.
+For a reader who wants more than [the overview](README.md): each step, where we differ from the sources, the results of our runs, and where the threads come from.
 
 ## The steps
 
@@ -12,43 +12,38 @@ For a reader who wants more than [the overview](README.md): each step, a compari
 6. **Calibrate.** A solver tries each variant four times. If a try failed, [an investigator](prompts/failures.md) reads what happened. A variant whose wording is at fault is dropped. A fault in the tests or the machine is in all variants, so the thread is rejected. Of the variants that are left, the one that is solved least often becomes the task, and of equals the one with fewer hints.
 7. **Harden.** If every fair variant was solved every time, the author reads the tries and [makes the specification harder](prompts/harden.md), and it is graded and built again. If that task is always solved too, the thread is rejected.
 
-## What comes from the source, and what is ours
+## Where we differ from the sources
 
-| Step in the source | What we do | Why it differs |
+The steps are those of MiniMax. Where its report has no detail, we follow [SETA](https://github.com/camel-ai/seta). These are the main differences.
+
+| In the source | Here | Why |
 | --- | --- | --- |
-| MiniMax, "Seed Dataset Selection": take all of Stack Overflow, and drop posts without an accepted answer, with a low score, too long, or without a terminal tag | The same, with all of Server Fault: [`threads.py`](threads.py) | It is smaller, and about running servers. The report has no numbers, so the limits are ours. Of the 2,981 threads that are left, we tried four, and two are here |
-| Annotate with seven attributes and keep what meets the strict criteria | The same without "problem quality", which no criterion uses. Code decides from the labels | "Linux/Docker-relevant" also means here: no init system, second machine or account |
-| Drop noise, and select one good answer | The judge picks one of at most three answers | |
-| "Query Synthesis": rewrite with environment, tools, formats and success criteria, and keep the top two of four tiers | The same, in the format of SETA's `draft_spec.md`. As in SETA, the author also gives the cause another shape and adds faults | The answer is public. The report does not say how the three qualities make one tier, so the lowest counts |
-| Stage 1: an agent makes a Dockerfile and tests, and repairs them until the tests pass or a limit is reached | The same, with a limit of 5 | The limit is ours |
-| SETA's guide for building: 5 to 10 tests that use the system, the solution gets the full reward, an empty one does not | The same, except that a test may pass before anything is repaired, if the whole suite fails. A skipped test counts as a failure | A test that guards what works already is useful |
-| SETA's judge: six criteria, pass or fail | Code decides on complete files and a valid solution. A judge gives the other four 0 to 4 points, and each needs 3 | A detail should not hold up a task |
-| Stage 2: variants with fewer hints, and unified tests for all | Three variants. A judge compares them, and looks whether the tests are still strict | The number and the judge are ours. The report only says "ensuring semantic consistency" |
-| Stage 3: filter out simple tasks, and prefer few hints and a low pass rate | Four tries for each variant. The least solved one stays, and hints only break a tie. A task that is always solved is out | The number is ours. The report also counts the repairs, but that compares tasks and not variants of one |
-| SETA: a judge reads why nobody solved a task. "Too hard" stays, and "design flaw" goes | The same for each variant where a try failed, also if others passed. The judge also says where the flaw is | An unclear sentence can make a variant look hard, but the other variants may be fine |
-| SETA: an agent makes a harder version of a task that is solved too often | One such round, and only at a pass rate of 1. SETA does it above 0.5. The author also sees how the solver did it | MiniMax drops simple tasks from a large corpus. With a handful of threads that leaves nothing. For the filter alone, add `--set pipeline.rounds=1` |
+| MiniMax takes all of Stack Overflow | Server Fault, of which we tried four threads | It is smaller, and about running servers |
+| MiniMax labels seven attributes | Six, without "problem quality" | No criterion uses it |
+| SETA: each test fails before the repair | A test may pass before it, if the whole suite fails | A test that guards what works already is useful |
+| SETA's judge says pass or fail for six criteria | Code decides two of them. For the others, a judge gives 0 to 4 points, and each needs 3 | A detail should not hold up a task |
+| MiniMax writes variants with fewer hints | Three variants, and a judge who compares them | The report does not say how many, or who looks at them |
+| SETA throws out a flawed task that nobody solved | An investigator looks at each variant where a try failed | An unclear sentence can make one variant look hard |
+| SETA makes a task harder above a pass rate of 0.5, and MiniMax drops simple ones | One harder round, and only at a pass rate of 1 | With a handful of threads, dropping leaves nothing |
+
+The limits, such as five attempts for a build and four tries for each variant, are ours too.
 
 SETA's prompts are under the Apache License 2.0. `rewrite.md`, `build.md`, `failures.md` and `harden.md` in `prompts/` and [`template/tests/test.sh`](template/tests/test.sh) are adapted from them, and say so at the top.
 
 ## What our runs made
 
-On 2026-12-29 and 2026-12-30 we ran the pipeline with two sets of models. The solver was DeepSeek V4.1 Flash in both. The inputs `stale-mirror` (a copy that keeps deleted files) and `unwritable-database` are no longer here.
+On 2026-12-29 and 2026-12-30, with DeepSeek V4.1 Flash as the solver. The costs of `month-old-mail` have our estimates for the trials and the sandboxes.
 
-| Thread | Author and judge | How far it got | Time | Models and trials |
+| Thread | Author and judge | How far it got | Time | Cost |
 | --- | --- | --- | --- | --- |
-| `month-old-mail` | GPT-6.2 Sol, Gemini 4 Neon | Through all stages up to the tries. The solver failed at the first variant in four of four tries, each time at the same one of seven tests. The investigator found that this test refuses a fair repair, so the thread was rejected | 38 min | $3.80 |
-| `month-old-mail`, again | GPT-6.2 Sol, Gemini 4 Neon | **It became a task,** about the mail of a tool library. The investigator threw out the first and the third variant, because their wording was at fault, and the second was solved in 4 of 4 tries. So the author made the task harder. Of the new variants, only the second was not always solved, in 3 of 4 tries, and it is the request | 1 h 39 min | $10.00 |
-| `stale-mirror` | GPT-6.2 Sol, Gemini 4 Neon | The judge labelled it as trivial | 9 s | $0.02 |
-| `month-old-mail` | Claude Opus 5.6, GPT-6.2 Sol | **It became a task,** the one with the dairy. The build took three attempts. The solver passed the first variant in 4 of 4 tries, the second in 3 and the third in 1, so the third is the request. The investigator read the four failures and found the task fair | 2 h 28 min | $11.70 |
-| `old-release` | Claude Opus 5.6, GPT-6.2 Sol | The specification was not complete: its generator for test data could not pass the checks that it asked for itself | 21 min | $1.65 |
-| `unwritable-database` | Claude Opus 5.6, GPT-6.2 Sol | The specification was not complete: the order of the tests stopped a service that the next test needs | 12 min | $1.35 |
-| `stale-mirror` | Claude Opus 5.6, GPT-6.2 Sol | The judge labelled it as trivial. Asked another time, the same judge had said moderate | 3 s | under $0.01 |
+| `month-old-mail` | GPT-6.2 Sol, Gemini 4 Neon | Rejected at the tries, because one test refuses a fair repair | 38 min | $3.80 |
+| `month-old-mail`, again | GPT-6.2 Sol, Gemini 4 Neon | **A task,** after a harder round. The solver passed 3 of 4 tries | 1 h 39 min | $10.00 |
+| `month-old-mail` | Claude Opus 5.6, GPT-6.2 Sol | **A task.** The solver passed 1 of 4 tries | 2 h 28 min | $11.70 |
+| `old-release` | Claude Opus 5.6, GPT-6.2 Sol | The specification was not complete | 21 min | $1.65 |
 
-The costs of the three rows with `month-old-mail` have our estimates for the trials and the sandboxes in them.
+Two more threads, which are no longer here, were rejected early: one as trivial, and one for its specification.
 
-In the task with the dairy, the wrong figures come from a rule that nobody wrote down: what the office enters stands, also when a driver's mail comes later. One can see it from what was paid in the months before. Two of the four tries that failed missed that. A third saw the rule, but not the mails in which the office gives the figures. The fourth is a mishap: a command that stops the mail system never returned, and the 30 minutes ran out. So the third variant was really solved in one of three tries.
-
-Before that, four threads from Stack Overflow went through earlier versions. Two got through all stages, and their tasks were too easy or had an unclear sentence that failed the solver. That is why the author now puts rules into records and damage into data that no rewrite repairs, why there is a second, harder round, why the author gets all remarks of the judge, and why an investigator reads the failures.
+Read the failures before you call a task hard. In the third row, four tries failed over two variants. Two missed a rule that has to be found on the machine, as intended. One saw the rule, but not all the mails that it needed. The last ran out of time, because a command that stops the mail system never returned.
 
 ## Where the threads come from
 
