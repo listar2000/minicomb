@@ -12,8 +12,10 @@ It needs the extra `modal`, so write `minicomb[modal]` in the [install command](
 
 With `network = false`, an agent's sandbox still reaches the service of its model over HTTPS, and nothing else.
 
+Each turn, and each command of a check, leaves about four processes on the machine that have ended, because nothing at Modal collects them. They do nothing, and those of 1,000 turns take about 50 MB of memory. Only an item with more than 15,000 turns and commands would come to the limit of its machine, 65,536 processes.
+
 ## Docker inside a sandbox
 
 Docker works in the sandbox that a check opens with [`open_sandbox`](../pipelines.md#running-commands), if its image has it, such as the packages `docker.io` and `docker-compose` of Debian 13 or newer. Nothing starts it by itself, so the check runs `dockerd > /tmp/dockerd.log 2>&1 &` first. The time limit of a command does not stop the containers that it started.
 
-Docker does not work for an agent. All agents of an item share one machine, each in a container of its own, and a container that may start others could reach them.
+An agent can start Docker in the same way if its table in the [settings](../settings.md) says `privileged = true`. All agents of an item share one machine, each in a container of its own, and this one then has all rights on that machine. So if it wanted to, it could read and change what the others do. Its containers end with each of its turns, and its images stay until the loop or chat ends.

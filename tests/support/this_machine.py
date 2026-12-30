@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -27,7 +28,7 @@ from tests.support import fakes
 from tests.support.box import Box
 
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
-layers.QUIET_S = 0
+layers.QUIET_S = layers.SAVE_PAUSE = 0
 """Tests take a machine away right after a turn, and here a save holds nothing up."""
 SAVED = ("commits", "safe.json", "first.json", "settings.json")
 
@@ -38,8 +39,10 @@ def is_ready() -> bool:
         return False
     if os.geteuid():
         raise RuntimeError("MINICOMB_THROWAWAY=1 needs root")
-    if not Path("/usr/local/lib/minicomb/crun").exists():
-        subprocess.run(["bash", "-c", layers.SETUP], check=True)
+    with Path("/run/minicomb-tests").open("w") as lock:  # Several runs of pytest may begin at once.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not Path("/usr/local/lib/minicomb/crun").exists():
+            subprocess.run(["bash", "-c", layers.SETUP], check=True)
     return True
 
 

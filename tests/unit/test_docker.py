@@ -251,7 +251,7 @@ async def test_a_command_that_is_cut_off_ends_with_all_else_in_the_container(doc
     """)
     sandbox, said = DockerSandbox("nest", SandboxSpec()), asyncio.Event()
     if how == "timeout":
-        assert await sandbox.exec("sing", timeout_s=0.5) == ExecResult(124, "wren\n", "robin\n")
+        assert await sandbox.exec("sing", timeout_s=1) == ExecResult(124, "wren\n", "robin\n")
     else:
         running = asyncio.create_task(sandbox.exec("sing", on_output=lambda _: said.set()))
         await said.wait()

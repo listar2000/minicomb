@@ -479,13 +479,14 @@ async def open_view(
     sandbox: str = "default",
     reading: Mapping[str, Path | Version | Workspace] | None = None,
     env: Mapping[str, str] | None = None,
+    privileged: bool = False,
 ) -> OpenView:
     """A view of `ws` as it is now, for an agent or a command. Close it."""
     line = _line(ws)
     at = line.now()
     line.check_asked(await line.item.commits.tree(at), ws.folder, sees)
     beside = {name: await _reading(files, ws) for name, files in (reading or {}).items()}
-    spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}))
+    spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}), privileged)
     return OpenView(line, at, spec, await line.item.commits.history.open(await line.item.commits.make(at), spec))
 
 

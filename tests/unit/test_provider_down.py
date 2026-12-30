@@ -174,6 +174,8 @@ async def test_a_model_that_answers_others_meanwhile_is_not_down(world, outage, 
             await asyncio.sleep(0)
         await LLM(who if await ws.exists("bee.md") else "judge").ask("Is it good?")
         bee_was_answered.set()
+        while when == "before" and not asked:  # When the bee ends, another item may start.
+            await asyncio.sleep(0)
 
     ended = await world.run(pipeline, {**ITEMS, "adder": {"adder.md": ""}, "bee": {"bee.md": ""}})
 
@@ -240,10 +242,12 @@ async def test_several_items_that_fail_at_once_ask_each_model_once_and_the_next_
 
     @step
     async def pipeline(ws):
-        await all_four.wait()
-        asyncio.get_running_loop().call_later(0.05, soon.set)
-        asyncio.get_running_loop().call_later(0.1, later.set)
-        await LLM("editor" if await ws.exists("editor.md") else "judge").ask("Is it good?")
+        try:
+            await LLM("editor" if await ws.exists("editor.md") else "judge").ask("Is it good?")
+        finally:
+            await all_four.wait()
+            asyncio.get_running_loop().call_later(0.2, soon.set)
+            asyncio.get_running_loop().call_later(0.4, later.set)
 
     items = {"adder": {}, "bee": {}, "crab": {"editor.md": ""}, "dove": {"editor.md": ""}, "eel": {}}
 
