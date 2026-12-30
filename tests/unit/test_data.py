@@ -115,8 +115,9 @@ async def test_every_page_can_be_had_as_json(world, show):
     assert [turn["agent"] for turn in attempt["turns"]] == ["writer", "judge"]
     (did,) = attempt["turns"][0]["did"]
     assert (did["text"], did["after"] < 60) == ("I wrote it.", True)
-    assert attempt["files"] == item["last_attempt"]
-    assert show("heron", "1")["files"] is None, "the record keeps only those of the last attempt"
+    nothing = {"count": 0, "first": []}
+    changed = {"changed": {"count": 1, "first": ["page.md"]}, "put_back": nothing, "left_out": nothing}
+    assert [turn["files"] for turn in attempt["turns"]] == [changed, None]
 
 
 async def test_json_says_where_an_item_is_and_whether_something_is_left(world, show, capsys, monkeypatch):
@@ -211,7 +212,8 @@ async def test_an_item_that_waits_for_trials_is_not_quiet_when_an_llm_is_asked_b
 
     world.trials(trial)
     world.llm("namer", look)
-    assert (await world.run_one(pipeline)).status == "done"
+    item = await world.run_one(pipeline)
+    assert item.status == "done", item.reason
     assert seen == [("namer", None, False)]
 
 

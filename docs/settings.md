@@ -58,7 +58,7 @@ environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
-**How large a sandbox has to be** depends on the provider. At Sail, all agents and commands of an item run on one machine, that of `[sandbox.default]`, and share its `cpus` and `memory_mb`. Agents mostly wait for their models, so the built-in size is enough for a few. Give an item more if many work at once, or if they build something large. With Docker and Modal, each agent and each command has a sandbox of its own.
+**How large a sandbox has to be** depends on the provider. At Modal and Sail, all agents and commands of an item run on one machine, that of `[sandbox.default]`, and share its `cpus` and `memory_mb`. Agents mostly wait for their models, so the built-in size is enough for a few. Give an item more if many work at once, or if they build something large. With Docker, each agent and each command has a sandbox of its own.
 
 A table does not inherit from `default`: `[agent.judge]` above has the built-in value for each key it leaves out.
 
@@ -92,7 +92,7 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 
 - **A table by itself:** an unknown key, a wrong type, a missing key of a provider.
 - **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company. The programs themselves would ignore such an option.
-- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Sail, the table that an agent names has to say the same as `[sandbox.default]`, because they share that machine. With Docker and Modal, it may have another image, size or network, but not another `use` or `options`. A table that only `open_sandbox` names may differ in everything.
+- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. At Modal and Sail, the table that an agent names has to say the same as `[sandbox.default]`, because they share that machine. With Docker, it may have another image, size or network, but not another `use` or `options`. A table that only `open_sandbox` names may differ in everything.
 - **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. Minicomb looks for the model in the service's list. If that leaves a doubt, it asks the model for a word, with the LLM's `options`.
 - **Harbor:** `[trials]` has an option that Harbor does not know, or the extra `harbor` is missing.
 
