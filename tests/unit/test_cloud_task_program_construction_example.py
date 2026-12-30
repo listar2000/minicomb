@@ -40,10 +40,10 @@ def prepared(plan: dict = PLAN, **recipes: str) -> dict:
     }
 
 
-def verdict(turn, **failed: str) -> dict:
+def verdict(reply, **failed: str) -> dict:
     """A pass on each criterion of the rubric that the message asks about, except for those in `failed`."""
     quote, names = ("preparation.json", "It builds."), ["faithful_reference", "substantive_preview"]
-    if "discoverability" in turn.message:
+    if "discoverability" in reply.message:
         quote = ("curation.md", "one test")
         names = ["native_fidelity", "scope_adequacy", "assertion_strength", "discoverability_and_packaging"]
     return {name: score(int(name not in failed), quote, why=failed.get(name, "Fine.")) for name in names}
@@ -98,57 +98,57 @@ def pipeline(world, load_example, monkeypatch):
 
     monkeypatch.setattr(example, "publish", publish)
     monkeypatch.setattr("reference.open_sandbox", open_sandbox)
-    world.agent("preparer", lambda turn: write_files(turn.folder, prepared()))
-    world.agent("curator", lambda turn: write_files(turn.folder, DRAFT))
+    world.agent("preparer", lambda reply: write_files(reply.folder, prepared()))
+    world.agent("curator", lambda reply: write_files(reply.folder, DRAFT))
     world.agent("judge", verdict)
     world.trials(trial)
     return SimpleNamespace(run=example.program_construction, runtime=example.RUNTIME, builds=builds)
 
 
 async def test_a_program_becomes_a_task(world, pipeline):
-    def preparer(turn):
-        if turn.number == 2:
-            assert "no compiler" in turn.message and turn.exists("preparation-runs/1/build/build.log")
-        if turn.number == 3:
-            assert "the key was not found" in turn.message and turn.read("reference/program") == PROGRAM
+    def preparer(reply):
+        if reply.number == 2:
+            assert "no compiler" in reply.message and reply.exists("preparation-runs/1/build/build.log")
+        if reply.number == 3:
+            assert "the key was not found" in reply.message and reply.read("reference/program") == PROGRAM
         recipes = [{"build": "false"}, {"probe": "false"}, {}]
-        write_files(turn.folder, prepared(**recipes[turn.number - 1]) | {"seed.json": "{}"})
+        write_files(reply.folder, prepared(**recipes[reply.number - 1]) | {"seed.json": "{}"})
 
-    def begin(turn):
-        assert PLAN["handoff"] in turn.message and turn.exists("tools/preview.py")
+    def begin(reply):
+        assert PLAN["handoff"] in reply.message and reply.exists("tools/preview.py")
         wrong = {"task/tests/test_cli.py": "def broken(:", "task/tests/verify.py": "pass", "reference/program": "mine"}
-        write_files(turn.folder, DRAFT | wrong | {"task/tests/data/LICENSE": "Apache"})
+        write_files(reply.folder, DRAFT | wrong | {"task/tests/data/LICENSE": "Apache"})
 
-    def repair_syntax(turn):
-        assert "test_cli.py" in turn.message and "reference/program" in turn.message
-        turn.write("task/tests/test_cli.py", TEST.replace("== 0", "== 1"))
+    def repair_syntax(reply):
+        assert "test_cli.py" in reply.message and "reference/program" in reply.message
+        reply.write("task/tests/test_cli.py", TEST.replace("== 0", "== 1"))
 
-    def answer_the_judge(turn):
-        assert "Weak." in turn.message and json.loads(turn.read("review.json"))["number"] == 1
-        turn.write("curation.md", "It has one test. It looks at the status.")
+    def answer_the_judge(reply):
+        assert "Weak." in reply.message and json.loads(reply.read("review.json"))["number"] == 1
+        reply.write("curation.md", "It has one test. It looks at the status.")
 
-    def repair_the_test(turn):
-        assert "reference-1: expected reward 1, got 0" in turn.message and "assert 0 == 1" in turn.message
-        assert "empty" not in turn.message
-        turn.write("task/tests/test_cli.py", TEST)
+    def repair_the_test(reply):
+        assert "reference-1: expected reward 1, got 0" in reply.message and "assert 0 == 1" in reply.message
+        assert "empty" not in reply.message
+        reply.write("task/tests/test_cli.py", TEST)
 
-    def judge(turn):
-        first = "discoverability" in turn.message and not turn.exists("review.json")
-        return verdict(turn, **({"assertion_strength": "Weak."} if first else {}))
+    def judge(reply):
+        first = "discoverability" in reply.message and not reply.exists("review.json")
+        return verdict(reply, **({"assertion_strength": "Weak."} if first else {}))
 
     drafts = [begin, repair_syntax, answer_the_judge, repair_the_test]
     world.agent("preparer", preparer)
-    world.agent("curator", lambda turn: drafts.pop(0)(turn))
+    world.agent("curator", lambda reply: drafts.pop(0)(reply))
     world.agent("judge", judge)
     world.limits = {"attempts": 4}
     # The program was built and its task begun before the run was stopped, so neither is paid for again.
-    await world.interrupt(pipeline.run, {"item": SEED}, agent="curator", turn=3)
+    await world.interrupt(pipeline.run, {"item": SEED}, agent="curator", reply=3)
     item = await world.run_one(pipeline.run, SEED)
 
     assert item.status == "done", (item.reason, item.problems)
     assert item.value == {"status": "valid", "attempts": 4, "tests": 1}
     assert pipeline.builds == ["false\n", "true\n"], "a repair of the probe builds nothing again"
-    assert len(world.turns("preparer")) == 3 and drafts == []
+    assert len(world.replies("preparer")) == 3 and drafts == []
     assert {name.split("/")[0] for name in item.files} == {"export"}
     task = {name.removeprefix("export/task/"): text for name, text in item.files.items() if "/task/" in name}
     assert task["tests/verify.py"] == (pipeline.runtime / "task/verify.py").read_text()
@@ -161,12 +161,12 @@ async def test_a_program_becomes_a_task(world, pipeline):
 
 async def test_a_program_that_cannot_run_here_ends_with_a_reason(world, pipeline):
     plan = {**PLAN, "decision": "unsupported", "reason": "It builds. It is Java."}
-    world.agent("preparer", lambda turn: write_files(turn.folder, prepared(plan)))
+    world.agent("preparer", lambda reply: write_files(reply.folder, prepared(plan)))
     item = await world.run_one(pipeline.run, SEED)
 
     assert (item.status, item.value) == ("done", {"status": "unsupported_reference", "reason": plan["reason"]})
     assert item.files.keys() == {"export/record.json"}
-    assert not world.trial_runs and not world.turns("curator") and not pipeline.builds
+    assert not world.trial_runs and not world.replies("curator") and not pipeline.builds
 
 
 async def test_tests_that_an_empty_program_passes_are_rejected(world, pipeline):

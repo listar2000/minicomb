@@ -7,7 +7,7 @@ any moment and made again: whatever others can see appears by one `rename`.
     /mc/commits/, /mc/data/, /mc/work/   a `Store`, with the commits that views have shown or made
     /mc/safe.json           the commits that were complete when the last save began
     /mc/views/<id>/         one view
-        workspace/up/       what its turn changed
+        workspace/up/       what its reply changed
         system/up/          what it changed outside of the workspace
     /mc/run/, /mc/uploads/  locks, and what this computer gets
     /mc.shown/<id>/         the files under a view, which are not in a save
@@ -15,8 +15,8 @@ any moment and made again: whatever others can see appears by one `rename`.
 A file under a view has the size, mode and time that a commit gives it, but only points to its content (`_show`). So
 making a commit costs as much as it changes, showing the next one too, and no view notices what others do.
 
-The commands of a turn run in a box, a container that `crun` makes. When the turn ends, the box ends with everything in
-it. Nothing here looks for processes.
+The commands of a reply run in a box, a container that `crun` makes. When the reply ends, the box ends with everything
+in it. Nothing here looks for processes.
 """
 
 from __future__ import annotations
@@ -249,7 +249,7 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
         os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
     os.mkdir(f"{new}/docker")
     _new_network(view)
-    ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each turn.
+    ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
     _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0})
     os.rename(new, f"{VIEWS}/{view}")
 
@@ -257,7 +257,7 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
 def move(view: str, to: str, box: int) -> dict[str, Any]:
     """Show another commit from the next command on."""
     with _locked(view):
-        _end_turn(view, box)
+        _end_reply(view, box)
         now = _load(f"{VIEWS}/{view}/view.json")
         _store(f"{VIEWS}/{view}/view.json", _moved(now, to))
     return {}
@@ -283,12 +283,12 @@ def close(view: str) -> dict[str, Any]:
 
 
 def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
-    """End the turn, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
+    """End the reply, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
     `Store.add` takes it, if something was kept."""
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
-            _end_turn(view, box)
+            _end_reply(view, box)
             now = _load(f"{VIEWS}/{view}/view.json")
             now = _sort(view, now, id, Secrets.of(keys))
             _store(f"{VIEWS}/{view}/view.json", now)  # Until here, a second try finds everything as it was.
@@ -299,8 +299,8 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
 
 
 def _sort(view: str, now: Mapping[str, Any], id: str, secrets: Secrets) -> dict[str, Any]:
-    """Make a commit of what the turn left, and return what is in `view.json` then: also the commit that it `left`, what
-    was `put_back`, so that it looks new to a build, and what stays `beside` the commit."""
+    """Make a commit of what the reply left, and return what is in `view.json` then: also the commit that it `left`,
+    what was `put_back`, so that it looks new to a build, and what stays `beside` the commit."""
     if not now["is_laid_out"]:  # No command ran, so nothing changed.
         done = trees.committed(now["at"], {"left_out": now["beside"]})
         return {**now, "answers": {id: secrets.clean(asdict(done))}}
@@ -309,26 +309,26 @@ def _sort(view: str, now: Mapping[str, Any], id: str, secrets: Secrets) -> dict[
     shown = _shown(before, now)
     made, others, gone = _changes(up, shown)
     # What stays beside the commit may change again, and a kept content must not.
-    fitting = trees.sort_turn(before, shown, writes, {name: File(name, 0, "") for name in made}, (), secrets).files
+    fitting = trees.sort_reply(before, shown, writes, {name: File(name, 0, "") for name in made}, (), secrets).files
     kept = {name for name in made if name in fitting and covers(writes, name)}
     left = {name: file for name, file in shown.items() if name not in gone}
     for name in made - kept:  # Of what only this view has, nobody needs to know the content.
         left[name] = File(name, *(content_of(Path(up, name)) if name in shown else (0, "")))
-    # In a privileged view, a device that the turn left, such as one of `losetup`, may still write to its files.
+    # In a privileged view, a device that the reply left, such as one of `losetup`, may still write to its files.
     left.update(MC.take_in(Path(up), secrets, sorted(kept), is_in_use=now["privileged"]))
-    turn = trees.sort_turn(before, shown, writes, left, others, secrets)
-    changed = trees.difference(before, turn.files)
+    reply = trees.sort_reply(before, shown, writes, left, others, secrets)
+    changed = trees.difference(before, reply.files)
     if changed:
         MC.make(id, now["at"], trees.under(now["folder"], changed))
     at = id if changed else now["at"]
-    kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
+    kinds = trees.kinds_of({*changed}, before, reply.files) | {"put_back": reply.put_back, "left_out": reply.left_out}
     as_before = made & (before.keys() - changed.keys())  # But something may have been built from it meanwhile.
-    rest = {"left": at, "put_back": [*turn.put_back, *as_before], "beside": [*turn.left_out]}
+    rest = {"left": at, "put_back": [*reply.put_back, *as_before], "beside": [*reply.left_out]}
     return _moved({**now, **rest, "answers": {id: secrets.clean(asdict(trees.committed(at, kinds)))}}, at)
 
 
 def _changes(folder: str, shown: Collection[str]) -> tuple[set[str], list[str], set[str]]:
-    """What a turn did, from what it changed: the files and links that it wrote, what else it made that no commit can
+    """What a reply did, from what it changed: the files and links that it wrote, what else it made that no commit can
     have, such as pipes, and which files are not there any more of those that were `shown`."""
     files, covering = set[str](), set[str]()
     others: list[str] = []
@@ -378,7 +378,7 @@ def _patterns(given: Sequence[str] | None) -> tuple[str, ...] | None:
     return None if given is None else tuple(given)
 
 
-# The box of a turn
+# The box of a reply
 
 
 def run(view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float | None) -> dict[str, Any]:
@@ -420,11 +420,11 @@ def _end(view: str, box: int) -> None:
         _store(f"{VIEWS}/{view}/view.json", {**now, "over": box})
 
 
-def _end_turn(view: str, box: int) -> None:
-    """As `_end`, but not for a question that was asked again and comes after a later turn."""
+def _end_reply(view: str, box: int) -> None:
+    """As `_end`, but not for a question that was asked again and comes after a later reply."""
     _end(view, box)
     if box < _load(f"{VIEWS}/{view}/view.json")["over"]:
-        raise Problem("over", "its turn has ended")
+        raise Problem("over", "its reply has ended")
 
 
 def _is_running(view: str) -> bool:
@@ -433,7 +433,7 @@ def _is_running(view: str) -> bool:
 
 
 def _start(view: str, box: int) -> None:
-    """Start a box that shows the view, with what its turn has changed so far."""
+    """Start a box that shows the view, with what its reply has changed so far."""
     path = f"{VIEWS}/{view}"
     _run([*CRUN, "delete", "--force", view])  # The one before, or what is left of this one if it ended by itself.
     _lay_out(view)
@@ -540,14 +540,14 @@ def _process(command: Sequence[str], cwd: str, env: Mapping[str, str], privilege
 
 
 def _lay_out(view: str) -> None:
-    """Let a view show its commit in its workspace, if it does not yet. What earlier turns left beside the commit gives
-    way."""
+    """Let a view show its commit in its workspace, if it does not yet. What earlier replies left beside the commit
+    gives way."""
     path, folder = f"{VIEWS}/{view}", f"{SHOWN}/{view}/workspace"
     now = _load(f"{path}/view.json")
     if now["is_laid_out"]:
         return
     old, new, left = (_shown(trees.inside(MC.tree(now[at]), now["folder"]), now) for at in ("shows", "at", "left"))
-    if now["left"]:  # A build in the view has to notice each content that the last turn did not leave so.
+    if now["left"]:  # A build in the view has to notice each content that the last reply did not leave so.
         # If a try to do this was cut off, nobody knows which time a file had.
         as_left = {name: (file.hash, file.time) for name, file in left.items() if now["shows"]}
         same = {name for name, file in new.items() if as_left.get(name) == (file.hash, file.time)}

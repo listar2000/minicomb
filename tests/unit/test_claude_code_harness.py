@@ -13,16 +13,16 @@ import pytest
 
 from minicomb import MinicombError, SettingsError
 from minicomb.engine.secrets import Secrets
-from minicomb.pipeline.harness import HarnessChat
+from minicomb.pipeline.harness import HarnessSession
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
-from minicomb.protocols import SandboxSpec, TurnEvent, Usage
+from minicomb.protocols import ReplyEvent, SandboxSpec, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 from tests.support.fakes import FakeSandbox
 
 
-async def read(*messages: dict[str, Any]) -> list[TurnEvent]:
+async def read(*messages: dict[str, Any]) -> list[ReplyEvent]:
     async def lines() -> AsyncIterator[str]:
         for message in messages:
             yield json.dumps(message)
@@ -44,7 +44,7 @@ def spent(*tokens: int, cost: float = 0.0, basis: str = "list") -> dict[str, Any
 
 
 def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[str, Any]:
-    """The last line of a turn, with what each model spent in it."""
+    """The last line of a reply, with what each model spent in it."""
     used = {f"model-{n}": model for n, model in enumerate(models)}
     end = {"type": "result", "is_error": False, "result": text, "model_usage_since_last_result": used}
     return end | fields
@@ -55,7 +55,7 @@ def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: in
     return Usage(input_tokens, output_tokens, cost_usd, is_estimate=True, is_sum=True, **in_cache)
 
 
-async def test_a_turn_reports_texts_tools_and_what_it_spent():
+async def test_a_reply_reports_texts_tools_and_what_it_spent():
     events = await read(
         answer({"type": "text", "text": "Looking at the birds."}),
         answer(tool("Bash", description="List the birds", command="ls birds")),
@@ -67,13 +67,13 @@ async def test_a_turn_reports_texts_tools_and_what_it_spent():
     )
 
     assert events == [
-        TurnEvent("text", "Looking at the birds."),
-        TurnEvent("tool", "Bash: ls birds"),
-        TurnEvent("tool", "Edit: /workspace/heron.md"),
-        TurnEvent("tool", "mcp__birds__count"),
-        TurnEvent("text", "Two herons."),
-        TurnEvent("usage", usage=told(260, 55, 0.75, read=90, written=5)),
-        TurnEvent("reply", "Two herons."),
+        ReplyEvent("text", "Looking at the birds."),
+        ReplyEvent("tool", "Bash: ls birds"),
+        ReplyEvent("tool", "Edit: /workspace/heron.md"),
+        ReplyEvent("tool", "mcp__birds__count"),
+        ReplyEvent("text", "Two herons."),
+        ReplyEvent("usage", usage=told(260, 55, 0.75, read=90, written=5)),
+        ReplyEvent("done", "Two herons."),
     ]
 
 
@@ -103,8 +103,8 @@ async def test_only_some_failures_may_pass(status, error, may_pass):
     events = await read(message, result("API Error", spent(9, 0, 0, 1), is_error=True, api_error_status=status))
 
     assert events == [
-        TurnEvent("usage", usage=told(9, 1, 0.0)),
-        TurnEvent("failed", "API Error", may_pass=may_pass),
+        ReplyEvent("usage", usage=told(9, 1, 0.0)),
+        ReplyEvent("failed", "API Error", may_pass=may_pass),
     ]
 
 
@@ -121,7 +121,7 @@ exit 3
 
 
 class Started:
-    """A turn with a script that stands for Claude Code."""
+    """A reply with a script that stands for Claude Code."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
@@ -133,7 +133,7 @@ class Started:
         (folder / "bin/claude").chmod(0o755)
         (folder / "workspace").mkdir()
 
-    async def turn(
+    async def reply(
         self,
         message: str = "Look.",
         url: str = "https://birds.example/api/v1",
@@ -142,9 +142,9 @@ class Started:
         agent = AgentSettings("writer", model="some/model", options={"effortLevel": "high"})
         provider = (provider or ProviderSettings("birds", url=url)).completed()
         endpoint = OpenAIEndpoint(provider.url, "sk-fake-123")
-        chat = HarnessChat(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint, Secrets([]))
+        session = HarnessSession(ClaudeCodeHarness(), self.sandbox, agent, provider, endpoint, Secrets([]))
         with pytest.raises(MinicombError, match="exit code 3, It broke"):
-            await chat.turn(message, limit_s=60, on_event=lambda event: None)
+            await session.reply(message, limit_s=60, on_event=lambda event: None)
 
     def environment(self) -> dict[str, str]:
         return dict(line.split("=", 1) for line in self.read("environment").splitlines() if "=" in line)
@@ -163,7 +163,7 @@ def started(tmp_path: Path) -> Started:
     "message", ["/clear", "Say \"hé\"\\n\n\tto $HOME,\r\n `ls` '%s' & {}", "\n".join(['Größe: "3"'] * 10_000)]
 )
 async def test_a_message_reaches_the_program_as_it_is(started, message):
-    await started.turn(message)
+    await started.reply(message)
 
     sent = json.loads(started.read("message"))
     assert sent["message"] == {"role": "user", "content": message}
@@ -174,7 +174,7 @@ async def test_a_message_reaches_the_program_as_it_is(started, message):
     "url", ["https://birds.example/api/v1", "https://birds.example/api/v1/", "https://birds.example/api"]
 )
 async def test_the_program_finds_the_address_and_its_settings(started, url):
-    await started.turn(url=url)
+    await started.reply(url=url)
 
     environment = started.environment()
     assert environment["ANTHROPIC_BASE_URL"] == "https://birds.example/api", "Claude Code adds /v1"
@@ -184,7 +184,7 @@ async def test_the_program_finds_the_address_and_its_settings(started, url):
 
 
 async def test_on_bedrock_the_program_gets_the_region_and_the_key_and_no_address(started):
-    await started.turn(provider=ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env="LAB_KEY"))
+    await started.reply(provider=ProviderSettings("aws", use="bedrock", region="eu-west-1", key_env="LAB_KEY"))
 
     environment = started.environment()
     assert environment["CLAUDE_CODE_USE_BEDROCK"] == "1"

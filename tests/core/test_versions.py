@@ -27,7 +27,7 @@ async def test_each_version_says_what_made_it_and_what_it_changed(world):
         await ws.run("mv notes.md old.md", writes=None)
         await ws.write("index.md", "Index.")
 
-    world.agent("writer", lambda turn: turn.write("draft.md", "A start" if turn.number == 1 else "The end"))
+    world.agent("writer", lambda reply: reply.write("draft.md", "A start" if reply.number == 1 else "The end"))
     item = await world.run_one(pipeline, {"topic.md": "Weather"})
     versions = open_record(world.out).versions("item")
 
@@ -35,9 +35,9 @@ async def test_each_version_says_what_made_it_and_what_it_changed(world):
     assert [(one.by, one.agent, *named(one)) for one in versions] == [
         ("input", "", "+topic.md"),
         ("code", "", "+brief.md", "+notes.md"),
-        ("turn", "writer", "+draft.md"),
+        ("reply", "writer", "+draft.md"),
         ("check", "", "+report.md"),
-        ("turn", "writer", "draft.md"),
+        ("reply", "writer", "draft.md"),
         ("command", "", "+old.md", "-notes.md"),
         ("code", "", "+index.md"),
     ]
@@ -61,15 +61,15 @@ async def test_calls_side_by_side_are_lines_that_land(world):
         raise Reject("nobody would read it")
 
     for name, file in (("reader", "notes.md"), ("painter", "photo.svg"), ("writer", "page.md")):
-        world.agent(name, lambda turn, file=file: turn.write(file, "Something"))
+        world.agent(name, lambda reply, file=file: reply.write(file, "Something"))
     await world.run_one(pipeline)
     first, *others = open_record(world.out).versions("item")
     beside = sorted(others[:2], key=lambda one: one.agent)
     landing, code, writing, landed = others[2:]
 
     assert [(one.by, one.agent, one.parent, named(one)) for one in beside] == [
-        ("turn", "painter", first.id, ["+photo.svg"]),
-        ("turn", "reader", first.id, ["+notes.md"]),
+        ("reply", "painter", first.id, ["+photo.svg"]),
+        ("reply", "reader", first.id, ["+notes.md"]),
     ]
     assert landing.by == "landing"
     assert {landing.parent, landing.lands} == {one.id for one in beside}, "one landed on top of the other"
@@ -90,16 +90,16 @@ async def test_a_run_that_goes_on_names_what_it_makes_anew(world):
         await Agent("writer").work(ws, "Write draft.md.")
         await Agent("critic").work(ws, "Write review.md.")
 
-    world.agent("writer", lambda turn: turn.write("draft.md", "Draft."))
-    world.agent("critic", lambda turn: turn.write("review.md", "Good."))
+    world.agent("writer", lambda reply: reply.write("draft.md", "Draft."))
+    world.agent("critic", lambda reply: reply.write("review.md", "Good."))
     await world.interrupt(pipeline, {"item": {}}, agent="critic")
     await world.run_one(pipeline)
     versions = open_record(world.out).versions("item")
 
     assert [(one.run, one.by, one.agent) for one in versions] == [
         (1, "input", ""),
-        (1, "turn", "writer"),
-        (2, "turn", "critic"),
+        (1, "reply", "writer"),
+        (2, "reply", "critic"),
     ]
     assert versions[2].parent == versions[1].id
 
@@ -116,7 +116,7 @@ async def test_the_files_of_every_version_can_be_brought_back_when_the_run_is_ov
         await Agent("writer").work(ws, "Write draft.md.", until=[has_an_end])
 
     world.limits["attempts"] = 2
-    world.agent("writer", lambda turn: turn.write("draft.md", f"Start {turn.number}"))
+    world.agent("writer", lambda reply: reply.write("draft.md", f"Start {reply.number}"))
     item = await world.run_one(pipeline, {"topic.md": "Weather"})
     record = open_record(world.out)
     first, command, *attempts = record.versions("item")
@@ -124,7 +124,7 @@ async def test_the_files_of_every_version_can_be_brought_back_when_the_run_is_ov
     assert item.status == "rejected"
     assert world.open_sandboxes == 0
     *_, last = record.item("item").kept.calls.values()
-    assert last.turns[-1].commit == attempts[-1].id, "a finished call says which version it left"
+    assert last.replies[-1].commit == attempts[-1].id, "a finished call says which version it left"
     for number, version in enumerate([first, command, *attempts]):
         assert await fetch(record, "item", version.id[:8], tmp_path / str(number)) == []
     assert world.open_sandboxes == 0, "one that is started for this is stopped"

@@ -99,7 +99,7 @@ class View(Protocol):
         ...
 
     async def commit(self, id: CommitId) -> Committed:
-        """End the turn, and make the commit `id` of what is kept of it. The view goes on from that commit."""
+        """End the reply, and make the commit `id` of what is kept of it. The view goes on from that commit."""
         ...
 
     async def move(self, to: CommitId) -> None:

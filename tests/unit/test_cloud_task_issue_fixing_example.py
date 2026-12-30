@@ -90,47 +90,47 @@ def verdict(*failures, summary="All passed.") -> str:
 @pytest.fixture
 def pipeline(world, load_example):
     world.agent("solver")
-    world.agent("author", lambda turn: write_files(turn.folder, WORK))
+    world.agent("author", lambda reply: write_files(reply.folder, WORK))
     world.arguments = {**SETTINGS, "max_rounds": 2}
     return load_example("cloud-task-issue-fixing")
 
 
 async def test_a_task_that_is_too_easy_is_revised_until_the_solver_fails_for_its_own_reasons(world, pipeline):
-    def author(turn):
-        assert turn.exists("brief.md") and turn.exists("knowledge/authoring.md") and turn.exists("environment.md")
+    def author(reply):
+        assert reply.exists("brief.md") and reply.exists("knowledge/authoring.md") and reply.exists("environment.md")
         wrong = {"task/tests/test.sh": "pytest -x", "task/environment/app/a.pyc": "", "brief.md": "Mine."}
-        write_files(turn.folder, WORK | (wrong if turn.number == 1 else {}))
-        if turn.number == 2:
-            assert "Two writes" in turn.read("brief.md"), "what is not the author's to write is as it was"
-            (turn.folder / "task/environment/app/a.pyc").unlink()
+        write_files(reply.folder, WORK | (wrong if reply.number == 1 else {}))
+        if reply.number == 2:
+            assert "Two writes" in reply.read("brief.md"), "what is not the author's to write is as it was"
+            (reply.folder / "task/environment/app/a.pyc").unlink()
 
-    def steward(turn):
-        if turn.chat == 1:
-            assert turn.read("history/round-1/trial-1/trial.md").startswith("# trial digest — pi")
-            assert json.loads(turn.read("history/round-1/probe.json"))["reruns"] == 2
-            turn.write("workbench/repro.sh", "echo late")
-            turn.write("history/round-1/probe.json", "{}")
-            assert not turn.exists("history/round-1/verdict.json")
-            turn.write("verdict.json", "[]" if turn.number == 1 else verdict())
-            if turn.number > 1:
-                turn.write("notes/journal.md", WORK["notes/journal.md"] + "\nToo easy, so two writers now.")
-                wording = "Swap the two writes." if turn.number == 2 else "It fails with two writers."
-                turn.write("task/instruction.md", wording)
+    def steward(reply):
+        if reply.session == 1:
+            assert reply.read("history/round-1/trial-1/trial.md").startswith("# trial digest — pi")
+            assert json.loads(reply.read("history/round-1/probe.json"))["reruns"] == 2
+            reply.write("workbench/repro.sh", "echo late")
+            reply.write("history/round-1/probe.json", "{}")
+            assert not reply.exists("history/round-1/verdict.json")
+            reply.write("verdict.json", "[]" if reply.number == 1 else verdict())
+            if reply.number > 1:
+                reply.write("notes/journal.md", WORK["notes/journal.md"] + "\nToo easy, so two writers now.")
+                wording = "Swap the two writes." if reply.number == 2 else "It fails with two writers."
+                reply.write("task/instruction.md", wording)
         else:
-            assert turn.read("workbench/repro.sh") == "echo late", "the workbench is there in the next sitting"
-            assert turn.exists("history/round-1/verdict.json") and not turn.exists("verdict.json")
-            assert turn.read("history/round-2/task/instruction.md") == "It fails with two writers."
-            assert turn.read("history/round-1/task/instruction.md") == WORK["task/instruction.md"]
+            assert reply.read("workbench/repro.sh") == "echo late", "the workbench is there in the next sitting"
+            assert reply.exists("history/round-1/verdict.json") and not reply.exists("verdict.json")
+            assert reply.read("history/round-2/task/instruction.md") == "It fails with two writers."
+            assert reply.read("history/round-1/task/instruction.md") == WORK["task/instruction.md"]
             row = {"trial": "trial-2", "attribution": "work", "where_findable": "runbook.md", "summary": "Too late."}
-            turn.write("verdict.json", verdict(row, summary="One stopped early."))
-            turn.write("notes/journal.md", turn.read("notes/journal.md") + "\nIt ships.")
-            turn.write("task/instruction.md", "A last thought.")
+            reply.write("verdict.json", verdict(row, summary="One stopped early."))
+            reply.write("notes/journal.md", reply.read("notes/journal.md") + "\nIt ships.")
+            reply.write("task/instruction.md", "A last thought.")
 
-    def editor(turn):
-        assert sorted(path.name for path in turn.folder.iterdir()) == ["after", "before"], "the editor sees no more"
-        assert turn.read("before/instruction.md") == WORK["task/instruction.md"]
-        assert not turn.exists("after/environment/app/runbook.md"), "it did not change"
-        text = turn.read("after/instruction.md")
+    def editor(reply):
+        assert sorted(path.name for path in reply.folder.iterdir()) == ["after", "before"], "the editor sees no more"
+        assert reply.read("before/instruction.md") == WORK["task/instruction.md"]
+        assert not reply.exists("after/environment/app/runbook.md"), "it did not change"
+        text = reply.read("after/instruction.md")
         gives_away = "Swap" in text
         return {"no_giveaway": score(0 if gives_away else 1, ("after/instruction.md", text), why="It names the fix.")}
 
@@ -142,18 +142,18 @@ async def test_a_task_that_is_too_easy_is_revised_until_the_solver_fails_for_its
     world.agent("editor", editor)
     world.trials(solution_or(lambda run: rewards.pop(0)))
     # What ran before the run was stopped in the second sitting is not paid for again.
-    await world.interrupt(pipeline.issue_fixing, {"item": PACKAGE}, agent="steward", turn=4)
+    await world.interrupt(pipeline.issue_fixing, {"item": PACKAGE}, agent="steward", reply=4)
     item = await world.run_one(pipeline.issue_fixing, PACKAGE)
 
     assert item.status == "done", item.reason
     assert item.value == {"task_slug": "local/finish-a-version", "status": "accepted", "rounds": 2}
-    assert len(world.turns("author")) == 2 and len(world.turns("steward")) == 5 and rewards == []
-    first = world.turns("author")[1].message
+    assert len(world.replies("author")) == 2 and len(world.replies("steward")) == 5 and rewards == []
+    first = world.replies("author")[1].message
     assert "-x stops the verifier" in first and "a.pyc" in first and "brief.md" in first
-    told = [turn.message for turn in world.turns("steward")]
+    told = [reply.message for reply in world.replies("steward")]
     assert "verdict.json must be a JSON object" in told[1] and "must gain this sitting's entry" in told[1]
     assert "It names the fix." in told[2]
-    assert len(world.turns("editor")) == 2, "nobody asks about the wording of a task that ships as it is"
+    assert len(world.replies("editor")) == 2, "nobody asks about the wording of a task that ships as it is"
 
     assert {name.split("/")[0] for name in item.files} == {"task", "notes", "history", "record.json"}
     assert item.files["task/instruction.md"] == "It fails with two writers.", "what was probed is what ships"
@@ -168,12 +168,12 @@ async def test_a_task_that_is_too_easy_is_revised_until_the_solver_fails_for_its
 
 
 async def test_a_revision_that_never_passes_leaves_the_task_as_it_was_probed(world, pipeline):
-    def steward(turn):
+    def steward(reply):
         row = {"trial": "trial-1", "attribution": "task", "summary": "The rule is nowhere."}
-        turn.write("verdict.json", verdict(row))
-        turn.write("notes/journal.md", WORK["notes/journal.md"] + f"\nTry {turn.number}.")
-        turn.write("workbench/try.md", "It needs a runbook.")
-        turn.write("task/tests/test.sh", "pytest --maxfail 1")
+        reply.write("verdict.json", verdict(row))
+        reply.write("notes/journal.md", WORK["notes/journal.md"] + f"\nTry {reply.number}.")
+        reply.write("workbench/try.md", "It needs a runbook.")
+        reply.write("task/tests/test.sh", "pytest --maxfail 1")
 
     rewards = [0.0, 1.0, 1.0]
     world.agent("steward", steward)
@@ -222,7 +222,7 @@ async def test_a_package_that_cannot_become_a_task_costs_nothing(world, pipeline
     files = {name: content for name, content in {**PACKAGE, **changes}.items() if content is not None}
     item = await world.run_one(pipeline.issue_fixing, files)
     assert item.status == "rejected" and reason in item.reason
-    assert world.turns("author") == []
+    assert world.replies("author") == []
 
 
 async def test_hygiene_names_everything_that_is_wrong_at_once(world, pipeline):

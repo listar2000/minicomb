@@ -86,7 +86,7 @@ def doubts_about_saves(settings: Settings, out: Path | None, items: Collection[s
         whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
         found.append(
             f"{use} kept the files of {whose} for {KEPT_S // 86400} days, and that is over; so up to "
-            f"{sum(expired.values())} finished calls and turns are made again, and paid for again"
+            f"{sum(expired.values())} finished calls and replies are made again, and paid for again"
         )
     return found
 

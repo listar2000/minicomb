@@ -14,7 +14,7 @@ lifetime_s = 14400
 [agent.default]  # makes the program run, writes the guides and the tests, and judges both
 model = "bedrock:us.anthropic.claude-opus-5-5"  # or "bedrock:us.moonshotai.kimi-k3.1"
 options = { defaultThinkingLevel = "high" }
-turn_timeout_s = 7200  # the curator tries its tests while its turn lasts
+reply_timeout_s = 7200  # the curator tries its tests while it replies
 
 [trials]
 use = "harbor"  # runs the trials in Docker on this machine

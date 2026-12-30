@@ -56,7 +56,7 @@ def version_lines(versions: Sequence[ItemVersion], width: int) -> list[Text]:
 
 def _made_by(version: ItemVersion) -> Text:
     match version.by:
-        case "turn":
+        case "reply":
             part = version.part
             if part and part.attempt and part.agent == version.agent:  # Otherwise it is a judge.
                 return Text(f"{who(version.agent, version.call)} {part.attempt}/{part.attempts}")

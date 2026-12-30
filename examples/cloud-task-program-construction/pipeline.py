@@ -124,7 +124,7 @@ REVIEW_LIMITS = """
 ## What the author cannot change
 
 The author writes `task/instruction.md`, `public-docs/` (copied to `task/environment/docs/`), `curation.md`, `experiments/`
-and its own tests and helpers in `task/tests/`. The pipeline writes everything else and puts it back after each turn:
+and its own tests and helpers in `task/tests/`. The pipeline writes everything else and puts it back after each reply:
 `task/task.toml`, `task/ATTRIBUTION.md`, `task/solution/`, all of `task/environment/` but `docs/`, and in `task/tests/` the
 files `Dockerfile`, `docker-compose.yaml`, `runtime-dependencies.sh`, `floci_venue.py`, `engines/`, `harness.py`, `verify.py`,
 `build.py`, `runtime_adapter.py`, `fixture_io.py`, `toolchains.py` and `test.sh`. So no criterion may fail because of these

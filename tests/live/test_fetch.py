@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(900)]
 
 PIPELINE = '''
 from minicomb import Agent, check, step
-from minicomb.protocols import TurnEvent
+from minicomb.protocols import ReplyEvent
 
 class Nobody:
     """The service that has its model. Nothing asks it anything."""
@@ -31,16 +31,16 @@ class Nobody:
         raise NotImplementedError
 
 class Obeys:
-    """An agent that runs `turns/1.sh` in its first turn, `turns/2.sh` in its second, and so on."""
+    """An agent that runs `replies/1.sh` in its first reply, `replies/2.sh` in its second, and so on."""
 
     install = ""
-    run = "echo turn >> $MEMORY/turns; bash turns/$(wc -l < $MEMORY/turns).sh"
+    run = "echo reply >> $MEMORY/replies; bash replies/$(wc -l < $MEMORY/replies).sh"
     session = None
 
     async def read(self, output):
         async for line in output:
             pass
-        yield TurnEvent("reply", "Done.")
+        yield ReplyEvent("done", "Done.")
 
 @check
 def has_an_end(ws):
@@ -70,9 +70,9 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     monkeypatch.chdir(tmp_path)
     monkeypatch.delitem(sys.modules, "follows", raising=False)  # Each provider gets its own file of that name.
     photo = os.urandom(3_000_000)
-    turns = {"turns/1.sh": "echo Rain. > page.md; rm photos/cover"}
-    write_files(tmp_path / "items/heron", {**turns, "turns/2.sh": "echo The end. >> page.md"})
-    write_files(tmp_path / "items/owl", {**turns, "turns/2.sh": "echo Snow. >> page.md"})
+    replies = {"replies/1.sh": "echo Rain. > page.md; rm photos/cover"}
+    write_files(tmp_path / "items/heron", {**replies, "replies/2.sh": "echo The end. >> page.md"})
+    write_files(tmp_path / "items/owl", {**replies, "replies/2.sh": "echo Snow. >> page.md"})
     for item in ("heron", "owl"):
         (tmp_path / "items" / item / "photos").mkdir()
         (tmp_path / "items" / item / "photos/1.raw").write_bytes(photo)
@@ -95,7 +95,7 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         page = capsys.readouterr().out
         main(["show", "june", id, "--json"])
         versions = json.loads(capsys.readouterr().out)["versions"]
-        assert [version["by"] for version in versions] == ["input", "command", "turn", "turn"]
+        assert [version["by"] for version in versions] == ["input", "command", "reply", "reply"]
         here = [file.read_bytes() for file in (record.history(id) / "data").iterdir()]
         assert (b"Rain.\n" in here) != provider.mounts, "with a machine for each item, `fetch` has to ask its save"
         pages = []

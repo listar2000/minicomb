@@ -13,7 +13,7 @@ runs/june/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
     ├── last-attempt/     for a rejected item, the files that were turned down
-    ├── calls/            the chat and the sessions of each saved call that had some
+    ├── calls/            the messages and the sessions of each saved call that had some
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
@@ -22,7 +22,7 @@ A later run reads only `events.jsonl`, `history/` and `logs/`. You can build on 
 - **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`outcome.json`** says whether an item is done. In its `value`, a dataclass that the pipeline returned is an object, and a version is the names of its files.
-- **`sessions/`** in the folder of a saved call has a file for each chat with an agent in it, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command and what it printed, in the harness's own form. It is saved after each turn, so it is there when an item fails later. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
+- **`sessions/`** in the folder of a saved call has a file for each session of an agent in it, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command and what it printed, in the harness's own form. It is saved after each reply, so it is there when an item fails later. A session that a step drives itself has none if the step also makes other calls, because such a step is not saved.
 - **`harbor/`** has all that Harbor wrote, and [Harbor's web page](harbor.md#looking-into-trials) shows it. No later run reads it.
 - **`logs/`** has the folders of the trials of each `solve`. If you delete those of one, a resumed run makes that `solve` again.
 
@@ -30,7 +30,7 @@ A later run reads only `events.jsonl`, `history/` and `logs/`. You can build on 
 
 ## Every version of the files
 
-Each turn, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb fetch`](cli.md#minicomb-fetch-record-item-version---to-folder) puts the files of one into a folder. In Python:
+Each reply, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb fetch`](cli.md#minicomb-fetch-record-item-version---to-folder) puts the files of one into a folder. In Python:
 
 ```python
 from pathlib import Path
@@ -50,7 +50,7 @@ Where they are depends on the [sandbox provider](sandboxes/README.md) in `[sandb
 - **With Docker,** they are in the record, in `history/data/`, each content once, and stay there.
 - **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, within about two minutes, and keeps the last save for 30 days, also when the item has ended.
 
-The record always has the names, sizes and hashes of the files of each version, in `history/commits/`. The contents that no save has are lost with their machine. After 30 days, only the results, the chats and what else is in the record are left.
+The record always has the names, sizes and hashes of the files of each version, in `history/commits/`. The contents that no save has are lost with their machine. After 30 days, only the results, the sessions and what else is in the record are left.
 
 ## Resuming
 
@@ -64,9 +64,9 @@ A saved call is reused if the files that it made are still there, and if everyth
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
 
-So if you change a late step, an item that runs again keeps the earlier calls. No other setting counts, so you can raise `turn_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+So if you change a late step, an item that runs again keeps the earlier calls. No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `reply_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
-A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. Those files are checked first. If the checks refuse them, a new chat starts with them and has the attempts that were left. If none was left, the loop ends as it would have without the break.
+A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, a new session starts with them and has the attempts that were left. If none was left, the loop ends as it would have without the break.
 
 A rejection is saved too, and raised again on a rerun, so a pipeline that catches one takes the same path.
 

@@ -30,12 +30,12 @@ lifetime_s = 14400
 [agent.default]  # writes the task, judges the solver's failures and revises the task
 model = "bedrock:us.anthropic.claude-opus-5-5"  # or "bedrock:us.moonshotai.kimi-k3.1"
 options = { defaultThinkingLevel = "high" }
-turn_timeout_s = 5400
+reply_timeout_s = 5400
 
 [agent.solver]  # tries to solve the task. Harbor runs it, in its own agent called `pi`
 harness = "pi"
 model = "mantle:deepseek.v3.2"
-turn_timeout_s = 3600
+reply_timeout_s = 3600
 
 [agent.solver.options]
 version = "1.11.0"

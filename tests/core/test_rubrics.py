@@ -53,7 +53,7 @@ async def test_minimums_decide_when_a_rubric_passes(world):
     assert (enough.passed, enough.problems) == (True, ())
     assert (low_total.passed, len(low_total.problems)) == (False, 2)
     assert (low_one.passed, len(low_one.problems)) == (False, 1)
-    assert len({len(request.messages) for request in world.requests("judge")}) == 1, "each judgement is a new chat"
+    assert len({len(request.messages) for request in world.requests("judge")}) == 1, "each judgement is a new session"
 
 
 def test_a_rubric_that_could_never_decide_anything_is_refused():
@@ -83,7 +83,7 @@ async def test_a_quote_that_is_not_in_the_files_goes_back_to_the_judge(world):
 
     assert item.value is True, item.reason
     first, second, third = world.requests("judge")
-    assert len(first.messages) < len(second.messages) < len(third.messages), "it is one chat"
+    assert len(first.messages) < len(second.messages) < len(third.messages), "it is one session"
     assert "Rain is made by dragons" in second.messages[-1].text
     assert "true" in third.messages[-1].text
 
@@ -102,13 +102,13 @@ async def test_a_judge_that_cannot_be_trusted_fails_the_item(world):
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[Rubric(LLM("judge"), CRITERIA)])
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     world.llm("judge", lambda request: {"clear": score(1, ("page.md", "Snow.")), "true": score(0)})
     item = await world.run_one(pipeline)
 
     assert item.status == "failed"
     assert len(world.requests("judge")) == 4, "the question, and three corrections"
-    assert len(world.turns("writer")) == 1, "the files may be fine, so the writer hears nothing"
+    assert len(world.replies("writer")) == 1, "the files may be fine, so the writer hears nothing"
 
 
 async def test_an_agent_judge_finds_only_what_it_sees_and_changes_nothing(world):
@@ -117,11 +117,11 @@ async def test_an_agent_judge_finds_only_what_it_sees_and_changes_nothing(world)
         rubric = Rubric(Agent("judge"), CRITERIA, sees="page.md", instruction="Judge as a farmer would.")
         return (await verify(ws, [rubric])).passed
 
-    def judge(turn):
-        assert [path.name for path in turn.folder.iterdir()] == ["page.md"]
-        quote = ("page.md", turn.read("page.md"))
-        turn.write("page.md", "Mine now.")
-        turn.write("verdict.md", "Good.")
+    def judge(reply):
+        assert [path.name for path in reply.folder.iterdir()] == ["page.md"]
+        quote = ("page.md", reply.read("page.md"))
+        reply.write("page.md", "Mine now.")
+        reply.write("verdict.md", "Good.")
         return {"clear": score(1, quote), "true": score(1, quote)}
 
     world.agent("judge", judge)
@@ -129,8 +129,8 @@ async def test_an_agent_judge_finds_only_what_it_sees_and_changes_nothing(world)
 
     assert item.value is True, item.reason
     assert item.files == PAGE
-    (turn,) = world.turns("judge")
-    assert "A child can follow it." in turn.message and "Judge as a farmer would." in turn.message
+    (reply,) = world.replies("judge")
+    assert "A child can follow it." in reply.message and "Judge as a farmer would." in reply.message
     assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
 
 

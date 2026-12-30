@@ -38,7 +38,7 @@ key_env = "AI_GATEWAY_API_KEY"
 [agent.solver]
 harness = "pi"  # Harbor's, not minicomb's
 model = "vercel:deepseek/deepseek-v4.1-flash-1214"
-turn_timeout_s = 3600
+reply_timeout_s = 3600
 options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
 
 [trials]

@@ -18,7 +18,7 @@ from weakref import WeakKeyDictionary
 
 from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
 from minicomb.engine.events import Event, EventKind
-from minicomb.engine.kept import SavedCall, Turn
+from minicomb.engine.kept import SavedCall, SavedReply
 from minicomb.engine.line import (
     branch,
     check_own,
@@ -32,7 +32,7 @@ from minicomb.engine.line import (
     version_at,
 )
 from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, RecordWriter, Session
+from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError
 from minicomb.folders import new_folder, scratch
@@ -55,8 +55,8 @@ class Run:
     plugins: Plugins
     record: RecordWriter
     on_event: Callable[[Event], None] | None
-    turns: Iterator[int] = field(default_factory=lambda: count(1))
-    """The numbers for `Event.turn`."""
+    replies: Iterator[int] = field(default_factory=lambda: count(1))
+    """The numbers for `Event.reply`."""
 
     def publish(
         self,
@@ -65,10 +65,10 @@ class Run:
         step: str | None = None,
         *,
         call: str | None = None,
-        turn: int | None = None,
+        reply: int | None = None,
         **data: Any,
     ) -> None:
-        event = self.record.add(Event(kind, time.time(), item, step, data, call, turn))
+        event = self.record.add(Event(kind, time.time(), item, step, data, call, reply))
         if self.on_event:
             self.on_event(event)
 
@@ -117,10 +117,10 @@ class Life:
 
 @dataclass
 class _Text:
-    """What is being written in one turn. Two turns of a call can run at once, so each has its own."""
+    """What is being written in one reply. Two replies of a call can run at once, so each has its own."""
 
-    turn: int | None = None
-    """What `Event.turn` says, or None outside a turn."""
+    reply: int | None = None
+    """What `Event.reply` says, or None outside a reply."""
     waiting: str = ""
     """The end of it, which may be the start of a key."""
 
@@ -148,7 +148,7 @@ class Call:
     """What `SavedCall.key` says, once it is known that this call may be saved."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
-    turns: list[Turn] = field(default_factory=list)
+    replies: list[SavedReply] = field(default_factory=list)
     """Those of a loop, also from earlier runs."""
     has_calls: bool = False
     """Whether it made a call that keeps it from being saved as one. A command does not."""
@@ -159,8 +159,8 @@ class Call:
     steps: set[str] = field(default_factory=set)
     """What `SavedCall.steps` says."""
     messages: list[Message] = field(default_factory=list)
-    sessions: dict[object, Session] = field(default_factory=dict)
-    """Each chat with an agent, as its harness keeps it."""
+    sessions: dict[object, KeptSession] = field(default_factory=dict)
+    """Each session with an agent, as its harness keeps it."""
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     _versions_given: list[Version] = field(default_factory=list)
     texts: list[_Text] = field(default_factory=list)
@@ -206,7 +206,7 @@ class Call:
         self,
         ws: Workspace | None,
         arguments: Mapping[str, Any],
-        body: Callable[[Any, Turn | None], Awaitable[T]],
+        body: Callable[[Any, SavedReply | None], Awaitable[T]],
         *,
         sees: Sequence[Patterns] = (),
         writes: Sequence[Patterns] = (),
@@ -234,10 +234,10 @@ class Call:
             self.key = await self._key(mine, arguments, sees)
             self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
         if self.saved and self.saved.outcome == "cut off":
-            self.turns = [*self.saved.turns]
+            self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
             self.steps |= {*self.saved.steps}
-            start = self.turns[-1]
+            start = self.replies[-1]
             await land_commits(mine, start.base, start.commit)
         elif self.saved:
             try:
@@ -345,10 +345,10 @@ class Call:
         """Whether to save this call, with everything it did. A step with calls in it runs again and reuses those."""
         return bool(self.key) and not (self.is_step and self.has_calls)
 
-    async def save_turn(self, mine: Workspace, attempts: int, text: str) -> None:
+    async def save_reply(self, mine: Workspace, attempts: int, text: str) -> None:
         """Save where a loop goes on if it is cut off after this."""
         if self.key:
-            self.turns.append(Turn(*commits(mine), attempts, text))
+            self.replies.append(SavedReply(*commits(mine), attempts, text))
             await self._save("cut off")
 
     async def _save_rejection(self, rejection: Reject, left: tuple[CommitId, CommitId] | None) -> Reject:
@@ -393,17 +393,17 @@ class Call:
             base,
             end,
             [place["commit"] for place in told.values() if "commit" in place],
-            [*self.turns],
+            [*self.replies],
             sorted(self.steps),
             problems,
             rejection,
             encoded,
         )
-        # The event first, because it is what a later run needs, and the chats are for people.
+        # The event first, because it is what a later run needs, and the sessions are for people.
         self.publish("call_saved", **{name: value for name, value in vars(call).items() if name != "step"})
         self.saved = self.item.kept.calls[folder]
-        chat = () if outcome == "cut off" else self.messages
-        await in_thread(self.item.write_chats, folder, chat, [*self.sessions.values()])
+        messages = () if outcome == "cut off" else self.messages
+        await in_thread(self.item.write_sessions, folder, messages, [*self.sessions.values()])
         return self.saved.result != encoded
 
     def _place_of(self, version: Version) -> dict[str, str]:
@@ -488,15 +488,15 @@ class Call:
         if kind == "text":
             ready, text.waiting = self.run.record.secrets.clean_start(text.waiting + data["text"])
             if ready:
-                self.publish("text", turn=text.turn, text=ready)
+                self.publish("text", reply=text.reply, text=ready)
             return
         if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
             self._write_rest(text)
-        if kind in ("turn_started", "solve_started"):
-            text = self._new_text(next(self.run.turns))
+        if kind in ("reply_started", "solve_started"):
+            text = self._new_text(next(self.run.replies))
             _text.set(text)
-        self.publish(kind, turn=text.turn, **data)
-        if kind in ("turn_ended", "solve_ended"):
+        self.publish(kind, reply=text.reply, **data)
+        if kind in ("reply_ended", "solve_ended"):
             _text.set(self._new_text())
 
     def emit_commit(self, made: Committed) -> None:
@@ -504,16 +504,16 @@ class Call:
         if made.changed.count or made.put_back.count or made.left_out.count:
             self.emit("committed", asdict(made))
 
-    def publish(self, kind: EventKind, *, turn: int | None = None, **data: Any) -> None:
-        self.run.publish(kind, self.item.id, self.step, call=self.outer, turn=turn, **data)
+    def publish(self, kind: EventKind, *, reply: int | None = None, **data: Any) -> None:
+        self.run.publish(kind, self.item.id, self.step, call=self.outer, reply=reply, **data)
 
-    def _new_text(self, turn: int | None = None) -> _Text:
-        self.texts.append(_Text(turn))
+    def _new_text(self, reply: int | None = None) -> _Text:
+        self.texts.append(_Text(reply))
         return self.texts[-1]
 
     def _write_rest(self, text: _Text) -> None:
         if text.waiting:
-            self.publish("text", turn=text.turn, text=text.waiting)
+            self.publish("text", reply=text.reply, text=text.waiting)
             text.waiting = ""
 
 

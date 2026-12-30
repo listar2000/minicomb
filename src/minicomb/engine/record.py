@@ -31,7 +31,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 3
+FORMAT = 4
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -143,8 +143,8 @@ def _records_in(folder: Path) -> list[str]:
     return [str(path) for path in sorted(folder.iterdir()) if is_record(path)] if folder.is_dir() else []
 
 
-type Session = tuple[str, Sequence[Mapping[str, Any]]]
-"""An agent's name, and the entries of its chat."""
+type KeptSession = tuple[str, Sequence[Mapping[str, Any]]]
+"""An agent's name, and the entries of its session."""
 
 
 class ItemWriter:
@@ -201,15 +201,15 @@ class ItemWriter:
         """What `SavedCall.folder` says of a new one."""
         return f"{next(self._numbers):04}-{_file_name(name)}"
 
-    def write_chats(self, call: str, chat: Sequence[Message], sessions: Sequence[Session]) -> None:
+    def write_sessions(self, call: str, messages: Sequence[Message], sessions: Sequence[KeptSession]) -> None:
         """Keep what the agents of a call wrote, for people to read, in place of what was kept of it before."""
-        if not chat and not sessions:
+        if not messages and not sessions:
             return
         clean, calls = self._record.secrets.clean, self._folder / CALLS
         new = calls / f".new-{call}"
         new.mkdir()
-        if chat:
-            (new / "chat.json").write_bytes(_to_bytes(clean([asdict(message) for message in chat])))
+        if messages:
+            (new / "messages.json").write_bytes(_to_bytes(clean([asdict(message) for message in messages])))
         for n, (agent, entries) in enumerate(sessions, start=1):
             path = new / "sessions" / f"{n:02}-{_file_name(agent)}.jsonl"
             path.parent.mkdir(exist_ok=True)

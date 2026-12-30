@@ -19,7 +19,7 @@ type EventKind = Literal[
     # until: float, when it expires, and seconds: float, how long it took; what the machine had to do may have waited
     "save_failed",  # error: str; the save before is still there, and the next commit or the end of the item tries again
     "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
-    "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and turns
+    "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and replies
     # that need them, so they are made again
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
@@ -27,13 +27,13 @@ type EventKind = Literal[
     "call_saved",  # the fields of `kept.SavedCall`, in place of the one with the same folder
     "committed",  # the fields of `history.Committed`, where changed, added, deleted, put_back and left_out each have a
     # count: int and the first: list[str] of the names. An item begins with one that has no parent. Then there is one
-    # for what became of the files in a turn, a command, a check or a step, and one for each commit of the pipeline's
+    # for what became of the files in a reply, a command, a check or a step, and one for each commit of the pipeline's
     # own code. When a line lands, it may be a commit that an earlier event has named.
     "call_stopped",  # name: str, of a loop, a `verify` or a `solve` that an error ended, outcome and error: see below
     "attempt_started",  # attempt: int, attempts: int, agent: str
-    "turn_started",  # agent: str, the agent or LLM, model: str, and message: str, what a chat was told after its first
-    # reply, such as why a judge has to answer again. It is empty in a loop, where that is what its checks found.
-    "turn_ended",  # agent: str, outcome and error: see below
+    "reply_started",  # agent: str, the agent or LLM, model: str, and message: str, what a session was told after the
+    # first reply, such as why a judge has to answer again. It is empty in a loop, where that is what its checks found.
+    "reply_ended",  # agent: str, outcome and error: see below
     "text",  # text: str
     "tool",  # text: str
     "checks_started",
@@ -44,7 +44,7 @@ type EventKind = Literal[
     "trials_ended",  # ended: int, so far, trials: int, in a `solve` that has several; both are 0 when none run any more
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
     "retry_ended",
-    "usage",  # agent and model: str, whose turn or trials it was, input_tokens, output_tokens, cache_read_tokens and
+    "usage",  # agent and model: str, whose reply or trials it was, input_tokens, output_tokens, cache_read_tokens and
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
     "item_ended",  # status: Status, reason: str | None, problems: list[str], value, as `readable` gives it, and input:
     # str | None, a hash of the folder that it started from
@@ -52,7 +52,7 @@ type EventKind = Literal[
     "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
     "run_ended",
 ]
-"""The outcome of a turn or a stopped call is "done", "rejected", "failed", or "stopped" when it was cancelled. The
+"""The outcome of a reply or a stopped call is "done", "rejected", "failed", or "stopped" when it was cancelled. The
 error says what was wrong, or is None."""
 
 
@@ -70,15 +70,15 @@ class Event:
     data: Mapping[str, Any] = field(default_factory=dict)
     call: str | None = None
     """The loop, `verify` or `solve` of that step in which it happened, such as `writer.work` or `verify#2`. A judge's
-    turn belongs to the call whose checks asked it."""
-    turn: int | None = None
-    """Which turn or `solve` of the run it is about, because several can go on at once."""
+    reply belongs to the call whose checks asked it."""
+    reply: int | None = None
+    """Which reply or `solve` of the run it is about, because several can go on at once."""
 
 
 type _Call = tuple[str | None, str | None]
 """A step, and a call in it or None for what happens outside of any call. Both are named as in an event."""
-type _Turn = tuple[str | None, str | None, int | None]
-"""A step, a call in it or None as above, and a turn in that."""
+type _Reply = tuple[str | None, str | None, int | None]
+"""A step, a call in it or None as above, and a reply in that."""
 
 
 @dataclass(frozen=True)
@@ -150,7 +150,7 @@ class ItemState(Spent):
     retries: int = 0
     """All the retries so far."""
     text: str = ""
-    """The end of what has been written in this turn, at most 2,000 characters. A tool that the agent used is a line of
+    """The end of what has been written in this reply, at most 2,000 characters. A tool that the agent used is a line of
     its own, starting with `→ `."""
     trials: int = 0
     trials_ended: int = 0
@@ -185,19 +185,19 @@ class ItemState(Spent):
     """The agent or LLM at work, or the solver that runs. It is empty while code runs that is none of them.
 
     Of several at once, it is the last one that is retried, or else the last one that started or had a trial end. The
-    attempt, the text, the retry, the trials and the place belong to the same turn. While nobody has a turn, they belong
+    attempt, the text, the retry, the trials and the place belong to the same reply. While nobody replies, they belong
     to the checks that started last, or else to the loop or step that did."""
     checking: bool = False
-    """Whether checks run now, and no judge has its turn."""
+    """Whether checks run now, and no judge replies."""
     place: Place = Place()
     """Where it is."""
     cut_off: Place | None = None
     """For an item that waits because its run stopped before it had ended."""
-    _turns: dict[_Turn, str] = field(default_factory=dict, repr=False)
-    _texts: dict[_Turn, str] = field(default_factory=dict, repr=False)
-    _retries: dict[_Turn, tuple[str, int]] = field(default_factory=dict, repr=False)
-    _trials: dict[_Turn, tuple[int, int]] = field(default_factory=dict, repr=False)
-    """What goes on in each turn, because several can at once, also in one step: whose it is, the text, the retry and
+    _replies: dict[_Reply, str] = field(default_factory=dict, repr=False)
+    _texts: dict[_Reply, str] = field(default_factory=dict, repr=False)
+    _retries: dict[_Reply, tuple[str, int]] = field(default_factory=dict, repr=False)
+    _trials: dict[_Reply, tuple[int, int]] = field(default_factory=dict, repr=False)
+    """What goes on in each reply, because several can at once, also in one step: whose it is, the text, the retry and
     the trials."""
     _loops: dict[_Call, str] = field(default_factory=dict, repr=False)
     _checks: dict[_Call, bool] = field(default_factory=dict, repr=False)
@@ -209,7 +209,7 @@ class ItemState(Spent):
     def _apply(self, event: Event) -> None:
         data = event.data
         call = event.step, event.call
-        turn = *call, event.turn
+        reply = *call, event.reply
         self.kept.apply(event.kind, event.step, data)
         match event.kind:
             case "item_started":
@@ -238,17 +238,17 @@ class ItemState(Spent):
                 self.attempts_used += 1
                 _set_last(self._attempts, call, (data["attempt"], data["attempts"]))
                 _set_last(self._loops, call, data["agent"])
-            case "turn_started" | "solve_started":
-                _set_last(self._texts, turn, "")
-                _set_last(self._turns, turn, data["agent"])
-            case "turn_ended" | "solve_ended":
-                self._turns.pop(turn, None)
+            case "reply_started" | "solve_started":
+                _set_last(self._texts, reply, "")
+                _set_last(self._replies, reply, data["agent"])
+            case "reply_ended" | "solve_ended":
+                self._replies.pop(reply, None)
                 if call not in self._loops:
-                    self._texts.pop(turn, None)
+                    self._texts.pop(reply, None)
             case "text" | "tool":
                 # A long command would push its own start out of the text, and what is left would look like a reply.
                 text = data["text"] if event.kind == "text" else f"\n→ {' '.join(data['text'].split())[:500]}\n"
-                self._texts[turn] = (self._texts.get(turn, "") + text)[-2000:]
+                self._texts[reply] = (self._texts.get(reply, "") + text)[-2000:]
             case "checks_started":
                 self._loops.pop(call, None)
                 self._checks[call] = True
@@ -259,17 +259,17 @@ class ItemState(Spent):
                 _set_last(self._problems, event.step, tuple(data["problems"]))
                 self._forget(*call)  # Or the next attempt starts at once.
             case "trials_ended":
-                self._trials.pop(turn, None)
+                self._trials.pop(reply, None)
                 if data["trials"]:
-                    self._trials[turn] = data["trials"], data["ended"]
-                    if turn in self._turns:
-                        _set_last(self._turns, turn, self._turns[turn])
+                    self._trials[reply] = data["trials"], data["ended"]
+                    if reply in self._replies:
+                        _set_last(self._replies, reply, self._replies[reply])
             case "retry_started":
-                _set_last(self._retries, turn, (data["error"], data["retry"]))
-                self._texts.pop(turn, None)  # A turn that is retried writes its text again.
+                _set_last(self._retries, reply, (data["error"], data["retry"]))
+                self._texts.pop(reply, None)  # A reply that is retried writes its text again.
                 self.retries += 1
             case "retry_ended":
-                self._retries.pop(turn, None)
+                self._retries.pop(reply, None)
             case "usage":
                 self.add(spent_in(data))
             case "item_ended":
@@ -285,11 +285,11 @@ class ItemState(Spent):
         self.last_at = event.at
         self.problems = next(reversed(self._problems.values()), ())
         steps = [(step, None) for step in self.steps]
-        busy = self._retries or self._turns or self._trials or self._checks or self._attempts or steps
+        busy = self._retries or self._replies or self._trials or self._checks or self._attempts or steps
         shown = next(reversed(busy), (None, None))
-        self.agent = self._turns.get(shown) or self._loops.get(shown[:2], "")
+        self.agent = self._replies.get(shown) or self._loops.get(shown[:2], "")
         self.attempt, self.attempts = self._attempts.get(shown[:2], (0, 0))
-        self.text = next((text for turn, text in self._texts.items() if turn[: len(shown)] == shown), "")
+        self.text = next((text for reply, text in self._texts.items() if reply[: len(shown)] == shown), "")
         self.retrying, self.retry = self._retries.get(shown, (None, 0))
         self.trials, self.trials_ended = self._trials.get(shown, (0, 0))
         self.waits_for_trials = bool(self._trials)
@@ -297,12 +297,20 @@ class ItemState(Spent):
         self.place = Place(shown[0] or "", self.agent, self.attempt, self.attempts, self.checking)
 
     def whose(self, event: Event) -> str:
-        """Who has the turn in which something happened."""
-        return self._turns.get((event.step, event.call, event.turn), self.agent)
+        """Whose reply it was in which something happened."""
+        return self._replies.get((event.step, event.call, event.reply), self.agent)
 
     def _forget(self, *of: str | None) -> None:
         """Forget what goes on in a step, or in a call of a step, or with nothing named, in all of them."""
-        for each in (self._turns, self._texts, self._retries, self._trials, self._loops, self._checks, self._attempts):
+        for each in (
+            self._replies,
+            self._texts,
+            self._retries,
+            self._trials,
+            self._loops,
+            self._checks,
+            self._attempts,
+        ):
             _drop(each, of)
 
     def seconds(self, now: float) -> float:

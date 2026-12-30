@@ -3,7 +3,7 @@
 You are the task author. Reference preparation has established a runnable pinned program;
 your job is to turn its admitted behavior into a fair, substantial construction task.
 The solver learns by exploring the reference and public guides, then implements its own
-program. After your turn, an independent review and native qualification return feedback
+program. After your reply, an independent review and native qualification return feedback
 to this same authoring conversation. Native compatibility is necessary, but your tests
 must also distinguish materially wrong implementations.
 
@@ -101,7 +101,7 @@ what changed and where, or explain with native evidence why a finding is mistake
 Mention deleted/relaxed assertions and their behavioral justification. This is the
 only curator note: no separate inventories, manifests, ledgers or reports. Keep scratch
 probes in experiments/ and remove superseded scratch copies before handoff; retain
-native logs referenced by the current note. End the turn when ready: review and native
+native logs referenced by the current note. End your reply when ready: review and native
 qualification feed concrete feedback into this same authoring conversation.
 
 ## Preserve discovery in the public task

@@ -7,7 +7,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
 2. `engine/runner.py` runs several items at once. For each, `engine/item.py` makes a [history](history.md), whose first commit is the item's folder, and calls the pipeline. It catches what the pipeline raises and gives the item its status.
 3. A step works on a line of its own, from the commit where it starts. Each change makes a commit on that line. At the end, what the step may write lands on the line of its caller.
-4. A loop opens a view of a commit, which is a folder in a sandbox where the harness's program runs for a turn. After the turn, what the agent may write becomes the next commit. The checks look at that commit, and the loop sends the problems back.
+4. A loop opens a view of a commit, which is a folder in a sandbox where the harness's program runs for a reply. After that, what the agent may write becomes the next commit. The checks look at that commit, and the loop sends the problems back.
 5. When a call finishes, it is saved to the record with the commits before and after it. On a rerun, the saved call is used instead, if the history still has them. At the end, the files that the item delivers come to the record.
 6. Everything that happens is an event. The record stores events. The run state is folded from them, and the page of the run draws the run state.
 
@@ -43,9 +43,9 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `workspace.py` | What a pipeline does with its files: a workspace, and a version of one. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
 | `pipeline/checks.py` | Runs checks and reports. |
-| `pipeline/agent.py` | The loop, and chats. |
+| `pipeline/agent.py` | The loop, and sessions. |
 | `pipeline/rubric.py` | Judging with a model. |
-| `pipeline/harness.py` | Runs an agent's turns, in the same way for every harness. |
+| `pipeline/harness.py` | Runs an agent's replies, in the same way for every harness. |
 | `pipeline/sandbox.py` | Sandboxes for a pipeline's own code, and for agents. |
 | `engine/events.py` | Events, and folding them into the run state. |
 | `engine/history.py` | The words of the [history of an item](history.md): a change, a view, and what a kind of views has to do. |
@@ -99,7 +99,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.
-- **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole turn. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
+- **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a reply or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole reply. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
 
 ## Where new code goes
 
