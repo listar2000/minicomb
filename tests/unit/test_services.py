@@ -171,6 +171,19 @@ def test_a_class_that_cannot_be_a_service_is_refused_where_it_is_written():
 
     with pytest.raises(TypeError, match="say what the options"):
         new_class("Vague", (Service,), exec_body=lambda own: own.update(name="vague"))
+    with pytest.raises(TypeError, match="needs a name for the job"):
+
+        class Swallows(Service[dict]):
+            name = "swallows"
+
+            async def run(self, *args): ...
+
+    class Worker:
+        async def run(self, *args): ...
+
+    with pytest.raises(TypeError, match="needs a name for the job"):
+        new_class("Inherits", (Worker, Service[dict]), exec_body=lambda own: own.update(name="inherits"))
+
     with pytest.raises(TypeError, match="abstract"):
         new_class("Idle", (Service[dict],), exec_body=lambda own: own.update(name="idle"))()
     Render()
@@ -358,23 +371,30 @@ async def test_a_service_gets_files_only_as_its_first_argument(world):
 async def test_a_saved_check_depends_on_the_service_that_it_used(world):
     ran = []
 
-    def make(size: int, note: str) -> None:
-        """The same class, as if its file had been edited."""
+    class Before:
+        async def run(self, job: Job) -> int:
+            ran.append(self.options.size)
+            return self.options.size
+
+    class After:
+        async def run(self, job: Job) -> int:
+            size = self.options.size
+            ran.append(size)
+            return size
+
+    def make(size: int, worker: type) -> None:
+        """The same class, as if the file with what it inherits had been edited."""
 
         @dataclass(frozen=True)
         class SizeOptions:
             size: int = 0
 
-        class Measure(Service[SizeOptions]):
+        class Measure(worker, Service[SizeOptions]):
             name = "measure"
-
-            async def run(self, job: Job) -> int:
-                ran.append(self.options.size)
-                return self.options.size
 
         SizeOptions.__init__.__defaults__ = (size,)
         plugins.services.pop("measure", None)
-        Measure()._source = note
+        Measure()
 
     @check
     async def is_small(ws):
@@ -387,8 +407,8 @@ async def test_a_saved_check_depends_on_the_service_that_it_used(world):
         assert len(ran) == 3, "a bug after the check"
         return found.passed
 
-    for size, note in ((100, "a"), (100, "a"), (100, "b"), (200, "b")):
-        make(size, note)
+    for size, worker in ((100, Before), (100, Before), (100, After), (200, After)):
+        make(size, worker)
         item = await world.run_one(pipeline)
     assert (item.value, ran) == (False, [100, 100, 200]), item.reason
 
@@ -400,6 +420,7 @@ class AllOptions:
     pages: list[str] = field(default_factory=list)
     sizes: dict[str, float] | None = None
     when: date | None = None
+    widths: dict[int, str] = field(default_factory=dict)
 
 
 class All(Service[AllOptions]):
@@ -415,6 +436,7 @@ class All(Service[AllOptions]):
         ({"name": "a", "pages": [123]}, r"options.pages\[0\]: expected a string, not a whole number"),
         ({"name": "a", "sizes": {"d": "e"}}, "options.sizes.d: expected"),
         ({"name": "a", "when": "today"}, "options.when: minicomb cannot check this type"),
+        ({"name": "a", "widths": {"1": "b"}}, "options.widths: minicomb cannot check this type.* str for the keys"),
     ],
 )
 def test_the_options_are_checked_against_the_authors_own_class(options, wrong):
