@@ -171,11 +171,12 @@ def _rule(table: str, chain: str, *rule: str) -> None:
 
 def name_safe() -> dict[str, Any]:
     """Call this before each save. What it returns is what a machine made from the save will have."""
-    with _locked("commits"):  # So none is without its parent.
-        commits = _ids(COMMITS)
-    _run(["sync", "--file-system", TOP])
-    _store(SAFE, commits)
-    _run(["sync", SAFE, TOP])
+    with _locked("safe"):  # Whoever asks again waits, so that the last list is the longest.
+        with _locked("commits"):  # So none is without its parent.
+            commits = _ids(COMMITS)
+        _run(["sync", "--file-system", TOP])
+        _store(SAFE, commits)
+        _run(["sync", SAFE, TOP])
     return {"commits": commits}
 
 
@@ -223,7 +224,8 @@ def make(
             _build(stage, commit["parent"], commit["changed"], sources)
             _put_in_place(stage, commit["id"])
     if first:
-        _store(FIRST, first)
+        with _locked("first"):
+            _store(FIRST, first)
     for folder in folders:
         _discard(folder)
     _sweep()
@@ -377,7 +379,7 @@ def _files_in(commit: str | None, folder: str) -> dict[str, str]:
 def move(view: str, to: str, box: int) -> dict[str, Any]:
     """Show another commit from the next command on."""
     with _locked(view):
-        _end(view, box)
+        _end_turn(view, box)
         _finish_commit(view)
         now = _load(f"{VIEWS}/{view}/view.json")
         _check_folder(to, now["folder"])
@@ -401,7 +403,7 @@ def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
-            _end(view, box)
+            _end_turn(view, box)
             _finish_commit(view)
             now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
@@ -643,6 +645,13 @@ def _end(view: str, box: int) -> None:
     if now and box > now["over"]:
         _run([*CRUN, "delete", "--force", view])
         _store(f"{VIEWS}/{view}/view.json", {**now, "over": box})
+
+
+def _end_turn(view: str, box: int) -> None:
+    """As `_end`, but not for a question that was asked again and comes after a later turn."""
+    _end(view, box)
+    if box < _load(f"{VIEWS}/{view}/view.json")["over"]:
+        raise Problem("over", "its turn has ended")
 
 
 def _is_running(view: str) -> bool:

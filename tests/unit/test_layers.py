@@ -21,7 +21,7 @@ from minicomb.engine.history import ViewSpec, Write, new_id
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import TransientError
+from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
@@ -110,6 +110,10 @@ async def test_a_command_that_comes_after_its_turn_does_nothing(view):
     assert (await view.exec("ls")).stdout == ""
     with pytest.raises(TransientError, match="its box has ended"):
         await machine.run("touch late\0", None, **late)
+    at = (await view.commit(new_id())).commit
+    for do, given in ("commit", {"id": new_id(), "keys": []}), ("move", {"to": at}):
+        with pytest.raises(MinicombError, match="its turn has ended"):
+            await machine.ask(do, view=view.id, box=1, **given)
 
 
 async def test_a_helper_that_is_killed_at_the_end_of_a_commit_does_not_touch_the_next_turn(view):
@@ -425,7 +429,7 @@ class Starts:
         self.running: set[str] = set()
         self.starts: list[str | None] = []
         self.saves: list[str] = []
-        self.losses = 0
+        self.losses: list[str] = []
 
     def __call__(self) -> Layers:
         return Layers(
@@ -438,11 +442,8 @@ class Starts:
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
             on_start=lambda saved: nullcontext(self.starts.append(saved)),
             on_saved=lambda saved, *_: self.saves.append(saved),
-            on_lost=self._lost,
+            on_lost=self.losses.append,
         )
-
-    def _lost(self) -> None:
-        self.losses += 1
 
 
 async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):
@@ -500,9 +501,21 @@ async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_pat
     history = start()
     assert await history.has([first, second]) == [True, True]
     assert (await (await history.open(second, ViewSpec())).exec("cat b")).stdout == "11"
-    assert (len(ended), len(start.running), start.losses) == (1, 1, 0)
+    assert (len(ended), len(start.running), start.losses) == (1, 1, [])
     await history.close()
     assert not start.running
+
+
+async def test_an_error_when_a_save_is_noted_counts_as_a_loss(tmp_path, monkeypatch):
+    """Such as a full disk here. Nobody waits for a save, so otherwise the item would go on without any."""
+    start = Starts(tmp_path)
+    monkeypatch.setattr(start, "saves", ())  # Nothing can be appended.
+    history = start()
+    await history.open(await history.begin(None, new_id()), ViewSpec())
+    while not start.losses:
+        await asyncio.sleep(0.01)
+    assert start.losses == ["'tuple' object has no attribute 'append'"]
+    await history.close()
 
 
 async def test_a_machine_whose_disk_is_full_counts_as_lost(world):

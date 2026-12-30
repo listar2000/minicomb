@@ -562,8 +562,8 @@ class Layers:
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
                     saved, seconds = await self._repeat(machine.save)
-                except SandboxEnded as error:
-                    await self.lose(error)
+                except SandboxEnded:
+                    raise
                 except MinicombError:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
                     return
@@ -574,6 +574,8 @@ class Layers:
                 if older:
                     with suppress(MinicombError):  # It ends by itself after KEPT_S.
                         await self._provider.forget(older)
+        except Exception as error:  # Nobody waits for this, and without saves, a loss would cost everything.
+            await self.lose(error)
         finally:
             self._saving = None
 
