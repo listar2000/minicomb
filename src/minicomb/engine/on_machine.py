@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import base64
 import bisect
-import collections
 import contextlib
 import fcntl
 import functools
@@ -544,15 +543,15 @@ def _replace(source: str, to: str, key: bytes) -> None:
 
 
 def _own(sources: Mapping[str, str], changed: Index, copies: str) -> dict[str, str]:
-    """The same `sources`, fit to be files of a commit. A file that also has a name which does not go into the commit is
-    copied, because whoever changes it under that name would change the commit."""
+    """The same `sources`, fit to be files of a commit. A file with more than one name is copied, because whoever
+    changes it under one name would change it under the others."""
     own = dict(sources)
-    names = [name for name in sources if (entry := changed[name]) and entry[3] is None]
-    known = collections.Counter(os.lstat(sources[name]).st_ino for name in names)
-    for number, name in enumerate(names):
-        source, status = sources[name], os.lstat(sources[name])
+    for number, (name, source) in enumerate(sources.items()):
+        entry, status = changed[name], os.lstat(source)
+        if not entry or entry[3] is not None:
+            continue
         mode = 0o755 if status.st_mode & 0o100 else 0o644
-        if known[status.st_ino] < status.st_nlink:
+        if status.st_nlink > 1:
             own[name] = f"{copies}/own-{number}"
             _copy(source, own[name], mode)
         else:
