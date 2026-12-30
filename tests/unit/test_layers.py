@@ -1,7 +1,9 @@
 """The rules of an item's history, for layers on a machine. It has to be one that nobody needs afterwards."""
 
 import asyncio
+import itertools
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -139,6 +141,26 @@ async def test_two_views_share_the_processors_equally(view):
     used = "grep -oP '(?<=usage_usec )\\d+' /sys/fs/cgroup/cpu.stat"
     one, two = await asyncio.gather(*(each.exec(busy.format(n) + used) for each, n in ((view, 1), (other, 5))))
     assert 0.7 < int(one.stdout) / int(two.stdout) < 1.4
+
+
+async def test_a_program_may_open_as_many_files_as_in_docker(view):
+    assert (await view.exec("ulimit -Sn; ulimit -Hn")).stdout.split() == ["1048576", "1048576"]
+
+
+async def test_a_file_with_as_many_names_as_linux_allows_is_copied(view):
+    await view.exec("echo 1 > a; ln -s a link; echo 2 > b")
+    first = (await view.commit(new_id())).commit
+    (names := view.history.machine.place / "names").mkdir()
+    with pytest.raises(OSError, match="Too many links"):
+        for number in itertools.count():
+            os.link(view.history.machine.place / "commits" / first / "files" / "a", names / str(number))
+    await view.exec("echo 3 > b")
+    second = (await view.commit(new_id())).commit
+    some = await view.history.open(first, ViewSpec(sees=("a", "link"), writes=()))
+    assert (await some.exec("cat link; ls")).stdout.split() == ["1", "a", "link"]
+    assert await view.history.read(second, "a") == b"1\n"
+    assert {file.name: file.link for file in await view.history.files(second)} == {"a": None, "b": None, "link": "a"}
+    shutil.rmtree(names)
 
 
 async def test_the_variables_of_a_command_are_on_no_disk(view):

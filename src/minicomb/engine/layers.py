@@ -1,9 +1,9 @@
 """A history that is on one machine, with all views of the item.
 
-A commit there is a layer of OverlayFS: the files that differ from the commit before. A view stacks the layers of its
-commit and one more for what it changes, so it opens at once, however large the workspace is. `on_machine.py` does what
-has to be done there, one process for each question. This module knows which files a commit has, so it decides here what
-a change or a landing makes. Contents come to this computer only when somebody reads them.
+A commit there is a folder with all its files. Those that did not change are the same files as in the commit before, so
+it costs little. A view shows a commit through OverlayFS, so it opens at once, however large the workspace is.
+`on_machine.py` does what has to be done there, one process for each question. This module knows which files a commit
+has, so it decides here what a change or a landing makes. Contents come to this computer only when somebody reads them.
 """
 
 from __future__ import annotations
@@ -182,7 +182,6 @@ class Layers:
         self._trees: dict[CommitId, Tree] = {}
         self._contents = new_folder()
         """What came from the machine, each content under its hash."""
-        self._readings: dict[str, CommitId] = {}
 
     @property
     def machine(self) -> Sandbox | None:
@@ -296,10 +295,8 @@ class Layers:
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
         async def open() -> _View:
             await self.running()
-            reading = {}
-            for name, files in spec.reading.items():
-                there = files if isinstance(files, Reading) else Reading(await self._reading(files))
-                reading[name] = there.commit, there.folder
+            readings = await asyncio.gather(*map(self._reading, spec.reading.values()))
+            reading = {name: (it.commit, it.folder) for name, it in zip(spec.reading, readings, strict=True)}
             shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
             # The rest is for the helper, and for what the provider itself runs there.
             memory_mb = self._spec("default").memory_mb * 7 // 8
@@ -561,15 +558,18 @@ class Layers:
             self._first = first
         return id
 
-    async def _reading(self, folder: Path) -> CommitId:
-        """A commit with the files of a folder of this computer. Its ID says what is in it, so there is only one."""
-        looks = await in_thread(_looks_of, folder)
-        if looks not in self._readings:
+    async def _reading(self, files: Reading | Path) -> Reading:
+        """For a folder of this computer, a commit with its files. Its ID says what is in it, so there is only one."""
+        if isinstance(files, Reading):
+            return files
+
+        async def make() -> Reading:
             async with self._work() as work:
-                source, digest = await in_thread(self._take_in, folder, work / "new")
+                source, digest = await in_thread(self._take_in, files, work / "new")
                 await self._commit(digest[:32], None, source[1], {}, [source])
-            self._readings[looks] = digest[:32]
-        return self._readings[looks]
+            return Reading(digest[:32])
+
+        return await self.once(await in_thread(_looks_of, files), make)
 
     def _take_in(self, files: Path | None, copy: Path) -> tuple[Source, str]:
         """A copy of a folder without keys, and its digest."""
