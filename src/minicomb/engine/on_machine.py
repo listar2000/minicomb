@@ -130,6 +130,7 @@ def _check_tools() -> None:
 def _prepare_networks() -> None:
     with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
         setting.write("1")
+    _run(["iptables", "-w", "-P", "FORWARD", "ACCEPT"])  # Docker sets it to DROP, if it has started here before.
     ours = "10.77.0.0/16"
     _rule("nat", "POSTROUTING", "-s", ours, "!", "-d", ours, "-j", "MASQUERADE")
     _rule("filter", "FORWARD", "-s", ours, "-d", ours, "-j", "DROP")
