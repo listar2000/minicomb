@@ -125,7 +125,13 @@ class _Item:
         """The item from a start to its end. Raise `_MachineLostError` when it has to start again."""
         self._run.publish("item_started", self._item.id)
         life = Life(self._item)
-        history = await in_thread(self._history, life)  # It looks through the commits that are there.
+        try:
+            history = await in_thread(self._history, life)  # It looks through the commits that are there.
+        except OSError as error:  # Such as a full disk, after which it goes on.
+            return await self._end(_End("failed", f"{self._item.history} cannot be opened: {error}"))
+        except Exception as error:
+            told = f"{self._item.history} is damaged ({error}); without this folder, the item makes again what needs it"
+            return await self._end(_End("failed", told))
         is_late = False
         try:
             try:
