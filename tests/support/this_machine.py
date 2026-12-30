@@ -19,7 +19,7 @@ from typing import Any
 from uuid import uuid4
 
 from minicomb.engine import layers
-from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
+from minicomb.errors import FileProblem, SandboxEnded, SaveGone
 from minicomb.folders import copy_folder
 from minicomb.protocols import ExecResult, SandboxSpec, TurnEvent
 from tests.support import fakes
@@ -219,9 +219,10 @@ class Harness(fakes.FakeHarness):
         try:
             async for event in super().read(lines()):
                 yield event
-        except OSError as error:
+        except OSError:
             if any(sandbox.stopped for sandbox in self._world.sandboxes):  # And with it the files of the box.
-                raise TransientError("the machine has ended") from error
+                async for _ in output:  # What happens now, the command of the turn says.
+                    pass
             raise
 
 
