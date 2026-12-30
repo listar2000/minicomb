@@ -69,6 +69,9 @@ class Secrets:
         if refused:
             raise refused[0]
 
+    def are_in_name(self, name: str) -> bool:
+        return any(key in name for key in self.forms)
+
     def are_in(self, pieces: Iterable[bytes]) -> bool:
         """Whether a content holds a key. It takes a piece at a time, because a search stops all other threads, and
         all of them, unless it finds one."""

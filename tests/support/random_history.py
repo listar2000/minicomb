@@ -32,7 +32,7 @@ type Step = dict[str, Any]
 """One step. `random_step` says which there are."""
 
 PARTS = ["a", "b", "c", "d", "a.md", "b.md"]
-ODD_PARTS = ["x y", "\udcff", "é\n", "[a]", "-r", "$HOME", ".hidden", "a'b\"", "\U0001f41d"]
+ODD_PARTS = ["x y", "\udcff", "é\n", "[a]", "-r", "$HOME", ".hidden", "a'b\"", "\U0001f41d", f"k{KEY}"]
 
 
 # What to do
@@ -126,8 +126,7 @@ def some_act(chance: random.Random, there: Tree, own_system: bool) -> tuple[str,
     room = f"mkdir -p {quoted(name.rpartition('/')[0] or '.')}"
     # Links that lead away lead to what nobody has, because without a system of its own a view could reach it.
     targets = [other, f"../{other}", f"../../{other}", name.rpartition("/")[2], "/nowhere/x", "none/none"]
-    # Nothing can be written through the last one. A file with a key in its name is only in the table: the rules do not
-    # say what becomes of all its relations to a file that has the name without the key.
+    # Nothing can be written through the last one.
     targets += [f"{KEY}/x", *(["/workspace/a", "/tmp", "..", "."] if own_system else [])]
     target = quoted(chance.choice(targets), "")
     write = f"[ -p {one} ] || echo {text}"  # To write into a pipe would wait for a reader.

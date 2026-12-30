@@ -118,7 +118,7 @@ Harbor runs the agent that you give to `solve`, so some keys of its table mean s
 
 A provider's `key_env` names an environment variable. It can also be in a `.env` file, [beside `minicomb.toml` or on the machine](#what-overrides-what). A run does not start while the key of a provider that its agents and LLMs use is missing. An agent has the key of its provider in [its sandbox](harnesses/README.md#the-key).
 
-The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. It does so in the files of a workspace too, after each turn and whenever your pipeline writes one, so the next call finds `[secret]` there. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
+The settings file never holds a key, and minicomb replaces keys with `[secret]` in everything it writes to the record. It does so in the files of a workspace too, after each turn and whenever your pipeline writes one, so the next call finds `[secret]` there. A file with a key in its name is not kept, and your pipeline cannot make one. A value of fewer than eight characters does not count as a key, because some local services want a placeholder such as `none`.
 
 ### Keys for an agent
 
@@ -134,6 +134,6 @@ Their values come from the same places as the key of a provider, and a run does 
 
 **The agent can read such a key, print it and send it anywhere,** and so can every program that it runs. Pass one that can do little harm: with few rights, a spending limit, and easy to revoke.
 
-Minicomb replaces these values with `[secret]` as it does with other keys. It finds only a whole value of at least eight characters, exactly as it is in the variable or as JSON writes it. It does not find a part of one, or one that the agent encoded, compressed or spelled out with spaces. Name only keys here, because any other value, such as the name of a region, would be replaced in all files too. Such a value belongs in the agent's `env`, which the record shows as it is.
+Minicomb replaces these values with `[secret]` as it does with other keys. It finds only a whole value of at least eight characters, exactly as it is in the variable or as JSON writes it. It does not find a part of one, or one that the agent encoded, compressed or spelled out with spaces. Name only keys here, because any other value, such as the name of a region, would be replaced in all files too, and no file with it in its name would be kept. Such a value belongs in the agent's `env`, which the record shows as it is.
 
 An agent never sees your value of a variable called `MODEL`, or whose name starts with `MODEL_`, because minicomb gives its harness [variables of such names](harnesses/custom.md).

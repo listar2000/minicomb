@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.trees import CommitId, File, Tree, around, folders_of, new_id
+from minicomb.engine.trees import CommitId, File, Tree, new_id
 from minicomb.folders import files_and_links, pieces_of
 
 _KEPT_TREES = 4
@@ -137,33 +137,34 @@ class Store:
             _copy(path, new)
             new.replace(kept)
 
-    def take_in(self, folder: Path, secrets: Secrets, names: Iterable[str] | None = None) -> dict[str, File]:
-        """The files and links with these names in a folder, or all of them, as a commit has them: without keys, and
-        with their contents kept. Nothing changes in the folder, so this can be done again if it was cut off."""
-        clean = {name: secrets.clean(name) for name in (files_and_links(folder) if names is None else names)}
-        files = {name: self._take(f"{folder}/{name}", name, secrets) for name in clean if clean[name] == name}
-        for name in clean.keys() - files.keys():  # A name that had a key gives way to what is there.
-            new = clean[name]
-            if new not in files and new not in folders_of(files) and not any(way in files for way in around(new)):
-                files[new] = self._take(f"{folder}/{name}", new, secrets)
-        return files
+    def take_in(
+        self, folder: Path, secrets: Secrets, names: Iterable[str] | None = None, *, is_in_use: bool = False
+    ) -> dict[str, File]:
+        """The files and links with these names in a folder, or all of them, as a commit has them: without the keys in
+        them, and with their contents kept. Nothing changes in the folder, so this can be done again if it was cut
+        off. If it `is_in_use`, something may go on writing to the files, so copies are kept."""
+        names = files_and_links(folder) if names is None else names
+        return {name: self._take(f"{folder}/{name}", name, secrets, is_in_use) for name in names}
 
-    def _take(self, path: str, name: str, secrets: Secrets) -> File:
+    def _take(self, path: str | Path, name: str, secrets: Secrets, is_in_use: bool) -> File:
         status = os.lstat(path)
         if stat.S_ISLNK(status.st_mode):
             to = secrets.clean(os.readlink(path))
             hash = hashlib.sha256(os.fsencode(to)).hexdigest()
             return File(name, len(os.fsencode(to)), hash, link=to, time=status.st_mtime_ns)
-        size, hash = status.st_size, hashlib.sha256()
+        new = self.folder / "work" / new_id()
+        if is_in_use:
+            _copy(path, new)
+            path = new
+        size, hash = os.stat(path).st_size, hashlib.sha256()
         if not secrets.are_in(hash.update(piece) or piece for piece in pieces_of(path)):
             self.keep(path, hash.hexdigest())
         else:
             content = secrets.clean_content(b"".join(pieces_of(path)))
             size, hash = len(content), hashlib.sha256(content)
-            new = self.folder / "work" / new_id()
             new.write_bytes(content)
             self.keep(new, hash.hexdigest())
-            new.unlink()
+        new.unlink(missing_ok=True)
         return File(name, size, hash.hexdigest(), bool(status.st_mode & 0o100), time=status.st_mtime_ns)
 
     def forget(self, commits: Iterable[CommitId]) -> None:

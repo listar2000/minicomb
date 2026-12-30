@@ -22,7 +22,7 @@ from minicomb.engine.context import emit, llm_settings, plugin, retrying, save_t
 from minicomb.engine.record import ItemWriter, open_record
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import MinicombError, SettingsError
+from minicomb.errors import FileProblem, MinicombError, SettingsError
 from minicomb.pipeline.checks import Checker, CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.settings import AgentSettings, Settings
@@ -348,7 +348,9 @@ async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
 
     @step
     async def pipeline(ws):
-        await ws.write(f"{KEY}/{KEY}.md", KEY)
+        await ws.write("note.md", KEY)
+        with pytest.raises(FileProblem, match="its name holds a key"):
+            await ws.write(f"{KEY}/note.md", "1")
         await ws.write("long.txt", "x" * (2**20 - 5) + KEY)
         await ws.copy(mine, "copied")
         seen.append(await ws.read(".env"))

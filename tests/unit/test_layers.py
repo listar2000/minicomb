@@ -29,6 +29,7 @@ from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
 from tests.support.makers import Machines, repeat
 from tests.support.random_history import work_at_random
+from tests.support.twice import KEY
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="module"),
@@ -458,6 +459,17 @@ async def test_a_privileged_view_can_do_what_docker_needs(view):
     assert not Path(f"/sys/fs/cgroup/mc/{free.id}").exists()
 
 
+async def test_a_device_that_a_privileged_view_leaves_does_not_change_a_commit(view):
+    """C1. Linux has one list of such devices, so they do not end with a box."""
+    free = await view.history.open((await view.commit(new_id())).commit, ViewSpec(writes=None, privileged=True))
+    device = "mknod /dev/loop7 b 7 7; "
+    await free.exec(f"{device} truncate -s 1M image; losetup /dev/loop7 image")
+    commit = (await free.commit(new_id())).commit
+    await free.exec(f"{device} echo changed > /dev/loop7; sync; losetup -d /dev/loop7")
+    other = await view.history.open(commit, ViewSpec())
+    assert (await other.exec("head -c 7 image | tr -d '\\0'")).stdout == ""
+
+
 async def test_a_command_may_kill_every_other_process_of_its_box(view):
     """S7."""
     ended = await view.exec("sleep 100 & pkill sleep; kill -9 -1; sleep 1; echo goes on", timeout_s=20)
@@ -579,6 +591,7 @@ class Starts:
 
     def __init__(self, folder: Path) -> None:
         self.memory_mb = MEMORY_MB
+        self.keys: list[str] = []
         self.record = folder / "record"
         self.provider = this_machine.ThisMachine(folder / "machines")
         self.running: set[str] = set()
@@ -591,7 +604,7 @@ class Starts:
             folder=self.record,
             provider=self.provider,
             spec=lambda _: SandboxSpec(memory_mb=self.memory_mb),
-            secrets=Secrets([]),
+            secrets=Secrets(self.keys),
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
@@ -631,6 +644,24 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     await history.close()
     assert not start.running
     assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1]]
+
+
+async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
+    """`KEPT_S`: such an item starts from nothing."""
+    start = Starts(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a").write_text(KEY)
+    spec = ViewSpec(writes=None, reading={"docs": tmp_path / "docs"})
+    for start.keys in ([], [KEY]):
+        history = start()
+        try:
+            async with asyncio.timeout(20):
+                view = await history.open(await history.begin(None, new_id()), spec)
+                assert (await view.exec("cp /reading/docs/a .; cat a")).stdout == Secrets(start.keys).clean(KEY)
+                await view.commit(new_id())
+        finally:
+            await history.close()
+        await start.provider.forget(start.saves[-1])
 
 
 @pytest.mark.parametrize("asked", ["prepare", "contents"])
