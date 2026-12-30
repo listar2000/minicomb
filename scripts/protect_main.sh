@@ -26,7 +26,8 @@ if [ -n "$id" ]; then
 fi
 
 # No `bypass_actors`: the rules hold for everyone.
-# Integration 15368 is GitHub Actions, so nobody can set a status by hand.
+# GitHub merges a pull request by itself when these pass, so each job of ci.yml is here. Integration 15368 is GitHub
+# Actions, so nobody can set a status by hand.
 # The branch need not be up to date with main: with many pull requests open, each merge would send all the others back
 # for an update and a new review.
 gh api --silent --method "$method" "$path" --input - <<'JSON'

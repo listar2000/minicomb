@@ -63,6 +63,12 @@ When the pull request is ready, the author turns on auto-merge. GitHub then squa
 gh pr merge N --auto --squash --body-file FILE
 ```
 
+An agent in the cloud may lack this command. It waits until all statuses pass, and merges the commit itself:
+
+```sh
+gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
+```
+
 The file has the commit message. Leave links and comments that only concern the author's tools out of it, but keep an approval line, so that `main` shows who approved.
 
 Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge.

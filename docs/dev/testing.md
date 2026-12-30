@@ -49,7 +49,7 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 uv run --env-file .env --all-extras pytest tests/live
 ```
 
-Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The CI job `docker-live` runs them when a file that matters to them changes, and for every [release](../../.github/workflows/release.yml). It does not block a merge, but find out why it failed before you merge.
+Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The CI job `docker-live` runs them when a file that matters to them changes, and for every [release](../../.github/workflows/release.yml). A merge does not wait for it. So when it runs for your pull request, turn on auto-merge only after it has passed.
 
 ## When to write a test
 
