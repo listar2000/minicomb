@@ -2,7 +2,16 @@ from pathlib import Path
 
 import pytest
 
+from tests.support import box
 from tests.support.world import KEY, KEY_ENV, World
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Move pytest into a box before any test runs, so that no test can reach another process of this computer."""
+    if box.IS_POSSIBLE:
+        if capture := config.pluginmanager.getplugin("capturemanager"):
+            capture.suspend_global_capture(in_=True)  # Pytest took the output already. This gives it back.
+        box.move_pytest()
 
 
 @pytest.fixture(autouse=True)
