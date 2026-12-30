@@ -26,8 +26,9 @@ An agent works in a [sandbox](../sandboxes/README.md), so the sandbox has to rea
 For the first, make the machine and open a shell on it. It sleeps when nobody uses it, and wakes up in about a second when a request comes.
 
 ```sh
-uvx sail box create --app plans --name plans --size s --visibility private
-uvx sail box shell BOX   # the ID that the line before printed
+uvx sail auth login      # only if you have not used Sail here yet
+uvx sail box create --app plans --name plans --visibility private
+uvx sail box shell BOX   # BOX is the ID that the line before printed
 ```
 
 `--visibility private` matters: without it, everybody in your organization at Sail can read the logins of your plans there.
@@ -49,6 +50,7 @@ access:
 routing:
   session-affinity: true
 requests:
+  nonstream-keepalive-interval: 15
   streaming:
     keepalive-seconds: 15
     send-keepalive-before-ft: true
@@ -58,7 +60,7 @@ nohup ./cli-proxy-api -config config.yaml > log.txt 2>&1 &
 
 - **`api-keys`** has a new random key. Minicomb shows it to the proxy, and it has nothing to do with your plans. Whoever has it can use them up.
 - **`session-affinity`** keeps each chat on one account. Otherwise its next request may go to another one, which does not have the chat in its cache.
-- **`streaming`** sends signs of life while a model thinks. Sail's address closes a connection that is silent for about six minutes.
+- **`requests`** makes the proxy send signs of life while a model thinks, whether the answer comes bit by bit or all at once. Sail's address closes a connection that is silent for about six minutes.
 
 ## 3. Sign in to your plans
 
@@ -70,11 +72,11 @@ Sign in once for each account, in the same folder. For a second or a fifth accou
 | Claude | `./cli-proxy-api -claude-login -no-browser` |
 | Others | `./cli-proxy-api --help` lists them |
 
-Both print an address to open in the browser of any machine. For ChatGPT, you type in a code there. For Claude, you end at a page that does not load: copy its address, and paste it when the command asks for it.
+Both print an address to open in the browser of any machine. For ChatGPT, you type in a code there, which your account has to [allow first](https://developers.openai.com/codex/auth). For Claude, you end at a page that does not load: copy its address, and paste it when the command asks for it.
 
 ## 4. Give it an address
 
-On your own machine it has one: `http://127.0.0.1:8317/v1` for LLMs, and `http://host.docker.internal:8317/v1` if agents in Docker use it too.
+On your own machine it has two: `http://127.0.0.1:8317/v1` for LLMs, and `http://host.docker.internal:8317/v1` for agents in Docker. If you have both, do step 5 for each, with two names.
 
 At Sail, run this on the machine that runs minicomb. It prints the address, which stays the same:
 
@@ -95,7 +97,7 @@ Modal's sandboxes have no fixed address, so with Modal leave out all three. The 
 minicomb providers add plans --url https://ADDRESS/v1
 ```
 
-It asks for the key from `config.yaml`. From now on, `plans:MODEL` works in every run on your machine. The name `plans` is only an example. This shows which models your plans have:
+ADDRESS is the one from step 4. The command asks for the key from `config.yaml`. From now on, `plans:MODEL` works in every run on your machine. The name `plans` is only an example. This shows which models your plans have:
 
 ```sh
 curl -H "Authorization: Bearer KEY" https://ADDRESS/v1/models
@@ -111,7 +113,7 @@ curl -H "Authorization: Bearer KEY" https://ADDRESS/v1/models
 
 | What you see | Why |
 | --- | --- |
-| Each request takes two minutes and ends with HTTP 502 | The proxy does not run, or listens on `127.0.0.1` only. At Sail, it needs `host: "0.0.0.0"`. |
+| Each request takes two minutes and ends with HTTP 502 | The proxy does not run, or listens on `127.0.0.1` only. At Sail, it needs `host: "0.0.0.0"`. To start it again, run only the last line of step 2 in `~/plans`: the rest would make a new key. |
 | HTTP 403 | Who asks is not on the `--allowlist`. |
 | HTTP 401, `Invalid API key` | The key is wrong. `minicomb providers add plans` takes another one. |
 | `unknown provider for model` | No account of yours has this model. |
