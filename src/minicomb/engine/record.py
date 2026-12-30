@@ -354,6 +354,8 @@ class ItemWriter:
         # And these after it, so that no item counts as done without them.
         for folder in (self._results, self._folder / WORKSPACE, self._folder / LAST_ATTEMPT):
             shutil.rmtree(folder, ignore_errors=True)
+        for unfinished in self._folder.glob(".new-*.json"):
+            unfinished.unlink()
 
     # Its sandboxes and its last save
 
