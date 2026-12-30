@@ -17,7 +17,7 @@ type EventKind = Literal[
     "machine_stopped",  # id: str
     "machine_saved",  # save: str, use: str and options, of the provider that has it, until: float, when it expires, and
     # seconds: float, how long it took; what the machine had to do then may have waited
-    "machine_lost",  # the item's machine ended, so nothing new starts, and then the item starts again
+    "machine_lost",  # error: str, why it is lost; from then on nothing new starts, and then the item starts again
     "calls_gone",  # commits: list[str] that the last save did not have, count: int, of the finished calls and turns
     # that need them, so they are made again
     "step_started",
