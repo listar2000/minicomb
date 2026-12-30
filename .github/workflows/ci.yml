@@ -120,9 +120,6 @@ jobs:
         run: |
           .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
           /usr/local/lib/minicomb/crun --version
-      - name: Let the sandboxes reach the network
-        # Docker runs on this machine too, and has it forward nothing but its own.
-        run: sudo iptables -P FORWARD ACCEPT
       - run: sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest ${{ matrix.tests }}
 
   core-suite:
