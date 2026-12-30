@@ -501,13 +501,14 @@ def _kept(sees: Patterns, writes: Patterns) -> str:
     elif writes == ():
         kept = "You can change and run what you like there, but nothing of it is kept."
     else:
-        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "other files"
+        mine = ", ".join(pattern for pattern in writes if not pattern.startswith("!")) or "everything in it"
         # A name that it does not see is not for it to know.
         others = [pattern[1:] for pattern in writes if pattern.startswith("!") and not within((pattern[1:],), sees)]
-        but = f" Do not change {', '.join(others)}." if others else ""
+        but = f", but not to {', '.join(others)}" if others else ""
         kept = (
-            f"What you write to {mine} is kept when you stop.{but} If you change another file there, it is put back, "
-            f"and if you add one, it is lost. To try something, use {outside}."
+            f"You may write to {mine}{but}. What you write there is kept when you stop. Everything else in the folder "
+            "is only for you to read: if you change a file, it is put back, and if you add one, it is lost. To try "
+            f"something, use {outside}."
         )
     return f"Your working folder is {WORKSPACE}. {kept}"
 
