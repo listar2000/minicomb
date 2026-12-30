@@ -35,7 +35,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-${{ github.event.pull_request.number || github.sha }}
+  # With the workflow's name, because release.yml runs this too, for the same commit.
+  group: docker-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:

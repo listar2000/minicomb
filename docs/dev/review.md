@@ -71,7 +71,7 @@ These need the maintainer's approval first:
 - a change to `protocols.py`, or to a public name in `minicomb`, that other parts of minicomb build on;
 - a new dependency;
 - a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
-- anything that spends money or publishes a release.
+- anything that spends money.
 
 If `main` is broken, fixing or reverting comes before all other work.
 
