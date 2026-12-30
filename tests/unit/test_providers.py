@@ -110,7 +110,7 @@ def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, pro
     providers("add", "proxy", "--url", "http://localhost:9/v1", key="sk-of-the-machine")
     Path("nearest.py").write_text(
         "import os\nfrom minicomb import step\n\n@step\nasync def pipe(ws):\n"
-        "    ws.write('key', os.environ['PROXY_KEY'][::-1])\n"
+        "    await ws.write('key', os.environ['PROXY_KEY'][::-1])\n"
     )
 
     def used(record: str) -> str:
