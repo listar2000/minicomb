@@ -77,7 +77,7 @@ async def opened(tmp_path):
         saved=None,
         on_machine=lambda id, runs: None,
         on_saved=lambda save, commits, seconds: None,
-        on_lost=lost.set,
+        on_lost=lambda _: lost.set(),
     )
     view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
     yield history, view, provider.sandbox, lost

@@ -105,6 +105,7 @@ class _Item:
         self._input: str | None = None
         self._found: list[int] = []
         """How many finished calls and turns each start found."""
+        self._why_lost = ""
         limit_s = run.settings.run.item_timeout_s
         self._until = None if limit_s is None else asyncio.get_running_loop().time() + limit_s
         """When its time is up, by the clock of the event loop."""
@@ -117,8 +118,8 @@ class _Item:
             except _MachineLostError:
                 last = self._found[-_PATIENCE:]
             if len(last) == _PATIENCE and last == sorted(last, reverse=True):
-                told = f"its machine was lost {len(self._found)} times, and it did not get any further in between"
-                return await self._end(_End("failed", told))
+                told = f"its machine was lost {len(self._found)} times without getting any further in between"
+                return await self._end(_End("failed", f"{told}; the last time, {self._why_lost}"))
 
     async def _start(self) -> None:
         """The item from a start to its end. Raise `_MachineLostError` when it has to start again."""
@@ -162,9 +163,10 @@ class _Item:
             until = time.time() + KEPT_S
             self._run.publish("machine_saved", item.id, save=save, until=until, seconds=seconds, **machine)
 
-        def lose() -> None:
+        def lose(why: str) -> None:
             if not life.over.is_set():
-                self._run.publish("machine_lost", item.id)
+                self._why_lost = why
+                self._run.publish("machine_lost", item.id, error=why)
                 life.lose()
 
         return history_for(provider)(

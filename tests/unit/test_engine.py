@@ -366,12 +366,12 @@ async def test_a_key_is_replaced_wherever_a_workspace_can_hold_it(world):
 
 async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
     saving = threading.Event()
-    save_call = ItemWriter.write_chats
+    write_chats = ItemWriter.write_chats
 
     def slowly(self, call, *others, **named):
         saving.set()
         time.sleep(0.05)
-        return save_call(self, call, *others, **named)
+        return write_chats(self, call, *others, **named)
 
     @step
     async def draft(ws):

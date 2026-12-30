@@ -56,7 +56,7 @@ class Machines:
             saved=self._saves[record][0] if record in self._saves else None,
             on_machine=on_machine,
             on_saved=lambda save, commits, seconds: self._saves.update({record: (save, tuple(commits))}),
-            on_lost=lambda: None,
+            on_lost=lambda _: None,
         )
         self._records[history] = record
         return history
