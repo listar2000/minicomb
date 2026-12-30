@@ -82,8 +82,8 @@ A rejection is saved too, and raised again on a rerun, so a pipeline that catche
 
 This depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`.
 
-- **At Docker and Modal,** they are in `history/` on this computer, and stay there with the record.
-- **At Sail,** an item has one machine, and its files are there. After each turn and each step, Sail saves the machine in the background, and keeps the newest save for 30 days, also when the item has ended. A run that goes on starts from it.
+- **At Docker,** they are in `history/` on this computer, and stay there with the record.
+- **At Modal and Sail,** an item has one machine, and its files are there. After each turn and each step, the provider saves them in the background, and keeps the newest save for 30 days, also when the item has ended. A run that goes on starts from it.
 
 If a machine is lost during the run, its item starts again from the last save at once, and reuses the calls whose files that save has. Its page says how often this happened. It fails when three starts, one after the other, found nothing more to reuse than the one before.
 
