@@ -57,7 +57,8 @@ async def open_sandbox(
 @asynccontextmanager
 async def open_agent_sandbox(name: str, *, setup: str, url: str, env: Mapping[str, str]) -> AsyncIterator[Sandbox]:
     """As `open_sandbox`, for an agent. `setup` installs its harness, and `url` is where its model's service is."""
-    spec = replace(spec_of(settings().sandbox(name)), setup=setup, reachable=urlsplit(url).hostname, env=env)
+    host = urlsplit(url).hostname
+    spec = replace(spec_of(settings().sandbox(name)), setup=setup, reachable=(host,) if host else (), env=env)
     async with _opened(name, spec, from_settings=True) as sandbox:
         yield sandbox
 

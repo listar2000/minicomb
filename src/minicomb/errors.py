@@ -45,6 +45,14 @@ class TransientError(MinicombError):
     """
 
 
+class SandboxEnded(TransientError):
+    """A sandbox has ended. What failed in it may work in a new one, and asking this one again is of no use."""
+
+
+class SaveGone(MinicombError):
+    """There is no such save of a sandbox any more."""
+
+
 class SettingsError(MinicombError):
     """The settings, the pipeline reference or the command line is wrong. Raised before any item starts.
 
