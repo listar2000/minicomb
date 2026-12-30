@@ -123,24 +123,40 @@ class Record:
         items = (state or self.state()).items
         if id not in items:
             raise MinicombError(f'{self.path} has no item "{id}"; {instead(id, items)}')
-        folder = self.path / "items" / id
+        folder, folders = self.path / "items" / id, self.folders(id)
         ended = _outcome(folder) or {"problems": [], "value": None}
-        results, workspace, last = self.path / "results" / id, folder / WORKSPACE, folder / LAST_ATTEMPT
         return ItemRecord(
             id=id,
             status=items[id].status,
             reason=items[id].reason,
             problems=tuple(ended["problems"]),
             value=ended["value"],
-            results=results if results.exists() else None,
-            workspace=workspace if workspace.exists() else None,
-            last_attempt=last if last.exists() else None,
+            results=folders.get(RESULTS),
+            workspace=folders.get(WORKSPACE),
+            last_attempt=folders.get(LAST_ATTEMPT),
             calls=[call.as_record() for call in _saved_calls(folder) if call.outcome != "cut off"],
         )
+
+    def folders(self, id: str) -> dict[str, Path]:
+        """Those folders of an item that are there: its files that came home, by `RESULTS`, `WORKSPACE` and
+        `LAST_ATTEMPT`, and by `CALLS`, its saved calls."""
+        own = self.path / "items" / id
+        places = {
+            RESULTS: self.path / "results" / id,
+            **{name: own / name for name in (WORKSPACE, LAST_ATTEMPT, CALLS)},
+        }
+        return {name: folder for name, folder in places.items() if folder.exists()}
 
     def saved_calls(self, id: str) -> list[SavedCall]:
         """The saved calls of an item, also those that were cut off and can go on."""
         return _saved_calls(self.path / "items" / id)
+
+    def expired(self, id: str, now: float) -> int:
+        """How many finished calls and turns of an item have to be made again, because its last save has expired."""
+        save, calls = _kept(self.path / "items" / id).save, self.saved_calls(id)
+        if save is None or now < save.until:
+            return 0
+        return sum(call.worth for call in calls) - sum(left.worth for call in calls if (left := call.left_with(())))
 
     def machines(self) -> dict[str, dict[str, Machine]]:
         """The sandboxes of each item that nobody has stopped, as far as minicomb knows, by their ID."""
@@ -375,7 +391,7 @@ class ItemWriter:
 
     def start(self) -> set[CommitId]:
         """Begin with the calls that were saved so far. Return the commits that these need."""
-        (self._folder / "calls").mkdir(parents=True, exist_ok=True)
+        (self._folder / CALLS).mkdir(parents=True, exist_ok=True)
         for name in (RESULTS, WORKSPACE, LAST_ATTEMPT):
             shutil.rmtree(self._folder / f".new-{name}", ignore_errors=True)
         self._unused = self._calls()
@@ -412,7 +428,7 @@ class ItemWriter:
     ) -> SavedCall:
         """Save `call`, and then delete the one that it `replaces`."""
         number = next(self._numbers)
-        new = self._folder / "calls" / f".new-{number}"
+        new = self._folder / CALLS / f".new-{number}"
         new.mkdir()
         call = replace(call, replaces=replaces and replaces.folder.name)
         if chat:
@@ -430,7 +446,7 @@ class ItemWriter:
     def _calls(self) -> list[SavedCall]:
         """The saved calls. What a crash left of others is deleted."""
         calls = _saved_calls(self._folder)
-        for folder in {*self._folder.glob("calls/*")} - {call.folder for call in calls}:
+        for folder in {*self._folder.glob(f"{CALLS}/*")} - {call.folder for call in calls}:
             shutil.rmtree(folder, ignore_errors=True)
         return calls
 
@@ -567,8 +583,8 @@ def steps_in(path: str) -> set[str]:
     return {part.partition("#")[0] for part in path.split("/")}
 
 
-RESULTS, WORKSPACE, LAST_ATTEMPT = "results", "workspace", "last-attempt"
-"""The folders in which the files of an item come home."""
+RESULTS, WORKSPACE, LAST_ATTEMPT, CALLS = "results", "workspace", "last-attempt", "calls"
+"""The folders of an item: three in which its files come home, and one with its saved calls."""
 
 _CALL, _MACHINE = "call.json", "machine.json"
 
@@ -604,7 +620,7 @@ def _kept(folder: Path) -> _Kept:
 def _saved_calls(folder: Path) -> list[SavedCall]:
     """The calls of an item, in the order they were saved, without those that a later one replaced."""
     calls = []
-    for path in sorted((path for path in folder.glob("calls/*") if not path.name.startswith(".")), key=_number):
+    for path in sorted((path for path in folder.glob(f"{CALLS}/*") if not path.name.startswith(".")), key=_number):
         with suppress(FileNotFoundError):  # A run may replace a call while someone reads the record.
             told = json.loads((path / _CALL).read_bytes())
             turns = [Turn(*turn) for turn in told.pop("turns")]

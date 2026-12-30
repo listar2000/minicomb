@@ -4,15 +4,16 @@ no text is cut to fit a screen."""
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from minicomb.cli.output import Phase, asked_for, count_left, kept_of, last_attempt, to_resume
+from minicomb.cli.output import Phase, asked_for, count_left, kept_of, to_resume
 from minicomb.cli.text import MARKS, reason_of
 from minicomb.engine.events import ItemState, RunState, Spent
-from minicomb.engine.parts import Part, Turn, spent_by_agent
-from minicomb.engine.record import Record
+from minicomb.engine.parts import Part, Parts, Turn, spent_by_agent
+from minicomb.engine.record import CALLS, LAST_ATTEMPT, RESULTS, WORKSPACE, Record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.stages import Stage, Stages
 
@@ -37,12 +38,13 @@ def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now:
         "counts": {status: state.count(status) for status in MARKS},
         "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
         "resume": to_resume(record, state) if left and record.command else None,
+        "sandboxes_left": [] if phase == "live" else _left_behind(record),
         "items": [item_data(record, item, now) for item in state.items.values()],
     }
 
 
 def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
-    folder, results = record.path.absolute() / "items" / item.id, record.path.absolute() / "results" / item.id
+    folders = record.folders(item.id)
     place = item.cut_off or item.place
     data: dict[str, Any] = {
         "id": item.id,
@@ -56,8 +58,11 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
         "ended_at": _iso(item.ended_at),
         "seconds": round(item.seconds(now), 1),
         **_spent(item),
-        "files": str(folder / "workspace"),
-        "results": str(results) if item.status == "done" and results.exists() else None,
+        "machines_lost": item.machines_lost,
+        "results": _path(folders.get(RESULTS)),
+        "files": _path(folders.get(WORKSPACE)),
+        "last_attempt": _path(folders.get(LAST_ATTEMPT)),
+        "calls": _path(folders.get(CALLS)),
     }
     if item.status == "running" or item.cut_off:
         data["at"] = {
@@ -75,25 +80,23 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
     return data
 
 
-def history_data(record: Record, item: ItemState, parts: Sequence[Part], now: float) -> dict[str, Any]:
+def history_data(record: Record, item: ItemState, history: Parts, now: float) -> dict[str, Any]:
     """An item with all that happened to it."""
-    left = last_attempt(record, item)
     return {
         **item_data(record, item, now),
-        "last_attempt": str(left.absolute()) if left else None,
-        "spent_by": {agent: _spent(spent) for agent, spent in spent_by_agent(parts).items()},
-        "history": [part_data(part, now) for part in parts],
+        "spent_by": {agent: _spent(spent) for agent, spent in spent_by_agent(history.parts).items()},
+        "put_back": [{"step": step, **names} for step, names in history.put_back.items()],
+        "history": [part_data(part, now) for part in history.parts],
     }
 
 
-def attempt_data(record: Record, id: str, part: Part, parts: Sequence[Part], now: float) -> dict[str, Any]:
+def attempt_data(record: Record, history: Parts, part: Part, now: float) -> dict[str, Any]:
     """An attempt with all that its agents did."""
-    kept = [(name, str(path.absolute())) for name, path in kept_of(record, id, part, parts)]
+    kept = [(name, str(path.absolute())) for name, path in kept_of(record, history, part)]
     return {
-        "item": id,
+        "item": history.id,
         **part_data(part, now),
         "turns": [_turn(turn, now) for turn in part.turns],
-        "files": next((path for name, path in kept if name == "files"), None),
         "messages": [path for name, path in kept if name == "messages"],
         "sessions": [path for name, path in kept if name == "sessions"],
         "trial_folders": [path for name, path in kept if name == "trials"],
@@ -128,6 +131,7 @@ def _turn(turn: Turn, now: float) -> dict[str, Any]:
         **_spent(turn),
         "trials": turn.trials,
         "error": turn.error,
+        "files": {kind: turn.files[kind] for kind in ("changed", "put_back", "left_out")} if turn.files else None,
         "did": [{did.kind: did.text, "after": round(did.at - turn.started_at, 1)} for did in turn.did],
     }
 
@@ -145,6 +149,16 @@ def _stage(stage: Stage, now: float) -> dict[str, Any]:
         "then": [{"step": step or None, "agent": agent or None, "items": n} for (step, agent), n in stage.then.items()],
         "back": [{"step": step or None, "agent": agent or None, "times": n} for (step, agent), n in stage.back.items()],
     }
+
+
+def _left_behind(record: Record) -> list[dict[str, Any]]:
+    """The sandboxes that nobody has stopped."""
+    machines = record.machines()
+    return [{"item": id, "id": each, "use": m.use} for id, some in machines.items() for each, m in some.items()]
+
+
+def _path(path: Path | None) -> str | None:
+    return str(path.absolute()) if path else None
 
 
 def _iso(at: float | None) -> str | None:
