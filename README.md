@@ -6,6 +6,8 @@ Training and testing AI takes thousands of good tasks. Each one needs a real pro
 
 Minicomb is a Python framework for pipelines in which AI agents do the work and your checks decide what is good enough. You write the whole production line once, step by step: find sources, pick ideas, build the environment, prove that it works, measure how hard it is, and improve it until it is right. Then you run it on hundreds of inputs, and only what passed comes out.
 
+> Minicomb is young and changes fast. Any release can break pipelines, settings and records that worked before. The [release notes](https://github.com/listar2000/minicomb/releases) say what changed.
+
 ## What a pipeline looks like
 
 This one turns an idea into a task. If every solver passes it, the author gets to make it harder:
@@ -182,7 +184,5 @@ To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to in
 | [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
 | [Glossary](docs/glossary.md) | The one name we use for each concept. |
-
-Minicomb is young. Until version 1.0, settings and interfaces may change from one version to the next, and the [release notes](https://github.com/listar2000/minicomb/releases) say how.
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents. Minicomb is open source, under the [Apache License 2.0](LICENSE).

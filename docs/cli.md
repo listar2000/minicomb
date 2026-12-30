@@ -205,7 +205,7 @@ sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 
 ## As JSON
 
-`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and it cuts no text to fit a screen. You can rely on these fields:
+`show --json` is for scripts, and for agents that run minicomb. It prints one object with all that the page says, and it cuts no text to fit a screen. These are the fields:
 
 | Of | Fields |
 | --- | --- |
