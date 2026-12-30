@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, SandboxEnded, TransientError
 from minicomb.protocols import (
     MEMORY,
@@ -145,7 +146,8 @@ class FakeSandbox:
         if box.IS_POSSIBLE:
             self._box = self._box or box.Box()
             program = self._box.join(folder, *program)
-        try:
+
+        async def start() -> asyncio.subprocess.Process:
             process = await asyncio.create_subprocess_exec(
                 *program,
                 cwd=folder,
@@ -156,6 +158,11 @@ class FakeSandbox:
                 start_new_session=True,
             )
             self._running.add(process)
+            return process
+
+        try:
+            # When a start is cancelled, asyncio in Python 3.12 waits for all that the program has started itself.
+            process = await to_the_end(start())
             assert process.stdin and process.stdout and process.stderr
             output = asyncio.gather(_collect(process.stdout, on_output), _collect(process.stderr, None))
             process.stdin.write((stdin or "").encode())
