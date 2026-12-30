@@ -94,13 +94,13 @@ Modal's sandboxes have no fixed address, so with Modal leave out all three. The 
 ## 5. Register it
 
 ```sh
-minicomb providers add plans --url https://ADDRESS/v1
+minicomb providers add plans --url ADDRESS
 ```
 
-ADDRESS is the one from step 4. The command asks for the key from `config.yaml`. From now on, `plans:MODEL` works in every run on your machine. The name `plans` is only an example. This shows which models your plans have:
+ADDRESS is the one from step 4, with `/v1` at the end. The command asks for the key from `config.yaml`. From now on, `plans:MODEL` works in every run on your machine. The name `plans` is only an example. This shows which models your plans have:
 
 ```sh
-curl -H "Authorization: Bearer KEY" https://ADDRESS/v1/models
+curl -H "Authorization: Bearer KEY" ADDRESS/models
 ```
 
 ## During a run
