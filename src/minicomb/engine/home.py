@@ -24,7 +24,7 @@ from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Tree
 from minicomb.engine.waiting import Repeat, in_thread, to_the_end
-from minicomb.errors import FileProblem, TransientError
+from minicomb.errors import FileProblem, SandboxEnded, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns
 from minicomb.protocols import SandboxProvider, SandboxSpec
@@ -47,6 +47,10 @@ class Kind(Protocol):
         on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, float], None],
     ) -> Views: ...
+
+
+class _Ended(Exception):
+    """A sandbox has ended, so nothing is to be repeated in it."""
 
 
 class Home:
@@ -124,7 +128,10 @@ class Home:
             raise
         return task.result()
 
-    async def _unless_lost[T](self, work: Awaitable[T]) -> T:
+    async def _unless_lost[T](self, work: Coroutine[Any, Any, T]) -> T:
+        if self.closed.is_set():  # The next history with the same folder may be there already.
+            work.close()
+            raise asyncio.CancelledError
         try:
             result = await work
         except Exception:
@@ -137,9 +144,16 @@ class Home:
 
     async def reach[T](self, operation: Callable[[], Awaitable[T]]) -> T:
         """Do something in a sandbox that may be repeated. If that does not help, the sandbox is lost."""
+
+        async def once() -> T:
+            try:
+                return await operation()
+            except SandboxEnded as error:
+                raise _Ended(str(error)) from error
+
         try:
-            return await self.repeat(operation)
-        except TransientError as error:
+            return await self.repeat(once)
+        except (_Ended, TransientError) as error:
             await self.lose(error)
 
     async def lose(self, why: Exception | None = None) -> NoReturn:

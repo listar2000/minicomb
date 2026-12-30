@@ -1,30 +1,31 @@
 """Views that are all on one machine, of a provider that has `mounts`.
 
-A view shows a commit through OverlayFS, and what its turn changed becomes a folder of contents there. `on_machine.py`
-does what has to be done there, one process for each question. The commits are on this computer too, so contents come
-here only when somebody reads them.
+A view shows a commit through OverlayFS, so it opens at once, however large the workspace is. `on_machine.py` does what
+has to be done there, one process for each question. The commits are on this computer too, so the machine gets one when
+a view needs it, and contents come here only when somebody reads them.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
+import base64
 import json
 import re
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
 from contextvars import copy_context
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from minicomb.engine import trees
 from minicomb.engine.history import KEPT_S, Reading, ViewSpec
 from minicomb.engine.home import Home
-from minicomb.engine.store import Store, from_json
+from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Names, new_id
 from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
@@ -36,6 +37,9 @@ MODULES = ("errors", "folders", "patterns", "engine/on_machine", "engine/secrets
 
 PLACE = "/mc"
 """The folder on the machine that holds everything."""
+
+PIECE = 1 << 20
+"""Contents of up to this many bytes in all travel in a question or an answer, and more of them as files."""
 
 SETUP = """\
 lacks_tools() {
@@ -54,10 +58,11 @@ esac
 if ! lacks_tools; then
     folder=/usr/local/lib/minicomb
     mkdir -p $folder
-    curl -fsSL --retry 5 -o $folder/crun \\
+    curl -fsSL --retry 5 -o $folder/crun.$$ \\
         https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-$name-disable-systemd || exit 1
-    echo "$hash  $folder/crun" | sha256sum -c > /dev/null || exit 1
-    chmod +x $folder/crun
+    echo "$hash  $folder/crun.$$" | sha256sum -c > /dev/null || exit 1
+    chmod +x $folder/crun.$$
+    mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
 """Installs what the machine needs beside its image. `crun` makes and ends the box of each turn. Where something cannot
@@ -71,25 +76,22 @@ on_machine.main()'"""
 CHECK_PYTHON = "python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'"
 
 ASK_LIMIT_S = 1800
-KILL_LIMIT_S = 30
+KILL_LIMIT_S = 120
 STOP_LIMIT_S = 60
 LAST_SAVE_LIMIT_S = 120
 QUIET_S = 2
 """A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
 waits for its end."""
+SAVE_PAUSE = 9
+"""And not before this many times as long as the last save took, so that saves take at most a tenth of the time."""
 MOST_UNSAVED_S = 120
 """How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
 LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
 
-class _Ended(Exception):
-    """A machine has ended, so nothing is to be repeated on it."""
-
-
 class Layers:
-    """Until something has to run, there is no machine. One that is started has nothing, or what the save has. It gets a
-    commit when a view shows it."""
+    """Until something has to run, there is no machine. One that is started has nothing, or what the save has."""
 
     def __init__(
         self,
@@ -115,93 +117,39 @@ class Layers:
         self._starting, self._giving = asyncio.Lock(), asyncio.Lock()
         self._saving: asyncio.Task[None] | None = None
         self._is_saved = True
+        self._next_save = 0.0
+        """When another save may begin."""
         self._ending = asyncio.Event()
-        self._folders: set[str] = set()
-        """The folders of contents that the machine has."""
-        self._safe: list[str] = []
-        """Those that the last save has."""
         self._commits: set[CommitId] = set()
-        """The commits that the machine knows."""
+        """Those that the machine has, with all contents."""
+        self._safe: Collection[CommitId] = ()
+        """Those that the last save has."""
 
     @property
     def machine(self) -> Sandbox | None:
         return self._machine.sandbox if self._machine else None
 
-    async def holds(self) -> Collection[str]:
+    async def holds(self) -> Collection[CommitId]:
         if self._saved:
             await self.running()
-        return self._folders
+        return self._commits
 
     async def bring(self, files: Collection[File]) -> None:
-        if missing := await in_thread(self.home.missing, files):
-            machine = await self.running()
-            await self._bring(machine, {file.place: file for file in missing}, self.home.brought)
-
-    async def _bring(self, machine: _Machine, files: Mapping[str, File], store: Store) -> None:
-        async def bring() -> None:
-            there = new_id()
-            await machine.ask("pick", places=[*files], folder=there)
-            with store.work() as work:
-                await machine.download(there, work / "new")
-                await in_thread(move_in, work / "new")
-
-        def move_in(new: Path) -> None:
-            for place, file in files.items():
-                if not (new / place).is_file() or content_of(new / place).hash != file.hash:
-                    raise TransientError("a part of the files got lost on their way from the machine")
-                store.place(file).parent.mkdir(parents=True, exist_ok=True)
-                (new / place).replace(store.place(file))
-
-        await self.reach(machine, bring)
+        machine = await self.running()
+        await self.home.reach(lambda: self._bring(machine, files, self.home.brought))
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
-        reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
-        await self.give(at, *(commit for commit, _ in reading.values()))
-        # The rest is for the helper, and for what the provider itself runs there.
-        shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
-        asked = {"at": at, **shown, "memory_mb": self._spec("default").memory_mb * 7 // 8}
         view = _View(self, at, spec)
-        await self.ask("open_view", view=view.id, spec=asked, reading=reading)
+        reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
+        shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
+        # The rest is for the helper, and for what the provider itself runs there.
+        memory_mb = self._spec("default").memory_mb * 7 // 8
+        asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
+        needed = [at, *(commit for commit, _ in reading.values())]
+        await self.ask_about(needed, "open_view", view=view.id, spec=asked)
         return view
 
-    async def give(self, *commits: CommitId) -> None:
-        """Give the machine these commits, and those that they came from, with their contents (N4)."""
-        machine = await self.running()
-        async with self._giving:
-            store = self.home.store
-            with store.work() as work:
-
-                def collect() -> dict[str, str]:
-                    line = {id for commit in commits for id in store.line(commit)} - self._commits
-                    for id in line:
-                        places = {file.place.partition("/")[0] for file in store.changed(id).values() if file}
-                        for folder in places - self._folders - {""}:
-                            source = store.folder / "files" / folder
-                            if not (work / folder).exists():
-                                Store.lay_out(work / folder, {name: source / name for name in files_and_links(source)})
-                    return {id: store.commit(id) for id in line}
-
-                new = await in_thread(collect)
-                folders = {path.name for path in work.iterdir()}
-
-                async def take() -> None:
-                    there = new_id() if folders else None
-                    if there:
-                        await machine.upload(work, there)
-                    await machine.ask("take", commits=new, uploaded=there)
-
-                if new:
-                    await self.reach(machine, take)
-                    self._commits |= new.keys()
-                    self._folders |= folders
-
-    def note(self, id: CommitId) -> None:
-        """A turn has made a commit."""
-        self._commits.add(id)
-        self._folders.add(id)
-        self._save_soon()
-
-    async def close(self) -> None:
+    async def close(self) -> Collection[CommitId]:
         if not self.home.is_over:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
             try:
@@ -215,35 +163,83 @@ class Layers:
         if self._machine:
             limit_s = LOST_LIMIT_S if self.home.lost.is_set() else STOP_LIMIT_S
             await to_the_end(self._stop(self._machine, limit_s))
+        return self._safe
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Ask the helper on the machine, which is started if there is none."""
         machine = await self.running()
-        return await self.reach(machine, lambda: machine.ask(do, **arguments))
+        return await self.home.reach(lambda: machine.ask(do, **arguments))
 
-    async def reach[T](self, machine: _Machine, operation: Callable[[], Awaitable[T]]) -> T:
-        """Do something with a machine that may be repeated. If that does not help, the machine is lost."""
+    async def ask_about(self, commits: Collection[CommitId], do: str, **arguments: Any) -> dict[str, Any]:
+        """Ask something that needs these commits. What the machine does not have of them goes along."""
+        machine = await self.running()
+        async with self._giving:
+            new, contents = await in_thread(self._unknown, commits)
+            if sum(file.size for file in contents.values()) > PIECE:
+                await self.home.reach(lambda: self._give(machine, new, contents))
+                self._commits |= new.keys()
+                new, contents = {}, {}
+        read = self.home.store.place
+        blobs = await in_thread(lambda: [base64.b64encode(read(hash).read_bytes()).decode() for hash in contents])
+        said = await self.ask(do, **arguments, new={"commits": new, "blobs": blobs, "uploaded": None})
+        self._commits |= new.keys()
+        return said
 
-        async def once() -> T:
-            try:
-                return await operation()
-            except SandboxEnded as error:
-                raise _Ended(str(error)) from error  # So nothing is to be repeated on it.
+    def note(self, id: CommitId) -> None:
+        """A turn has made a commit on the machine."""
+        self._commits.add(id)
+        self._save_soon()
 
-        try:
-            return await self.home.repeat(once)
-        except (_Ended, TransientError) as error:
-            if machine is not self._machine:  # It is only being prepared, so nothing is lost with it.
-                raise TransientError(str(error)) from error
-        await self.home.lose()
+    def _unknown(self, commits: Collection[CommitId]) -> tuple[dict[CommitId, str], dict[str, File]]:
+        """What the machine does not have of these commits and of those that they came from, and the files whose
+        contents are here, by their hashes. The other contents were made in views, so the machine has them."""
+        store, waiting = self.home.store, [*commits]
+        new, contents = dict[CommitId, str](), dict[str, File]()
+        while waiting:
+            if (id := waiting.pop()) not in self._commits and id not in new:
+                new[id] = store.commit(id)
+                parent, changed = store.read(id)
+                waiting += [parent] if parent else []
+                contents |= {file.hash: file for file in changed.values() if file and store.place(file.hash).exists()}
+        return new, contents
+
+    async def _give(self, machine: _Machine, commits: Mapping[CommitId, str], contents: Mapping[str, File]) -> None:
+        needed = (await machine.ask("lacks", hashes=[*contents]))["hashes"]
+        there = new_id()
+        async with _work(self.home.store) as work:
+            files = {hash: contents[hash] for hash in needed}
+            await in_thread(partial(self.home.lay_out, files, work, is_read_only=True))
+            await machine.upload(work, there)
+        await machine.ask("take", commits=commits, blobs=[], uploaded=there)
+
+    async def _bring(self, machine: _Machine, files: Collection[File], store: Store) -> None:
+        hashes = sorted({file.hash for file in files})
+
+        def take_in(work: Path, contents: Sequence[str]) -> None:
+            for number, content in enumerate(contents):
+                (work / str(number)).write_bytes(base64.b64decode(content))
+            for path in work.iterdir():
+                store.keep(path, content_of(path).hash)
+            if self.home.missing(files):
+                raise TransientError("a part of the files got lost on their way from the machine")
+
+        async with _work(store) as work:
+            if sum(file.size for file in files) <= PIECE:
+                contents = (await machine.ask("contents", hashes=hashes))["contents"]
+            else:
+                there, contents = new_id(), []
+                await machine.ask("lay_out", hashes=hashes, folder=there)
+                await machine.download(there, work)
+                await machine.ask("discard", folder=there)
+            await in_thread(take_in, work, contents)
 
     async def _settle(self) -> None:
         """Wait for the last save."""
         self._ending.set()
+        if self._machine and not self._is_saved:
+            self._save_soon()
         if self._saving:
             await asyncio.wait({self._saving})
-        if self._safe:
-            await in_thread(self.home.store.forget, self._safe)
 
     # The machine
 
@@ -256,36 +252,31 @@ class Layers:
     async def _ready(self) -> _Machine:
         """A machine with what the save has, if there is one. If it ends on the way, this starts again with another one,
         because nobody has worked on it yet."""
-        spec, store = self._spec("default"), self.home.store
-        settings, noted = await in_thread(_settings_of, spec), store.folder / "settings"
-        machine, folders = None, list[str]()
+        spec, noted = self._spec("default"), self.home.store.folder / "settings"
+        settings = await in_thread(_settings_of, spec)
         if self._saved:
             with suppress(SaveGone):
-                machine, folders = await self._new_machine(spec, self._saved)
-        if (
-            machine and not self.home.reads_only and noted.read_text() != settings
-        ):  # The history moves to a machine with the new ones (F9).
-            try:
-                files = await in_thread(self._files_in, folders)
-                await self._bring(machine, files, store)
-            finally:
-                await to_the_end(self._stop(machine))
-            machine, folders, self._saved = None, [], None
-        if not machine:
+                machine, safe = await self._new_machine(spec, self._saved)
+                if self.home.reads_only or noted.read_text() == settings:
+                    self._commits, self._safe = {*safe}, safe
+                    return machine
+                try:  # The history goes on with a machine that has the new ones (F9).
+                    files = await in_thread(self._files_of, safe)
+                    if missing := await in_thread(self.home.missing, files):
+                        await self._bring(machine, missing, self.home.store)
+                finally:
+                    await to_the_end(self._stop(machine))
             self._saved = None
-            machine, folders = await self._new_machine(spec, None)
-            await in_thread(noted.write_text, settings)
-        self._folders, self._safe = set(folders), folders
+        machine, _ = await self._new_machine(spec, None)
+        await in_thread(noted.write_text, settings)
         return machine
 
-    def _files_in(self, folders: Collection[str]) -> dict[str, File]:
-        """All that these folders have for a commit of the store, by the place."""
+    def _files_of(self, commits: Collection[CommitId]) -> list[File]:
         store = self.home.store
-        files = (file for id in store.commits() for file in store.changed(id).values() if file)
-        return {file.place: file for file in files if file.place.partition("/")[0] in folders}
+        return [file for id in commits if store.has(id) for file in store.read(id)[1].values() if file]
 
-    async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, list[str]]:
-        """A machine that is ready, and the folders of contents that it has."""
+    async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, list[CommitId]]:
+        """A machine that is ready, and the commits that it has."""
         try:
             with self._on_start(saved):
                 sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
@@ -312,30 +303,47 @@ class Layers:
             self._saving = self._context.run(asyncio.create_task, self._save())
 
     async def _save(self) -> None:
-        assert self._machine
-        machine = self._machine
         try:
             while not self._is_saved:
+                machine = await self.running()
                 latest = time.monotonic() + MOST_UNSAVED_S
-                while (wait_s := min(machine.quiet_in(), latest - time.monotonic())) > 0 and not self._ending.is_set():
+                while not self._ending.is_set():
+                    now = time.monotonic()
+                    wait_s = min(max(machine.quiet_in(), self._next_save - now), latest - now)
+                    if wait_s <= 0:
+                        break
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
                 self._is_saved = True
-                folders = (await self.ask("name_safe"))["folders"]
+                safe = (await self.ask("name_safe"))["commits"]
                 try:
                     saved, seconds = await self.home.repeat(machine.save)
                 except SandboxEnded:
-                    await self.home.lose()
+                    raise
                 except MinicombError:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
                     return
-                older, self._saved, self._safe = self._saved, saved, folders
+                self._next_save = time.monotonic() + SAVE_PAUSE * seconds
+                older, self._saved, self._safe = self._saved, saved, safe
                 self._on_saved(saved, seconds)
                 if older:
                     with suppress(MinicombError):  # It ends by itself after KEPT_S.
                         await self._provider.forget(older)
+        except Exception as error:  # Nobody waits for this, and without saves, a loss would cost everything.
+            await self.home.lose(error)
         finally:
             self._saving = None
+
+
+@asynccontextmanager
+async def _work(store: Store) -> AsyncIterator[Path]:
+    """An empty folder for unfinished work, on the same disk as the store."""
+    folder = store.folder / "work" / new_id()
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        await in_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
 class _View:
@@ -349,7 +357,6 @@ class _View:
         self._spec = spec
         self._box = 1
         """The number of the box in which commands run now. Each turn has a new one."""
-        self._answer: tuple[CommitId, Committed] | None = None
         self._lock = asyncio.Lock()
         self._is_closed = False
 
@@ -373,8 +380,8 @@ class _View:
         box = self._box
         try:
             result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
-        except SandboxEnded:
-            await self._home.lose()
+        except SandboxEnded as error:
+            await self._home.lose(error)
         except TransientError:
             await self._stop(box)  # This also finds out whether the machine is lost.
             raise
@@ -397,50 +404,40 @@ class _View:
         self._box = max(self._box, box + 1)
 
     async def commit(self, id: CommitId) -> Committed:
-        async def commit() -> Committed:
-            async with self._lock:
-                if not self._answer or self._answer[0] != id:
-                    self._answer = id, await self._commit(id)
-                return self._answer[1]
-
-        return await self._home.do(commit())
+        return await self._home.do(to_the_end(self._commit(id)))
 
     async def _commit(self, id: CommitId) -> Committed:
-        box, store, folder = self._box, self._home.store, self._spec.folder
-        self._leave(box)
-        said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=self._home.secrets.forms)
-        changed = from_json(said["changed"])
-
-        def keep() -> dict[str, Collection[str]]:
-            before = trees.inside(store.tree(self._at), folder)
-            if changed:
-                store.make(id, self._at, trees.under(folder, changed))
-            return trees.kinds_of({*changed}, before, {name: file for name, file in changed.items() if file})
-
-        done = trees.committed(said["commit"], await in_thread(keep))
-        if changed:
-            self._layers.note(id)
-        self._at = said["commit"]
-        put_back, left_out = (
-            Names(said[kind]["count"], tuple(said[kind]["first"])) for kind in ("put_back", "left_out")
-        )
-        return replace(done, put_back=put_back, left_out=left_out)
+        async with self._lock:
+            box = self._box
+            self._leave(box)
+            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=self._home.secrets.forms)
+            done = Committed(**{name: _names(some) for name, some in said["done"].items()})
+            if said["made"]:
+                await in_thread(self._home.store.add, id, said["made"])
+                self._layers.note(id)
+            self._at = done.commit
+            return done
 
     async def move(self, to: CommitId) -> None:
-        async def move() -> None:
-            async with self._lock:
-                box = self._box
-                self._leave(box)
-                await self._layers.give(to)
-                await self._layers.ask("move", view=self.id, to=to, box=box)
-                self._at = to
+        await self._home.do(to_the_end(self._move(to)))
 
-        await self._home.do(move())
+    async def _move(self, to: CommitId) -> None:
+        async with self._lock:
+            trees.check_folder(await in_thread(self._home.store.tree, to), self._spec.folder)
+            box = self._box
+            self._leave(box)
+            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box)
+            self._at = to
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
             self._is_closed = True
             await self._home.do(self._layers.ask("close", view=self.id))
+
+
+def _names(some: Any) -> Any:
+    """A value of `Committed`, as it was before it was JSON."""
+    return Names(some["count"], tuple(some["first"])) if isinstance(some, dict) else some
 
 
 class _Machine:
@@ -484,13 +481,14 @@ class _Machine:
                 self._no_copy.set()
 
     async def upload(self, source: Path, name: str) -> None:
-        """Bring a folder there, as `name` in `stage/`."""
+        """Bring a folder there, as `name` in `uploads/`."""
         async with self._copying():
-            await self.sandbox.upload(source, f"{PLACE}/stage/{name}")
+            await self.sandbox.upload(source, f"{PLACE}/uploads/{name}")
 
     async def download(self, name: str, target: Path) -> None:
+        """Bring the folder `name` of `work/` here."""
         async with self._copying():
-            await self.sandbox.download(f"{PLACE}/stage/{name}", target)
+            await self.sandbox.download(f"{PLACE}/work/{name}", target)
 
     async def save(self) -> tuple[str, float]:
         """Save the history, and say how many seconds that took. No folder is on its way meanwhile, because at Sail a
@@ -503,8 +501,8 @@ class _Machine:
         finally:
             self._no_save.set()
 
-    async def prepare(self) -> list[str]:
-        """Bring the helper there, and let it make the machine ready. Return the folders of contents that it has."""
+    async def prepare(self) -> list[CommitId]:
+        """Bring the helper there, and let it make the machine ready. Return the commits that it has."""
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
             raise _unfit("has no Python 3.9 or newer")
         with tempfile.TemporaryDirectory() as folder:
@@ -514,17 +512,16 @@ class _Machine:
             for package in ("minicomb", "minicomb/engine"):
                 (Path(folder) / package / "__init__.py").touch()
             await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
-        return (await self.ask("prepare"))["folders"]
+        return (await self.ask("prepare"))["commits"]
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Asking again is always fine."""
         with self._in_use():
             result = await self.sandbox.exec(HELPER, stdin=_request(do, arguments), timeout_s=ASK_LIMIT_S)
-        hash, _, text = result.stdout.partition(" ")
-        if _hash(text) != hash:
+        if result.exit_code:  # Something killed the helper.
             said = result.stderr.strip()[-1000:]
-            raise TransientError(f"the machine gave no whole answer to `{do}`, exit code {result.exit_code}: {said}")
-        answer = json.loads(text)
+            raise TransientError(f"the machine did not finish `{do}`, exit code {result.exit_code}: {said}")
+        answer = json.loads(result.stdout)
         match answer.get("problem"):
             case None:
                 return answer
@@ -537,6 +534,8 @@ class _Machine:
                 )
             case "lost":
                 raise TransientError(answer["text"])
+            case "full":  # A new machine from the last save has room again.
+                raise SandboxEnded(answer["text"])
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
 
     async def run(
@@ -571,11 +570,7 @@ def _unfit(problem: str) -> SettingsError:
 def _request(do: str, arguments: Mapping[str, Any]) -> str:
     """In ASCII, so names that are no text arrive as they are."""
     text = json.dumps({"do": do, **arguments})
-    return f"{len(text)} {_hash(text)}\n{text}"
-
-
-def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode(errors="replace")).hexdigest()
+    return f"{len(text)}\n{text}"
 
 
 def _settings_of(spec: SandboxSpec) -> str:

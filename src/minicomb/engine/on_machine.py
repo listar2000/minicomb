@@ -1,20 +1,19 @@
 """The views of an item, on the machine that holds them. `layers.py` sends this file there, with the modules that it
 imports, and calls it as root. It needs Python 3.9 and nothing that is not in the standard library.
 
-Each call is one process. It reads what to do from its standard input, and prints an answer that says how to notice when
-a part of it got lost. Any call may be killed at any moment and made again: whatever others can see appears by one
-`rename`.
+Each call is one process, which reads what to do from its standard input and prints an answer. Any call may be killed at
+any moment and made again: whatever others can see appears by one `rename`.
 
-    /mc/commits/, /mc/files/    a store, with the commits that views here have shown, and the contents
-    /mc/safe.json               the folders in `files/` that were complete when the last save began
-    /mc/views/<id>/             one view
-        workspace/files/        what it shows of its commit, each file one more name of the one in the store
-        workspace/up/           what its turn changed
-        system/up/              what it changed outside of the workspace
-    /mc/run/, /mc/stage/        locks, and what is being made
+    /mc/commits/, /mc/data/, /mc/work/   a `Store`, with the commits that views have shown or made
+    /mc/safe.json           the commits that were complete when the last save began
+    /mc/views/<id>/         one view
+        workspace/up/       what its turn changed
+        system/up/          what it changed outside of the workspace
+    /mc/run/, /mc/uploads/  locks, and what this computer gets
+    /mc.shown/<id>/         the files under a view, which are not in a save
 
-So making a commit costs as much as it changes, and showing one as much as there is to see. OverlayFS never writes to
-what is under a view, and nothing else here writes to a file that is in the store.
+A file under a view has the size, mode and time that a commit gives it, but only points to its content (`_show`). So
+making a commit costs as much as it changes, showing the next one too, and no view notices what others do.
 
 The commands of a turn run in a box, a container that `crun` makes. When the turn ends, the box ends with everything in
 it. Nothing here looks for processes.
@@ -22,13 +21,14 @@ it. Nothing here looks for processes.
 
 from __future__ import annotations
 
-import bisect
+import base64
 import contextlib
+import errno
 import fcntl
-import hashlib
 import itertools
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -39,27 +39,32 @@ import tempfile
 import traceback
 import uuid
 from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from minicomb.engine import trees
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.store import Store, as_json, from_json
+from minicomb.engine.store import Store, from_json
 from minicomb.engine.trees import File, Tree
 from minicomb.folders import content_of
+from minicomb.patterns import covers
 
 TOP = str(Path(__file__).resolve().parents[3])
 """`/mc`. This file is in `helper/minicomb/engine/` there."""
 MC = Store(Path(TOP))
-FILES, COMMITS, VIEWS, RUN, STAGE, TRASH = (
-    f"{TOP}/{name}" for name in ("files", "commits", "views", "run", "stage", "trash")
+DATA, COMMITS, WORK, VIEWS, RUN, UPLOADS, TRASH = (
+    f"{TOP}/{name}" for name in ("data", "commits", "work", "views", "run", "uploads", "trash")
 )
+SHOWN = f"{TOP}.shown"
+"""Modal would save each file in it with as many zeros as it has bytes."""
 SAFE = f"{TOP}/safe.json"
 CRUN = ["/usr/local/lib/minicomb/crun", "--cgroup-manager=cgroupfs", f"--root={RUN}/crun"]
+
 OPAQUE = "trusted.overlay.opaque"
 """On a folder that a view made, it hides what the commit has in this folder."""
 
-HIDDEN = (TOP, "/run/netns", "/run/mount", "/state/exec")
+HIDDEN = (TOP, SHOWN, "/run/netns", "/run/mount", "/state/exec")
 """What a view does not see of the machine: other views and commits, and, where Sail keeps it, what each command has
 said. Nothing else on the machine changes after `prepare`. It must not, because the views stand on it, and OverlayFS
 wants what is under it to stay as it is."""
@@ -70,6 +75,25 @@ RIGHTS = (
 )
 """What root may do in a view: what Docker allows, but no devices. Through that of the disk, a view could read what it
 must not see."""
+ALL_RIGHTS = (
+    f"{RIGHTS} AUDIT_CONTROL AUDIT_READ BLOCK_SUSPEND BPF CHECKPOINT_RESTORE DAC_READ_SEARCH IPC_LOCK IPC_OWNER LEASE "
+    "LINUX_IMMUTABLE MAC_ADMIN MAC_OVERRIDE MKNOD NET_ADMIN NET_BROADCAST PERFMON SYSLOG SYS_ADMIN SYS_BOOT SYS_MODULE "
+    "SYS_NICE SYS_PACCT SYS_PTRACE SYS_RAWIO SYS_RESOURCE SYS_TIME SYS_TTY_CONFIG WAKE_ALARM"
+)
+"""In a view that is `privileged`, as with that of Docker."""
+MASKED = ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"]
+READ_ONLY = ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]
+REFUSED = {
+    "defaultAction": "SCMP_ACT_ALLOW",
+    "architectures": [f"SCMP_ARCH_{name}" for name in ("X86_64", "X86", "X32", "AARCH64", "ARM")],
+    "syscalls": [
+        {"names": ["keyctl", "add_key", "request_key", "syslog"], "action": "SCMP_ACT_ERRNO"},
+        {"names": ["socket"], "action": "SCMP_ACT_ERRNO", "args": [{"index": 0, "value": 40, "op": "SCMP_CMP_EQ"}]},
+        # In a program of 32 bits, the rule above would refuse every socket. What Linux logs, it does.
+        {"names": ["socketcall"], "action": "SCMP_ACT_LOG"},
+    ],
+}
+"""What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK` (40), the ports of the machine."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
@@ -93,21 +117,24 @@ class Problem(Exception):
 
 
 def prepare() -> dict[str, Any]:
-    """Make the machine ready, before anything else is asked of it, and say which folders of contents it has. If it was
-    made from a save, those are the ones that were complete when the save began."""
+    """Make the machine ready, before anything else is asked of it, and say which commits it has. If it was made from a
+    save, those are the ones that were complete when the save began."""
     _check_tools()
-    safe = set(load(SAFE) or [])
-    for folder in (COMMITS, VIEWS, RUN, STAGE, *(f"{FILES}/{id}" for id in _ids(FILES) if id not in safe)):
-        _discard(folder)
-    for folder in (FILES, COMMITS, VIEWS, RUN, STAGE, TRASH, f"{TOP}/work"):
+    safe = _load(SAFE) or []
+    used = {str(MC.place(file.hash)) for id in safe for file in MC.read(id)[1].values() if file}
+    known = {f"{COMMITS}/{id}.json" for id in safe}
+    # The others may not be whole.
+    for path in (VIEWS, RUN, WORK, UPLOADS, *({*_paths(DATA), *_paths(COMMITS)} - used - known)):
+        _discard(path)
+    for folder in (DATA, COMMITS, WORK, VIEWS, RUN, TRASH, SHOWN):
         os.makedirs(folder, exist_ok=True)
-    _sweep()
+    _sweep(*_paths(SHOWN))
     try:
         _prepare_networks()
         _try_box()
     except (OSError, RuntimeError) as error:
         raise Problem("machine", str(error)) from error
-    return {"folders": sorted(safe)}
+    return {"commits": safe}
 
 
 def _check_tools() -> None:
@@ -120,15 +147,15 @@ def _prepare_networks() -> None:
     with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
         setting.write("1")
     _run(["iptables", "-w", "-P", "FORWARD", "ACCEPT"])  # Docker sets it to DROP, if it has started here before.
-    ours = "10.77.0.0/16"
-    _rule("nat", "POSTROUTING", "-s", ours, "!", "-d", ours, "-j", "MASQUERADE")
-    _rule("filter", "FORWARD", "-s", ours, "-d", ours, "-j", "DROP")
+    _rule("nat", "POSTROUTING", "-s", "10.77.0.0/16", "!", "-o", "mc+", "-j", "MASQUERADE")
+    _rule("filter", "FORWARD", "-i", "mc+", "-o", "mc+", "-j", "DROP")
 
 
 def _try_box() -> None:
     """Start the box of an empty view and end it, so that a machine where that fails is refused at once."""
     view = uuid.uuid4().hex
-    _make_view(view, {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "memory_mb": 64}, {})
+    shown = {"at": None, "folder": ".", "sees": None, "writes": None, "evidence": [], "reading": {}}
+    _make_view(view, {**shown, "memory_mb": 64, "privileged": False})
     _start(view, 1)
     close(view)
 
@@ -141,188 +168,192 @@ def _rule(table: str, chain: str, *rule: str) -> None:
 
 def name_safe() -> dict[str, Any]:
     """Call this before each save. What it returns is what a machine made from the save will have."""
-    folders = _ids(FILES)
-    _run(["sync", "--file-system", TOP])
-    store(SAFE, folders)
-    _run(["sync", SAFE, TOP])
-    return {"folders": folders}
+    with _locked("safe"):  # Whoever asks again waits, so that the last list is the longest.
+        commits = MC.commits()
+        _run(["sync", "--file-system", TOP])
+        _store(SAFE, commits)
+        _run(["sync", SAFE, TOP])
+    return {"commits": commits}
 
 
 # Commits and contents
 
 
-def take(commits: Mapping[str, str], uploaded: str | None) -> dict[str, Any]:
-    """Take commits that were made elsewhere, and the folders of contents in the folder `uploaded` of `stage/`."""
-    stage = Path(STAGE, uploaded or "none")
-    folders = _ids(str(stage))
-    for commit in commits.values():
-        for file in from_json(json.loads(commit)["changed"]).values():
-            if file and file.place.partition("/")[0] in folders and content_of(stage / file.place).hash != file.hash:
-                raise Problem("lost", "a part of an upload got lost on its way")
-    for folder in folders:
-        MC.keep(stage / folder, folder)
+def take(commits: Mapping[str, str], blobs: Sequence[str], uploaded: str | None) -> dict[str, Any]:
+    """Take commits that were made elsewhere, as `Store.add` does. Those of their contents that are not here yet are in
+    `blobs`, or in the folder `uploaded` of `/mc/uploads`. Only one upload is on its way at a time."""
+    with MC.work() as work:
+        for number, content in enumerate(blobs):
+            (work / str(number)).write_bytes(base64.b64decode(content))
+        for path in [*_paths(str(work)), *(_paths(f"{UPLOADS}/{uploaded}") if uploaded else [])]:
+            MC.keep(Path(path), content_of(Path(path)).hash)
+    files = (file for commit in commits.values() for file in from_json(json.loads(commit)["changed"]).values())
+    if not all(MC.place(file.hash).exists() for file in files if file and file.link is None):
+        raise Problem("lost", "a part of an upload got lost on its way")
     for id, commit in commits.items():
         MC.add(id, commit)
+    if uploaded:
+        _discard(UPLOADS)  # Also what is left of others that broke off.
+        _sweep()
     return {}
 
 
-def pick(places: Sequence[str], folder: str) -> dict[str, Any]:
-    """Put these files, by their places, into a folder in `stage/`, to be downloaded."""
-    _discard(f"{STAGE}/{folder}")
-    MC.lay_out(Path(STAGE, folder), {place: Path(FILES, place) for place in places})
+def lacks(hashes: Sequence[str]) -> dict[str, Any]:
+    return {"hashes": [hash for hash in hashes if not MC.place(hash).exists()]}
+
+
+def contents(hashes: Sequence[str]) -> dict[str, Any]:
+    return {"contents": [base64.b64encode(MC.place(hash).read_bytes()).decode() for hash in hashes]}
+
+
+def lay_out(hashes: Sequence[str], folder: str) -> dict[str, Any]:
+    """The contents as files in a folder in `/mc/work`, to be downloaded. Whoever asks removes it with `discard`."""
+    path = _new_folder(folder)
+    for hash in hashes:
+        os.link(MC.place(hash), f"{path}/{hash}")
+    return {}
+
+
+def discard(folder: str) -> dict[str, Any]:
+    _discard(f"{WORK}/{folder}")
+    _sweep()
     return {}
 
 
 # Views
 
 
-def open_view(view: str, spec: Mapping[str, Any], reading: Mapping[str, Sequence[str]]) -> dict[str, Any]:
-    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder` and `memory_mb`. `reading` has a
-    commit and a folder of it for each name."""
+def open_view(view: str, spec: Mapping[str, Any]) -> dict[str, Any]:
+    """Open a view that `spec` describes: `at`, `sees`, `writes`, `evidence`, `folder`, `memory_mb`, `privileged`, and
+    `reading`, which has a commit and a folder of it for each name."""
     with _locked(view):
         if not os.path.exists(f"{VIEWS}/{view}"):
-            _make_view(view, spec, reading)
+            _make_view(view, spec)
     return {}
 
 
-def _make_view(view: str, spec: Mapping[str, Any], reading: Mapping[str, Sequence[str]]) -> None:
-    stage = _new_folder(view)
-    for folder in ("workspace", "system", *(f"reading/{name}" for name in reading)):
+def _make_view(view: str, spec: Mapping[str, Any]) -> None:
+    new, shown = _new_folder(view), f"{SHOWN}/{view}"
+    shutil.rmtree(shown, ignore_errors=True)  # Of a try that was cut off.
+    for folder in ("workspace", "system", *map(str, range(len(spec["reading"])))):
         for part in ("up", "all"):
-            os.makedirs(f"{stage}/{folder}/{part}")
-    for name, (commit, folder) in reading.items():
-        MC.lay_out(trees.inside(MC.tree(commit), folder), Path(f"{stage}/reading/{name}/files"))
+            os.makedirs(f"{new}/{folder}/{part}")
+    for number, (commit, folder) in enumerate(spec["reading"].values()):
+        _show(f"{shown}/{number}", {}, trees.inside(MC.tree(commit), folder))
     for hidden in filter(os.path.exists, HIDDEN):
-        os.makedirs(os.path.dirname(f"{stage}/system/up{hidden}"), exist_ok=True)
-        os.mknod(f"{stage}/system/up{hidden}", stat.S_IFCHR, 0)
+        os.makedirs(os.path.dirname(f"{new}/system/up{hidden}"), exist_ok=True)
+        os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
+    os.mkdir(f"{new}/docker")
     _new_network(view)
-    store(f"{stage}/view.json", {**spec, "reading": [*reading], "is_laid_out": False, "over": 0, "answers": {}})
-    os.rename(stage, f"{VIEWS}/{view}")
+    _store(f"{new}/view.json", {**spec, "is_laid_out": False, "shows": None, "over": 0, "answers": {}})
+    os.rename(new, f"{VIEWS}/{view}")
 
 
 def move(view: str, to: str, box: int) -> dict[str, Any]:
     """Show another commit from the next command on."""
     with _locked(view):
-        _end(view, box)
+        _end_turn(view, box)
         _finish_commit(view)
-        now = load(f"{VIEWS}/{view}/view.json")
-        store(f"{VIEWS}/{view}/view.json", {**now, "at": to, "is_laid_out": False})
+        now = _load(f"{VIEWS}/{view}/view.json")
+        _store(f"{VIEWS}/{view}/view.json", {**now, "at": to, "is_laid_out": False})
     return {}
 
 
 def close(view: str) -> dict[str, Any]:
     with _locked(view):
-        now = load(f"{VIEWS}/{view}/view.json")
+        now = _load(f"{VIEWS}/{view}/view.json")
         if now:
             _run([*CRUN, "delete", "--force", view])
             _end_network(view)
             _discard(f"{VIEWS}/{view}")
-            _sweep()
+            _sweep(f"{SHOWN}/{view}")
     return {}
 
 
 def commit(view: str, id: str, box: int, keys: Sequence[str]) -> dict[str, Any]:
-    """End the turn, which ran in `box`, and make the commit `id` of what is kept of it."""
+    """End the turn, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
+    `Store.add` takes it, if something was kept."""
     with _locked(view):
-        now = load(f"{VIEWS}/{view}/view.json")
+        now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
-            _end(view, box)
+            _end_turn(view, box)
             _finish_commit(view)
-            now = load(f"{VIEWS}/{view}/view.json")
+            now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
             _decide(view, now, id, keys)
             _finish_commit(view)
-            now = load(f"{VIEWS}/{view}/view.json")
-        return now["answers"][id]
+            now = _load(f"{VIEWS}/{view}/view.json")
+        done = now["answers"][id]
+    return {"done": done, "made": MC.commit(id) if done["commit"] == id else None}
 
 
 def _decide(view: str, now: Mapping[str, Any], id: str, keys: Sequence[str]) -> None:
     """Sort what the turn left, and write down what becomes of it. Until that is written, nothing is changed that a
     second try would not find as it was."""
-    up = f"{VIEWS}/{view}/workspace/up"
+    up, writes = f"{VIEWS}/{view}/workspace/up", _patterns(now["writes"])
     before = trees.inside(MC.tree(now["at"]), now["folder"])
     shown = _shown(before, now)
-    for _path, entry in _walk(up):  # What OverlayFS has noted there, and who had the file, is of no use in a commit.
-        if entry.is_file(follow_symlinks=False):
-            _forget_attributes(entry.path)
-            os.chown(entry.path, 0, 0)
-    files = MC.take_in(Path(up), Secrets.of(keys), id)
-    others, gone = _others(up, shown)
-    left = {**{name: file for name, file in shown.items() if name not in gone}, **files}
-    turn = trees.sort_turn(before, shown, _patterns(now["writes"]), left, others)
+    made, others, gone = _changes(up, shown)
+    kept = {name for name in made if covers(writes, name)}
+    left = {name: file for name, file in shown.items() if name not in gone}
+    for name in made - kept:  # Of what only this view has, nobody needs to know the content.
+        left[name] = File(name, *(content_of(Path(up, name)) if name in shown else (0, "")))
+    left.update(MC.take_in(Path(up), Secrets.of(keys), sorted(kept)))
+    turn = trees.sort_turn(before, shown, writes, left, others)
     changed = trees.difference(before, turn.files)
-    new = {name: file for name, file in changed.items() if file}
-    MC.lay_out(
-        _new_folder(id) / "new", {name: Path(up, name) if file.link is None else file for name, file in new.items()}
-    )
-    answer = {
-        "commit": id if changed else now["at"],
-        "changed": as_json({**changed, **trees.placed(id, new)}),
-        "put_back": _names(turn.put_back),
-        "left_out": _names(turn.left_out),
-    }
-    store(f"{VIEWS}/{view}/decision.json", {"id": id, "answer": answer, "beside": [*turn.left_out]})
+    if changed:
+        MC.make(id, now["at"], trees.under(now["folder"], changed))
+    kinds = trees.kinds_of({*changed}, before, turn.files) | {"put_back": turn.put_back, "left_out": turn.left_out}
+    done = asdict(trees.committed(id if changed else now["at"], kinds))
+    _store(f"{VIEWS}/{view}/decision.json", {"id": id, "done": done, "beside": [*turn.left_out]})
 
 
 def _finish_commit(view: str) -> None:
     """Do what the last `_decide` wrote down, if that has not been done to its end."""
     path = f"{VIEWS}/{view}"
-    decision = load(f"{path}/decision.json")
+    decision = _load(f"{path}/decision.json")
     if not decision:
         return
-    id, answer = decision["id"], decision["answer"]
-    now = load(f"{path}/view.json")
+    id, done = decision["id"], decision["done"]
+    now = _load(f"{path}/view.json")
     if id not in now["answers"]:  # Else it was killed after that, and what is there now is of a later turn.
-        if answer["commit"] == id and not MC.has(id):
-            MC.keep(Path(STAGE, id, "new"), id)
-            MC.make(id, now["at"], trees.under(now["folder"], from_json(answer["changed"])))
         _leave_only(f"{path}/workspace/up", decision["beside"])
-        store(f"{path}/view.json", {**now, "at": answer["commit"], "is_laid_out": False, "answers": {id: answer}})
+        now = {**now, "at": done["commit"], "is_laid_out": False, "answers": {id: done}}
+        _store(f"{path}/view.json", now)
     os.unlink(f"{path}/decision.json")
-    _discard(f"{STAGE}/{id}")
     _sweep()
 
 
-def _others(up: str, shown: Tree) -> tuple[list[str], set[str]]:
-    """What a turn made that is no file, folder or link, such as pipes, and which of the files that were `shown` are not
-    there any more or have something else in their place."""
+def _changes(folder: str, shown: Collection[str]) -> tuple[set[str], list[str], set[str]]:
+    """What a turn did, from what it changed: the files and links that it wrote, what else it made that no commit can
+    have, such as pipes, and which files are not there any more of those that were `shown`."""
+    files, covering = set[str](), set[str]()
     others: list[str] = []
-    names, gone = sorted(shown), set[str]()
-    for name, entry in _walk(up):
+    for name, entry in _walk(folder) if os.path.isdir(folder) else ():
         status = entry.stat(follow_symlinks=False)
-        is_removed = stat.S_ISCHR(status.st_mode) and status.st_rdev == 0
         if stat.S_ISDIR(status.st_mode):
-            if name not in shown and not _is_opaque(entry.path):
-                continue
-        elif not (is_removed or stat.S_ISREG(status.st_mode) or stat.S_ISLNK(status.st_mode)):
+            if name in shown or _is_opaque(entry.path):
+                covering.add(name)
+            if _is_too_deep(entry):
+                others.append(name)
+            continue
+        covering.add(name)
+        if stat.S_ISREG(status.st_mode) or stat.S_ISLNK(status.st_mode):
+            files.add(name)
+        elif not (stat.S_ISCHR(status.st_mode) and status.st_rdev == 0):
             others.append(name)
-        gone.add(name)
-        start = bisect.bisect_left(names, f"{name}/")
-        gone.update(itertools.takewhile(lambda below, top=f"{name}/": below.startswith(top), names[start:]))
-    return others, gone
+    gone = {name for name in shown if name in covering or any(way in covering for way in trees.around(name))}
+    return files, others, gone
 
 
-def _shown(files: Tree, now: Mapping[str, Any]) -> dict[str, File]:
-    return trees.shown_by(files, _patterns(now["sees"]), _patterns(now["writes"]), now["evidence"])
-
-
-def _patterns(given: Sequence[str] | None) -> tuple[str, ...] | None:
-    return None if given is None else tuple(given)
-
-
-def _beside(up: str) -> dict[str, File]:
-    """What a view has beside its commit, whatever it is."""
-    there = _walk(up) if os.path.isdir(up) else ()
-    return {name: File(name, 0, "") for name, entry in there if not entry.is_dir(follow_symlinks=False)}
-
-
-def _leave_only(folder: str, names: Collection[str]) -> None:
+def _leave_only(folder: str, names: Sequence[str]) -> None:
     """Remove everything from what a view changed, but not these files and the folders on the way to them."""
     if not names:
         _discard(folder)
         os.makedirs(folder, exist_ok=True)
         return
-    staying, folders = set(names), trees.folders_of(names)
+    staying = set(names)
+    folders = staying | trees.folders_of(names)
     for name, entry in _walk(folder, folders):
         if entry.is_dir(follow_symlinks=False):
             if name not in folders:
@@ -335,6 +366,14 @@ def _leave_only(folder: str, names: Collection[str]) -> None:
             _forget_attributes(entry.path)
 
 
+def _shown(files: Tree, now: Mapping[str, Any]) -> dict[str, File]:
+    return trees.shown_by(files, _patterns(now["sees"]), _patterns(now["writes"]), now["evidence"])
+
+
+def _patterns(given: Sequence[str] | None) -> tuple[str, ...] | None:
+    return None if given is None else tuple(given)
+
+
 # The box of a turn
 
 
@@ -343,14 +382,15 @@ def run(view: str, box: int, cwd: str, env: Mapping[str, str], timeout_s: float 
     command in one starts it, and it ends when `commit`, `move` or `stop` says so, or when a command takes too long. It
     never starts again, so a command that comes late does nothing."""
     with _locked(view):
-        now = load(f"{VIEWS}/{view}/view.json")
+        now = _load(f"{VIEWS}/{view}/view.json")
         if not now or box <= now["over"]:
             raise Problem("over", "its box has ended")
         if box > now["over"] + 1 or not _is_running(view):
             _start(view, box)
     process = os.memfd_create("process")  # The variables may be secret. So they are on no disk and in no list.
     with open(process, "w", closefd=False) as file:
-        json.dump(_process(["bash", "-c", COMMAND], cwd, {"HOME": "/root", **os.environ, **env}), file)
+        variables = {"HOME": "/root", **os.environ, **env}
+        json.dump(_process(["bash", "-c", COMMAND], cwd, variables, now["privileged"]), file)
     joined = subprocess.Popen([*CRUN, "exec", f"--process=/proc/self/fd/{process}", view], pass_fds=[process])
     waiting = select.poll()
     waiting.register(os.pidfd_open(joined.pid), select.POLLIN)
@@ -370,10 +410,17 @@ def stop(view: str, box: int) -> dict[str, Any]:
 
 
 def _end(view: str, box: int) -> None:
-    now = load(f"{VIEWS}/{view}/view.json")
+    now = _load(f"{VIEWS}/{view}/view.json")
     if now and box > now["over"]:
         _run([*CRUN, "delete", "--force", view])
-        store(f"{VIEWS}/{view}/view.json", {**now, "over": box})
+        _store(f"{VIEWS}/{view}/view.json", {**now, "over": box})
+
+
+def _end_turn(view: str, box: int) -> None:
+    """As `_end`, but not for a question that was asked again and comes after a later turn."""
+    _end(view, box)
+    if box < _load(f"{VIEWS}/{view}/view.json")["over"]:
+        raise Problem("over", "its turn has ended")
 
 
 def _is_running(view: str) -> bool:
@@ -385,48 +432,68 @@ def _start(view: str, box: int) -> None:
     """Start a box that shows the view, with what its turn has changed so far."""
     path = f"{VIEWS}/{view}"
     _run([*CRUN, "delete", "--force", view])  # The one before, or what is left of this one if it ended by itself.
-    now = load(f"{path}/view.json")
+    now = _load(f"{path}/view.json")
     if not now["is_laid_out"]:
         _lay_out(view, now)
-    store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True})
-    shown = ["workspace", *(f"reading/{name}" for name in now["reading"])]
+    _store(f"{path}/view.json", {**now, "over": box - 1, "is_laid_out": True, "shows": now["at"]})
+    shown = {"/workspace": "workspace", **{f"/reading/{name}": str(n) for n, name in enumerate(now["reading"])}}
     commands = [
-        _overlay(f"{path}/system", "/"),
-        *(_overlay(f"{path}/{name}", f"{path}/{name}/files") for name in shown),
+        _overlay(f"{path}/system", "lowerdir=/"),
+        *(
+            _overlay(f"{path}/{folder}", f"lowerdir+={SHOWN}/{view}/{folder},datadir+={DATA}")
+            for folder in shown.values()
+        ),
     ]
     commands += [[*CRUN, "run", "--detach", f"--bundle={path}", view]]
+    folders = {place: f"{path}/{folder}/all" for place, folder in shown.items()}
+    if now["privileged"]:
+        folders["/var/lib/docker"] = f"{path}/docker"  # Docker's own layers cannot be on top of an overlay.
+        for name in "docker", "docker.pid":  # With what is left there, Docker thinks that it still runs.
+            _discard(f"{path}/system/up/run/{name}")
     with open(f"{path}/config.json", "w") as file:
-        json.dump(_config(view, now, {f"/{name}": f"{path}/{name}/all" for name in shown}), file)
+        json.dump(_config(view, now, folders), file)
     # The mounts are in a mount namespace that only the box has, so they end with it.
     _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
+    if now["privileged"]:
+        _allow_groups(view)
+
+
+def _allow_groups(view: str) -> None:
+    """Let a box make control groups in its own, as Docker does. For that, no process may be directly in that one."""
+    commands = """\
+cd "$1"; mkdir first
+while read -r process < cgroup.procs; do echo "$process" > first/cgroup.procs || true; done
+sed 's/^/+/; s/ / +/g' cgroup.controllers > cgroup.subtree_control"""
+    _run(["bash", "-ec", commands, "bash", f"/sys/fs/cgroup/mc/{view}"])
 
 
 def _overlay(place: str, files: str) -> list[str]:
-    """How to mount the folder `files` at `all` in the folder `place`. What is changed goes to `up` there."""
+    """How to mount `files` at `all` in the folder `place`. What is changed goes to `up` there."""
     shutil.rmtree(f"{place}/work", ignore_errors=True)
     os.mkdir(f"{place}/work")
     # No feature that would leave something else than files in `up`. Nothing has to be on the disk before a save, so a
     # program that waits for the disk need not.
     options = "redirect_dir=off,metacopy=off,index=off,volatile"
-    options += f",lowerdir={files},upperdir={place}/up,workdir={place}/work"
+    options += f",{files},upperdir={place}/up,workdir={place}/work"
     return ["mount", "-t", "overlay", "-o", options, "overlay", f"{place}/all"]
 
 
 def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict[str, Any]:
     """What `crun` has to know about a box, in the words of the Open Container Initiative. Beside its files, a view has
-    what a container of Docker has."""
-    quiet = ["nosuid", "noexec", "nodev"]
+    what a container of Docker has, also with `--privileged`."""
+    quiet, is_free = ["nosuid", "noexec", "nodev"], now["privileged"]
+    of_system = quiet if is_free else [*quiet, "ro"]
     mounts = [
         ("/proc", "proc", quiet),
         ("/dev", "tmpfs", ["nosuid", "mode=755"]),
         ("/dev/pts", "devpts", ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"]),
-        ("/dev/shm", "tmpfs", ["nosuid", "nodev", "mode=1777"]),
-        ("/sys", "sysfs", [*quiet, "ro"]),
-        ("/sys/fs/cgroup", "cgroup", [*quiet, "ro"]),
+        ("/dev/shm", "tmpfs", ["nosuid", "nodev", "mode=1777", f"size={now['memory_mb'] // 2}m"]),
+        ("/sys", "sysfs", of_system),
+        ("/sys/fs/cgroup", "cgroup", of_system),
     ]
-    # It waits for whatever loses its parent, and Linux lets nothing in the box kill it.
+    # It waits for whatever loses its parent. Linux lets nothing in the box kill it, but its child.
     first = {
-        **_process(["bash", "-c", "sleep infinity & wait"], "/", {"PATH": os.environ["PATH"]}),
+        **_process(["bash", "-c", "while :; do sleep infinity & wait; done"], "/", {"PATH": os.environ["PATH"]}, False),
         "oomScoreAdj": -999,
     }
     return {
@@ -447,16 +514,17 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
             "resources": {
                 "memory": {"limit": now["memory_mb"] << 20},
                 "pids": {"limit": MOST_PROCESSES},
-                "devices": [{"allow": False, "access": "rwm"}],
+                "devices": [{"allow": is_free, "access": "rwm"}],
             },
-            "maskedPaths": ["/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"],
-            "readonlyPaths": ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"],
+            "seccomp": None if is_free else REFUSED,
+            "maskedPaths": [] if is_free else MASKED,
+            "readonlyPaths": [] if is_free else READ_ONLY,
         },
     }
 
 
-def _process(command: Sequence[str], cwd: str, env: Mapping[str, str]) -> dict[str, Any]:
-    rights = [f"CAP_{right}" for right in RIGHTS.split()]
+def _process(command: Sequence[str], cwd: str, env: Mapping[str, str], privileged: bool) -> dict[str, Any]:
+    rights = [f"CAP_{right}" for right in (ALL_RIGHTS if privileged else RIGHTS).split()]
     return {
         "args": command,
         "cwd": cwd,
@@ -468,13 +536,52 @@ def _process(command: Sequence[str], cwd: str, env: Mapping[str, str]) -> dict[s
 
 
 def _lay_out(view: str, now: Mapping[str, Any]) -> None:
-    """Put what a view shows of its commit under its workspace. What earlier turns left beside the commit gives way."""
-    workspace = f"{VIEWS}/{view}/workspace"
-    shown = _shown(trees.inside(MC.tree(now["at"]), now["folder"]), now)
-    _leave_only(f"{workspace}/up", trees.beside_of(shown, _beside(f"{workspace}/up")))
-    _discard(f"{workspace}/files")
-    _sweep()
-    MC.lay_out(shown, Path(f"{workspace}/files"))
+    """Let a view show its commit in its workspace. What earlier turns left beside the commit gives way."""
+    path, folder = f"{VIEWS}/{view}", f"{SHOWN}/{view}/workspace"
+    old, new = (_shown(trees.inside(MC.tree(at), now["folder"]), now) for at in (now["shows"], now["at"]))
+    _make_room(f"{path}/workspace/up", new, trees.folders_of(new))
+    _store(f"{path}/view.json", {**now, "shows": None})  # Until this has come to its end.
+    if not now["shows"]:
+        shutil.rmtree(folder, ignore_errors=True)
+    _show(folder, old, new)
+
+
+def _show(folder: str, old: Tree, new: Tree) -> None:
+    """Change a folder that shows the files `old` so that it shows the files `new`.
+
+    For OverlayFS, these files belong to a layer above `/mc/data`, and have only what is not the content. That is where
+    the attribute `redirect` leads, and `metacopy` says so."""
+    os.makedirs(folder, exist_ok=True)
+    stays = {name for name in old.keys() & new.keys() if (old[name], old[name].time) == (new[name], new[name].time)}
+    for name in old.keys() - stays:
+        os.unlink(f"{folder}/{name}")
+    folders, needed = trees.folders_of(old), trees.folders_of(new)
+    for name in sorted(folders - needed, reverse=True):
+        os.rmdir(f"{folder}/{name}")
+    for name in sorted(needed - folders):
+        os.mkdir(f"{folder}/{name}")
+    for name in sorted(new.keys() - stays):
+        file = new[name]
+        if file.link is not None:
+            os.symlink(file.link, f"{folder}/{name}")
+        else:
+            mode = 0o755 if file.executable else 0o644
+            made = os.open(f"{folder}/{name}", os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+            os.ftruncate(made, file.size)
+            os.setxattr(made, "trusted.overlay.metacopy", b"")
+            os.setxattr(made, "trusted.overlay.redirect", os.fsencode(f"/{MC.place(file.hash).name}"))
+            os.close(made)
+        os.utime(f"{folder}/{name}", ns=(file.time, file.time), follow_symlinks=False)
+
+
+def _make_room(folder: str, shown: Collection[str], folders: Collection[str]) -> None:
+    """Remove what is where the commit has a file that the view shows, or needs a folder."""
+    if os.path.isdir(folder):
+        for name, entry in _walk(folder, folders):
+            if name in shown and entry.is_dir(follow_symlinks=False):
+                _discard(entry.path)
+            elif name in shown or (name in folders and not entry.is_dir(follow_symlinks=False)):
+                os.unlink(entry.path)
 
 
 def _new_network(view: str) -> None:
@@ -512,6 +619,11 @@ def _end_network(view: str) -> None:
 # Small things
 
 
+def _is_too_deep(folder: os.DirEntry[str]) -> bool:
+    """Linux opens nothing by a name of more than 4,096 bytes, and some places are longer than this one."""
+    return len(os.fsencode(folder.path)) > 3800
+
+
 def _walk(folder: str, only: Collection[str] | None = None) -> Iterator[tuple[str, os.DirEntry[str]]]:
     """Everything below a folder by name, without following a link. With `only`, it looks into no other folders."""
     waiting = [""]
@@ -523,13 +635,8 @@ def _walk(folder: str, only: Collection[str] | None = None) -> Iterator[tuple[st
             name = top + entry.name
             is_folder = entry.is_dir(follow_symlinks=False)
             yield name, entry
-            if is_folder and (only is None or name in only) and os.path.isdir(entry.path):
+            if is_folder and (only is None or name in only) and not _is_too_deep(entry):
                 waiting.append(f"{name}/")
-
-
-def _names(names: Collection[str]) -> dict[str, Any]:
-    told = trees.names_of(names)
-    return {"count": told.count, "first": told.first}
 
 
 def _forget_attributes(path: str) -> None:
@@ -541,15 +648,15 @@ def _is_opaque(folder: str) -> bool:
     return OPAQUE in os.listxattr(folder) and os.getxattr(folder, OPAQUE) == b"y"
 
 
-def _ids(folder: str) -> list[str]:
-    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+def _paths(folder: str) -> list[str]:
+    return [entry.path for entry in os.scandir(folder)] if os.path.isdir(folder) else []
 
 
-def _new_folder(name: str) -> Path:
+def _new_folder(name: str) -> str:
     """An empty folder in which something is made. A try that was cut off may have left one."""
-    path = Path(STAGE, name)
-    _discard(str(path))
-    path.mkdir()
+    path = f"{WORK}/{name}"
+    _discard(path)
+    os.mkdir(path)
     return path
 
 
@@ -560,9 +667,9 @@ def _discard(path: str) -> None:
         os.rename(path, f"{TRASH}/{uuid.uuid4().hex}")
 
 
-def _sweep() -> None:
-    """Delete what was discarded, and do not wait for that."""
-    old = [f"{TRASH}/{name}" for name in os.listdir(TRASH)]
+def _sweep(*folders: str) -> None:
+    """Delete these folders and what was discarded, and do not wait for that."""
+    old = [*folders, *_paths(TRASH)]
     if old:
         nothing = subprocess.DEVNULL
         subprocess.Popen(
@@ -580,7 +687,18 @@ def _locked(name: str) -> Iterator[None]:
         yield
 
 
-def load(path: str) -> Any:
+def _about_disk() -> str:
+    """Why nothing more fits, for a person, with the largest file or folder that an agent made."""
+    du = subprocess.run(["du", "-xka0", "--max-depth=5", TOP], capture_output=True, check=False)
+    made = [(int(size), name) for size, name in re.findall(rb"(\d+)\t[^\0]*/up/([^/\0]+)\0", du.stdout)]
+    files = itertools.chain(*(MC.read(id)[1].values() for id in MC.commits()))
+    made += [(file.size >> 10, os.fsencode(file.name)) for file in files if file]
+    size, name = max(made, default=(0, b""))
+    total = shutil.disk_usage(TOP).total
+    return f"its disk of {total / 1e9:.1f} GB is full, and {os.fsdecode(name)!r} has {size * 1024 / 1e9:.1f} GB of that"
+
+
+def _load(path: str) -> Any:
     try:
         with open(path, "rb") as file:
             return json.load(file)
@@ -588,10 +706,11 @@ def load(path: str) -> Any:
         return None
 
 
-def store(path: str, value: Any) -> None:
-    with open(f"{path}.new", "w") as file:
+def _store(path: str, value: Any) -> None:
+    new = f"{WORK}/{uuid.uuid4().hex}"
+    with open(new, "w") as file:
         json.dump(value, file)
-    os.replace(f"{path}.new", path)
+    os.replace(new, path)
 
 
 def _run(command: Sequence[str]) -> None:
@@ -604,21 +723,24 @@ def _run(command: Sequence[str]) -> None:
             raise RuntimeError(f"{' '.join(command[:4])}: {said.read()[-2000:]}")
 
 
-OPERATIONS = {each.__name__: each for each in (prepare, name_safe, take, pick, open_view, move, close, stop, commit)}
+OPERATIONS = {
+    each.__name__: each
+    for each in (
+        *(prepare, name_safe, take, lacks, contents, lay_out, discard),
+        *(open_view, move, close, stop, commit),
+    )
+}
 
 
 def main() -> None:
-    """The request is JSON, after a line with its length and hash."""
+    """The request is JSON, after a line with its length."""
     os.umask(0o022)
     line = b""
     while not line.endswith(b"\n"):
         line += os.read(0, 1) or sys.exit("no request came")
-    length, hash = line.decode().split()
     given = b""
-    while len(given) < int(length):
-        given += os.read(0, int(length) - len(given)) or sys.exit("a part of the request got lost")
-    if hashlib.sha256(given).hexdigest() != hash:
-        sys.exit("a part of the request got lost")
+    while len(given) < int(line):
+        given += os.read(0, int(line) - len(given)) or sys.exit("a part of the request got lost")
     request = json.loads(given)
     operation = request.pop("do")
     if operation == "run":
@@ -631,10 +753,13 @@ def main() -> None:
         os.write(2, f"{mark}{json.dumps(end)}{mark}".encode())
         return
     try:
+        if new := request.pop("new", None):
+            take(**new)
         answer = OPERATIONS[operation](**request)
     except Problem as problem:
         answer = {"problem": problem.kind, "text": str(problem)}
     except Exception:
-        answer = {"problem": "bug", "text": traceback.format_exc()}
-    text = json.dumps(answer)
-    print(hashlib.sha256(text.encode()).hexdigest(), text, end="")
+        text = traceback.format_exc()
+        is_full = os.strerror(errno.ENOSPC) in text
+        answer = {"problem": "full", "text": _about_disk()} if is_full else {"problem": "bug", "text": text}
+    print(json.dumps(answer))
