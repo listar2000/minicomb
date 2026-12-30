@@ -723,3 +723,21 @@ async def test_half_an_emoji_as_models_write_it_is_a_file_problem(start, use):
     with pytest.raises(FileProblem) as told:
         await use(ws)
     str(told.value).encode()
+
+
+async def test_a_copy_for_python_has_a_link_that_leads_to_the_workspace_itself(start):
+    ws = await start({"index.js": "x", "node_modules/birds": Path("..")})  # As npm makes it.
+    assert await ws.read("node_modules/birds/index.js") == "x"
+    folder = await ws.fetch()
+    assert (folder / "node_modules/birds/index.js").exists()
+    assert not (await ws.at("node_modules").fetch() / "birds").is_symlink(), "it leads out of what is copied"
+
+
+async def test_what_cannot_land_is_not_blamed_on_a_call_that_never_was(start):
+    ws = await start({"x": "a file"})
+    mine = await line.branch(ws)
+    await mine.remove("x")
+    await mine.write("x/page.md", "Page.")
+    with pytest.raises(WorkspaceBusy) as busy:
+        await line.land(mine, ws, only=("x/**",))
+    assert "another call" not in str(busy.value)

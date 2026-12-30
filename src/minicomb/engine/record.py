@@ -251,7 +251,8 @@ class SavedCall:
     """Whether `--again rejected` makes it again."""
     base: CommitId | None = None
     end: CommitId | None = None
-    """What it changed lies between these two. Both are None if it changed nothing."""
+    """What it changed lies between these two. Both are None if it changed nothing. Of what a call left that raised a
+    `Reject`, only the pipeline's own step has them, for the files of the item."""
     versions: Sequence[CommitId] = ()
     """The commits that `result` names."""
     turns: Sequence[Turn] = ()
