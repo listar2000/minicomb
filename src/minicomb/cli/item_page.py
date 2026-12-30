@@ -19,7 +19,9 @@ from minicomb.cli.text import (
     cut,
     duration,
     flow,
+    in_columns,
     in_short,
+    inner_step,
     is_json,
     listed,
     many,
@@ -31,20 +33,29 @@ from minicomb.cli.text import (
     without_setting_up,
     wrap,
 )
+from minicomb.cli.version_page import files_in_short, version_lines
 from minicomb.engine.events import ItemState
-from minicomb.engine.parts import Part, Turn
+from minicomb.engine.parts import ItemVersion, Part, Turn
 from minicomb.engine.shortfall import Shortfall
 
 
 def item_page(
-    item: ItemState, parts: Sequence[Part], now: float, width: int, *, lines: int | None = None
+    item: ItemState,
+    parts: Sequence[Part],
+    now: float,
+    width: int,
+    *,
+    versions: Sequence[ItemVersion] = (),
+    lines: int | None = None,
 ) -> list[Text]:
-    """What happened to an item, in what order, and what the last checks found, with each problem whole or cut after so
-    many `lines`, without what was asked for."""
+    """What happened to an item, in what order, the versions of its files, and what the last checks found, with each
+    problem whole or cut after so many `lines`, without what was asked for."""
     page = [*_head(item, now, width), Text()]
     if parts:
         names, *rows = _rows(parts, now, width)
         page += [*names, *(line for row in rows for line in row), Text()]
+    if versions:
+        page += [*version_lines(versions, width), Text()]
     if item.problems:
         if needed := needed_in_all(item):
             page += [*(Text(line) for line in paragraphs(needed, width)), Text()]
@@ -127,7 +138,7 @@ def _row(part: Part, now: float) -> list[Text]:
     return [
         Text(*_mark(part)),
         Text(str(part.number) if part.number else "", "bold"),
-        Text(_step(part)),
+        Text(clean(inner_step(part.step))),
         Text(clean(part.agent)) if part.agent or not part.number else Text("checks", "dim"),
         Text(f"{part.attempt}/{part.attempts}" if part.attempt else ""),
         Text(duration((part.ended_at or now) - part.started_at)),
@@ -138,12 +149,6 @@ def _row(part: Part, now: float) -> list[Text]:
 
 def _mark(part: Part) -> tuple[str, str]:
     return MARKS["waiting" if part.status == "stopped" else part.status]
-
-
-def _step(part: Part) -> str:
-    """Without the pipeline's own step, which is around all of them."""
-    outer, _, inner = part.step.partition("/")
-    return clean(inner or outer)
 
 
 def _found(part: Part) -> Text:
@@ -183,7 +188,13 @@ def part_page(item: ItemState, part: Part, now: float, width: int) -> list[Text]
     mark, style = _mark(part)
     attempt = f"attempt {part.attempt} of {part.attempts}" if part.attempt else ""
     found = many(len(part.problems), "problem") if part.problems else "passed" if part.passed else part.outcome
-    title = [f"row {part.number}", _step(part), attempt, duration((part.ended_at or now) - part.started_at), cost(part)]
+    title = [
+        f"row {part.number}",
+        clean(inner_step(part.step)),
+        attempt,
+        duration((part.ended_at or now) - part.started_at),
+        cost(part),
+    ]
     name = Text.assemble((mark, style), " ", (clean(item.id), "bold"))
     page = flow([name, *filter(None, [Text(found, style), *map(Text, title)])], width)
     page.append(Text())
@@ -211,16 +222,18 @@ def _turn(turn: Turn, now: float, width: int, *, is_verdict: bool = False) -> li
     if turn.trials:
         lines.append(Text(f"  {_trials(turn.trials)}"))
     lines += _did(turn, now, width, is_verdict=is_verdict)
-    for kind, told in _FILES.items():
+    if turn.files and turn.files["changed"]["count"]:
+        lines += in_columns((Text("  files", "dim"), files_in_short(turn.files, 20)), width=width)
+    for kind in ("put_back", "left_out"):
         if turn.files and turn.files[kind]["count"]:
-            lines += [Text(f"  {line}", "dim") for line in wrap(f"{told}: {listed(turn.files[kind], 20)}", width - 2)]
+            told = f"{_FILES[kind]}: {listed(turn.files[kind], 20)}"
+            lines += [Text(f"  {line}", "dim") for line in wrap(told, width - 2)]
     if turn.error:
         lines += [Text(f"  ! {line}", MARKS["failed"][1]) for line in paragraphs(turn.error, width - 4)]
     return lines
 
 
 _FILES = {
-    "changed": "changed",
     "put_back": "put back, because its `writes` does not cover it",
     "left_out": "not kept, because its `writes` does not cover it",
 }

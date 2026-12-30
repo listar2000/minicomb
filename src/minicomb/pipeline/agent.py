@@ -8,7 +8,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -320,8 +320,9 @@ class _OpenAgent:
         async def turn() -> _Reply:
             try:
                 told = await self._whole(message, schema, found, view)
-                if (before := _together(broken)).changed.count:
-                    told = "\n\n".join(filter(None, [_BROKE_OFF, told, _in_vain(before, self._writes, self._not_kept)]))
+                if any(done.changed.count for done in broken):
+                    in_vain = _in_vain(_after(broken), self._writes, self._not_kept)
+                    told = "\n\n".join(filter(None, [_BROKE_OFF, told, in_vain]))
                 return await self._try(told, view, mine, shown)
             except TransientError:
                 broken.append(await view.pause())
@@ -332,7 +333,7 @@ class _OpenAgent:
             reply = await retrying(turn)
             shown.unfinished = reply.unfinished
             kept = await view.keep()
-            emit_commit(_together([*broken, kept]))
+            emit_commit(_after([*broken, kept]))
         if self._writes != ():  # Otherwise it knows already that nothing is kept.
             self._news = _in_vain(kept, self._writes, self._not_kept)
             self._not_kept = kept.left_out
@@ -524,16 +525,18 @@ def _in_vain(turn: Committed, writes: Patterns, known: Names) -> str:
     return "\n\n".join(told)
 
 
-def _together(tries: Sequence[Committed]) -> Committed:
-    """What became of all tries of a turn. A name may be in several, so the counts are the least that they can be."""
+def _after(tries: Sequence[Committed]) -> Committed:
+    """The last try of a turn, with what was put back and what was not kept in all of them. A name may be in several,
+    so the counts are the least that they can be."""
 
     def all_of(names: Iterable[Names]) -> Names:
         first = sorted({name for some in names for name in some.first})
         return Names(max([len(first), *(some.count for some in names)]), tuple(first[:100]))
 
-    return Committed(
-        tries[-1].commit if tries else "",
-        *(all_of([getattr(done, kind) for done in tries]) for kind in ("changed", "put_back", "left_out")),
+    return replace(
+        tries[-1],
+        put_back=all_of([done.put_back for done in tries]),
+        left_out=all_of([done.left_out for done in tries]),
     )
 
 
