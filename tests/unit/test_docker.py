@@ -103,7 +103,7 @@ async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker,
     assert len(list(images.iterdir())) == 2
     await first.stop()
     assert len(list(images.iterdir())) == 1
-    await second.stop()
+    await DockerProvider().stop(second.id)  # As when a run goes on that was killed.
     assert not list(images.iterdir())
 
 
@@ -177,7 +177,7 @@ async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
     docker(f"echo $1 >> '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
     with pytest.raises(MinicombError, match="no bash"):
         await DockerProvider().create(SandboxSpec(image="nest"))
-    assert (tmp_path / "calls").read_text().split() == ["image", "run", "exec", "rm"]
+    assert (tmp_path / "calls").read_text().split() == ["image", "run", "exec", "rm", "image"]
 
 
 async def test_docker_ends_and_removes_a_container_without_minicomb(docker, tmp_path):

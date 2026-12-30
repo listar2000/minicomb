@@ -144,7 +144,6 @@ class DockerProvider:
         return sandbox
 
     async def stop(self, id: str) -> None:
-        """The images that were built for the sandbox may stay."""
         await to_the_end(_remove(id))
 
     async def forget(self, saved: str) -> None:
@@ -246,16 +245,7 @@ class DockerSandbox:
             return await _docker("restart", "-t", "0", self._name)
 
     async def stop(self) -> None:
-        await to_the_end(self._remove())
-
-    async def _remove(self) -> None:
-        await _remove(self._name)
-        # Only the names go while another sandbox has the same image, because that has a name of its own for it.
-        built = [self._name] if self._spec.build else []
-        if self._spec.setup:
-            built.append(self._name + SET_UP)
-        if built:
-            await _docker("image", "rm", *built)
+        await to_the_end(_remove(self._name))
 
     async def _check(self, result: ExecResult) -> None:
         """Raise when a part of a copy failed."""
@@ -273,10 +263,13 @@ class DockerSandbox:
 
 
 async def _remove(name: str) -> None:
+    """Remove a container, and the images that were built for it."""
     removed = await _docker("rm", "--force", "--volumes", name)
     said = removed.stderr.lower()
     if removed.exit_code and "no such container" not in said and "already in progress" not in said:
         raise _error(_said(removed))
+    # Fails for those that were never built. While another sandbox has the same image, only these names of it go.
+    await _docker("image", "rm", name, name + SET_UP)
 
 
 def _variables(env: Mapping[str, str]) -> dict[str, str]:
