@@ -104,17 +104,17 @@ async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tm
     (tmp_path / "large").write_bytes(bytes(5_000_000))
     ws = await start({"a": "1", "b": "2"})
     made = ws.line.item.history.made
-    first = await line.commit_of(ws)
+    first = line.commit_of(ws)
     await ws.write("a", "3")
     await ws.write("c", "4")
     await ws.write("d", "5")
     await ws.remove(["b", "d"])
     assert made == [], "until somebody needs the commit, there is none"
 
-    second = await line.commit_of(ws)
+    second = line.commit_of(ws)
     await ws.copy(tmp_path / "large")
-    third = await line.commit_of(ws)
-    await line.commit_of(ws)
+    third = line.commit_of(ws)
+    line.commit_of(ws)
 
     told = [(one.parent, one.commit, one.changed.first, one.added.first, one.deleted.first) for one in made]
     assert told == [
@@ -163,16 +163,16 @@ async def test_a_version_of_what_is_collected_stays_as_it_is(start):
         await ws.write("a", str(number))
         versions.append(ws.version)
     assert await versions[1234].read("a") == "1234"
-    assert await line.commit_of(versions[-1]) == (await line.commits(ws))[1]
+    assert line.commit_of(versions[-1]) == line.commits(ws)[1]
 
 
 async def test_a_change_that_changes_nothing_makes_no_commit(start):
     ws = await start({"a": "1"})
-    before = await line.commit_of(ws)
+    before = line.commit_of(ws)
     await ws.write("a", "1")
     await ws.copy("a", "a")
     await ws.remove("b")
-    assert await line.commit_of(ws) == before
+    assert line.commit_of(ws) == before
 
 
 ODD = ["a", "b", "d/a", "d/b", "d/e/a", "*", "!x", "\udcff", "k y", "d", f"p{KEY}"]
@@ -207,18 +207,18 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
                 case 6:
                     versions.append(ws.version)
                 case 7 if choice.random() < 0.3:
-                    await line.commit_of(ws)
+                    line.commit_of(ws)
         except FileProblem:
             pass
         believed = [*await line.entries(ws)]
         if choice.random() < 0.2:
-            assert believed == await ws.line.item.history.files(await line.commit_of(ws))
-    at = await line.commit_of(ws)
+            assert believed == await ws.line.item.history.files(line.commit_of(ws))
+    at = line.commit_of(ws)
     assert believed == await ws.line.item.history.files(at)
     assert await line.digest(ws, ("d/",)) == await ws.line.item.history.digest(at, ("d/",))
     assert KEY not in str(believed)
     for version in versions:
-        files = await ws.line.item.history.files(await line.commit_of(version))
+        files = await ws.line.item.history.files(line.commit_of(version))
         assert files == [*await line.entries(version)]
         contents = [await version.read_bytes(file.name) for file in files if file.link is None]
         assert not any(KEY.encode() in content for content in contents)
@@ -323,10 +323,10 @@ async def test_what_an_agent_left_in_the_way_is_a_file_problem(start, tmp_path, 
     ws = await start({"page.md": "Page.", "notes/one.md": "One.", "deep.json": "[" * 100_000, **links})
     (tmp_path / "notes").mkdir()
     (tmp_path / "notes/one.md").write_text("Local.")
-    before = await line.commit_of(ws)
+    before = line.commit_of(ws)
     with pytest.raises(FileProblem):
         await use(ws, tmp_path)
-    assert await line.commit_of(ws) == before
+    assert line.commit_of(ws) == before
 
 
 async def test_a_folder_of_the_record_can_be_copied_and_not_changed(start, tmp_path):
@@ -383,7 +383,7 @@ async def test_calls_that_are_reused_together_start_from_the_same_files_too(star
     for name in "bcd":
         mine = await line.branch(ws)
         await mine.write(name, name)
-        ended.append(await line.commits(mine))
+        ended.append(line.commits(mine))
     history = ws.line.item.history.history
     land, seen = history.land, []
 
@@ -427,8 +427,8 @@ async def test_only_what_changed_and_may_land_does(start):
     names = done.changed.first, done.put_back.first, done.left_out.first
     assert names == (("a", "d/new"), ("b", "d/x"), ("d/scratch",))
     assert (done.added.first, done.deleted.first) == (("d/new",), ())
-    assert done.lands == await line.commit_of(mine)
-    assert done.commit == await line.commit_of(ws)
+    assert done.lands == line.commit_of(mine)
+    assert done.commit == line.commit_of(ws)
     assert await files_of(ws) == {"a": "mine", "b": "2", "d/new": "mine", "d/other": "4", "d/x": "3"}
 
 
@@ -447,7 +447,7 @@ async def test_a_call_that_ended_before_can_land_again(start):
     ws = await start({"d/a": "1"})
     mine = await line.branch(ws.at("d"))
     await mine.write("a", "2")
-    base, end = await line.commits(mine)
+    base, end = line.commits(mine)
 
     fork = ws.fork()
     await fork.write("d/b", "3")
@@ -613,7 +613,7 @@ async def test_what_a_check_starts_from_is_in_the_history_too(start, sees):
     check = await line.branch(ws, sees=sees)
     expected = await ws.files(*sees) if sees else []
     assert await check.files() == expected
-    assert [file.name for file in await check.line.item.history.files(await line.commit_of(check))] == expected
+    assert [file.name for file in await check.line.item.history.files(line.commit_of(check))] == expected
 
 
 async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp_path):

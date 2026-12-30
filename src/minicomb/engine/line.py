@@ -370,14 +370,14 @@ async def land_commits(ws: Workspace, base: CommitId, end: CommitId, *, only: Pa
     return await _line(ws).land(base, end, only, ws.folder)
 
 
-async def commits(mine: Workspace) -> tuple[CommitId, CommitId]:
-    """Where a branch began and where it stands. Both commits are there."""
+def commits(mine: Workspace) -> tuple[CommitId, CommitId]:
+    """The commit where a branch began, and the one where it stands."""
     line = _line(mine)
     return line.base, line.now()
 
 
-async def commit_of(files: Workspace | Version) -> CommitId:
-    """The commit that has these files. It is there."""
+def commit_of(files: Workspace | Version) -> CommitId:
+    """The commit that has these files."""
     return _files(files).now()
 
 
@@ -456,7 +456,7 @@ async def open_view(
     line = _line(ws)
     at = line.now()
     line.check_asked(await line.item.history.tree(at), ws.folder, sees)
-    beside = {name: await _reading(files, ws) for name, files in (reading or {}).items()}
+    beside = {name: _reading(files, ws) for name, files in (reading or {}).items()}
     spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}), privileged)
     return OpenView(line, at, spec, await line.item.history.open(at, spec))
 
@@ -528,14 +528,14 @@ class OpenView:
         await self._view.close()
 
 
-async def _reading(files: Path | Version | Workspace, ws: Workspace) -> Path | Reading:
+def _reading(files: Path | Version | Workspace, ws: Workspace) -> Path | Reading:
     if isinstance(files, Path):
         return files
     source = _source(files)
     if isinstance(source, KeptFolder):
         return source.path / files.folder
     check_own(files, ws)
-    return Reading(await commit_of(files), files.folder)
+    return Reading(commit_of(files), files.folder)
 
 
 def _source(files: Workspace | Version) -> _Files | KeptFolder:

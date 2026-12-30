@@ -195,7 +195,7 @@ class History:
 
     Whatever breaks off on the way is repeated in here, so a `TransientError` comes only from `View.exec`, and then the
     turn may be sent again. On a machine that is lost, every call waits until its task is cancelled or the history is
-    closed, and then raises `CancelledError`. `close` returns at once.
+    closed, and then raises `CancelledError`, and `close` waits for no save.
     """
 
     def __init__(
@@ -236,8 +236,7 @@ class History:
         return await self._home.do(in_thread(lambda: trees.covered(self._store.tree(at), patterns)))
 
     async def digest(self, at: CommitId, patterns: Patterns = None) -> str:
-        """A hash of the names, contents, links and modes of what `patterns` cover. Every implementation gives the
-        same."""
+        """A hash of the names, contents, links and modes of what `patterns` cover (C3)."""
         return trees.digest_of(await self.files(at, patterns))
 
     async def tree(self, at: CommitId) -> Tree:

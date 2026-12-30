@@ -287,7 +287,7 @@ async def _fetch(history: History, version: Version, patterns: Patterns, to: Pat
     if isinstance(version.source, KeptFolder):
         await in_thread(copy_folder, version.source.path / version.folder, to)
     else:
-        await history.fetch(await commit_of(version), patterns, to, version.folder)
+        await history.fetch(commit_of(version), patterns, to, version.folder)
 
 
 async def _replace_links(history: History, end: Version, results: Path) -> None:
@@ -301,7 +301,7 @@ async def _replace_links(history: History, end: Version, results: Path) -> None:
         return names
 
     if names := await in_thread(take_out):
-        commit = await commit_of(end)
+        commit = commit_of(end)
         tree = {file.name: file for file in await history.files(commit)}
         for name in names:
             with suppress(FileProblem):

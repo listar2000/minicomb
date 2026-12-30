@@ -119,7 +119,7 @@ def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
         assert calls == ["writer.work", "writer.work", "publish"]
         done = (world.folder / "work.log").read_text().splitlines()
         assert len(done) <= 5 + 1, (moment, done, "only the work that was interrupted is done again")
-        assert not [*world.out.rglob(".*")], "nothing unfinished is left"
+        assert not [*world.out.rglob(".*"), *world.out.rglob("history/work/*")], "nothing unfinished is left"
     assert moment > 50
 
 

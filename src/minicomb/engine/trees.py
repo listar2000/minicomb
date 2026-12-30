@@ -1,7 +1,7 @@
 """The files of a commit as plain values: where a name leads, and what comes of a change or a landing.
 
-Both kinds of history use it, so they cannot disagree about a name, a link or a conflict. Nothing here touches a file.
-It also runs on the machine that holds the views, so it works with Python 3.9.
+The history and both kinds of views use it, so they cannot disagree about a name, a link or a conflict. Nothing here
+touches a file. It also runs on the machine that holds the views, so it works with Python 3.9.
 """
 
 from __future__ import annotations
