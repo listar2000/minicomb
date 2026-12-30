@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -49,11 +50,11 @@ class ThisMachine:
         self._running: dict[str, OneFolder] = {}
 
     async def create(self, spec: SandboxSpec) -> OneFolder:
+        if spec.saved and not (self._folder / "saves" / spec.saved).exists():
+            raise SaveGone(f"there is no save {spec.saved}")
         sandbox = OneFolder(self._folder / uuid4().hex, self._folder / "saves", spec.env)
         sandbox.place.mkdir(parents=True)
         if spec.saved:
-            if not (self._folder / "saves" / spec.saved).exists():
-                raise SaveGone(f"there is no save {spec.saved}")
             await _run("cp", "-a", f"{self._folder}/saves/{spec.saved}/.", str(sandbox.place))
         self._running[sandbox.id] = sandbox
         return sandbox
@@ -91,24 +92,24 @@ class OneFolder:
     ) -> ExecResult:
         self._check()
         outputs = _Output(on_output), _Output(None)
-        process = await asyncio.create_subprocess_exec(
-            *self._box.join(Path(cwd or "/"), "bash", "-c", COMMAND),
-            env={"PATH": os.environ["PATH"], "HOME": "/root", **self._env, **(env or {})},
-            stdin=asyncio.subprocess.PIPE,
-            stdout=outputs[0].end,
-            stderr=outputs[1].end,
-        )
-        assert process.stdin
+        process = None
         try:
-            with contextlib.suppress(ConnectionError):
-                process.stdin.write(f"{command.replace('/mc/', f'{self.place}/')}\0{stdin or ''}".encode())
-                await process.stdin.drain()
-                process.stdin.close()
+            # All of its input is in a file. With a pipe, a start that is cancelled can wait for ever in Python 3.12.
+            with tempfile.TemporaryFile() as given:
+                given.write(f"{command.replace('/mc/', f'{self.place}/')}\0{stdin or ''}".encode())
+                given.seek(0)
+                process = await asyncio.create_subprocess_exec(
+                    *self._box.join(Path(cwd or "/"), "bash", "-c", COMMAND),
+                    env={"PATH": os.environ["PATH"], "HOME": "/root", **self._env, **(env or {})},
+                    stdin=given,
+                    stdout=outputs[0].end,
+                    stderr=outputs[1].end,
+                )
             async with asyncio.timeout(timeout_s):
                 while process.returncode is None:
                     await asyncio.sleep(0.002)
         finally:
-            if process.returncode is None:
+            if process and process.returncode is None:
                 process.kill()
             texts = [output.close() for output in outputs]
         self._check()
