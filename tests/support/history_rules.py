@@ -239,14 +239,17 @@ async def test_later_turns_find_what_earlier_ones_left(shared, tmp_path):
 
 
 async def test_a_turn_in_which_nothing_ran_changes_nothing(shared, tmp_path):
-    """W7 and W8: also when the view has moved to a commit with a file where an earlier turn left one (W4)."""
+    """W7 and W8: also when a file that an earlier turn left (W4) would fit into the commit to which the view has moved.
+    Where that has such a file, the one of the turn is gone, also from the commits to which the view moves then."""
     at = await commit_of(shared, {"d": "1"}, tmp_path)
-    to = await shared.change(at, Remove(("d",)), Write("d/x", b"2"))
+    fits = await shared.change(at, Remove(("d",)))
+    to = await shared.change(fits, Write("d/x", b"2"))
     view = await shared.history.open(at, ViewSpec(sees=(), writes=("d/*",)))
     await view.exec("mkdir d; echo mine > d/x; echo built > made")
     assert (await view.commit(new_id())).left_out.first == ("d/x", "made")
-    await view.move(to)
-    assert await view.commit(new_id()) == Committed(to, left_out=Names(1, ("made",)))
+    for commit, *left_out in ((fits, "d/x", "made"), (to, "made"), (fits, "made"), (to, "made")):
+        await view.move(commit)
+        assert await view.commit(new_id()) == Committed(commit, left_out=Names(len(left_out), tuple(left_out)))
     assert (await view.exec("[ d/x -nt made ] && cat d/x")).stdout == "2"
     await view.close()
 
