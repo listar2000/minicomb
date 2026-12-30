@@ -156,9 +156,7 @@ async def test_terminal_tasks_sends_a_mistake_back_to_the_author(world, pipeline
     assert all(problem in repair for repair in repairs)
 
 
-async def test_terminal_tasks_keeps_what_the_author_adds_to_the_tests_but_not_a_script_of_its_own_that_grades(
-    world, pipeline
-):
+async def test_terminal_tasks_keeps_what_the_author_adds_beside_the_tests_but_not_another_test_sh(world, pipeline):
     script(world, slips={"build": {"task/tests/expected.json": "{}", "task/tests/test.sh": "echo 1"}})
     item = await world.run_one(pipeline.terminal_task, {"thread.json": THREAD})
 
@@ -177,10 +175,9 @@ async def test_terminal_tasks_gives_the_author_what_the_judge_found_and_the_tria
     assert "- tested, 3 of 4: No test looks if the site still runs." in evolve.message
     assert "coherent" not in evolve.message, "it got full points"
     assert "- fair, 3 of 4: A test leans on one wording." in harden.message
-    second_tier = next(
-        asked for request in world.requests("judge") if "is harder" in (asked := request.messages[0].text)
-    )
-    assert "4 of 4 trials passed" in second_tier, "variant 3 was dropped, so its failures say nothing"
+    asked = [request.messages[0].text for request in world.requests("judge")]
+    [harder] = [text for text in asked if "testable" in text and "is harder" in text]
+    assert "4 of 4 trials passed" in harder, "variant 3 was dropped, so its failures say nothing"
 
 
 @pytest.mark.parametrize(
