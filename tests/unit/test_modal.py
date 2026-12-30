@@ -20,7 +20,7 @@ import pytest
 from modal.exception import ConflictError, ImageBuildError, InvalidError, NotFoundError
 from modal.types import SandboxState
 
-from minicomb.errors import FileProblem, MinicombError, SaveGone, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.plugins.sandboxes.modal import KILL, ModalProvider, ModalSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -165,6 +165,11 @@ async def test_an_error_from_a_sandbox_that_has_ended_is_transient(kind):
     local.running = False
     with pytest.raises(TransientError, match="its lifetime is over"):
         await sandbox_on(local).exec("echo x")
+
+
+async def test_a_sandbox_that_shuts_down_has_ended_before_its_status_says_so():
+    with pytest.raises(SandboxEnded, match="is shutting down"):
+        await sandbox_on(LocalSandbox(error=ConflictError("Modal Sandbox is shutting down."))).exec("echo x")
 
 
 async def test_a_download_from_a_sandbox_that_ends_meanwhile_leaves_the_target_as_it_was(tmp_path):
