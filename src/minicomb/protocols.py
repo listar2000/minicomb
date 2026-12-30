@@ -104,8 +104,9 @@ class Sandbox(Protocol):
         """Run `command` in bash and wait for it.
 
         A nonzero exit is a result, not an error. On timeout the command is killed and the exit code is 124. When the
-        call is cancelled, the command is killed too. `on_output` receives standard output as it arrives. Secrets
-        belong in `env` or `stdin`, never in `command`.
+        call is cancelled, the command is killed too. In both cases, everything else that runs in the sandbox may end
+        with it. `on_output` receives standard output as it arrives. Secrets belong in `env` or `stdin`, never in
+        `command`.
 
         The call returns soon after the command itself has ended, even if a process that it left in the background
         holds the output open. That process goes on running, but what it still prints may be lost, and printing may end

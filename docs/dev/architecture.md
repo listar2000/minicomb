@@ -60,6 +60,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/parts.py` | What an item did, one part after the other, from its events. |
 | `engine/stages.py` | The stages of a pipeline, and how the items move through them, from what they did. |
 | `engine/record.py` | Writes and reads the record. |
+| `engine/fetch.py` | Brings the files of a version into a folder, from the record or from a save. |
 | `engine/shortfall.py` | A criterion that lacks points, as text and in its parts. |
 | `engine/context.py` | What a running step knows, for the other modules: its settings, saving calls, events and retries. |
 | `engine/call.py` | One call: where it stands, reusing or saving it, and stopping what is left of it when it ends or its item's machine is lost. |
@@ -80,6 +81,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `cli/run_page.py` | Draws the run state. |
 | `cli/graph_page.py` | Draws the stages as a graph. |
 | `cli/item_page.py` | Draws what an item did, and one attempt of it. |
+| `cli/version_page.py` | Draws the versions of an item's files. |
 | `cli/data.py` | A run, an item and an attempt as JSON. |
 | `cli/text.py` | How every page writes numbers, texts by others, columns and commands. |
 
@@ -91,7 +93,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **A plug-in of minicomb says itself what it cannot work with,** in its method `check`. `engine/preflight.py` has only the rules about several plug-ins, so it stays small.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli/display.py`, `cli/run_page.py`, `cli/graph_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
+- **`cli/display.py` and the four pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `copies.py` and `layers.py` know where the files are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which `engine/plain.py` reads and writes.
