@@ -27,8 +27,9 @@ def encode(value: Any, save: Callable[[Version], Any]) -> Any:
     - paths, but not the files there;
     - dataclasses, such as an `Agent` or an `LLM`, by their fields;
     - checks, which means anything with a `judge` method, by their attributes. One whose class is not minicomb's own
-      also counts as changed when the source of its class changes;
-    - functions, by module, name and source.
+      also counts as changed when the source of its class changes, or of one that this inherits from;
+    - functions, by module, name and source, and by their defaults and what they take from the function around them. Of
+      the function of a check, only the source counts, because it may take anything.
 
     Raise `TypeError` for anything else, and for what `decode` would give back as something else, such as an enum. The
     error says where in the value it is.
@@ -61,10 +62,8 @@ def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
     if kind is type(Path()):
         return {"$path": str(value)}
     if kind is FunctionType:
-        try:
-            return {"$function": _name_of(value), "source": source_of(value)}
-        except OSError as error:
-            raise TypeError(f"minicomb cannot save {place}, because its source is in no file") from error
+        held = {name: _encode(item, save, f"{place}: {name}") for name, item in _held_by(value).items()}
+        return {**_encode_function(value, place), "holds": held}
     if _comes_back(kind):
         attributes = _attributes(value)
         extra = attributes.keys() - {field.name for field in fields(kind)} if is_dataclass(kind) else set()
@@ -73,7 +72,12 @@ def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
             raise TypeError(
                 f"minicomb cannot save {place}, because {name} is not a field of {kind.__name__}. Make it one."
             )
-        encoded = {name: _encode(item, save, f"{place}.{name}") for name, item in attributes.items()}
+        encoded = {
+            name: _encode_function(item, f"{place}.{name}")
+            if type(item) is FunctionType and _is_check(kind)
+            else _encode(item, save, f"{place}.{name}")
+            for name, item in attributes.items()
+        }
         return {"$object": _name_of(kind), "shape": _shape(kind), "attributes": encoded}
     if is_dataclass(kind) or _is_check(kind):
         raise TypeError(
@@ -85,6 +89,23 @@ def _encode(value: Any, save: Callable[[Version], Any], place: str) -> Any:
         "dataclasses, agents, LLMs, checks and functions. Use a list for a set, `.value` for an enum, and "
         "`.isoformat()` for a date."
     )
+
+
+def _encode_function(function: FunctionType, place: str) -> dict[str, str]:
+    try:
+        return {"$function": _name_of(function), "source": source_of(function)}
+    except OSError as error:
+        raise TypeError(f"minicomb cannot save {place}, because its source is in no file") from error
+
+
+def _held_by(function: FunctionType) -> dict[str, Any]:
+    """The defaults of a function, and what it takes from the function around it, by name."""
+    defaults = {
+        name: parameter.default
+        for name, parameter in inspect.signature(function, follow_wrapped=False).parameters.items()
+        if parameter.default is not parameter.empty
+    }
+    return {**defaults, **inspect.getclosurevars(function).nonlocals}
 
 
 def decode(encoded: Any, load: Callable[[Any], Version]) -> Any:
@@ -207,11 +228,15 @@ def _comes_back(kind: Any) -> bool:
     return isinstance(kind, type) and (is_dataclass(kind) or _is_check(kind)) and kind.__new__ is object.__new__
 
 
-def _shape(kind: type) -> str | list[str] | None:
+def _shape(kind: type) -> list[str] | None:
     """What must stay the same about a class for a saved object to fit it."""
-    if _is_check(kind) and kind.__module__.split(".")[0] != "minicomb":
-        return source_of(kind)
+    if _is_check(kind) and not _is_ours(kind):
+        return [source_of(base) for base in kind.__mro__ if base is not object and not _is_ours(base)]
     return sorted(field.name for field in fields(kind)) if is_dataclass(kind) else None
+
+
+def _is_ours(kind: type) -> bool:
+    return kind.__module__.split(".")[0] == "minicomb"
 
 
 def _attributes(value: object) -> dict[str, Any]:
