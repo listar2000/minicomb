@@ -28,7 +28,7 @@ revision. {last}
 
 ## What you write
 
-1. **`history/round-{round}/verdict.json`**: one entry for every failed valid trial of this round.
+1. **`verdict.json`**, at the root of your working folder: one entry for every failed valid trial of this round.
 
    ```json
    {{"summary": "what this round showed, in two sentences", "failures": [{{"trial": "trial-2", "attribution": "work", "where_findable": "the runbook in /app/docs says a recreated slot must replay from the recorded position", "summary": "it stopped on a recreated slot that missed no row"}}]}}

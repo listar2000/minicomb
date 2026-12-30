@@ -113,13 +113,12 @@ async def probe(ws: Workspace, number: int, policy: Policy) -> dict:
     await ws.copy("notes/journal.md", f"{folder}/journal.md")
     task_sha256 = checksum(await ws.at("task").hashes())
     rows: list[dict] = []
-    reruns = 0
+    # `solve` replaces a trial without a reward. This loop also replaces one whose reward says nothing.
     while need := policy.trials - sum(row["valid"] for row in rows):
-        if rows:
-            if reruns + need > policy.replacements:
-                break
-            reruns += need
-        ran = await solve(ws.at("task"), solver, times=need, allow_fewer=True)
+        spare = policy.trials + policy.replacements - len(rows) - need
+        if spare < 0:
+            break
+        ran = await solve(ws.at("task"), solver, times=need, replacements=spare, allow_fewer=True)
         errors = [trial.error for trial in ran.trials]
         rows += await file_trials(ws, ran.logs, folder, len(rows) + 1, errors, policy.solver_model, task_sha256)
 
@@ -135,7 +134,7 @@ async def probe(ws: Workspace, number: int, policy: Policy) -> dict:
         "task_sha256": task_sha256,
         "valid": policy.trials - need,
         "passes": sum(row["valid"] and (row["reward"] or 0) >= 1 for row in rows),
-        "reruns": reruns,
+        "reruns": max(0, len(rows) - policy.trials),
         "trials": rows,
     }
     await ws.write_json(f"{folder}/probe.json", probed)
@@ -159,14 +158,13 @@ async def file_trials(
     return rows
 
 
-@step
+@step(writes=[*WORK, "history/"])
 async def sit(ws: Workspace, probed: dict, policy: Policy) -> tuple[dict | None, str]:
     """One sitting of the steward. Return its verdict, and why its revision was refused if it was.
 
     A sitting that was refused still gives its verdict if that part was sound, and hands back its notes and workbench.
     """
-    number = probed["round"]
-    verdict = f"{history(number)}/verdict.json"
+    number, refused = probed["round"], ""
     left = policy.max_rounds - number
     message = prompt(
         "steward",
@@ -184,16 +182,16 @@ async def sit(ws: Workspace, probed: dict, policy: Policy) -> tuple[dict | None,
     revised = revision_passes_gate.bind(probe=probed, policy=policy)
     worded = revision_gives_nothing_away.bind(probe=probed, policy=policy)
     try:
-        await steward.work(ws, message, writes=[verdict, *WORK], until=[judged, (revised, worded)])
+        await steward.work(ws, message, writes=["verdict.json", *WORK], until=[judged, (revised, worded)])
     except Reject as rejection:
         refused, end = " | ".join(rejection.problems)[:600], rejection.version
         if end is None or not (await verify(end.fork(), [judged])).passed:
             return None, refused
-        for name in (verdict, "notes", "workbench"):
+        for name in ("verdict.json", "notes", "workbench"):
             if await end.exists(name):
                 await ws.copy(name, of=end)
-        return await ws.json(verdict), refused
-    return await ws.json(verdict), ""
+    await ws.copy("verdict.json", f"{history(number)}/verdict.json")
+    return await ws.json("verdict.json"), refused
 
 
 # The delivery

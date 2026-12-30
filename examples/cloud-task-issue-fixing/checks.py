@@ -140,9 +140,9 @@ def history(number: int) -> str:
 @check
 def judges_every_failure(ws, probe: dict):
     """`verdict.json` judges each failed valid trial once, and the journal grew."""
-    folder = history(probe["round"])
-    yield from verdict_problems(ws.json(f"{folder}/verdict.json"), failed_trials(probe))
-    if len(_text(ws, "notes/journal.md").strip()) <= len(_text(ws, f"{folder}/journal.md").strip()):
+    yield from verdict_problems(ws.json("verdict.json"), failed_trials(probe))
+    before = _text(ws, f"{history(probe['round'])}/journal.md")
+    if len(_text(ws, "notes/journal.md").strip()) <= len(before.strip()):
         yield "notes/journal.md must gain this sitting's entry; the next sitting has only your files"
 
 
@@ -230,7 +230,7 @@ def blamed(verdict: dict) -> list[dict]:
 
 async def _is_revised(ws, probe: dict, policy: Policy) -> bool:
     """Whether the verdict sends the task to another round. If not, what was probed ships, and not what is there now."""
-    return not decide(probe, await ws.json(f"{history(probe['round'])}/verdict.json"), policy).stop
+    return not decide(probe, await ws.json("verdict.json"), policy).stop
 
 
 @check
