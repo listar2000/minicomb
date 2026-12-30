@@ -1,6 +1,7 @@
 """The line that a workspace stands on: what is collected, what lands, and who may change what."""
 
 import asyncio
+import os
 import random
 from pathlib import Path
 
@@ -90,6 +91,39 @@ async def test_what_is_collected_is_written_when_it_gets_large(start):
         await ws.write(f"{number}", str(number) * 2_000_000)
     assert "change" in ws.line.item.commits.history.calls
     assert await ws.read("0") == "0" * 2_000_000
+
+
+async def test_files_of_this_computer_are_collected_as_they_were(start, tmp_path):
+    local = tmp_path / "local"
+    (local / "d").mkdir(parents=True)
+    (local / "run.sh").write_text(f"echo {KEY}")
+    (local / "run.sh").chmod(0o744)
+    (local / "d/note").write_text("before")
+    (local / "last").symlink_to("d/note")
+    os.mkfifo(local / "pipe")
+    ws = await start({"old/a": "1", "b/c": "2"})
+    await ws.write("b/run.sh", "not executable")
+    await ws.copy(local / "run.sh", "b/run.sh")
+    await ws.copy(local, "old")
+    await ws.copy(local / "last", "last")
+    (local / "d/note").write_text("after")
+    assert await ws.read("old/d/note") == "before"
+    assert ws.line.item.commits.history.calls == ["files"], "until somebody needs the commit, there is none"
+
+    ran = await ws.run("./b/run.sh; readlink last old/last; find . ! -type d | sort | xargs; cat old/d/note")
+    names = "./b/c ./b/run.sh ./last ./old/d/note ./old/last ./old/run.sh"
+    assert ran.stdout == f"[secret]\nd/note\nd/note\n{names}\nbefore"
+    assert ws.line.item.commits.history.calls.count("change") == 1
+
+
+async def test_a_large_file_of_this_computer_is_brought_at_once(start, tmp_path):
+    (tmp_path / "large").write_bytes(bytes(5_000_000))
+    ws = await start({})
+    await ws.copy(tmp_path / "large")
+    (tmp_path / "large").write_bytes(b"after")
+    assert await ws.read_bytes("large") == bytes(5_000_000)
+    with pytest.raises(FileProblem, match="missing"):
+        await ws.copy(tmp_path / "nowhere")
 
 
 async def test_a_version_of_what_is_collected_stays_as_it_is(start):
