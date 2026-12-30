@@ -163,9 +163,9 @@ class _Item:
             else:
                 self._run.publish("machine_stopped", item.id, id=id)
 
-        def note_save(save: str, seconds: float) -> None:
-            until = time.time() + KEPT_S
-            self._run.publish("machine_saved", item.id, save=save, until=until, seconds=seconds, **machine)
+        def note_save(save: str, settings: str, seconds: float) -> None:
+            about: dict[str, Any] = {"settings": settings, "until": time.time() + KEPT_S, "seconds": seconds}
+            self._run.publish("machine_saved", item.id, save=save, **about, **machine)
 
         def lose(why: str) -> None:
             if not life.over.is_set():
@@ -179,7 +179,7 @@ class _Item:
             spec=plugins.spec_for_agents,
             secrets=self._run.record.secrets,
             repeat=repeating(Call(self._run, life)),
-            saved=item.kept.save.id if item.kept.save else None,
+            saved=(save.id, save.settings) if (save := item.kept.save) else None,
             on_machine=note_machine,
             on_saved=note_save,
             on_lost=lose,

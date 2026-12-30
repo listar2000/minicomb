@@ -36,9 +36,9 @@ class Copies:
         *,
         provider: SandboxProvider,
         spec: Callable[[str], SandboxSpec],
-        saved: str | None,
+        saved: tuple[str, str] | None,
         on_machine: Callable[[str, bool], None],
-        on_saved: Callable[[str, float], None],
+        on_saved: Callable[[str, str, float], None],
     ) -> None:
         self.home = home
         self._provider = provider

@@ -99,9 +99,10 @@ class Machine(NamedTuple):
 
 
 class Save(NamedTuple):
-    """What a sandbox provider keeps of an item's history."""
+    """What a sandbox provider keeps of an item's history, and a hash of the settings of the machine that it is of."""
 
     id: str
+    settings: str
     machine: Machine
     until: float
     """When it expires, in seconds since the Unix epoch."""
@@ -132,7 +133,7 @@ class Kept:
             case "machine_stopped":
                 self.machines.pop(data["id"], None)
             case "machine_saved":
-                self.save = Save(data["save"], Machine(data["use"], data["options"]), data["until"])
+                self.save = Save(data["save"], data["settings"], Machine(data["use"], data["options"]), data["until"])
 
     def restart(self, forgive: bool, redo: Collection[str]) -> None:
         left = {folder: call.after_restart(forgive, redo) for folder, call in self.calls.items()}

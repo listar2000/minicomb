@@ -37,7 +37,7 @@ class Machines:
         self._records: dict[History, Path] = {}
         self._running: dict[History, list[str]] = {}
         """The IDs of its sandboxes that are not stopped yet."""
-        self._saves: dict[Path, tuple[str, float]] = {}
+        self._saves: dict[Path, tuple[str, str, float]] = {}
         """The last save of each record, and when it began."""
 
     async def make(self, record: Path, on_lost: Callable[[str], None] = lambda why: None) -> History:
@@ -57,9 +57,11 @@ class Machines:
             spec=lambda name: self._spec,
             secrets=Secrets([KEY]),
             repeat=repeat,
-            saved=self._saves[record][0] if record in self._saves else None,
+            saved=self._saves[record][:2] if record in self._saves else None,
             on_machine=on_machine,
-            on_saved=lambda save, seconds: self._saves.update({record: (save, time.monotonic() - seconds)}),
+            on_saved=lambda save, settings, seconds: self._saves.update(
+                {record: (save, settings, time.monotonic() - seconds)}
+            ),
             on_lost=on_lost,
         )
         self._records[history], self._running[history] = record, running
@@ -68,7 +70,7 @@ class Machines:
     async def lose(self, history: History) -> float:
         for id in list(self._running[history]):
             await self._provider.stop(id)
-        return self._saves.get(self._records[history], ("", 0.0))[1]
+        return self._saves.get(self._records[history], ("", "", 0.0))[2]
 
     async def outside(self, history: History, command: str) -> str:
         if self.crash:
@@ -86,7 +88,7 @@ class Machines:
         async with asyncio.TaskGroup() as group:
             for id in chain(*self._running.values()):
                 group.create_task(repeat(partial(self._provider.stop, id)))
-            for save, _ in self._saves.values():
+            for save, *_ in self._saves.values():
                 group.create_task(repeat(partial(self._provider.forget, save)))
 
     async def _crash(self, history: History) -> None:

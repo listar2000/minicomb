@@ -24,7 +24,7 @@ import pytest
 from minicomb.engine import history as real
 from minicomb.engine.history import ViewSpec
 from minicomb.engine.home import History
-from minicomb.engine.trees import CommitId, new_id
+from minicomb.engine.trees import CommitId, digest_of, new_id
 from minicomb.errors import FileProblem, TransientError, WorkspaceBusy
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe, Tree
@@ -88,6 +88,14 @@ LEFT = {
 """How a command may leave something running."""
 
 
+async def change(history: History, at: CommitId, *changes: real.Change, id: CommitId = "") -> CommitId:
+    """A commit with these changes, one after the other, as the line makes one of what the pipeline's own code does."""
+    after = before = await history.tree(at)
+    for each in changes:
+        after = await history.edit(after, each)
+    return history.make(at, before, after, id or new_id()).commit
+
+
 def left_running(act: str, how: str) -> str:
     """A command that leaves something running that does this over and over. It ends by itself after half a minute, in
     case nobody ends it."""
@@ -126,16 +134,14 @@ class Item:
         return commit
 
     async def change(self, at: CommitId, *changes: real.Change) -> CommitId:
-        id = new_id()
         try:
             expected = self._changed(self.trees[at], changes)
         except model.Refused:
             with pytest.raises(FileProblem):
-                await self.history.change(at, changes, id)
-            assert await self.history.has([id]) == [False], "an operation that raised left a commit"
+                await change(self.history, at, *changes)
             raise
+        id = await change(self.history, at, *changes)
         self.trees[id] = expected
-        await self.history.change(at, changes, id)
         await self.check(id)
         return id
 
@@ -197,7 +203,7 @@ class Item:
     async def check_digest(self, commit: CommitId, patterns: Patterns = None) -> None:
         """C3: equal files have the same digest, and others another one."""
         covered = {name: what for name, what in self.trees[commit].items() if model.covers(patterns, name)}
-        digest = await self.history.digest(commit, patterns)
+        digest = digest_of(await self.history.files(commit, patterns))
         content = frozenset(covered.items())
         assert self.digests.setdefault(content, digest) == digest, "the same files have two digests"
         assert len(set(self.digests.values())) == len(self.digests), "different files have the same digest"

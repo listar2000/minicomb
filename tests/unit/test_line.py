@@ -221,9 +221,7 @@ async def test_the_line_and_the_history_agree(start, tmp_path, seed):
         believed = [*await line.entries(ws)]
         if choice.random() < 0.2:
             assert believed == await ws.line.item.history.files(line.commit_of(ws))
-    at = line.commit_of(ws)
-    assert believed == await ws.line.item.history.files(at)
-    assert await line.digest(ws, ("d/",)) == await ws.line.item.history.digest(at, ("d/",))
+    assert believed == await ws.line.item.history.files(line.commit_of(ws))
     assert KEY not in str(believed)
     for version in versions:
         files = await ws.line.item.history.files(line.commit_of(version))

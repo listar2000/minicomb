@@ -51,9 +51,8 @@ def note_save(record: Record, **change: object) -> None:
         events = record.path / "events.jsonl"
         return events.write_text("".join(line for line in events.open() if '"machine_saved"' not in line))
     save = record.item("item").kept.save
-    add_event(
-        record.path, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change}
-    )
+    about = {"save": save.id, "settings": save.settings, "until": save.until, **save.machine._asdict(), **change}
+    add_event(record.path, "machine_saved", **about)
 
 
 def folder_of_save(record: Record) -> Path:

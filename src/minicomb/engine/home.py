@@ -129,11 +129,12 @@ class Home:
             task.cancel()
             await to_the_end(_ended(task))
             raise
+        finally:
+            work.close()  # If it has not begun, Python would warn.
         return task.result()
 
     async def _unless_lost[T](self, work: Coroutine[Any, Any, T]) -> T:
         if self.closed.is_set():  # The next history with the same folder may be there already.
-            work.close()
             raise asyncio.CancelledError
         try:
             result = await work
@@ -233,10 +234,6 @@ class History:
         """The files and links that `patterns` cover, sorted by name."""
         return await self._home.do(in_thread(lambda: trees.covered(self._store.tree(at), patterns)))
 
-    async def digest(self, at: CommitId, patterns: Patterns = None) -> str:
-        """A hash of the names, contents, links and modes of what `patterns` cover (C3)."""
-        return trees.digest_of(await self.files(at, patterns))
-
     async def tree(self, at: CommitId) -> Tree:
         """All files and links, by name."""
         return await self._home.do(in_thread(self._store.tree, at))
@@ -285,15 +282,6 @@ class History:
         writes down what differs, so it needs no thread."""
         self._store.make(id, at, changed := trees.difference(before, after))
         return trees.committed(id, trees.kinds_of({*changed}, before, after), parent=at)
-
-    async def change(self, at: CommitId, changes: Sequence[Change], id: CommitId) -> None:
-        """Make the commit `id` from `at` with these changes, one after the other. All of them, or an error and
-        none."""
-        if not self._store.has(id):
-            after = before = await self.tree(at)
-            for change in changes:
-                after = await self.edit(after, change)
-            self.make(at, before, after, id)
 
     async def land(
         self,

@@ -122,7 +122,7 @@ def covered(tree: Tree, patterns: Patterns) -> list[File]:
 
 
 def digest_of(files: Iterable[File]) -> str:
-    """A hash of these files, which are sorted by name: of their names, contents, links and modes."""
+    """A hash of these files, which are sorted by name: of their names, contents, links and modes (C3)."""
     hash = hashlib.sha256()
     for file in files:
         kind = b"l" if file.link is not None else b"x" if file.executable else b"f"

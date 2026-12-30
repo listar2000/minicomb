@@ -22,7 +22,7 @@ from minicomb.engine.trees import CommitId, Committed, Names, new_id
 from minicomb.errors import FileProblem, TransientError
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe
-from tests.support.twice import KEY, LEFT, Item, Maker, View, cut_off, lay_out, left_running, look_at, tree
+from tests.support.twice import KEY, LEFT, Item, Maker, View, change, cut_off, lay_out, left_running, look_at, tree
 
 type Files = Mapping[str, str | File | Link]
 
@@ -834,10 +834,8 @@ async def test_the_same_id_gives_the_same_answer(shared, tmp_path):
     """F6, for each operation that makes a commit, one after the other and at once."""
     history = shared.history
     at = await commit_of(shared, {"a": "1", "b": "2"}, tmp_path)
-    changed, landed, turned, unchanged = (new_id() for _ in range(4))
-    await asyncio.gather(*(history.change(at, [Copy(".", "x"), Write("a", b"2")], changed) for _ in range(3)))
-    shared.trees[changed] = tree({"a": "2", "b": "2", "x/a": "1", "x/b": "2"})
-    await shared.check(changed)
+    landed, turned, unchanged = (new_id() for _ in range(3))
+    changed = await shared.change(at, Copy(".", "x"), Write("a", b"2"))
     onto = await shared.change(at, Write("c", b"3"))
     answers = await asyncio.gather(*(history.land(onto, at, changed, landed) for _ in range(3)))
     assert answers == [await history.land(onto, at, changed, landed)] * 3
@@ -858,8 +856,10 @@ async def test_the_same_id_gives_the_same_answer(shared, tmp_path):
 async def test_another_operation_with_a_used_id_does_not_change_the_commit(shared, tmp_path):
     """C1 and C2."""
     at = await commit_of(shared, {"a": "1"}, tmp_path)
-    id = await shared.change(at, Write("a", b"2"))
-    await asyncio.gather(shared.history.change(at, [Write("a", b"3")], id), return_exceptions=True)
+    changes = Write("b", b"1"), Write("a", b"2"), Remove(("a",))
+    onto, one, other = [await shared.change(at, each) for each in changes]
+    id = await shared.land(onto, at, one)
+    await asyncio.gather(shared.history.land(onto, at, other, id), return_exceptions=True)
     await shared.check(id)
 
 
@@ -1012,10 +1012,8 @@ async def test_every_commit_gets_into_a_save(maker, tmp_path):
     await view.do("echo 1 > b")
     at = await view.end_turn()
     for number in range(20):  # Without a look at what came of them, so that they come fast.
-        id = new_id()
-        await item.history.change(at, [Write(f"n{number}", b"1")], id)
-        item.trees[id] = item.trees[at] | tree({f"n{number}": "1"})
-        at = id
+        before, at = at, await change(item.history, at, Write(f"n{number}", b"1"))
+        item.trees[at] = item.trees[before] | tree({f"n{number}": "1"})
     await item.history.close()
     made, item.history = list(item.trees), await maker.make(tmp_path / "record")
     assert all(await item.history.has(made))
