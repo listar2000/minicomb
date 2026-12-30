@@ -50,7 +50,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **W3.** A file outside `writes` that is new stays in this view for its next turns. It never gets into a commit, and after each turn `left_out` names all that is there. New means that the view did not show it. If the commit has a hidden file of that name, nothing tells the agent, and the hidden file stays as it is.
 - **W4.** If a file that `writes` covers and one that it does not cover cannot both be there, because one is where the other needs a folder, the one outside `writes` stays as the commit has it. The other is not in the commit, and `left_out` names it.
 - **W5.** Links are kept as links, wherever they lead. Pipes, sockets and devices never get into a commit, and `left_out` names them.
-- **W6.** Of a file's mode, only whether its owner can execute it is kept. Its times are not kept. An empty folder may come and go, so nothing may depend on one.
+- **W6.** Of a file's mode, only whether its owner can execute it is kept. Its times are not kept. Two names of one file (hard links) become two files, so in a new view no change of one name changes another. An empty folder may come and go, so nothing may depend on one.
 - **W7.** A turn that changed nothing makes no new commit.
 - **W8.** The next turn finds the commit that the view moved to, what W3 left there, and its own system as it left it. If both have a file that the view shows, or if one has a file where the other needs a folder, the commit's counts.
 - **W9.** A key that minicomb knows never gets into a commit, on no way: neither in a content nor in a name or in what a link leads to. It is replaced, as it is in the record, and the next turn finds the replaced text.
@@ -68,7 +68,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 
 ## Commits, lines and landing
 
-- **C1.** A commit never changes, and any commit of an item can be opened again while the item runs, also those of calls that were rejected.
+- **C1.** A commit never changes, whatever a view does with its files, or anybody with the files on this computer that it came from or was fetched to. Any commit of an item can be opened again while the item runs, also those of calls that were rejected.
 - **C2.** An ID is random, and the program chooses it before the commit is made. The same ID never means two things, also not after a machine was lost.
 - **C3.** Two commits with the same names, contents, links and executable files have the same digest, however they came about.
 - **C4.** Landing puts exactly the files that differ between the base of a line and its end, and that may land (A2), on top of the outer line. All other files stay as others left them, also those in the same folder.

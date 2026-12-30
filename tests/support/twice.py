@@ -12,6 +12,7 @@ import re
 import shlex
 import tarfile
 import tempfile
+import warnings
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -34,6 +35,9 @@ class Maker(Protocol):
 
     own_system: bool
     """Whether each view has a system of its own. A folder that stands for a sandbox does not."""
+
+    keeps: bool
+    """Whether a history that was closed can go on. Not without saves, if it is on a machine."""
 
     crash: Callable[[History], Awaitable[None]] | None
     """Kill what works for this history outside this process, in the middle of what it does. It has to go on by
@@ -166,6 +170,7 @@ class Item:
         shown = model.View(self.trees[at], sees, writes, evidence, folder, lambda files: cleaned(files))
         opened = View(self, view, shown, at)
         await opened.check()
+        assert not opened.twins, f"W6: these names are one file with another name: {opened.twins}"
         return opened
 
     async def check(self, commit: CommitId) -> None:
@@ -214,6 +219,8 @@ class View:
     """Where it stands."""
     folders: set[str] = field(default_factory=set)
     """All that were there when it was last looked at."""
+    twins: set[str] = field(default_factory=set)
+    """Second names of a file that has another name there."""
     writers: dict[str, bytes] = field(default_factory=dict)
     """Files that a process in the background goes on writing, and with what each of its lines begins."""
 
@@ -223,8 +230,19 @@ class View:
 
     async def look(self) -> Tree:
         """What is in `/workspace` now."""
-        files, self.folders = unpack((await self.do("tar -cf - --hard-dereference . | base64 -w0")).stdout)
+        files, self.folders, self.twins = unpack(await self.packed("."))
         return files
+
+    async def packed(self, folder: str) -> bytes:
+        """The folder as a tar file. A provider may lose a part of an output on the way, so this looks again then."""
+        pack = f"text=$(tar -C {folder} -cf - . | base64 -w0); echo $text; echo $text | sha256sum"
+        for _ in range(5):
+            result = await self.do(pack)
+            text, _, hash = result.stdout.partition("\n")
+            if hashlib.sha256(f"{text}\n".encode()).hexdigest() == hash[:64]:
+                return base64.b64decode(text)
+            warnings.warn(f"of an output, {len(result.stdout)} characters arrived: {result}"[:300], stacklevel=2)
+        raise AssertionError(f"no whole output of {pack!r}")
 
     async def check(self) -> None:
         """Compare what the view shows."""
@@ -249,7 +267,7 @@ class View:
             if here in found and found[here] in (what, cleaned_what):
                 del self.model.beside[name]
                 self.model.beside[here] = found[here]
-            elif isinstance(what, Pipe) and here not in found:
+            elif name not in found and (isinstance(what, Pipe) or (name != without_key and without_key in found)):
                 del self.model.beside[name]
 
     async def end_turn(self) -> CommitId:
@@ -266,8 +284,10 @@ class View:
         showed, tidy = self.model.shown(), cleaned(left)
         expected = self.model.end_turn(left)
         del self.item.trees[id], self.item.uncertain[id]
-        # The rules do not say whether a file changed that is the same again once its key is replaced.
+        # The rules do not say whether a file changed that is the same again once its key is replaced, or what is said
+        # of two files that then have one name.
         open = {shown_name(name) for name, what in tidy.items() if showed.get(name) == what != left.get(name)}
+        open |= {shown_name(name) for name in left if KEY in name and shown_name(name) in {*left, *showed}}
         compare_all_names(told, expected, open)
         assert told.commit == (id if expected.changed else before)
         self.item.trees[told.commit] = expected.commit
@@ -305,7 +325,7 @@ def compare_all_names(told: real.Committed, expected: model.Turn, open: Collecti
     for kind in ("put_back", "left_out"):
         names: real.Names = getattr(told, kind)
         certain = [name for name in getattr(expected, kind) if shown_name(name) not in open]
-        compare_names(kind, names, certain + [name for name in names.first if name in open])
+        compare_names(kind, names, certain + [name for name in names.first if shown_name(name) in open])
 
 
 def check_written(line: bytes, what: File | Link | Pipe) -> File | Link | Pipe:
@@ -335,22 +355,25 @@ def both(found: Tree, expected: Tree) -> dict[str, tuple[object, object]]:
     return {name: (found.get(name), expected.get(name)) for name in sorted(model.differences(found, expected))}
 
 
-def unpack(text: str) -> tuple[Tree, set[str]]:
-    """The files and the folders in a tar file."""
+def unpack(packed: bytes) -> tuple[Tree, set[str], set[str]]:
+    """The files and the folders in a tar file, and which of the files are second names of others."""
     files: Tree = {}
-    folders = set()
-    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(text)), errors="surrogateescape") as archive:
+    folders, twins = set(), set()
+    with tarfile.open(fileobj=io.BytesIO(packed), errors="surrogateescape") as archive:
         for entry in archive:
             name = entry.name.removeprefix("./")
             if entry.isdir():
                 folders.add(name)
+            elif entry.islnk():
+                files[name] = files[entry.linkname.removeprefix("./")]
+                twins.add(name)
             elif entry.issym():
                 files[name] = Link(entry.linkname)
             elif content := archive.extractfile(entry):
                 files[name] = File(content.read(), bool(entry.mode & 0o100))
             else:
                 files[name] = Pipe()
-    return files, folders - {"."}
+    return files, folders - {"."}, twins
 
 
 def lay_out(files: Tree, folder: Path) -> None:

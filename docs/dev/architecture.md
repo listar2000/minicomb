@@ -39,7 +39,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `protocols.py` | What a plug-in implements. |
 | `providers.py` | What a provider needs, and which kinds minicomb knows. |
 | `settings.py` | Reads the settings and makes plug-ins. |
-| `workspace.py` | The files that a pipeline works with, and versions of them. |
+| `workspace.py` | What a pipeline does with its files: a workspace, and a version of one. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
 | `pipeline/checks.py` | Runs checks and reports. |
 | `pipeline/agent.py` | The loop, and chats. |
@@ -55,7 +55,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/layers.py` | A history on one machine, with all views of the item. |
 | `engine/on_machine.py` | The part of `layers` that runs on the machine. |
 | `engine/plain.py` | Commits as plain folders on this computer. |
-| `engine/trees.py` | Which files a commit has, what a landing makes of them, and what a view shows. |
+| `engine/trees.py` | The files of a commit as a table: following links, what lands, and what a view shows. |
 | `engine/waiting.py` | Waiting for threads, and for work that a cancellation may not cut in two. |
 | `engine/parts.py` | What an item did, one part after the other, from its events. |
 | `engine/stages.py` | The stages of a pipeline, and how the items move through them, from what they did. |
@@ -68,7 +68,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/prices.py` | What tokens cost by public prices, when nobody says it. |
 | `engine/secrets.py` | Finds keys in texts and files, and replaces them. |
 | `engine/codec.py` | Values as JSON, for comparing and saving them. |
-| `engine/step.py` | A line for each call of a step, and landing it. |
+| `engine/step.py` | What a step is: its arguments, what it may write, and what it gives back. |
 | `engine/runner.py` | Runs a pipeline over items. |
 | `engine/starts.py` | Whether more items may start, or a provider answers nobody any more. |
 | `plugins/endpoint.py`, `plugins/harnesses/`, `plugins/sandboxes/`, `plugins/trials/` | The built-in plug-ins. |
@@ -92,9 +92,9 @@ These keep the parts replaceable. The reviewer checks them.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
 - **`cli/display.py`, `cli/run_page.py`, `cli/graph_page.py` and `cli/item_page.py` draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
-- **`workspace.py` knows nothing of runs, agents or sandboxes.** It asks a line for files, and says in a small protocol what a line has to do.
+- **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `copies.py` and `layers.py` know where the files are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
-- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. The one exception is a folder that it makes for another program, such as Harbor.
+- **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for another program, such as Harbor, and the folder of an item's history, which `engine/plain.py` reads and writes.
 - **Harbor stays in `harbor.py` and `plugins/trials/harbor.py`.** A pipeline that makes something else pays nothing for it.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.
 - **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a turn or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the agent would otherwise forget the whole turn. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.

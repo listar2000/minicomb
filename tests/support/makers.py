@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 
 from minicomb.engine.history import CommitId, History
@@ -29,6 +30,7 @@ class Machines:
     ) -> None:
         self._kind, self._provider, self._spec, self._kill = kind, provider, spec, crash
         self.own_system = own_system
+        self.keeps = not crash or provider.saves
         self.crash = self._crash if crash else None
         self.lose = self._lose if crash else None
         self.running: list[str] = []
@@ -71,8 +73,12 @@ class Machines:
                 await process.wait()
 
     async def stop_all(self) -> None:
-        for id in list(self.running):
-            await self._provider.stop(id)
+        """Stop every machine and delete every save. Whoever makes one of these calls it at the end."""
+        async with asyncio.TaskGroup() as group:
+            for id in list(self.running):
+                group.create_task(repeat(partial(self._provider.stop, id)))
+            for save, _ in self._saves.values():
+                group.create_task(repeat(partial(self._provider.forget, save)))
 
     async def _crash(self, history: History) -> None:
         if history.machine:
