@@ -129,11 +129,12 @@ class Home:
             task.cancel()
             await to_the_end(_ended(task))
             raise
+        finally:
+            work.close()  # If it has not begun, Python would warn.
         return task.result()
 
     async def _unless_lost[T](self, work: Coroutine[Any, Any, T]) -> T:
         if self.closed.is_set():  # The next history with the same folder may be there already.
-            work.close()
             raise asyncio.CancelledError
         try:
             result = await work
