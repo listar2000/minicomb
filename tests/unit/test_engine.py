@@ -943,7 +943,7 @@ async def test_a_text_as_the_problems_of_a_rejection_is_one_problem(world):
     async def pipeline(ws):
         raise Reject("not good enough", problems="no photo")
 
-    assert (await world.run_one(pipeline)).problems == ("no photo",)
+    assert (await world.run_one(pipeline)).problems == ["no photo"]
 
 
 OTHERS = {
