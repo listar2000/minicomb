@@ -94,7 +94,7 @@ def real_name(tree: Tree, name: str, *, folder: str = ".", follow_last: bool = T
             if found.link.startswith("/"):
                 raise FileProblem(f"{name} leads out of the folder")
             if links > _MOST_LINKS:
-                raise FileProblem(f"{name} leads through links that never end")
+                raise _Endless(f"{name} leads through links that never end")
             waiting += found.link.split("/")[::-1]
     if len(done) == len(top):
         raise FileProblem(f"{name} is the folder itself")
@@ -203,9 +203,15 @@ def _check_free(tree: Tree, real: str, name: str) -> None:
         raise FileProblem(f"{name} cannot be written, because it is a folder")
 
 
+class _Endless(FileProblem):
+    """A link leads to itself, so it leads nowhere."""
+
+
 def _stays_inside(tree: Tree, name: str) -> bool:
     try:
         real_name(tree, name)
+    except _Endless:
+        return True
     except FileProblem:
         return False
     return True
