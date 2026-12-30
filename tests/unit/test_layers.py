@@ -9,11 +9,12 @@ import pytest_asyncio
 
 from minicomb.engine.history import ViewSpec, new_id
 from minicomb.engine.layers import Layers
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
-from tests.support.makers import Machines
+from tests.support.makers import Machines, repeat
 from tests.support.random_history import work_at_random
 
 pytestmark = [
@@ -114,3 +115,45 @@ async def test_the_variables_of_a_command_are_on_no_disk(view):
     found = await view.history.machine.exec(f"grep -rlaF {secret} /mc/ /run /tmp; ps axww | grep -F {secret}")
     assert [line for line in found.stdout.splitlines() if "grep" not in line] == []
     assert (await running).stdout.strip() == secret
+
+
+async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):
+    """F9. The commits keep their IDs, their files and the first of them."""
+    memory_mb, provider = MEMORY_MB, this_machine.ThisMachine(tmp_path / "machines")
+    saves: list[str] = []
+    running: set[str] = set()
+
+    def start(saved: str | None) -> Layers:
+        return Layers(
+            folder=tmp_path / "record",
+            provider=provider,
+            spec=lambda _: SandboxSpec(memory_mb=memory_mb),
+            secrets=Secrets([]),
+            repeat=repeat,
+            saved=saved,
+            on_machine=lambda id, runs: running.add(id) if runs else running.discard(id),
+            on_saved=lambda saved, _: saves.append(saved),
+            on_lost=lambda: None,
+        )
+
+    history = start(None)
+    (tmp_path / "given").mkdir()
+    (tmp_path / "given" / "a").write_text("1")
+    commits = [await history.begin(tmp_path / "given", new_id())]
+    view = await history.open(commits[0], ViewSpec(writes=None))
+    for number in range(5):
+        await view.exec(f"echo {number} > b; head -c 2000000 /dev/zero | tr '\\0' {number} > large")
+        commits.append((await view.commit(new_id())).commit)
+    digests = [await history.digest(commit) for commit in commits]
+    await history.close()
+    memory_mb += 1
+    history = start(saves[-1])
+    assert await history.begin(tmp_path / "given", new_id()) == commits[0]
+    assert all(await history.has(commits))
+    assert len(running) == 1
+    assert [await history.digest(commit) for commit in commits] == digests
+    assert (await history.read(commits[2], "large"))[:3] == b"111"
+    again = await history.open(commits[4], ViewSpec())
+    assert (await again.exec("cat b; tail -c 2 large")).stdout == "3\n33"
+    await history.close()
+    assert not running

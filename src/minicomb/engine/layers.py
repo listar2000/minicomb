@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager, suppress
 from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
 from functools import partial
+from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -465,9 +466,11 @@ class Layers:
         """Bring the history to a machine with other settings (F9)."""
         new, state = await self._new_machine(spec, None)
         try:
+            known = (await old.ask("everything"))["commits"]
+            parents_first = TopologicalSorter({id: {about["parent"]} - {None} for id, about in known.items()})
             commits = [
-                _New(id, about["parent"], {name: _file(name, it) for name, it in about["changed"].items()}, {})
-                for id, about in (await old.ask("everything"))["commits"].items()
+                _New(id, known[id]["parent"], {name: _file(name, it) for name, it in known[id]["changed"].items()}, {})
+                for id in parents_first.static_order()
             ]
             contents = {}
             for commit in commits:
