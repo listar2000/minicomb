@@ -133,7 +133,7 @@ class Call:
     saves_inner: bool = True
     """Whether the calls in it are saved. If not, they are a part of this one."""
     given: Mapping[str, Any] = field(default_factory=dict)
-    """The arguments of a step by name, which it may not change."""
+    """Its arguments by name, which may not change while it runs."""
     key: str = ""
     """What `SavedCall.key` says, once it is known that this call may be saved."""
     saved: SavedCall | None = None
@@ -292,7 +292,7 @@ class Call:
         return value
 
     def _given_now(self) -> dict[str, str]:
-        """`given` as text, to notice when a step changes it."""
+        """`given` as text, to notice when it changes."""
 
         def number(version: Version) -> int:
             if version not in self._versions_given:
@@ -302,12 +302,12 @@ class Call:
         return {name: json.dumps(encode(value, number), sort_keys=True) for name, value in self.given.items()}
 
     def _check_given(self, before: Mapping[str, str]) -> None:
-        """Raise `MinicombError` when an argument changed during a step that is saved as one: a run that reuses it would
-        go on with the argument as it was."""
+        """Raise `MinicombError` when an argument changed during this call, which is about to be saved. A run that
+        reuses it would go on with the argument as it was."""
         if changed := [name for name, now in self._given_now().items() if now != before[name]]:
             raise MinicombError(
-                f"`{changed[0]}` changed while {self.name} ran, and a later run that reuses this step would not change "
-                "it; return the new value instead"
+                f"`{changed[0]}` changed while {self.name} ran, and a later run that reuses this call would not change "
+                "it; give the new value back instead"
             )
 
     def check_value(self, value: Any) -> None:

@@ -121,8 +121,8 @@ class ViewSpec:
 
     sees: Patterns = None
     writes: Patterns = ()
-    evidence: Patterns = ()
-    """What the checks of the loop may write. The view shows it too, and may write it only if `writes` covers it."""
+    evidence: Sequence[Patterns] = ()
+    """What each check of the loop may write. The view shows it too, and may write it only if `writes` covers it."""
     folder: str = "."
     """Which folder of the commit is `/workspace`. The patterns are relative to it."""
     sandbox: str = "default"

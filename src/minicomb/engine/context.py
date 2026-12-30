@@ -128,6 +128,7 @@ async def saved_call[T](
     Inside a check or another saved call, `body` runs and nothing is saved.
     """
     call = current_call().open(name)
+    call.given = arguments
     try:
         return await call.make(ws, arguments, body, sees=sees, writes=writes, reuse=reuse or (lambda _: "always"))
     except BaseException as error:

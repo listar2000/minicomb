@@ -481,6 +481,7 @@ class ItemWriter:
     ) -> None:
         """Put every `new_folder` in its place, and say how the item ended. `value` is what `readable` gives. `input` is
         a hash of the item's own folder, if it has one."""
+        self._folder.mkdir(parents=True, exist_ok=True)
         for name in (RESULTS, WORKSPACE, LAST_ATTEMPT):
             new, place = self._folder / f".new-{name}", self._results if name == RESULTS else self._folder / name
             if new.exists() and (name == RESULTS) == (status == "done"):

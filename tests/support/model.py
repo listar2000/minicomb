@@ -7,7 +7,7 @@ and compare. So it shares no code with `src/minicomb`, and has patterns of its o
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 type Patterns = tuple[str, ...] | None
@@ -133,7 +133,7 @@ class View:
     """The commit that it shows."""
     sees: Patterns = None
     writes: Patterns = ()
-    evidence: Patterns = ()
+    evidence: Sequence[Patterns] = ()
     folder: str = "."
     clean: Callable[[Tree], Tree] = dict
     """Replaces the keys in it (W9)."""
@@ -167,7 +167,7 @@ class View:
 
     def _of(self, commit: Tree) -> Tree:
         """S1, S3 and S8."""
-        patterns = (self.sees, self.writes, self.evidence)
+        patterns = (self.sees, self.writes, *self.evidence)
         return {n: what for n, what in inside(commit, self.folder).items() if any(covers(each, n) for each in patterns)}
 
     def _keep_beside(self, files: Tree) -> None:

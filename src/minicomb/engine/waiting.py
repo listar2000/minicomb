@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from contextvars import copy_context
 from functools import partial
+from threading import Thread
 from typing import Any, Protocol
 
 
@@ -25,17 +26,22 @@ async def in_thread[**P, T](work: Callable[P, T], *arguments: P.args, **named: P
 
 
 async def in_own_thread[**P, T](work: Callable[P, T], *arguments: P.args, **named: P.kwargs) -> T:
-    """As `in_thread`, in a new thread. The code of a pipeline waits there for files that `in_thread` reads."""
+    """Do work in a new thread, such as the code of a pipeline, which waits there for files that `in_thread` reads.
+
+    A cancellation comes through at once, because `work` may hang. The thread then goes on for nothing until the
+    program ends, so `work` may change only what nobody uses afterwards."""
+    ended = Future[T]()
+    ended.set_running_or_notify_cancel()  # From here on, a cancellation leaves it alone.
     call = partial(copy_context().run, work, *arguments, **named)
 
-    async def run() -> T:
-        thread = ThreadPoolExecutor(1)
+    def run() -> None:
         try:
-            return await asyncio.get_running_loop().run_in_executor(thread, call)
-        finally:
-            thread.shutdown(wait=False)
+            ended.set_result(call())
+        except BaseException as error:
+            ended.set_exception(error)
 
-    return await to_the_end(run())
+    Thread(target=run, daemon=True).start()  # Python would wait at its end for any other thread.
+    return await asyncio.wrap_future(ended)
 
 
 async def to_the_end[T](work: Coroutine[Any, Any, T]) -> T:

@@ -127,6 +127,8 @@ class _Item:
         life = Life(self._item)
         try:
             history = await in_thread(self._history, life)  # It looks through the commits that are there.
+        except OSError as error:  # Such as a full disk, after which it goes on.
+            return await self._end(_End("failed", f"{self._item.history} cannot be opened: {error}"))
         except Exception as error:
             told = f"{self._item.history} is damaged ({error}); without this folder, the item makes again what needs it"
             return await self._end(_End("failed", told))
