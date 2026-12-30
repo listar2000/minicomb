@@ -560,9 +560,8 @@ def _version(plugins: Plugins, table: str) -> str | None:
     try:
         if kind == "service":
             service = plugins.get("service", name)
-            return _hash(
-                [service.source, asdict(service.options) if is_dataclass(service.options) else service.options]
-            )
+            options = service.options
+            return _hash([service._source, asdict(options) if is_dataclass(options) else options])
         used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
     except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None

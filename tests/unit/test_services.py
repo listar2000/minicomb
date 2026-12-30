@@ -374,7 +374,7 @@ async def test_a_saved_check_depends_on_the_service_that_it_used(world):
 
         SizeOptions.__init__.__defaults__ = (size,)
         plugins.services.pop("measure", None)
-        Measure().source = note
+        Measure()._source = note
 
     @check
     async def is_small(ws):

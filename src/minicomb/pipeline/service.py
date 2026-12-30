@@ -45,8 +45,8 @@ class Job:
         self.kept: Version = kept_version(out)
         """The files of `out`, to return: the pipeline can read them, copy them or give them to an agent."""
         self.reusable = True
-        """Set it to False when the result says too little, and a later run makes the call again. In a check, nothing
-        happens then: the check judges what it gets, and its verdict is saved with the loop or the `verify` around it."""
+        """Set it to False when the result says too little, and a later run makes the call again. In a check, that
+        changes nothing: its verdict is saved with the loop or the `verify` around it."""
 
     def tell(self, line: str) -> None:
         """Show a line about how it goes, in place of the last one. The final one stays on the pages of the run."""
@@ -103,7 +103,7 @@ class Service[O](ABC):
         other = type(services.get(self.name, self))
         if (other.__module__, other.__qualname__) != (type(self).__module__, type(self).__qualname__):
             raise TypeError(f'{type(self).__name__} and {other.__name__} both have the name "{self.name}"')
-        self.source = source_of(type(self))
+        self._source = source_of(type(self))
         services[self.name] = self
 
     def check(self) -> None:  # noqa: B027 - Most services need none.
