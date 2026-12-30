@@ -22,7 +22,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
-from typing import BinaryIO, get_args
+from typing import BinaryIO
 
 import modal
 from grpclib.exceptions import StreamTerminatedError
@@ -37,10 +37,10 @@ from modal.exception import (
     ServiceError,
 )
 from modal.io_streams import StreamReader
-from modal.types import SandboxRuntime, SandboxState
+from modal.types import SandboxState
 
 from minicomb.archive import pack, unpack
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 
 TRANSIENT = (
@@ -92,6 +92,8 @@ PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
 PIECE = 8 * 1024 * 1024
 LIMIT_S = 30
 """How long to wait for something that takes Modal a few seconds at most."""
+SAVE_LIMIT_S = 900
+"""How long a save may take. The first one of 100,000 files takes two minutes, and later ones a second."""
 LOG_END = "Terminating task due to error"
 """How the last line of the log of a failed build begins."""
 LATE_S = 12
@@ -99,14 +101,8 @@ LATE_S = 12
 
 
 class ModalProvider:
-    mounts = False
-    saves = False
-
-    def __init__(self, runtime: SandboxRuntime = "vm") -> None:
-        """`runtime` "vm" gives each sandbox its own Linux kernel. "gvisor" imitates one, and Docker fails there."""
-        if runtime not in get_args(SandboxRuntime):
-            raise SettingsError(f'no such runtime "{runtime}"; use {" or ".join(get_args(SandboxRuntime))}')
-        self._runtime: SandboxRuntime = runtime
+    mounts = True
+    saves = True
 
     def check(self, spec: SandboxSpec) -> None:
         _policy(spec)
@@ -129,12 +125,14 @@ class ModalProvider:
                     outbound_policy=policy,
                     env=dict(spec.env),
                     timeout=math.ceil(spec.lifetime_s),
-                    runtime=self._runtime,
+                    runtime="vm",  # The other one imitates Linux, and cannot mount what the views of an item need.
                 )
             )
             try:
                 sandbox = await asyncio.shield(creating)
                 await sandbox.wait_until_ready.aio()
+                if spec.saved:
+                    await _bring_back(sandbox, spec.saved)
             except BaseException:
                 await _to_the_end(_discard(creating))
                 raise
@@ -146,7 +144,16 @@ class ModalProvider:
             await sandbox.terminate.aio()
 
     async def forget(self, saved: str) -> None:
-        """This provider makes no saves."""
+        with _modal_errors(), suppress(modal.exception.NotFoundError):
+            await modal.Image.objects.delete.aio(saved.partition(":")[0])
+
+
+async def _bring_back(sandbox: modal.Sandbox, saved: str) -> None:
+    id, _, folder = saved.partition(":")
+    try:
+        await sandbox.mount_image.aio(folder, modal.Image.from_id(id))
+    except modal.exception.NotFoundError as error:
+        raise SaveGone(f"Modal: {error}") from error
 
 
 async def _discard(creating: asyncio.Future[modal.Sandbox]) -> None:
@@ -286,7 +293,10 @@ class ModalSandbox:
             await _to_the_end(asyncio.to_thread(unpack, archive, target))
 
     async def save(self, folder: str, keep_s: float) -> str:
-        raise MinicombError("Modal's sandboxes are not saved yet.")
+        """Modal keeps this folder as an image, which can be mounted in another sandbox."""
+        async with self._errors():
+            image = await self._sandbox.snapshot_directory.aio(folder, timeout=SAVE_LIMIT_S, ttl=math.ceil(keep_s))
+        return f"{image.object_id}:{folder}"
 
     async def restart(self) -> None:
         raise MinicombError("A Modal sandbox cannot be started again.")

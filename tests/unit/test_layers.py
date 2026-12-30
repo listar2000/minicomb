@@ -2,18 +2,21 @@
 
 import asyncio
 import os
+import time
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
+from minicomb.engine import layers
 from minicomb.engine.history import ViewSpec, new_id
 from minicomb.engine.layers import Layers
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
-from tests.support.makers import Machines
+from tests.support.makers import Machines, repeat
 from tests.support.random_history import work_at_random
 
 pytestmark = [
@@ -61,6 +64,15 @@ async def test_a_view_does_not_see_the_history(view):
     assert (await view.exec(f"ls -a {place.parent}")).stdout.split() == [".", ".."]
 
 
+async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
+    """Also not where the provider keeps what their commands said."""
+    said = new_id()
+    other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
+    await other.exec(f"echo {said}")
+    either = f"-name '*{other.id}*' -print -o -type f -exec grep -lF {said} {{}} +"
+    assert (await view.exec(f"find / -xdev -not -path '/proc/*' \\( {either} \\)")).stdout == ""
+
+
 async def test_a_command_that_takes_too_long_ends_its_box_and_no_file_is_lost(view):
     ended = await view.exec("(while :; do echo >> written; done) & echo mine > a; sleep 100", timeout_s=0.5)
     assert ended.exit_code == 124
@@ -99,6 +111,28 @@ async def test_a_program_that_wants_too_much_memory_is_killed_alone(view):
     assert ended.stdout.split() == ["137", "lives"]
 
 
+async def test_a_view_that_starts_threads_without_end_leaves_room_for_others(view):
+    other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
+    greedy = """
+import threading, time
+threading.stack_size(1 << 15)
+started = 0
+try:
+    while True:
+        threading.Thread(target=time.sleep, args=[1000], daemon=True).start()
+        started += 1
+except RuntimeError:
+    print(started, flush=True)
+    time.sleep(1000)
+"""
+    running = asyncio.create_task(view.exec(f"python3 -c '{greedy}'", timeout_s=20))
+    await asyncio.sleep(10)
+    assert (await other.exec("seq 100 | xargs -n 1 -P 100 echo | wc -l")).stdout == "100\n"
+    ended = await running
+    assert (ended.exit_code, int(ended.stdout) // 1000) == (124, 16)
+    assert (await view.exec("echo lives")).stdout == "lives\n"
+
+
 async def test_two_views_share_the_processors_equally(view):
     other = await view.history.open((await view.commit(new_id())).commit, ViewSpec())
     busy = "for i in $(seq $(($(nproc) * {}))); do timeout 3 bash -c 'while :; do :; done' & done; wait; "
@@ -114,3 +148,72 @@ async def test_the_variables_of_a_command_are_on_no_disk(view):
     found = await view.history.machine.exec(f"grep -rlaF {secret} /mc/ /run /tmp; ps axww | grep -F {secret}")
     assert [line for line in found.stdout.splitlines() if "grep" not in line] == []
     assert (await running).stdout.strip() == secret
+
+
+async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ever(view, monkeypatch):
+    saves = []
+    machine = view.history.machine
+    save = machine.save
+    monkeypatch.setattr(machine, "save", lambda *given: saves.append(time.monotonic()) or save(*given))
+
+    async def ask_for(seconds: float) -> float:
+        await view.exec("echo $RANDOM$RANDOM > a")
+        await view.commit(new_id())
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            await view.exec("true")
+        return time.monotonic()
+
+    await asyncio.sleep(1)  # The first save is over.
+    saves.clear()
+    monkeypatch.setattr(layers, "QUIET_S", 0.5)
+    ended = await ask_for(2)
+    assert not saves
+    await asyncio.sleep(1)
+    assert len(saves) == 1
+    assert saves[0] > ended + 0.4
+    monkeypatch.setattr(layers, "MOST_UNSAVED_S", 0.5)
+    await ask_for(2)
+    assert len(saves) == 2
+
+
+async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):
+    """F9. The commits keep their IDs, their files and the first of them."""
+    memory_mb, provider = MEMORY_MB, this_machine.ThisMachine(tmp_path / "machines")
+    saves: list[str] = []
+    running: set[str] = set()
+
+    def start(saved: str | None) -> Layers:
+        return Layers(
+            folder=tmp_path / "record",
+            provider=provider,
+            spec=lambda _: SandboxSpec(memory_mb=memory_mb),
+            secrets=Secrets([]),
+            repeat=repeat,
+            saved=saved,
+            on_machine=lambda id, runs: running.add(id) if runs else running.discard(id),
+            on_saved=lambda saved, _: saves.append(saved),
+            on_lost=lambda: None,
+        )
+
+    history = start(None)
+    (tmp_path / "given").mkdir()
+    (tmp_path / "given" / "a").write_text("1")
+    commits = [await history.begin(tmp_path / "given", new_id())]
+    view = await history.open(commits[0], ViewSpec(writes=None))
+    for number in range(5):
+        await view.exec(f"echo {number} > b; head -c 2000000 /dev/zero | tr '\\0' {number} > large")
+        commits.append((await view.commit(new_id())).commit)
+    digests = [await history.digest(commit) for commit in commits]
+    await history.close()
+    memory_mb += 1
+    history = start(saves[-1])
+    assert await history.begin(tmp_path / "given", new_id()) == commits[0]
+    assert all(await history.has(commits))
+    assert len(running) == 1
+    assert [await history.digest(commit) for commit in commits] == digests
+    assert (await history.read(commits[2], "large"))[:3] == b"111"
+    again = await history.open(commits[4], ViewSpec())
+    assert (await again.exec("cat b; tail -c 2 large")).stdout == "3\n33"
+    await history.close()
+    assert not running
