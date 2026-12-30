@@ -16,7 +16,17 @@ from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import live_item_page
-from minicomb.cli.run_page import at_work, doing, goes_on, live_page, quiet_for, quiet_s, retry_or_trials, to_follow
+from minicomb.cli.run_page import (
+    at_work,
+    doing,
+    goes_on,
+    live_page,
+    no_more,
+    quiet_for,
+    quiet_s,
+    retry_or_trials,
+    to_follow,
+)
 from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.history import History
@@ -164,6 +174,8 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         state.apply(event)
         if resumed:
             print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
+        if event.kind == "provider_down":
+            print(f"{duration(state.seconds(event.at)):>7}  {no_more(state)}", flush=True)
         item = state.items.get(event.item or "")
         if item and only in (None, item.id) and event.kind not in _ENDS:
             tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)

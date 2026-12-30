@@ -79,6 +79,22 @@ On a server or in CI, `vercel` and `bedrock` need only their key in the environm
 
 [Settings](../settings.md#what-overrides-what) says in which order minicomb looks.
 
+## When a provider stops answering
+
+A plan can be used up in the middle of a run, a key can be withdrawn, or a service can be down for longer than the [retries](../settings.md) take. Each further item would then only fail in the same way.
+
+So when an item fails while a model is at work, minicomb asks the same model for one word, with the usual retries. If it gets it, the run goes on. If the service refuses that too, or stays silent, no more items start. Those that run go on as far as they can, and then the run ends with what the provider said:
+
+```text
+No more items started, because proxy gave no answers from gpt-6.3-astra: https://plans.example.com/v1: HTTP 429, come
+back in 1:57:32: The usage limit has been reached
+380 items are left.
+```
+
+The same command goes on with them later, and tries again what failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
+
+A [provider of your own](custom.md) is not asked, so with it the other items still start.
+
 ## What it costs
 
 Minicomb shows what each item, agent and attempt cost. It takes the first of these that has a figure:

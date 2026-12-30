@@ -32,6 +32,7 @@ type EventKind = Literal[
     "usage",  # agent and model: str, whose turn or trials it was, input_tokens, output_tokens, cache_read_tokens and
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
     "item_ended",  # status: Status, reason: str | None
+    "provider_down",  # provider, model and error: str; the provider answers nobody, so no more items start
     "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
     "run_ended",
 ]
@@ -303,6 +304,9 @@ class RunState:
     """That of the last run."""
     started_at: float | None = None
     ended_at: float | None = None
+    provider_down: Mapping[str, str] | None = None
+    """The `provider` that answered nobody any more, the `model` that was asked, and the `error`. No more items of the
+    last run started after that."""
     models: dict[str, list[str]] = field(default_factory=dict)
     """The agents, LLMs and solvers that worked with each model, over all runs."""
     without_price: list[str] = field(default_factory=list)
@@ -341,8 +345,11 @@ class RunState:
                 self.plan = Plan(event.data["items"], event.data.get("changed", []), replaced)
                 self.started_at = event.at
                 self.ended_at = None
+                self.provider_down = None
                 self._stopped_at = {}
                 self._set_waiting([*self._running(), *event.data["items"]], self._last_at)
+            case "provider_down":
+                self.provider_down = event.data
             case "run_stopping":
                 self._stopped_at = {id: self.items[id].place for id in self._running()}
             case "run_ended":

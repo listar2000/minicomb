@@ -460,6 +460,15 @@ def asked_for(state: RunState) -> Sequence[str]:
     return state.only or tuple(state.items)
 
 
+def no_more(state: RunState) -> str:
+    """Why no more items start, if a provider is to blame."""
+    if not (down := state.provider_down):
+        return ""
+    start, gives = ("started", "gave") if state.ended_at else ("start", "gives")
+    provider, model, error = (clean(down[name]) for name in ("provider", "model", "error"))
+    return f"No more items {start}, because {provider} {gives} no answers from {model}: {error}"
+
+
 def totals(state: RunState, now: float, width: int) -> list[Text]:
     ended = sum(state.count(status) for status in ENDED)
     items = many(len(state.items), "item")
@@ -480,7 +489,10 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
     running = [item for item in state.items.values() if item.status == "running"]
     width = max(width - 2, 1)
     line = [bar({status: by_status[status] for status in ENDED}, len(state.items), min(width, READABLE))]
-    return [*(line if width < ENDLESS - 2 else []), *flow(title, width), *flow(counts(by_status, running, now), width)]
+    lines = [*flow(title, width), *flow(counts(by_status, running, now), width)]
+    if state.provider_down and not state.ended_at:  # Afterwards, it stands with what to do next.
+        lines += [Text(part, "yellow") for part in first_lines(no_more(state), min(width, READABLE), 3)]
+    return [*(line if width < ENDLESS - 2 else []), *lines]
 
 
 def counts(by_status: Mapping[Status, int], running: Sequence[ItemState], now: float) -> list[Text]:

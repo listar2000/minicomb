@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, overload
-from weakref import WeakSet
+from weakref import WeakKeyDictionary, WeakSet
 
 from minicomb.engine.call import Call, Reuse, Start, current_call
 from minicomb.engine.call import in_thread as in_thread
@@ -270,6 +270,33 @@ async def retrying[T](operation: Callable[[], Awaitable[T]]) -> T:
     finally:
         if retry:
             call.emit("retry_ended", {})
+
+
+@contextmanager
+def at_work(of: AgentSettings | LLMSettings | None) -> Iterator[None]:
+    """Around what a model does, so that `model_behind` can say which one it was when that fails."""
+    try:
+        yield
+    except MinicombError as error:
+        if of and not isinstance(error, Reject):
+            _at_work.setdefault(error, of)
+        raise
+
+
+_at_work: WeakKeyDictionary[MinicombError, AgentSettings | LLMSettings] = WeakKeyDictionary()
+
+
+def model_behind(error: BaseException) -> AgentSettings | LLMSettings | None:
+    """Whose model was at work when `error` was raised, or an error that led to it."""
+    left, seen = [error], {id(error)}
+    for error in left:
+        if isinstance(error, MinicombError) and error in _at_work:
+            return _at_work[error]
+        for other in (error.__cause__, error.__context__):
+            if other and id(other) not in seen:
+                seen.add(id(other))
+                left.append(other)
+    return None
 
 
 _given_up: WeakSet[BaseException] = WeakSet()
