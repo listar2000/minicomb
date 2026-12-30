@@ -4,14 +4,14 @@ import json
 import re
 from pathlib import Path
 
-from minicomb import Workspace, check
+from minicomb import check
 
 HERE = Path(__file__).parent
 MOST_SHOWN = 20
 
 
 @check(writes="loaded.json")
-def loads(ws: Workspace, file: str, max_failed: float):
+def loads(ws, file: str, max_failed: float):
     """At most a share of `max_failed` of the statements in app/`file` fail. No other record is lost, no table empty."""
     built = ws.run("python3 app/build.py", timeout_s=300)
     if built.exit_code:
@@ -46,7 +46,7 @@ def loads(ws: Workspace, file: str, max_failed: float):
 
 
 @check
-def fits_the_database(ws: Workspace):
+def fits_the_database(ws):
     """The functions in interface.json have different names and use tables that exist."""
     tables = ws.json("loaded.json")["records"]
     names = [function["name"] for function in ws.json("interface.json")["functions"]]
@@ -59,7 +59,7 @@ def fits_the_database(ws: Workspace):
 
 
 @check
-def serves_its_interface(ws: Workspace):
+def serves_its_interface(ws):
     """The server starts and lists the functions of interface.json, with their arguments."""
     listed = ws.run("python3 app/build.py > /dev/null && python3 app/tool.py list", timeout_s=360)
     if listed.exit_code:
@@ -81,7 +81,7 @@ def serves_its_interface(ws: Workspace):
 
 
 @check(sees=["app/", "tests/"])
-def verifier_runs(ws: Workspace):
+def verifier_runs(ws):
     """The verifier gives a verdict on the database as it was at the beginning, whichever that is."""
     ask = "python3 tests/grade.py app/initial.sqlite app/db.sqlite /work/answer.json"
     ran = ws.run(f"python3 app/build.py > /dev/null && {ask}", timeout_s=360)
@@ -90,7 +90,7 @@ def verifier_runs(ws: Workspace):
 
 
 @check(sees=["app/", "solution/", "near-miss.sh"])
-def scripts_run(ws: Workspace):
+def scripts_run(ws):
     """The solution and the near miss run to their end. Harbor grades what a script left, also when it broke off."""
     for script in ("solution/solve.sh", "near-miss.sh"):
         # Each starts with a fresh app, as in Harbor, so the near miss cannot live on what the solution left.
@@ -101,7 +101,7 @@ def scripts_run(ws: Workspace):
 
 
 @check(writes="task/")
-def packaged(ws: Workspace):
+def packaged(ws):
     """It judges nothing. It puts the Harbor task together in task/, for the checks after it to try out."""
     ws.copy(HERE / "task", "task")
     ws.copy("app", "task/environment/app")

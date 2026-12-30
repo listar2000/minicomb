@@ -6,7 +6,7 @@ import re
 from itertools import pairwise
 from pathlib import PurePosixPath
 
-from minicomb import Workspace, check
+from minicomb import check
 
 REQUEST = "task/instruction.md"
 REFERENCES = "task/environment/files/"
@@ -22,7 +22,7 @@ TELLTALE = re.compile(r"\b(rubrics?|grad(?:er|ed|ing)|golden|benchmark|criteri(?
 
 
 @check
-def two_to_five_references(ws: Workspace, seed: str):
+def two_to_five_references(ws, seed: str):
     names = ws.files(REFERENCES)
     if not 2 <= len(names) <= 5:
         yield f"{REFERENCES} has {len(names)} files. The seed and one to four more documents belong there."
@@ -35,7 +35,7 @@ def two_to_five_references(ws: Workspace, seed: str):
 
 
 @check
-def request_reads_like_one(ws: Workspace):
+def request_reads_like_one(ws):
     request = ws.read(REQUEST)
     if not 50 <= len(request.split()) <= 600:
         yield f"{REQUEST} has {len(request.split())} words; a manager's request has 50 to 600"
@@ -47,7 +47,7 @@ def request_reads_like_one(ws: Workspace):
 
 
 @check
-def rubric_is_weighted(ws: Workspace, facts: float):
+def rubric_is_weighted(ws, facts: float):
     """Code can look up at least the share `facts` of the points, and each file has at least half of an even share."""
     rubric = ws.json(RUBRIC)
     handed_in = [PurePosixPath(name).name for name in ws.files(GOLDEN)]
@@ -96,7 +96,7 @@ def rubric_is_weighted(ws: Workspace, facts: float):
 
 
 @check(writes="text/")
-def every_file_opens(ws: Workspace):
+def every_file_opens(ws):
     """Leaves each document as text in `text/`, and beside them which facts code finds, for whoever reads next."""
     ws.remove("text/")
     for folder, into in ((REFERENCES, "references"), (GOLDEN, "deliverables")):
@@ -112,7 +112,7 @@ def every_file_opens(ws: Workspace):
 
 
 @check
-def facts_tell_good_from_bad(ws: Workspace):
+def facts_tell_good_from_bad(ws):
     """Code finds each fact in the golden deliverables, and few of them in the references, where they need no work."""
     criteria = {each["id"]: each for each in ws.json(RUBRIC)["criteria"] if "check" in each}
     golden, copied = ws.json("text/facts-deliverables.json"), ws.json("text/facts-references.json")
@@ -132,7 +132,7 @@ def facts_tell_good_from_bad(ws: Workspace):
 
 
 @check
-def nothing_is_given_away(ws: Workspace):
+def nothing_is_given_away(ws):
     request = ws.read(REQUEST)
     for each in ws.json(RUBRIC)["criteria"]:
         number = abs(each.get("check", {}).get("number", 0))  # A loss is often written without a sign.

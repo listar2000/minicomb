@@ -138,7 +138,7 @@ async def independent_filter(ws: Workspace, *, votes: int) -> tuple[dict[str, in
     """Judges of another model family vote on each class of defects. One that most of them see is a finding."""
     report = await verify(ws, [(defects,) * votes])
     seen = {defect: sum(not (each.scores or {}).get(defect) for each in report.results) for defect in DEFECTS}
-    return seen, report.problems if any(2 * count > votes for count in seen.values()) else []
+    return seen, [*report.problems] if any(2 * count > votes for count in seen.values()) else []
 
 
 @step
