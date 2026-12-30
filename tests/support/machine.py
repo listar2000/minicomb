@@ -37,7 +37,7 @@ class FakeMachine:
         *,
         folder: Path,
         saved: str | None,
-        on_saved: Callable[[str, Sequence[CommitId]], None],
+        on_saved: Callable[[str, Sequence[CommitId], float], None],
         on_lost: Callable[[], None],
         **others: Any,
     ) -> None:
@@ -165,7 +165,7 @@ class FakeMachine:
             self._saved = commits
             save = new_id()
             self._write(save)
-            self._on_saved(save, sorted(commits))
+            self._on_saved(save, sorted(commits), 0.0)
 
     def _write(self, save: str) -> None:
         new = self._saves / f".{save}"  # A process that dies while it writes leaves no half save, as with a provider.
@@ -208,5 +208,5 @@ class _FakeView:
         await self._view.close()
 
 
-def _ignore(save: str, commits: Sequence[CommitId]) -> None:
+def _ignore(save: str, commits: Sequence[CommitId], seconds: float) -> None:
     """`Copies` keeps everything on this computer, so its saves say nothing about the machine."""
