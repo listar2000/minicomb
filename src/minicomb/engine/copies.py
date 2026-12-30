@@ -11,6 +11,7 @@ import asyncio
 import base64
 import os
 import shutil
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
@@ -59,7 +60,7 @@ class Copies:
         self._spec = spec
         self._on_machine = on_machine
         self._on_lost = on_lost
-        self._is_lost = False
+        self.is_lost = False
         self._closed = asyncio.Event()
         self._views: set[_View] = set()
 
@@ -128,10 +129,10 @@ class Copies:
         try:
             result = await work
         except Exception:
-            if not self._is_lost:
+            if not self.is_lost:
                 raise
         else:
-            if not self._is_lost:
+            if not self.is_lost:
                 return result
         return await self._wait_for_the_end()
 
@@ -140,8 +141,8 @@ class Copies:
         try:
             return await self.repeat(operation)
         except TransientError:
-            if not self._is_lost and not self._closed.is_set():
-                self._is_lost = True
+            if not self.is_lost and not self._closed.is_set():
+                self.is_lost = True
                 self._on_lost()
         return await self._wait_for_the_end()
 
@@ -232,8 +233,12 @@ class _View:
         run = self._sandbox.exec(
             command, cwd=cwd or WORKSPACE, env=variables, stdin=stdin, timeout_s=timeout_s, on_output=on_output
         )
+        began = time.monotonic()
         try:
-            return await self._history.unless_lost(self._count(run))
+            ran = await self._history.unless_lost(self._count(run))
+        except asyncio.CancelledError:
+            await to_the_end(self._cut_off())
+            raise
         except TransientError:
             # The turn may be sent again, but only if the sandbox is still there. With the lock, because it cannot be
             # reached while it restarts.
@@ -241,6 +246,10 @@ class _View:
                 if not self._is_closed:
                     await self._history.reach(lambda: self._sandbox.exec("true", timeout_s=_LIMIT_S))
             raise
+        # A command may also end with 124 by itself.
+        if ran.exit_code == 124 and timeout_s is not None and time.monotonic() - began >= timeout_s:
+            await self._cut_off()
+        return ran
 
     async def commit(self, id: CommitId) -> Committed:
         return await self._history.unless_lost(self._commit(id))
@@ -288,8 +297,16 @@ class _View:
         finally:
             self._running -= 1
 
+    async def _cut_off(self) -> None:
+        """End all of the turn, because one of its commands took too long or was cancelled (W10)."""
+        async with self._lock:
+            if self._has_begun and not self._history.is_lost:
+                await self._history.reach(self._end_all)
+
     async def _end_all(self) -> None:
         """End all that runs in the sandbox, also a command that was still on its way there."""
+        if self._is_closed:  # Then the sandbox is stopped, and all ends with it.
+            return
         try:
             async with asyncio.timeout(_LIMIT_S):
                 await self._sandbox.restart()
