@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 import re
+import shlex
 import tarfile
 import tempfile
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
@@ -41,6 +42,10 @@ class Maker(Protocol):
     lose: Callable[[History], Awaitable[Sequence[CommitId]]] | None
     """End its machine without a warning, and give the commits that the last save holds. None if it has no machine."""
 
+    async def outside(self, history: History, command: str) -> str:
+        """The output of a command that runs where the views of this history run, but in none of them."""
+        ...
+
     async def make(self, record: Path) -> History:
         """The history of the item with this folder. If the folder had one already, it goes on."""
         ...
@@ -54,6 +59,32 @@ async def repeat[T](operation: Callable[[], Awaitable[T]]) -> T:
         except TransientError:
             await asyncio.sleep(wait)
     return await operation()
+
+
+async def cut_off(work: Awaitable[object], after: float = 0) -> None:
+    """Cancel it after so many seconds, if it is not done."""
+    task = asyncio.ensure_future(work)
+    await asyncio.wait([task], timeout=after)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+LEFT = {
+    "in the background": "({loop}) > /dev/null 2>&1 &",
+    "with nohup": "nohup bash -c {quoted} > /dev/null 2>&1 &",
+    "in a session of its own": "(setsid bash -c {quoted} &) > /dev/null 2>&1",
+    "without an environment": "(env -i setsid bash -c {quoted} &) > /dev/null 2>&1",
+    "forking without pause": "(env -i setsid bash -c {forks} - {forks} $(($(date +%s) + 30)) &) > /dev/null 2>&1",
+}
+"""How a command may leave something running."""
+
+
+def left_running(act: str, how: str) -> str:
+    """A command that leaves something running that does this over and over. It ends by itself after half a minute, in
+    case nobody ends it."""
+    loop = f"while [ $SECONDS -lt 30 ]; do {act}; sleep 0.002; done"
+    forks = f'[ $(date +%s) -lt $2 ] && {{ i=$$; {act}; env -i setsid bash -c "$1" - "$1" $2 & }}'
+    return LEFT[how].format(loop=loop, quoted=shlex.quote(loop), forks=shlex.quote(forks)) + "\n"
 
 
 def tree(files: Mapping[str, str | File | Link]) -> Tree:
