@@ -8,7 +8,7 @@ use = "docker"
 image = "python:3.12"
 ```
 
-It needs a running Docker and the `docker` command, and no account.
+It needs a running Docker and the `docker` command, and no account. It is tested on Linux with Docker 26.1.5, as Debian 13 has it, and with Docker 29.10.2. Podman is not supported.
 
 - A Dockerfile is built with a network, also for a sandbox that has none.
 - An agent needs `network = true`. It has to reach its model, and Docker cannot open a closed network for one host. A sandbox without an agent, such as that of a check, can do without a network.
