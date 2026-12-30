@@ -56,7 +56,7 @@ class Shows:
     shown: Collection[str]
     sees: Patterns = None
     writes: Patterns = ()
-    evidence: Patterns = ()
+    evidence: Sequence[Patterns] = ()
     folder: str = "."
 
 
@@ -68,8 +68,11 @@ SHOWS = [
     Shows("S1", "nothing", {"a": "1", "d/b": "2"}, [], sees=()),
     Shows("S1", "no name of a hidden folder", {"d/hidden/c": "1", "d/e/a.md": "2"}, ["d/e/a.md"], sees=("**/*.md",)),
     Shows("S1", "names that are no text", {f"d/{ODD}": "1", ODD: "2"}, [f"d/{ODD}"], sees=("d/*",)),
-    Shows("S3", "evidence", {"a": "1", "report/x": "2", "b": "3"}, ["a", "report/x"], ("a",), evidence=("report/",)),
-    Shows("S3", "evidence beside a !", {"a": "1", "r": "2", "b": "3"}, ["a", "r"], sees=("!b",), evidence=("r",)),
+    Shows("S3", "evidence", {"a": "1", "report/x": "2", "b": "3"}, ["a", "report/x"], ("a",), evidence=(("report/",),)),
+    Shows("S3", "evidence beside a !", {"a": "1", "r": "2", "b": "3"}, ["a", "r"], sees=("!b",), evidence=(("r",),)),
+    Shows(
+        "S3", "evidence of two", {"a": "1", "b": "2", "c": "3"}, ["a", "b"], (), evidence=(("*", "!b", "!c"), ("b",))
+    ),
     Shows("S8", "only its folder", {"a": "1", "d/a": "2", "d/e/b": "3"}, ["a", "e/b"], folder="d"),
     Shows("S8", "patterns from its folder", {"b": "1", "d/b": "2", "d/d/b": "3"}, ["b"], sees=("b",), folder="d"),
     Shows("S8", "a folder that is not there yet", {"a": "1"}, [], folder="d/e"),
@@ -252,7 +255,7 @@ async def test_a_file_that_was_moved_and_put_back_is_two_files(shared, tmp_path)
 async def test_evidence_counts_more_than_a_file_that_the_agent_left(shared, tmp_path, left, evidence):
     """W8."""
     at = await commit_of(shared, {"a": "1"}, tmp_path)
-    view = await shared.open(at, sees=("a",), writes=("a",), evidence=("r/", ODD))
+    view = await shared.open(at, sees=("a",), writes=("a",), evidence=(("r/", ODD),))
     name = "".join(rf"\x{byte:02x}" for byte in model.as_bytes(left))
     await view.do(f"{'mkdir r;' if '/' in left else ''} echo -n 2 > a; echo -n mine > $'{name}'")
     mine = await view.end_turn()

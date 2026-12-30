@@ -162,7 +162,7 @@ class Item:
         at: CommitId,
         sees: Patterns = None,
         writes: Patterns = (),
-        evidence: Patterns = (),
+        evidence: Sequence[Patterns] = (),
         folder: str = ".",
         **more: object,
     ) -> View:
@@ -255,7 +255,7 @@ class View:
         expected = self.model.shown()
         assert found == expected, f"the view differs in (found, expected): {both(found, expected)}"
         known = before | {folder for name in found for folder in model.around(name)}
-        patterns = (self.model.sees, self.model.writes, self.model.evidence)
+        patterns = (self.model.sees, self.model.writes, *self.model.evidence)
         leaked = {f for f in self.folders - known if not any(model.covers(each, f) for each in patterns)}
         assert not leaked, f"the view gives away the names of folders that it does not show: {leaked}"
 
