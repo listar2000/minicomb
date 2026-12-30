@@ -365,7 +365,7 @@ class _View:
 
     def _shown(self, tree: Tree) -> dict[str, File]:
         """What this view shows of a commit (S1, S3)."""
-        lists = (self._spec.sees, self._spec.writes, self._spec.evidence)
+        lists = (self._spec.sees, self._spec.writes, *self._spec.evidence)
         inside = trees.inside(tree, self._spec.folder)
         return {name: file for name, file in inside.items() if any(covers(each, name) for each in lists)}
 
