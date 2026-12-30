@@ -9,6 +9,7 @@ import pytest
 from minicomb import LLM, Agent, MinicombError, TransientError, check, step, verify
 from minicomb.engine.copies import Copies
 from minicomb.engine.record import open_record
+from minicomb.engine.waiting import to_the_end
 from minicomb.protocols import TurnEvent, Usage
 from tests.support.fakes import FakeHarness, FakeSandboxProvider
 from tests.support.world import KEY
@@ -50,13 +51,13 @@ async def test_closing_a_chat_waits_until_a_sandbox_that_was_being_created_is_go
 
 
 @pytest.mark.parametrize("cancelled", ["say", "close"])
-async def test_a_chat_never_ends_while_its_workspace_is_still_changing(world, monkeypatch, cancelled):
+async def test_the_workspace_does_not_change_any_more_when_a_chat_was_cancelled(world, monkeypatch, cancelled):
     changing = asyncio.Event()
     land = Copies.land
 
     async def land_slowly(*arguments, **named):
         changing.set()
-        await asyncio.sleep(0.1)
+        await to_the_end(asyncio.sleep(0.1))
         return await land(*arguments, **named)
 
     @step
@@ -71,13 +72,13 @@ async def test_a_chat_never_ends_while_its_workspace_is_still_changing(world, mo
             ending.cancel()
         await asyncio.wait([ending])
         files = await ws.files()
-        await asyncio.wait([saying])
-        return [ending.cancelled(), files]
+        await asyncio.sleep(0.15)
+        return [ending.cancelled(), saying.done(), files == await ws.files()]
 
     world.agent("writer", lambda turn: turn.write("page.md", "Page."))
     item = await world.run_one(pipeline)
 
-    assert item.value == [True, ["page.md"]], item.reason
+    assert item.value == [True, True, True], item.reason
 
 
 async def test_a_turn_that_a_service_broke_off_goes_on_with_the_files_it_left(world):

@@ -29,7 +29,7 @@ async def test_an_upload_and_a_download_are_retried_but_a_command_is_not(world, 
         async with open_sandbox() as sandbox:
             await sandbox.upload(await ws.fetch(), "/birds")
             await sandbox.exec("cp /birds/wren.md /birds/copy.md")
-            await sandbox.download("/birds", tmp_path)
+            await sandbox.download("/birds", tmp_path / "copy")
             world.command_errors.append(TransientError("the command was lost"))
             await sandbox.exec("true")
 

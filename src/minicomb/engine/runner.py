@@ -5,29 +5,24 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
-import os
-import shutil
 import sys
-import sysconfig
-import tempfile
-import traceback
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Literal
 
-from minicomb.engine.call import Call, Run, hash_of, in_thread, unwrapped
-from minicomb.engine.events import Event, Plan, RunState, Status
+from minicomb.engine.call import Run, unwrapped
+from minicomb.engine.events import Event, Plan, RunState
+from minicomb.engine.item import hash_of, run_item, stop_left_machines
 from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.preflight import check_settings
-from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter, readable
+from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.starts import Starts
 from minicomb.engine.step import Step
-from minicomb.errors import MinicombError, Reject, SettingsError, instead, nearest
-from minicomb.settings import Settings
-from minicomb.workspace import Workspace, copies, new_folder
+from minicomb.engine.waiting import in_thread
+from minicomb.errors import SettingsError, instead, nearest
+from minicomb.settings import DEFAULT, Settings
 
 
 def load_pipeline(reference: str) -> Step:
@@ -99,7 +94,7 @@ def _plan(
         item = record.item(id)
         if _has_to_run(item, again, redone):
             plan.items.append(id)
-        elif folder and item.input() and item.input() != hash_of(Workspace(folder)):
+        elif folder and item.input() and item.input() != hash_of(folder):
             plan.changed.append(id)
     return plan
 
@@ -133,7 +128,7 @@ async def run_pipeline(
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of a provider or
     a variable in a `pass_env` is not set, when a provider or the service of a sandbox cannot be made, when the settings
     cannot work together, or when `out` holds the record of another pipeline or belongs to a live run.
-    On cancellation, stop every sandbox that a plug-in of minicomb made, tell the trial runner to stop, and end the
+    On cancellation, save the history of each item, stop every sandbox, tell the trial runner to stop, and end the
     record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only)
@@ -153,21 +148,23 @@ async def run_pipeline(
             item.restart(forgive=item.status() == "rejected" and "rejected" in again, redo=redo)
         return plan
 
-    async def run_item(id: str, starts: Starts) -> None:
-        async with at_once:
-            if await starts.another():
-                await _run_item(run, id, pipeline, folders[id], starts)
-
     async def run_items(chosen: Sequence[str]) -> None:
         starts = Starts(run, len(chosen))
+
+        async def run_one(id: str) -> None:
+            async with at_once:
+                if await starts.another():
+                    await run_item(run, id, pipeline, folders[id], starts)
+
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(run_item(id, starts)) for id in chosen]
+            left = Record(record.path).machines()
+            tasks = [group.create_task(stop_left_machines(run, record.item(id))) for id in left]
+            tasks += [group.create_task(run_one(id)) for id in chosen]
             try:
                 if tasks:
                     await asyncio.wait(tasks)
             except asyncio.CancelledError:
-                run.stopping = True  # Before the group cancels the items, so that they can tell.
-                run.publish("run_stopping")
+                run.publish("run_stopping")  # Before the group cancels the items.
                 raise
 
     try:
@@ -184,76 +181,6 @@ async def run_pipeline(
     finally:
         record.close()
     return record.state
-
-
-@dataclass(frozen=True)
-class _End:
-    """How an item ended."""
-
-    status: Status
-    reason: str | None = None
-    problems: tuple[str, ...] = ()
-    value: Any = None
-
-
-async def _run_item(run: Run, id: str, pipeline: Step, source: Path | None, starts: Starts) -> None:
-    item = run.record.item(id)
-    folder = Path(os.path.realpath(tempfile.mkdtemp(prefix="minicomb-")))
-    copies.set(folder)
-    try:
-        run.publish("item_started", id)
-        limit_s = run.settings.run.item_timeout_s
-        limit = asyncio.timeout(limit_s)
-        try:
-            async with limit:
-                value = await _call_pipeline(Call(run, item), pipeline, source, folder)
-                end = _End("done", value=await in_thread(readable, value))
-                await in_thread(item.prepare_results, pipeline.makes)
-        except (Exception, asyncio.CancelledError) as error:
-            if run.stopping:
-                raise asyncio.CancelledError from error
-            end = _end_after(error) if not limit.expired() else _End("failed", f"it took longer than {limit_s:g} s")
-            if end.status == "failed":
-                await starts.look_into(error, item)
-        # The event first: if a crash separates them, the item runs again, and until then nothing says that it ended.
-        run.publish("item_ended", id, status=end.status, reason=end.reason)
-        await in_thread(item.end, end.status, end.reason, end.problems, end.value)
-    finally:
-        await in_thread(shutil.rmtree, folder, ignore_errors=True)
-
-
-async def _call_pipeline(item: Call, pipeline: Step, source: Path | None, folder: Path) -> Any:
-    input = await in_thread(hash_of, Workspace(source)) if source else None
-    ws = await in_thread(lambda: Workspace(source).fork() if source else Workspace(new_folder()))
-    await in_thread(item.item.start, ws, folder, input)
-    item.own = ws.path, PurePosixPath()
-    async with item.running():
-        return await pipeline(ws, **item.run.settings.pipeline)
-
-
-def _end_after(error: BaseException) -> _End:
-    """How an item ends that raised `error`."""
-    if isinstance(error, Reject):
-        return _End("rejected", error.reason, error.problems)
-    if isinstance(error, asyncio.CancelledError):
-        return _End("failed", f"a task that the pipeline waited for was cancelled{_place_in_pipeline(error)}")
-    told = str(error) if isinstance(error, MinicombError) else f"{type(error).__name__}: {error}"
-    return _End("failed", told + _place_in_pipeline(error))
-
-
-# `inspect` shows where Python's own library is. With Homebrew's Python, `sysconfig` names another path to it.
-_LIBRARIES = (
-    str(Path(__file__).parents[1]),
-    str(Path(inspect.__file__).parent),
-    *(sysconfig.get_path(name) for name in ("purelib", "platlib")),
-)
-
-
-def _place_in_pipeline(error: BaseException) -> str:
-    """Where the pipeline's own code raised `error` or called what did, such as ` (trips.py:31, in draft)`."""
-    frames = traceback.extract_tb(error.__traceback__)
-    own = [frame for frame in frames if Path(frame.filename).is_file() and not frame.filename.startswith(_LIBRARIES)]
-    return f" ({Path(own[-1].filename).name}:{own[-1].lineno}, in {own[-1].name})" if own else ""
 
 
 def _prepare(
@@ -276,7 +203,7 @@ def _prepare(
         key_of(provider)
         if ":" not in provider.use:  # Someone's own plug-in may expect that the run has started.
             plugins.get("provider", alias)
-    for name in settings.sandboxes:
+    for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
         plugins.get("sandbox", name)
     return {id: folder for id, folder in folders.items() if not only or id in only}, plugins
 
