@@ -10,14 +10,12 @@ that belongs to the Docker daemon.
 from __future__ import annotations
 
 import asyncio
-import codecs
-import io
 import math
 import re
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
@@ -37,9 +35,10 @@ from modal.exception import (
 from modal.io_streams import StreamReader
 from modal.types import SandboxState
 
-from minicomb.archive import pack, unpack
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
-from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
+from minicomb.protocols import Sandbox, SandboxSpec
+from minicomb.shell import PACK, ShellSandbox
+from minicomb.waiting import to_the_end
 
 TRANSIENT = (
     ServiceError,
@@ -60,13 +59,17 @@ an environment of its own."""
 START = """
 mkdir -p "$3" || exit
 exec 3>&2 2> /dev/null
+ulimit -n 1048576
 (echo $BASHPID > "$3/cgroup.procs" && exec bash -c "$1" bash "$2" 2>&3 3>&-)
 code=$?
 rmdir "$3"
 exit $code
 """
 """Runs the script $1 with the argument $2 in the new control group $3. The group goes when the script ends, unless
-something that it started goes on, such as a server. An empty group takes only 10 KB."""
+something that it started goes on, such as a server. An empty group takes only 10 KB.
+
+In a virtual machine, the script could otherwise open only 1,024 files, and a container that it starts could not go
+beyond 4,096."""
 
 KILL = """
 while [[ -d $1 ]]; do
@@ -76,15 +79,6 @@ done 2> /dev/null
 """
 """Kills everything in the control group $1, and waits until nothing is left of it. Modal's own timeout kills only the
 first process of a command."""
-
-RUN = 'ulimit -n 1048576 2> /dev/null; IFS= read -rd "" command; eval "$command"'
-"""Runs the command that it reads up to a NUL. What follows is the command's own input. Modal does not take a command
-of more than 64 KiB as an argument. In a virtual machine, a command could otherwise open only 1,024 files, and a
-container that it starts could not go beyond 4,096."""
-
-UNPACK = 'set -e; mkdir -p "$1"; cd "$1"; find . -mindepth 1 -delete; tar -xpf -'
-NO_FOLDER = 3
-PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
 
 PIECE = 8 * 1024 * 1024
 LIMIT_S = 30
@@ -131,7 +125,7 @@ class ModalProvider:
                 if spec.saved:
                     await _bring_back(sandbox, spec.saved)
             except BaseException:
-                await _to_the_end(_discard(creating))
+                await to_the_end(_discard(creating))
                 raise
         return ModalSandbox(sandbox, ends_at=time.monotonic() + spec.lifetime_s)
 
@@ -234,59 +228,11 @@ async def _build_log(image: modal.Image) -> str:
         await asyncio.sleep(LATE_S if ended else 0.5)
 
 
-class ModalSandbox:
+class ModalSandbox(ShellSandbox):
     def __init__(self, sandbox: modal.Sandbox, ends_at: float) -> None:
         self.id = sandbox.object_id
         self._sandbox = sandbox
         self._ends_at = ends_at
-
-    async def exec(
-        self,
-        command: str,
-        *,
-        cwd: str | None = None,
-        env: Mapping[str, str] | None = None,
-        stdin: str | None = None,
-        timeout_s: float | None = None,
-        on_output: Callable[[str], None] | None = None,
-    ) -> ExecResult:
-        if "\0" in command:
-            raise ValueError("A command cannot contain a NUL character.")
-        pieces: list[str] = []
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-
-        def receive(piece: bytes, final: bool = False) -> None:
-            if text := decoder.decode(piece, final):
-                pieces.append(text)
-                if on_output:
-                    on_output(text)
-
-        given = io.BytesIO(f"{command}\0{stdin or ''}".encode())
-        exit_code, stderr = await self._run(RUN, given, receive, cwd=cwd, env=env, timeout_s=timeout_s)
-        receive(b"", final=True)
-        if exit_code:
-            await self._check_running()
-        return ExecResult(exit_code, "".join(pieces), stderr.decode(errors="replace"))
-
-    async def upload(self, source: Path, target: str) -> None:
-        with tempfile.TemporaryFile() as archive:
-            await _to_the_end(asyncio.to_thread(pack, source, archive))
-            exit_code, stderr = await self._run(UNPACK, archive, lambda _: None, argument=target)
-        if exit_code:
-            await self._check_running()
-            raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
-
-    async def download(self, source: str, target: Path) -> None:
-        with tempfile.TemporaryFile() as archive:
-            exit_code, stderr = await self._run(PACK, io.BytesIO(), archive.write, argument=source)
-            # Whatever the exit code is, the end of a sandbox may have cut the archive off.
-            await self._check_running()
-            if exit_code == NO_FOLDER:
-                raise FileProblem(f"The sandbox has no folder {source}.")
-            # GNU tar exits with 1 when a file changed while it was read, such as the log of a server.
-            if exit_code > 1:
-                raise MinicombError(f"Could not download {source}: {stderr.decode(errors='replace')}")
-            await _to_the_end(asyncio.to_thread(unpack, archive, target))
 
     async def save(self, folder: str, keep_s: float) -> str:
         """Modal keeps this folder as an image, which can be mounted in another sandbox."""
@@ -301,7 +247,7 @@ class ModalSandbox:
         with _modal_errors():
             await self._sandbox.terminate.aio()
 
-    async def _run(
+    async def run(
         self,
         script: str,
         given: BinaryIO,
@@ -312,10 +258,6 @@ class ModalSandbox:
         env: Mapping[str, str] | None = None,
         timeout_s: float | None = None,
     ) -> tuple[int, bytes]:
-        """Run `script` in bash with the input `given`, and return its exit code and standard error.
-
-        The end of the sandbox also ends the script, with an exit code or an error that need not say why.
-        """
         group = f"{GROUPS}/{uuid.uuid4().hex}"
         errors = bytearray()
 
@@ -345,11 +287,14 @@ class ModalSandbox:
                 exit_code = await command if done else 124
             except BaseException:
                 with suppress(Exception):
-                    await _to_the_end(self._kill(group, starting, command))
+                    await to_the_end(self._kill(group, starting, command))
                 raise
             else:
                 if not done:
-                    await _to_the_end(self._kill(group, starting, command))
+                    await to_the_end(self._kill(group, starting, command))
+                # The end of the sandbox may look like an exit, and cut off an archive with any exit code.
+                if exit_code or script == PACK:
+                    await self._check_running()
                 return exit_code, bytes(errors)
             finally:
                 command.cancel()
@@ -417,17 +362,3 @@ async def _feed(process: ContainerProcess[bytes], given: BinaryIO) -> None:
 async def _read(stream: StreamReader[bytes], receive: Callable[[bytes], object]) -> None:
     async for piece in stream:
         receive(piece)
-
-
-async def _to_the_end(work: Coroutine[None, None, None]) -> None:
-    """Wait for `work`, however often the call is cancelled meanwhile, so that nothing goes on after it."""
-    working = asyncio.ensure_future(work)
-    cancelled = None
-    while not working.done():
-        try:
-            await asyncio.wait({working})
-        except asyncio.CancelledError as error:
-            cancelled = error
-    if cancelled:
-        raise cancelled from working.exception()
-    await working

@@ -27,10 +27,10 @@ from minicomb.engine.history import KEPT_S, Reading, ViewSpec
 from minicomb.engine.home import Home
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Names, new_id
-from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.folders import content_of, files_and_links
 from minicomb.protocols import WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
+from minicomb.waiting import in_thread, to_the_end
 
 MODULES = ("errors", "folders", "patterns", "engine/on_machine", "engine/secrets", "engine/store", "engine/trees")
 """What runs on the machine."""

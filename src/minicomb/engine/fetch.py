@@ -20,9 +20,9 @@ from minicomb.engine.plugins import spec_of
 from minicomb.engine.record import Record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import CommitId
-from minicomb.engine.waiting import to_the_end
 from minicomb.errors import MinicombError, SaveGone, SettingsError, TransientError, instead
 from minicomb.settings import SandboxSettings, load_plugin
+from minicomb.waiting import to_the_end
 
 LIFETIME_S = 3600
 """How long the machine may live that is started for this. It ends then by itself, also if this computer has died."""

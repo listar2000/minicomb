@@ -36,7 +36,6 @@ from minicomb.engine.context import (
 from minicomb.engine.history import Committed, Names
 from minicomb.engine.kept import Turn
 from minicomb.engine.line import OpenView, claiming, missing, open_view
-from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
 from minicomb.pipeline.checks import Checks, Report, mismatches, require_checks, run_checks, seen_by, written_by
@@ -44,6 +43,7 @@ from minicomb.pipeline.harness import HarnessChat, ProgramKilled, TimeIsUp
 from minicomb.pipeline.sandbox import version_of
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, TurnEvent, Usage
 from minicomb.settings import AgentSettings, LLMSettings
+from minicomb.waiting import to_the_end
 from minicomb.workspace import Version, Workspace, awaited, strict_json
 
 _BROKE_OFF = """\

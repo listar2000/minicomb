@@ -23,11 +23,11 @@ from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, 
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Tree
-from minicomb.engine.waiting import Repeat, in_thread, to_the_end
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns
 from minicomb.protocols import SandboxProvider, SandboxSpec
+from minicomb.waiting import Repeat, in_thread, to_the_end
 
 _SMALL = 64_000
 """How large a file may be that is brought along when another one of its folder is read, in bytes."""

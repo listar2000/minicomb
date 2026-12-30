@@ -29,12 +29,12 @@ from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
 from minicomb.engine.trees import committed, digest_of, file_at, kinds_of
-from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import SandboxProvider
 from minicomb.settings import DEFAULT, load_plugin
+from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace
 
 _PATIENCE = 3

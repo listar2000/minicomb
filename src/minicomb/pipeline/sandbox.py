@@ -13,10 +13,10 @@ from minicomb.engine.context import plugin, retrying, settings
 from minicomb.engine.history import File
 from minicomb.engine.line import entries
 from minicomb.engine.plugins import spec_of
-from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.patterns import checked
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
+from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import Version, Workspace, kept_version
 
 STOP_LIMIT_S = 60

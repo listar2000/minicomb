@@ -10,7 +10,7 @@ SOURCE = Path(__file__).parents[2] / "src/minicomb"
 FILES = sorted(path.relative_to(SOURCE).as_posix() for path in SOURCE.rglob("*.py"))
 FILES.remove("__init__.py")  # It passes on names from everywhere.
 
-SHARED = "archive|errors|folders|patterns|protocols|providers|settings|workspace"
+SHARED = "archive|errors|folders|patterns|protocols|providers|settings|shell|waiting|workspace"
 EVENTS = "(events|parts|shortfall|stages)"
 PAGES = ("display", "run_page", "graph_page", "item_page")
 MAY_IMPORT = {
@@ -20,7 +20,7 @@ MAY_IMPORT = {
     "harbor.py": rf"({SHARED}|engine|pipeline)\b",
     "cli": rf"({SHARED}|engine|cli)\b",
     **{f"cli/{name}.py": rf"({SHARED}|engine\.{EVENTS}|cli)\b" for name in PAGES},
-    "plugins": r"(archive|errors|protocols)\b|(providers|settings)\.\w*Settings$",
+    "plugins": r"(archive|errors|protocols|shell|waiting)\b|(providers|settings)\.\w*Settings$",
 }
 
 

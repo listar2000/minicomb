@@ -13,7 +13,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 
 ## The folders
 
-Eight files are shared by everything else: `archive.py`, `errors.py`, `folders.py`, `patterns.py`, `protocols.py`, `providers.py`, `settings.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
+Ten files are shared by everything else: `archive.py`, `errors.py`, `folders.py`, `patterns.py`, `protocols.py`, `providers.py`, `settings.py`, `shell.py`, `waiting.py` and `workspace.py`. The rest of `src/minicomb` is sorted by what it is for.
 
 | Where | What it holds | What it may import |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Eight files are shared by everything else: `archive.py`, `errors.py`, `folders.p
 | `harbor.py` | What a pipeline uses for Harbor tasks. | `pipeline/`, `engine/` and the shared files |
 | `pipeline/` | What any pipeline is written with. | `engine/` and the shared files |
 | `engine/` | Running a pipeline, and saving and resuming its calls. | The shared files |
-| `plugins/` | The built-in plug-ins. | `protocols`, `errors`, `archive` and settings types |
+| `plugins/` | The built-in plug-ins. | `protocols`, `errors`, `archive`, `shell`, `waiting` and settings types |
 
 Imports go only this way, and a unit test checks it, so that you can understand a folder without reading the ones that use it. Nothing imports from `plugins/`, because `settings.py` makes a plug-in from its name.
 
@@ -38,6 +38,8 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `protocols.py` | What a plug-in implements. |
 | `providers.py` | What a provider needs, and which kinds minicomb knows. |
 | `settings.py` | Reads the settings and makes plug-ins. |
+| `shell.py` | Commands and copies for sandboxes on a platform that can only run a script. |
+| `waiting.py` | Waiting for threads, and for work that a cancellation may not cut in two. |
 | `workspace.py` | What a pipeline does with its files: a workspace, and a version of one. |
 | `harbor.py` | Checks and trials for Harbor tasks. |
 | `pipeline/checks.py` | Runs checks and reports. |
@@ -55,7 +57,6 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 | `engine/layers.py` | Views that are all on one machine, and its saves. |
 | `engine/on_machine.py` | The part of `layers` that runs on the machine. |
 | `engine/trees.py` | The files of a commit as a table: following links, what lands, and what a view shows. |
-| `engine/waiting.py` | Waiting for threads, and for work that a cancellation may not cut in two. |
 | `engine/parts.py` | What an item did, one part after the other, from its events. |
 | `engine/stages.py` | The stages of a pipeline, and how the items move through them, from what they did. |
 | `engine/record.py` | Writes and reads the record. |
@@ -88,7 +89,7 @@ A module in a folder is private, except for the names that `minicomb/__init__.py
 
 These keep the parts replaceable. The reviewer checks them.
 
-- **A plug-in imports only `protocols`, `errors`, `archive`, and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
+- **A plug-in imports only `protocols`, `errors`, `archive`, `shell`, `waiting` and settings types.** So a plug-in from outside is as good as a built-in one, and no plug-in depends on another.
 - **A plug-in of minicomb says itself what it cannot work with,** in its method `check`. `engine/preflight.py` has only the rules about several plug-ins, so it stays small.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.

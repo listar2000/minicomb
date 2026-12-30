@@ -21,10 +21,10 @@ from minicomb.engine.history import Reading, ViewSpec
 from minicomb.engine.home import Home, aside
 from minicomb.engine.store import Store
 from minicomb.engine.trees import CommitId, Committed, File, Tree
-from minicomb.engine.waiting import in_thread, to_the_end
 from minicomb.errors import FileProblem, MinicombError, SettingsError, TransientError
 from minicomb.folders import new_folder
 from minicomb.protocols import READING, WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
+from minicomb.waiting import in_thread, to_the_end
 
 
 class Copies:

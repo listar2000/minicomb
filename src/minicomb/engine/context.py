@@ -27,7 +27,6 @@ from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.prices import price_of
-from minicomb.engine.waiting import Repeat, in_thread
 from minicomb.errors import MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns
 from minicomb.protocols import (
@@ -41,6 +40,7 @@ from minicomb.protocols import (
     Usage,
 )
 from minicomb.settings import AgentSettings, LLMSettings, Settings
+from minicomb.waiting import Repeat, in_thread
 from minicomb.workspace import Ran, Workspace
 
 

@@ -11,20 +11,20 @@ import codecs
 import math
 import os
 import re
-import shutil
 import signal
 import tarfile
 import tempfile
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
-from pathlib import Path, PurePosixPath
-from typing import IO, Any
+from pathlib import Path
+from typing import IO
 from uuid import uuid4
 
-from minicomb.archive import add
+from minicomb.archive import add, unpack
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
+from minicomb.waiting import in_thread, to_the_end
 
 LIMIT_S = 120
 """How long Docker may take over something that is usually quick. The rest may take as long as the sandbox lives."""
@@ -132,7 +132,7 @@ class DockerProvider:
                 await _set_up(image, spec.setup, name + SET_UP, limit_s=spec.lifetime_s)
                 image = name + SET_UP
             # This ends even when it is cancelled, so that `stop` finds the container.
-            await _to_the_end(_start(image, name, spec))
+            await to_the_end(_start(image, name, spec))
             shell = await _docker("exec", name, "bash", "-c", ":")
             if shell.exit_code:
                 kind = FileProblem if spec.build else MinicombError
@@ -145,7 +145,7 @@ class DockerProvider:
 
     async def stop(self, id: str) -> None:
         """The images that were built for the sandbox may stay."""
-        await _to_the_end(_remove(id))
+        await to_the_end(_remove(id))
 
     async def forget(self, saved: str) -> None:
         """Docker has no saves."""
@@ -215,9 +215,9 @@ class DockerSandbox:
     async def upload(self, source: Path, target: str) -> None:
         _check_absolute(target)
         with tempfile.TemporaryFile() as archive:
-            await _to_the_end(asyncio.to_thread(_pack, source, target, archive))
+            await in_thread(_pack, source, target, archive)
             # To the end, because it would go on after a cancellation and delete what the next upload brings.
-            await self._check(await _to_the_end(_docker("exec", self._name, "bash", "-c", EMPTY, target)))
+            await self._check(await to_the_end(_docker("exec", self._name, "bash", "-c", EMPTY, target)))
             limit_s = self._spec.lifetime_s
             await self._check(await _docker("cp", "-", f"{self._name}:/", stdin=archive, limit_s=limit_s))
 
@@ -229,21 +229,24 @@ class DockerSandbox:
                 await self._check_running()
                 raise FileProblem(f"the sandbox has no folder {source}")
             await self._check(copied)
-            await _to_the_end(asyncio.to_thread(_unpack, archive, target))
+            try:
+                await in_thread(unpack, archive, target)
+            except tarfile.TarError as error:
+                raise TransientError(f"docker cp gave a broken archive: {error}") from error
 
     async def save(self, folder: str, keep_s: float) -> str:
         raise MinicombError("docker cannot save a sandbox")
 
     async def restart(self) -> None:
         # To the end, because a container that is stopped and not started again would look like one that has ended.
-        await self._check(await _to_the_end(self._restart()))
+        await self._check(await to_the_end(self._restart()))
 
     async def _restart(self) -> ExecResult:
         async with self._restarting:
             return await _docker("restart", "-t", "0", self._name)
 
     async def stop(self) -> None:
-        await _to_the_end(self._remove())
+        await to_the_end(self._remove())
 
     async def _remove(self) -> None:
         await _remove(self._name)
@@ -342,52 +345,6 @@ def _pack(source: Path, target: str, archive: IO[bytes]) -> None:
     archive.seek(0)
 
 
-def _unpack(archive: IO[bytes], target: Path) -> None:
-    """Replace `target` with the folder in `archive`.
-
-    An agent chose what is in it, and still nothing is written outside `target`: everything has to be new, and in a
-    folder that was made here, so never behind a link.
-    """
-    if target.is_symlink():
-        target.unlink()
-    elif target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True)
-    folders = {PurePosixPath()}
-
-    def place(name: str) -> Path:
-        path = PurePosixPath(name)
-        if path.parent not in folders:
-            raise MinicombError(f"the files of the sandbox have {name}, but not its folder")
-        return target / path
-
-    archive.seek(0)
-    try:
-        with tarfile.open(fileobj=archive, mode="r:") as tar:
-            for member in tar:
-                path = place(member.name)
-                if path == target:
-                    continue
-                if member.isdir():
-                    path.mkdir()
-                    # We must be able to fill the folder now, and to remove it later.
-                    path.chmod(member.mode & 0o777 | 0o700)
-                    folders.add(PurePosixPath(member.name))
-                elif member.issym():
-                    path.symlink_to(member.linkname)
-                elif member.islnk():
-                    os.link(place(member.linkname), path, follow_symlinks=False)
-                elif content := tar.extractfile(member):
-                    with path.open("xb") as file:
-                        shutil.copyfileobj(content, file)
-                    path.chmod(member.mode & 0o777 | 0o600)  # We must be able to read it.
-                    # `make` compares times.
-                    os.utime(path, (member.mtime, member.mtime))
-                # The rest are pipes and devices, which are not files to keep.
-    except tarfile.TarError as error:
-        raise TransientError(f"docker cp gave a broken archive: {error}") from error
-
-
 async def _docker(
     *arguments: str,
     env: Mapping[str, str] | None = None,
@@ -471,18 +428,3 @@ def _said(result: ExecResult) -> str:
 def _error(said: str) -> MinicombError:
     passing = any(sign in said.lower() for sign in PASSING)
     return (TransientError if passing else MinicombError)(f"docker: {said.strip().removeprefix('docker: ')}")
-
-
-async def _to_the_end[T](work: Coroutine[Any, Any, T]) -> T:
-    """Wait for `work` to end, however often this is cancelled, and pass the cancellation on afterwards."""
-    task = asyncio.create_task(work)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.wait([task])
-        except asyncio.CancelledError:
-            cancelled = True
-    if cancelled:
-        task.exception()  # Python logs an exception that nobody looked at.
-        raise asyncio.CancelledError
-    return task.result()
