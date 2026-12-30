@@ -29,6 +29,7 @@ from minicomb.cli.text import (
     cost,
     flow,
     in_columns,
+    in_shell_lines,
     many,
     offered,
     only_option,
@@ -63,14 +64,22 @@ def print_json(value: Any) -> None:
 
 
 def print_error(text: str) -> None:
-    console = _console(stderr=True)
-    console.print(Text.assemble(("error: ", "bold red"), typed(text)), soft_wrap=not console.is_terminal)
+    _print_told(("error: ", "bold red"), text)
 
 
 def print_note(text: str) -> None:
     """Something that may be a mistake, but does not have to be."""
+    _print_told(("note: ", "bold yellow"), text)
+
+
+def _print_told(mark: tuple[str, str], text: str) -> None:
+    """An indented line is a command, so it has to work when pasted."""
     console = _console(stderr=True)
-    console.print(Text.assemble(("note: ", "bold yellow"), typed(text)), soft_wrap=not console.is_terminal)
+    lines = []
+    for line in text.split("\n"):
+        command = line.startswith("  ") and console.is_terminal
+        lines += [f"  {part}" for part in in_shell_lines(line[2:], console.width - 2)] if command else [line]
+    console.print(Text.assemble(mark, typed("\n".join(lines))), soft_wrap=not console.is_terminal)
 
 
 def print_bug(error: Exception) -> None:

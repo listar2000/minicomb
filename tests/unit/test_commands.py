@@ -12,9 +12,11 @@ import subprocess
 import sys
 import threading
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 
 from minicomb.cli import main
 from minicomb.cli.commands import _follow, _Stopped
@@ -560,13 +562,14 @@ def test_a_run_that_forgets_its_items_does_not_add_one_more(capsys):
     assert capsys.readouterr().err == "error: ITEMS is missing, and june has the items of a folder.\n"
 
 
-def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
+def test_a_record_in_another_format_is_refused_before_anything_happens(capsys, monkeypatch):
     write("formats", "    pass\n")
     Path("items/heron").mkdir(parents=True)
     run = ["run", "formats.py:pipe", "items", "--out", "june"]
     assert main(run) == 0
     path = Path("june/run.json")
     now = json.loads(path.read_text())
+    assert now["version"] == version("minicomb")
     capsys.readouterr()
 
     of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
@@ -587,6 +590,15 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
 
     path.write_text(json.dumps(of_v0_1_1))
     assert main(["show", "june"]) == 0, "it has the same format"
+
+    monkeypatch.setattr("minicomb.engine.record.FORMAT", now["format"] + 1)
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setenv("COLUMNS", "70")
+    assert main(["show", "june"]) == 2
+    command = Text.from_ansi(capsys.readouterr().err).plain.partition("\n\n")[2]
+    assert "\\\n" in command, "it is wider than the terminal"
+    source = "git+https://github.com/listar2000/minicomb@v0.1.1"
+    assert shlex.split(command.replace("\\\n", "")) == ["uvx", "--from", source, "minicomb", "show", "june"]
 
 
 def test_dry_names_each_setting_as_set_takes_it(capsys):

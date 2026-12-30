@@ -167,9 +167,10 @@ def is_record(path: Path) -> bool:
 def _read_run(record: Path) -> dict[str, Any]:
     """What `run.json` says. Raise `SettingsError` if the record has another format than this version writes."""
     run = json.loads((record / "run.json").read_bytes())
-    # v0.1.1 has format 1 without saying so. v0.1.0 has an older one, and did not write the command either.
-    if run.get("format", 1 if "command" in run else 0) != FORMAT:
-        by = run.get("version", "0.1.0")
+    # The first two versions wrote neither of the two, and v0.1.0 no command.
+    run = ({"format": 1, "version": "0.1.1"} if "command" in run else {"format": 0, "version": "0.1.0"}) | run
+    if run["format"] != FORMAT:
+        by = run["version"]
         source = f"git+https://github.com/listar2000/minicomb@v{by}"
         show = shlex.join(["uvx", "--from", source, "minicomb", "show", str(record)])
         raise SettingsError(
