@@ -183,9 +183,11 @@ def check(function=None, /, *, sees=None, writes=()):
     """Turn a function into a `Check`.
 
     The function takes a workspace and yields one string for each problem. It may return one string, a list or None
-    instead. With `def`, it runs in a thread, and the workspace's methods wait by themselves. With `async def`, it
-    awaits them. A `FileProblem` it raises is one more problem, and after a `TransientError` the whole check runs again.
-    Any other error is the check's own fault, so the item fails instead of sending the error to the agent.
+    instead. With `async def`, it awaits the workspace's methods. With `def`, it runs in a thread, and the methods wait
+    by themselves, so leave the parameter without a type: `Workspace` would tell a type checker to expect `await`.
+
+    A `FileProblem` it raises is one more problem, and after a `TransientError` the whole check runs again. Any other
+    error is the check's own fault, so the item fails instead of sending the error to the agent.
 
     A check works on a private copy. `writes` are patterns for files that it leaves as evidence: those it changed, added
     or removed are changed in the workspace too, whether or not it passed, so the agent and later checks see them.
@@ -307,7 +309,7 @@ def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
 
 
 @check
-def _json_matches(ws: Workspace, name: str, schema: Mapping[str, Any]) -> Iterable[str]:
+def _json_matches(ws: Any, name: str, schema: Mapping[str, Any]) -> Iterable[str]:
     for mismatch in mismatches(ws.json(name), schema):
         yield f"{name} at {mismatch}"
 

@@ -173,10 +173,10 @@ def test_watching_an_item_tells_only_of_it_and_ends_with_it(capsys):
     write(
         "watched",
         """
-    if ws.exists('sleeps'):
+    if await ws.exists('sleeps'):
         await asyncio.sleep(60)
     await tick(ws)
-    if ws.exists('shy'):
+    if await ws.exists('shy'):
         raise Reject('too shy')
 
 @step
@@ -223,7 +223,7 @@ def test_watching_can_be_ended_and_says_how_to_go_on_with_it(capsys):
 
 
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
-    write("dies_early", "    if ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
+    write("dies_early", "    if await ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
     Path("items/newt/sleeps").touch()
@@ -246,7 +246,7 @@ def test_a_step_may_change_the_current_folder(capsys):
 
 
 def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
-    write("resumes", "    if ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
+    write("resumes", "    if await ws.read('topic.md') == 'newt':\n        raise Reject('too shy')\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
         Path("items", id, "topic.md").write_text(id)
@@ -265,7 +265,7 @@ def test_a_resumed_run_shows_the_whole_record_but_no_line_twice(capsys):
 
 
 def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
-    write("improves", "    if not ws.exists('good'):\n        raise Reject('too shy')\n")
+    write("improves", "    if not await ws.exists('good'):\n        raise Reject('too shy')\n")
     for id in ("heron", "newt", "owl"):
         Path("items", id).mkdir(parents=True)
     Path("items/heron/good").touch()
@@ -292,7 +292,7 @@ def test_a_resumed_run_says_what_it_runs_and_so_does_dry(capsys):
 
 
 def test_a_resumed_run_tells_which_ended_items_have_another_folder_now(capsys):
-    write("tells", "    if ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
+    write("tells", "    if await ws.read('topic.md') == 'fog':\n        raise Reject('too grey')\n")
     for id, topic in (("heron", "rain"), ("newt", "fog"), ("owl", "wind")):
         Path("items", id).mkdir(parents=True)
         Path("items", id, "topic.md").write_text(topic)
@@ -429,7 +429,7 @@ def test_a_command_that_is_wider_than_the_page_goes_on_in_lines_that_a_shell_joi
 
 
 def test_the_page_of_a_run_has_what_the_pipeline_returned(capsys):
-    write("sings", "    return ws.read('song') if ws.exists('song') else None\n")
+    write("sings", "    return await ws.read('song') if await ws.exists('song') else None\n")
     for id, song in {"heron": "kraak", "wren": "a long and loud trill " * 5}.items():
         Path("items", id).mkdir(parents=True)
         Path("items", id, "song").write_text(song)
