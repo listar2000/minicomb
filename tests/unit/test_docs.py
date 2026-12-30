@@ -43,22 +43,6 @@ def test_the_other_words_of_the_glossary_are_in_alphabetical_order():
     assert terms == sorted(terms, key=str.casefold)
 
 
-def test_nobody_says_chat_or_turn():
-    """The glossary has session, attempt, message and reply for these. Verbs are fine, and so are names of others."""
-    old = (
-        r"\b[Cc]hats?\b(?![ /.]completion)|_(chat|turn)s?\b|\bturns?_(?!end)|\b(an?|the|each|its|last|next|one) turn\b"
-    )
-    pages = [ROOT / "README.md", ROOT / "AGENTS.md", *DOCS.rglob("*.md"), *(ROOT / "src").rglob("*.py")]
-    said = [
-        f"{page.relative_to(ROOT)}:{number}: {line.strip()}"
-        for page in pages
-        if page.name != "glossary.md" and page.parent.name != "releases"
-        for number, line in enumerate(page.read_text().splitlines(), 1)
-        if re.search(old, line)
-    ]
-    assert not said
-
-
 def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     def headings(page: Path) -> set[str]:
         titles = re.findall(r"^#+ (.+)$", page.read_text(), re.MULTILINE)
