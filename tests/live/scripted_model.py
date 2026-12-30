@@ -3,7 +3,7 @@ costs nothing.
 
 It speaks the chat completions API and Anthropic's Messages API, so the real program of a harness can work with it.
 `python3 scripted_model.py <folder>` takes one answer after the other from `answers.json` in that folder, and writes the
-body of each request to `requests.jsonl`. It needs only Python's own library.
+body of each request to `requests.jsonl` and its headers to `headers.jsonl`. It needs only Python's own library.
 """
 
 import json
@@ -43,8 +43,10 @@ class _Service(BaseHTTPRequestHandler):
         if write is None:  # Some programs first ask for more than an answer.
             self._send(404, "application/json", "{}")
             return
-        with (self.folder / "requests.jsonl").open("a") as requests:
-            print(json.dumps(request), file=requests)
+        headers = {name.lower(): value for name, value in self.headers.items()}
+        for name, of_request in (("requests", request), ("headers", headers)):
+            with (self.folder / f"{name}.jsonl").open("a") as file:
+                print(json.dumps(of_request), file=file)
         script = self.folder / "answers.json"
         answer, *rest = json.loads(script.read_text()) or [refuses(400)]
         script.write_text(json.dumps(rest))
