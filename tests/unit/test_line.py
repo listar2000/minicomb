@@ -4,6 +4,7 @@ import asyncio
 import os
 import random
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -95,6 +96,16 @@ async def test_a_commit_of_the_pipelines_own_code_reads_no_table(start, monkeypa
         fork = ws.fork()
     assert ws.line.item.history.calls.count("make") == 1
     assert await files_of(fork) == {"a": "1", "b": "2"}
+
+
+async def test_what_was_written_is_still_there_if_its_commit_cannot_be_kept(start, monkeypatch):
+    ws = await start({"a": "1"})
+    await ws.write("a", "2")
+    with monkeypatch.context() as patch:
+        patch.setattr(ws.line.item.history.history._store, "add", Mock(side_effect=OSError("No space left on device")))
+        with pytest.raises(OSError, match="No space left"):
+            ws.fork()
+    assert await files_of(ws) == await files_of(ws.fork()) == {"a": "2"}
 
 
 async def test_a_commit_of_the_pipelines_own_code_says_what_it_changed(start, tmp_path):

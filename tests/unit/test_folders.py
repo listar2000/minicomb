@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from minicomb.engine.layers import MODULES
+
 SOURCE = Path(__file__).parents[2] / "src/minicomb"
 FILES = sorted(path.relative_to(SOURCE).as_posix() for path in SOURCE.rglob("*.py"))
 FILES.remove("__init__.py")  # It passes on names from everywhere.
@@ -32,3 +34,11 @@ def test_a_file_imports_only_from_where_it_may(file):
             module = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
             for name in (module + each.name for each in node.names):
                 assert name.split(".")[0] != "minicomb" or re.match(allowed, name.removeprefix("minicomb.")), name
+
+
+def test_what_runs_on_a_machine_works_with_python_3_9():
+    """Its `isinstance` takes a tuple of types, and raises an error for `A | B`."""
+    for module in MODULES:
+        for node in ast.walk(ast.parse((SOURCE / f"{module}.py").read_text(), feature_version=(3, 9))):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "isinstance":
+                assert not isinstance(node.args[1], ast.BinOp), ast.unparse(node)
