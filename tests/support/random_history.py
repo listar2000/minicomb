@@ -1,24 +1,20 @@
 """Random work on one item, done in a real history and in the model at once.
 
-The work is a list of steps, which are plain data. Whatever a step does is drawn from its own numbers and from what is
-there when it runs. So the same steps do the same again, and still make sense when some of them are left out: that is
-how a failure is made smaller.
+It finds what depends on the exact moment, which no row of a table reaches. The same seed takes the same steps, as long
+as everything answers in the same order.
 """
 
 from __future__ import annotations
 
 import asyncio
-import copy
 import itertools
-import json
-import os
 import random
 import re
 import shlex
 import tempfile
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -184,7 +180,6 @@ class Work:
 
     def __init__(self, maker: Maker, record: Path) -> None:
         self.maker, self.record = maker, record
-        self.done: list[Step] = []
         self.count: Counter[str] = Counter()
         self.story: list[str] = []
         """What was done, for a person who reads about a failure."""
@@ -205,7 +200,6 @@ class Work:
         return Insistent(await self.maker.make(self.record), self.count)
 
     async def step(self, step: Step) -> None:
-        self.done.append(step)
         self.known = sorted(self.item.trees, key=lambda commit: _in_words(self.item.trees[commit]))
         crashing = asyncio.create_task(self._crash(step.get("crash") or []))
         working = asyncio.create_task(self._step(self.main, step))
@@ -464,109 +458,18 @@ class InsistentView:
         return await self._history.ask(lambda: self._view.commit(id))
 
 
-# Runs, and making a failure smaller
-
-
 async def work_at_random(maker: Maker, folder: Path, seed: int, seconds: float) -> Counter[str]:
-    """Random steps for some time. After a failure, the error says how to repeat it."""
+    """Random steps for some time. After a failure, the error names the seed and tells what was done last."""
     until = time.monotonic() + seconds
-    if repeated := os.environ.get("MINICOMB_REPEAT"):
-        await run(maker, folder / "again", json.loads(Path(repeated).read_text()))
-        return Counter()
     work = Work(maker, folder / "record")
     await work.begin()
-    try:
-        for number in itertools.count():
-            if time.monotonic() > until:
-                break
+    for number in itertools.count():
+        if time.monotonic() > until:
+            break
+        try:
             await work.step(random_step(random.Random(f"{seed}/{number}")))
-    except Exception as error:
-        steps, again = await shrink(maker, folder, work.done, until=time.monotonic() + min(seconds, 60))
-        file = Path(tempfile.mkdtemp()) / "steps.json"
-        file.write_text(json.dumps(steps))
-        story = "\n".join((again.story if again else work.story)[-20:])
-        raise AssertionError(
-            f"seed {seed} failed at step {len(work.done)}: {again or error}\nThese {len(steps)} steps "
-            f"{'fail like this' if again else 'did not fail again, so the exact moment counts'}: {json.dumps(steps)}\n"
-            f"{story}\nTo repeat them, run the test with MINICOMB_REPEAT={file}"
-        ) from error
+        except Exception as error:
+            story = "\n".join(work.story[-20:])
+            raise AssertionError(f"seed {seed} failed at step {number}: {error!r}\n{story}") from error
     await work.item.history.close()
     return work.count + Counter(commits=len(work.item.trees))
-
-
-class Failure(Exception):
-    """What went wrong, and all that was done before."""
-
-    def __init__(self, error: Exception, story: list[str]) -> None:
-        super().__init__(f"{type(error).__name__}: {error}")
-        self.story = story
-
-
-async def run(maker: Maker, record: Path, steps: list[Step]) -> None:
-    """These steps on a new item."""
-    work = Work(maker, record)
-    await work.begin()
-    try:
-        for step in steps:
-            await work.step(copy.deepcopy(step))
-    except Exception as error:
-        raise Failure(error, work.story) from error
-    finally:
-        with suppress(Exception):
-            await asyncio.wait_for(work.item.history.close(), 30)
-
-
-async def shrink(maker: Maker, folder: Path, steps: list[Step], until: float) -> tuple[list[Step], Failure | None]:
-    """Leave out whatever can go while it still fails. Also gives the last failure, if there was one."""
-    number = itertools.count()
-    last: Failure | None = None
-
-    async def fails(some: list[Step]) -> bool:
-        nonlocal last
-        try:
-            await asyncio.wait_for(run(maker, folder / f"smaller-{next(number)}", some), 120)
-        except Failure as error:
-            last = error
-            return True
-        except TimeoutError:  # Too many steps to do them again.
-            return False
-        return False
-
-    if not await fails(steps):
-        return steps, None
-    size = max(1, len(steps) // 2)
-    while size and time.monotonic() < until:
-        for start in range(len(steps) - size, -1, -size):
-            fewer = steps[:start] + steps[start + size :]
-            if time.monotonic() < until and await fails(fewer):
-                steps = fewer
-        size //= 2
-    tried: set[str] = set()
-    while time.monotonic() < until and (fewer := _next_smaller(steps, tried)) is not None:
-        if await fails(fewer):
-            steps = fewer
-    return steps, last
-
-
-def _next_smaller(steps: list[Step], tried: set[str]) -> list[Step] | None:
-    """The steps without one call, turn, act or step that is inside of them, and that was not tried yet."""
-    for smaller in _each_smaller(steps):
-        text = json.dumps(smaller)
-        if text not in tried:
-            tried.add(text)
-            return smaller
-    return None
-
-
-def _each_smaller(value: Any) -> Iterator[Any]:
-    """The same data without one element of one of its lists."""
-    if isinstance(value, list):
-        for index, each in enumerate(value):
-            if len(value) > 1 or not isinstance(each, dict):
-                yield value[:index] + value[index + 1 :]
-            for smaller in _each_smaller(each):
-                yield [*value[:index], smaller, *value[index + 1 :]]
-    elif isinstance(value, dict):
-        for key, each in value.items():
-            for smaller in _each_smaller(each):
-                yield {**value, key: smaller}
