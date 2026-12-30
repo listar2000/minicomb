@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
@@ -179,27 +179,35 @@ class PlainCommits:
             shutil.copy2(self.path(at) / folder / file.name, to / file.name, follow_symlinks=False)
 
     def _change(self, at: CommitId, changes: Sequence[Change], id: CommitId) -> None:
-        tree, sources = self.tree(at), [self.source(at)]
+        tree = self.tree(at)
+        commits = {at, *(change.of for change in changes if isinstance(change, Copy) and change.of)}
         with self.work() as work:
-            for number, change in enumerate(changes):
-                new = work / str(number)
-                match change:
-                    case Write(name, content):
-                        new.mkdir()
-                        (new / "file").write_bytes(content)
-                        source = self.take_in(new)
-                        trees.write(tree, self._secrets.clean(name), source[1]["file"])
-                    case Copy(name, to, of):
-                        source = self.source(of or at)
-                        trees.put(tree, self._secrets.clean(to), trees.pick(source[1] if of else tree, name))
-                    case Bring(path, to):
-                        source, what = self._bring(path, new)
-                        trees.put(tree, self._secrets.clean(to), what)
-                    case Remove(patterns):
-                        trees.remove(tree, patterns)
-                        continue
-                sources.append(source)
-            self.make(id, tree, sources)
+            new = self.apply(changes, tree, self.tree, work)
+            self.make(id, tree, [*map(self.source, commits), *new])
+
+    def apply(
+        self, changes: Sequence[Change], tree: dict[str, File], tree_of: Callable[[CommitId], Tree], work: Path
+    ) -> list[Source]:
+        """Make `changes` in `tree`. What they bring that is in no commit goes into the empty folder `work`, without
+        keys, and that is what comes back."""
+        sources = []
+        for number, change in enumerate(changes):
+            new = work / str(number)
+            match change:
+                case Write(name, content):
+                    new.mkdir()
+                    (new / "file").write_bytes(content)
+                    sources.append(self.take_in(new))
+                    trees.write(tree, self._secrets.clean(name), sources[-1][1]["file"])
+                case Copy(name, to, of):
+                    trees.put(tree, self._secrets.clean(to), trees.pick(tree_of(of) if of else tree, name))
+                case Bring(path, to):
+                    source, what = self._bring(path, new)
+                    sources.append(source)
+                    trees.put(tree, self._secrets.clean(to), what)
+                case Remove(patterns):
+                    trees.remove(tree, patterns)
+        return sources
 
     def _bring(self, path: Path, new: Path) -> tuple[Source, File | Tree]:
         if path.is_dir() and not path.is_symlink():
