@@ -1,6 +1,7 @@
 """The line that a workspace stands on: what is collected, what lands, and who may change what."""
 
 import asyncio
+import os
 import random
 from pathlib import Path
 
@@ -90,6 +91,39 @@ async def test_what_is_collected_is_written_when_it_gets_large(start):
         await ws.write(f"{number}", str(number) * 2_000_000)
     assert "change" in ws.line.item.commits.history.calls
     assert await ws.read("0") == "0" * 2_000_000
+
+
+async def test_files_of_this_computer_are_collected_as_they_were(start, tmp_path):
+    local = tmp_path / "local"
+    (local / "d").mkdir(parents=True)
+    (local / "run.sh").write_text(f"echo {KEY}")
+    (local / "run.sh").chmod(0o744)
+    (local / "d/note").write_text("before")
+    (local / "last").symlink_to("d/note")
+    os.mkfifo(local / "pipe")
+    ws = await start({"old/a": "1", "b/c": "2"})
+    await ws.write("b/run.sh", "not executable")
+    await ws.copy(local / "run.sh", "b/run.sh")
+    await ws.copy(local, "old")
+    await ws.copy(local / "last", "last")
+    (local / "d/note").write_text("after")
+    assert await ws.read("old/d/note") == "before"
+    assert ws.line.item.commits.history.calls == ["files"], "until somebody needs the commit, there is none"
+
+    ran = await ws.run("./b/run.sh; readlink last old/last; find . ! -type d | sort | xargs; cat old/d/note")
+    names = "./b/c ./b/run.sh ./last ./old/d/note ./old/last ./old/run.sh"
+    assert ran.stdout == f"[secret]\nd/note\nd/note\n{names}\nbefore"
+    assert ws.line.item.commits.history.calls.count("change") == 1
+
+
+async def test_a_large_file_of_this_computer_is_brought_at_once(start, tmp_path):
+    (tmp_path / "large").write_bytes(bytes(5_000_000))
+    ws = await start({})
+    await ws.copy(tmp_path / "large")
+    (tmp_path / "large").write_bytes(b"after")
+    assert await ws.read_bytes("large") == bytes(5_000_000)
+    with pytest.raises(FileProblem, match="missing"):
+        await ws.copy(tmp_path / "nowhere")
 
 
 async def test_a_version_of_what_is_collected_stays_as_it_is(start):
@@ -598,3 +632,34 @@ async def test_a_command_that_fails_keeps_what_it_may_write(start):
     ws = await start({"a": "1"})
     ran = await ws.run("echo -n 2 > a; exit 3", writes="a")
     assert (ran.exit_code, ran.changed, await ws.read("a")) == (3, ("a",), "2")
+
+
+async def test_a_link_that_is_copied_without_a_name_keeps_its_own(start, tmp_path, monkeypatch):
+    (tmp_path / "v3.txt").write_text("Three.")
+    (tmp_path / "latest.txt").symlink_to("v3.txt")
+    (tmp_path / "d").mkdir()
+    ws = await start({})
+    await ws.copy(tmp_path / "latest.txt")
+    assert await ws.files() == ["latest.txt"]
+    (tmp_path / "d/a").write_text("1")
+    monkeypatch.chdir(tmp_path / "d")
+    await ws.copy(Path("."))
+    assert await ws.files() == ["d/a", "latest.txt"]
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda ws: ws.write("\ud83d.md", "x"),
+        lambda ws: ws.read("\ud83d.md"),
+        lambda ws: ws.at("\ud83d").read("page.md"),
+        lambda ws: ws.write("page.md", "\ud83d"),
+        lambda ws: ws.write_json("page.json", {"title": "\ud83d"}),
+    ],
+    ids=["a name to write", "a name to read", "a folder", "a text", "JSON"],
+)
+async def test_half_an_emoji_as_models_write_it_is_a_file_problem(start, use):
+    ws = await start({})
+    with pytest.raises(FileProblem) as told:
+        await use(ws)
+    str(told.value).encode()
