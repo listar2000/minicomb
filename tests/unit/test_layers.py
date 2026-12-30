@@ -642,7 +642,7 @@ class Starts:
         self.record = folder / "record"
         self.provider = this_machine.ThisMachine(folder / "machines")
         self.running: set[str] = set()
-        self.saves: list[str] = []
+        self.saves: list[tuple[str, str]] = []
         self.losses: list[str] = []
 
     def __call__(self) -> History:
@@ -655,7 +655,7 @@ class Starts:
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,
             on_machine=lambda id, runs: self.running.add(id) if runs else self.running.discard(id),
-            on_saved=lambda saved, *_: self.saves.append(saved),
+            on_saved=lambda save, settings, _: self.saves.append((save, settings)),
             on_lost=self.losses.append,
         )
 
@@ -691,7 +691,7 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     assert [*await history.tree((await view.commit(new_id())).commit)] == ["a", "b", "large-file", "c"]
     await history.close()
     assert not start.running
-    assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1]]
+    assert os.listdir(tmp_path / "machines" / "saves") == [start.saves[-1][0]]
 
 
 async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
@@ -711,7 +711,7 @@ async def test_without_a_save_a_folder_can_be_read_that_has_a_new_key(tmp_path):
                 await view.commit(new_id())
         finally:
             await history.close()
-        await start.provider.forget(start.saves[-1])
+        await start.provider.forget(start.saves[-1][0])
 
 
 async def test_a_content_is_gone_also_if_a_link_leads_to_the_same_text(tmp_path, monkeypatch):
@@ -841,7 +841,7 @@ async def test_nothing_counts_that_was_being_written_when_a_save_began(tmp_path)
     await view.exec("echo 1 > a")
     turn = (await view.commit(new_id())).commit
     await history.close()
-    (tmp_path / "machines/saves" / start.saves[-1] / "data" / name_of(hashlib.sha256(b"2\n").hexdigest())).touch()
+    (tmp_path / "machines/saves" / start.saves[-1][0] / "data" / name_of(hashlib.sha256(b"2\n").hexdigest())).touch()
     view = await (history := start()).open(turn, ViewSpec(writes=None))
     await view.exec("echo 2 > a")
     turn = (await view.commit(new_id())).commit

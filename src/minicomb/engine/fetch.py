@@ -98,7 +98,7 @@ async def _try(record: Record, id: str, save: Save | None, commit: CommitId, to:
         spec=lambda _: spec,
         secrets=Secrets([]),
         repeat=_repeat,
-        saved=save.id if save else None,
+        saved=(save.id, save.settings) if save else None,
         on_machine=lambda id, runs: left.add(id) if runs else left.discard(id),
         on_saved=lambda *_: None,
         on_lost=lose,

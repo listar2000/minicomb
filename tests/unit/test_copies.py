@@ -78,7 +78,7 @@ async def opened(tmp_path):
         repeat=once,
         saved=None,
         on_machine=lambda id, runs: None,
-        on_saved=lambda save, seconds: None,
+        on_saved=lambda *_: None,
         on_lost=lambda _: lost.set(),
     )
     view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))

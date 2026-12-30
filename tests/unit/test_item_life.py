@@ -41,7 +41,8 @@ def writer(turn):
 
 def change_save(world, **change):
     save = open_record(world.out).item("item").kept.save
-    add_event(world.out, "machine_saved", **{"save": save.id, **save.machine._asdict(), "until": save.until, **change})
+    about = {"save": save.id, "settings": save.settings, "until": save.until, **save.machine._asdict(), **change}
+    add_event(world.out, "machine_saved", **about)
 
 
 async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world):
