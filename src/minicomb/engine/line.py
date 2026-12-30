@@ -14,8 +14,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import posixpath
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -169,6 +169,22 @@ class _Line(_Files):
         """What the calls write that run on this line, as seen from the top (C8)."""
         self._may_change = may_change
         self._lock = asyncio.Lock()
+        self._has_ended = False
+
+    async def end(self) -> None:
+        """Let nothing change this line any more. A change that has begun is part of it."""
+        self._has_ended = True
+        async with self._lock:
+            pass
+
+    @asynccontextmanager
+    async def _changing(self) -> AsyncIterator[None]:
+        async with self._lock:
+            if self._has_ended:
+                raise MinicombError(
+                    "this workspace belongs to a step or check that has ended, so the change would be lost"
+                )
+            yield
 
     async def write(self, folder: str, name: str, content: bytes) -> None:
         content = self.item.secrets.clean_content(content)
@@ -217,7 +233,7 @@ class _Line(_Files):
             for hash, content in held.contents.items():
                 self.item.commits.keep(hash, content)
             return
-        async with self._lock:
+        async with self._changing():
             tree = await self.item.commits.tree(self.at)
             target = _place(tree, folder, self.item.secrets.clean(to))
             _check_whole(folder, target, not source.is_dir())
@@ -250,7 +266,7 @@ class _Line(_Files):
         """Put what changed from `base` to `end` on top of this line."""
         # Calls that were started together have now all begun, so none of them starts from what another one landed (C7).
         await asyncio.sleep(0)
-        async with self._lock:
+        async with self._changing():
             onto = await self.item.commits.make(self.now())
             if base.id == end.id:
                 return Committed(onto)
@@ -264,7 +280,7 @@ class _Line(_Files):
         self, change: Callable[[dict[str, File]], Change | Held], *, needs: Sequence[Commit] = (), size: int = 0
     ) -> None:
         """Collect a change. `change` does it to the files that the line has, or raises."""
-        async with self._lock:
+        async with self._changing():
             before = await self.item.commits.tree(self.at)
             after = dict(before)
             done = change(after)
@@ -341,6 +357,11 @@ async def branch(
         whole, at = await source.item.commits.tree(at), await source.item.commits.only(at, *shown)
         limits = (_Limit(shown, whole.keys() - (await source.item.commits.tree(at)).keys()), *limits)
     return Workspace(_Line(source.item, at, limits, may_change=below(folder, may_change)), folder)
+
+
+async def end(mine: Workspace) -> None:
+    """Refuse every change of a branch from now on, because its step or check is over. Its files can still be read."""
+    await _line(mine).end()
 
 
 async def land(mine: Workspace, ws: Workspace, *, only: Patterns = None) -> Committed:
