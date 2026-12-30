@@ -1,9 +1,11 @@
 """The rules of an item's history, for layers on a machine. It has to be one that nobody needs afterwards."""
 
 import asyncio
+import contextlib
 import itertools
 import json
 import os
+import subprocess
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
@@ -13,9 +15,11 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+import minicomb
 from minicomb.engine import layers
 from minicomb.engine.history import ViewSpec, Write, new_id
 from minicomb.engine.layers import Layers
+from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import TransientError
 from minicomb.protocols import SandboxSpec
@@ -233,7 +237,8 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path):
 
 
 async def test_a_program_that_wants_too_much_memory_is_killed_alone(view):
-    await view.exec("sleep 1000 > /dev/null 2>&1 & echo $! > /tmp/small")
+    """Files in `/dev/shm` are memory too, and leave half of it to the programs."""
+    await view.exec("sleep 1000 > /dev/null 2>&1 & echo $! > /tmp/small; cat /dev/zero > /dev/shm/big")
     ended = await view.exec(
         f"python3 -c 'bytearray({MEMORY_MB} << 20)'; echo $?; kill -0 $(cat /tmp/small) && echo lives"
     )
@@ -296,6 +301,34 @@ async def test_a_privileged_view_can_do_what_docker_needs(view):
     assert (await view.exec(here + around)).stdout.split() == ["32"]
     await free.close()
     assert not Path(f"/sys/fs/cgroup/mc/{free.id}").exists()
+
+
+async def test_a_command_may_kill_every_other_process_of_its_box(view):
+    """S7."""
+    ended = await view.exec("sleep 100 & pkill sleep; kill -9 -1; sleep 1; echo goes on", timeout_s=20)
+    assert (ended.exit_code, ended.stdout) == (0, "goes on\n")
+
+
+async def test_linux_refuses_what_it_does_not_keep_apart_for_views(view):
+    """S4. The ports of the machine itself, the keys of root, and the log, in the order of the calls."""
+    asks = "l = ctypes.CDLL(None); print(l.socket(40, 1, 0), l.syscall(250, 0, -4, 1), l.klogctl(10, None, 0))"
+    assert (await view.exec(f"python3 -c 'import ctypes; {asks}'")).stdout == "-1 -1 -1\n"
+
+
+async def test_a_folder_to_read_may_have_any_name(view, tmp_path):
+    """S6."""
+    (tmp_path / "given").mkdir()
+    (tmp_path / "given/a").write_text("1")
+    name = 'a,b:c\\d"e' + "f" * 200
+    other = await view.history.open((await view.commit(new_id())).commit, ViewSpec(reading={name: tmp_path / "given"}))
+    assert (await other.exec("ls /reading; cat /reading/*/a")).stdout == f"{name}\n1"
+
+
+async def test_a_turn_may_leave_folders_deeper_than_a_path_can_say(view):
+    """W1. A program that calls itself makes them quickly. What is in them is not kept."""
+    deep = "import os\nfor _ in range(1500): os.mkdir('deep'); os.chdir('deep')\nopen('a', 'w').close()"
+    await view.exec(f'echo 1 > a; python3 -c "{deep}"')
+    assert (await view.commit(new_id())).changed.first == ("a",)
 
 
 async def test_a_program_may_open_as_many_files_as_in_docker(view):
@@ -470,3 +503,32 @@ async def test_a_machine_that_ends_before_it_has_the_history_is_replaced(tmp_pat
     assert (len(ended), len(start.running), start.losses) == (1, 1, 0)
     await history.close()
     assert not start.running
+
+
+async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
+    disk = world.folder / "machines"
+    disk.mkdir()
+    small = f"truncate -s 200M {disk}.img && mkfs.ext4 -q {disk}.img && mount -o loop {disk}.img {disk}"
+    subprocess.run(small, shell=True, check=True)
+
+    @minicomb.step
+    async def pipeline(ws):
+        await minicomb.Agent("logger").work(ws, "Make notes.", writes="notes/")
+
+    def logger(turn):
+        for number in range(1000):
+            turn.write(f"notes/{number}.md", "Herons wade.")
+        if len(world.turns("logger")) == 1:
+            with contextlib.suppress(OSError), (turn.folder / "run.log").open("wb") as log:
+                while True:
+                    log.write(bytes(1 << 20))
+
+    world.history = "layers"
+    world.agent("logger", logger)
+    try:
+        item = await world.run_one(pipeline)
+    finally:
+        subprocess.run(["umount", "--lazy", disk], check=True)
+    assert len(item.files) == 1000, item.reason
+    [lost] = [event.data["error"] for event in open_record(world.out).events() if event.kind == "machine_lost"]
+    assert lost == "its disk of 0.2 GB is full, and 'run.log' has 0.2 GB of that"

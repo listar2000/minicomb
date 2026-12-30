@@ -133,8 +133,8 @@ class Layers:
     """A `History` on one machine, of a provider that has `mounts`.
 
     Until something has to run, the commits are plain folders in `folder`, and there is no machine. If one is lost,
-    `on_lost` is called once, and every call waits until the history is closed. A new history with the same `folder`,
-    and with `saved` as `on_saved` gave it last, then goes on with what that save has.
+    `on_lost` is called once with the reason, and every call waits until the history is closed. A new history with the
+    same `folder`, and with `saved` as `on_saved` gave it last, then goes on with what that save has.
     """
 
     def __init__(
@@ -149,7 +149,7 @@ class Layers:
         on_machine: Callable[[str, bool], None],
         on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, Sequence[CommitId], float], None],
-        on_lost: Callable[[], None],
+        on_lost: Callable[[str], None],
     ) -> None:
         self.secrets = secrets
         self._home = PlainCommits(folder, secrets)
@@ -372,11 +372,11 @@ class Layers:
         machine = await self.running()
         return await self._reach(machine, lambda: machine.ask(do, **arguments))
 
-    async def lose(self) -> NoReturn:
+    async def lose(self, why: Exception) -> NoReturn:
         """The machine is lost. Say so, and wait until the history is closed (F4)."""
         if not self.is_over:
             self._lost.set()
-            self._on_lost()
+            self._on_lost(str(why))
         await self._closed.wait()
         raise asyncio.CancelledError
 
@@ -392,7 +392,8 @@ class Layers:
         else:
             if not self.is_over:
                 return result
-        await self.lose()
+        await self._closed.wait()
+        raise asyncio.CancelledError
 
     async def _reach[T](self, machine: _Machine, operation: Callable[[], Awaitable[T]]) -> T:
         """Do something with a machine that may be repeated. If that does not help, the machine is lost."""
@@ -408,7 +409,7 @@ class Layers:
         except (_Ended, TransientError) as error:
             if machine is not self._machine:  # It is only being prepared, so nothing is lost with it.
                 raise TransientError(str(error)) from error
-        await self.lose()
+            await self.lose(error)
 
     def _task[T](self, work: Coroutine[Any, Any, T], context: Context | None = None) -> asyncio.Task[T]:
         task = asyncio.create_task(work, context=context)
@@ -561,8 +562,8 @@ class Layers:
                 commits = (await self.ask("name_safe"))["commits"]
                 try:
                     saved, seconds = await self._repeat(machine.save)
-                except SandboxEnded:
-                    await self.lose()
+                except SandboxEnded as error:
+                    await self.lose(error)
                 except MinicombError:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
                     return
@@ -814,8 +815,8 @@ class _View:
         box = self._box
         try:
             result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
-        except SandboxEnded:
-            await self.history.lose()
+        except SandboxEnded as error:
+            await self.history.lose(error)
         except TransientError:
             await self._stop(box)  # This also finds out whether the machine is lost.
             raise
@@ -958,6 +959,8 @@ class _Machine:
                 )
             case "lost":
                 raise TransientError(answer["text"])
+            case "full":  # A new machine from the last save has room again.
+                raise SandboxEnded(answer["text"])
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
 
     async def run(
