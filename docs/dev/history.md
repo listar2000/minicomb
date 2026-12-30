@@ -32,7 +32,7 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 ## What a view shows
 
 - **S1.** A view shows the files of its commit that `sees` or `writes` covers, each judged by itself, so a `!` in one takes nothing from the other. Nothing else is there, neither its content nor its name. The folders on the way to what is shown are there too.
-- **S2.** A call that says what it `sees` has to say what it `writes`, because what it may write it also sees.
+- **S2.** An agent's call that says what it `sees` has to say what it `writes`, because what it may write it also sees. For a check, a judge and `ws.run`, saying nothing means that they write nothing (A5).
 - **S3.** An agent in a loop is also shown what the loop's own checks may write, so that it finds their evidence.
 - **S4.** Two views never see each other's changes, processes, ports, temporary files or variables. They meet only in commits.
 - **S5.** Everything outside `/workspace` is the view's own too, and stays until the view is closed: what a command installs in `/usr`, writes to `/tmp` or keeps in `/memory`.
@@ -60,9 +60,9 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 - **A1.** An agent, a command and a step may write what their `writes` covers. None means everything in the workspace that they were given.
 - **A2.** From a step, only what its `writes` covers lands. The rest is its scratch: calls inside the step may use it, and it ends with the step. If a file of the outer line was changed or removed that way, the run says so.
 - **A3.** When the pipeline's own code changes or removes a file that was there when its step began, and that the step does not write, that is a mistake in the pipeline, and it raises at once.
-- **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, reading anything else is a mistake in the pipeline, and it raises.
+- **A4.** A check may change whatever it likes in its private copy. Only what its `writes` covers is kept. If it says what it `sees`, it starts from a commit that holds only that and what it may write, so whatever it runs or asks sees no more. Asking for another file by its name is a mistake in the pipeline, and it raises.
 - **A5.** Without `writes`, an agent and a step may write everything, and a check, a judge and `ws.run` nothing.
-- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is there. A pattern with `*` may match nothing. For a command and a check, nothing has to exist.
+- **A6.** When a step ends or an agent has taken its turn, each plain name in its `writes` has to exist: a file, or a folder with at least one file. For an agent, a missing one is a problem that it is told. A link counts if what it leads to is still there after landing. A pattern with `*` may match nothing. For a command and a check, nothing has to exist.
 - **A7.** Each plain name in the `sees` of an agent has to exist when the call starts. In a rubric, a pattern that covers nothing is a problem, and the judge is not asked.
 
 ## Commits, lines and landing
@@ -80,19 +80,19 @@ When a turn ends, `View.commit` ends every process that it started, and sorts wh
 
 ## Saved calls
 
-- **R1.** The key of a saved call is its name, its arguments, the folder that `at` gave, and the names and contents of the files that it can see. For a loop, this includes what its checks and rubrics see, and for `verify` it is that alone. A check that does not say what it `sees` sees everything. A version among the arguments counts by its content.
+- **R1.** The key of a saved call is its name, its arguments, the folder that `at` gave, and the names and contents of the files that it can see. For a loop, this includes what its checks and rubrics see, and for `verify` it is that alone. A check that does not say what it `sees` sees everything. Each list of patterns has a digest of its own (S1). A version among the arguments counts by its content.
 - **R2.** Reusing a call lands what it changed, as when it ended.
 - **R3.** A saved call counts only if the commits that it needs are in the history: its end, if it changed something, and every version in its value or its `Reject`.
 - **R4.** A loop keeps the commit of each of its turns. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
-- **R5.** `ws.run` is saved if it ended with exit code 0 and changed something. Otherwise it runs again with its step, like the pipeline's own code.
+- **R5.** `ws.run` is saved if it ended with exit code 0. Otherwise it runs again with its step, like the pipeline's own code. A step in which nothing but such commands ran is still saved as one call.
 
 ## When something breaks
 
 - **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that was complete when it began, and no other.
 - **F2.** After each commit, a save starts in the background. There is one at a time. An older save is deleted only after the ID of the newer one is in the record.
 - **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed.
-- **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed. Until then, a call on the machine waits. After the loss, nothing else is saved or counts as the item's result.
-- **F5.** An item fails if it was started three times, and at the last two starts had no more finished calls and turns to reuse than at the one before.
+- **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing else is saved or counts as the item's result.
+- **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and turns to reuse, one after the other.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Until a save holds them, commits that were made on this computer stay in the record. While they go over to a machine, every other operation on the history waits.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
