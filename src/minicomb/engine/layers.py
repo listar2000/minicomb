@@ -51,12 +51,30 @@ PLACE = "/mc"
 """The folder on the machine that holds everything."""
 
 SETUP = """\
-if ! { command -v python3 && command -v ip && command -v iptables; } > /dev/null && command -v apt-get > /dev/null; then
+lacks_tools() {
+    for tool in python3 ip iptables curl; do command -v $tool > /dev/null || return 0; done
+    return 1
+}
+if lacks_tools && command -v apt-get > /dev/null; then
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 iproute2 iptables || exit 1
+    apt-get update -qq || exit 1
+    apt-get install -y -qq --no-install-recommends python3 iproute2 iptables curl ca-certificates || exit 1
+fi
+case $(uname -m) in
+    x86_64) name=amd64 hash=647c77b65c8b2c43eb463eebda3959d9efc24e2aac3a8ac440dd2c75b12ec811 ;;
+    aarch64) name=arm64 hash=4e5aa1ae3ad2f665f4d33d4305bf371ae7e2e83c7d73335f5e296d6ee34e8fca ;;
+esac
+if ! lacks_tools; then
+    folder=/usr/local/lib/minicomb
+    mkdir -p $folder
+    curl -fsSL --retry 5 -o $folder/crun \\
+        https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-$name-disable-systemd || exit 1
+    echo "$hash  $folder/crun" | sha256sum -c > /dev/null || exit 1
+    chmod +x $folder/crun
 fi
 """
-"""Installs what the machine needs beside its image. Where that is not possible, `_Machine.prepare` says so."""
+"""Installs what the machine needs beside its image. `crun` makes and ends the box of each turn. Where something cannot
+be installed, `_Machine.prepare` says so."""
 
 HELPER = f"""exec python3 -X utf8 -S -E -c '
 import sys
@@ -275,8 +293,11 @@ class Layers:
                 there = files if isinstance(files, Reading) else Reading(await self._reading(files))
                 reading[name] = there.commit, there.folder
             shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
+            # The rest is for the helper, and for what the provider itself runs there.
+            memory_mb = self._spec("default").memory_mb * 7 // 8
             view = _View(self, at, spec.env)
-            await self.ask("open_view", view=view.id, spec={"at": at, **shown, "reading": reading})
+            asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb}
+            await self.ask("open_view", view=view.id, spec=asked)
             return view
 
         return await self.do(open())
@@ -428,7 +449,7 @@ class Layers:
             self._on_machine(sandbox.id, True)
             machine = _Machine(sandbox)
             try:
-                return machine, await machine.prepare(settings, spec.memory_mb)
+                return machine, await machine.prepare(settings)
             except BaseException:
                 await to_the_end(self._stop(machine))
                 raise
@@ -588,8 +609,8 @@ class Layers:
             return
         async with self._work() as work:
             await in_thread(_link_all, {work / hash: contents[hash] for hash in sizes})
-            there = f"{PLACE}/stage/{new_id()}"
-            await machine.sandbox.upload(work, there)
+            there = new_id()
+            await machine.sandbox.upload(work, f"{PLACE}/stage/{there}")
             await machine.ask("make", commits=asked, blobs={}, uploaded=there, first=first)
 
     def learn_from(self, turn: Mapping[str, Any], parent: CommitId) -> None:
@@ -671,10 +692,10 @@ class Layers:
             await in_thread(self._keep, contents)
 
         async def as_files() -> None:
-            there = f"{PLACE}/stage/{new_id()}"
+            there = new_id()
             await machine.ask("lay_out", files=places, folder=there)
             async with self._work() as work:
-                await machine.sandbox.download(there, work)
+                await machine.sandbox.download(f"{PLACE}/stage/{there}", work)
                 await machine.ask("discard", folder=there)
                 await in_thread(self._move_in, work, places)
 
@@ -723,6 +744,8 @@ class _View:
         self._history = history
         self._at = at
         self._env = env
+        self._box = 1
+        """The number of the box in which commands run now. Each turn has a new one."""
         self._is_closed = False
 
     async def exec(
@@ -742,26 +765,37 @@ class _View:
 
     async def _exec(self, stdin: str, given: Mapping[str, Any], on_output: Callable[[str], None] | None) -> ExecResult:
         machine = await self._history.running()
-        id = new_id()
+        box = self._box
         try:
-            return await machine.run(stdin, on_output, view=self.id, command=id, **given)
+            result, is_over = await machine.run(stdin, on_output, view=self.id, box=box, **given)
         except SandboxEnded:
             await self._history.lose()
         except TransientError:
-            await self._history.ask(
-                "kill", view=self.id, command=id
-            )  # This also finds out whether the machine is lost.
+            await self._stop(box)  # This also finds out whether the machine is lost.
             raise
         except asyncio.CancelledError:
             if not self._history.is_over:
                 with suppress(MinicombError, TimeoutError):  # Otherwise it ends with its turn.
                     async with asyncio.timeout(KILL_LIMIT_S):
-                        await machine.ask("kill", view=self.id, command=id)
+                        await self._stop(box)
             raise
+        if is_over:
+            self._leave(box)
+        return result
+
+    async def _stop(self, box: int) -> None:
+        """End a box. A command that is still on its way there does nothing."""
+        self._leave(box)
+        await self._history.ask("stop", view=self.id, box=box)
+
+    def _leave(self, box: int) -> None:
+        self._box = max(self._box, box + 1)
 
     async def commit(self, id: CommitId) -> Committed:
         async def commit() -> Committed:
-            said = await self._history.ask("commit", view=self.id, id=id, keys=self._history.secrets.forms)
+            box = self._box
+            self._leave(box)
+            said = await self._history.ask("commit", view=self.id, id=id, box=box, keys=self._history.secrets.forms)
             if said["commit"] != self._at:
                 self._history.learn_from(said, self._at)
             self._at = said["commit"]
@@ -774,7 +808,9 @@ class _View:
         return await self._history.once(id, commit)
 
     async def move(self, to: CommitId) -> None:
-        await self._history.do(self._history.ask("move", view=self.id, to=to))
+        box = self._box
+        self._leave(box)
+        await self._history.do(self._history.ask("move", view=self.id, to=to, box=box))
         self._at = to
 
     async def close(self) -> None:
@@ -789,7 +825,7 @@ class _Machine:
     def __init__(self, sandbox: Sandbox) -> None:
         self.sandbox = sandbox
 
-    async def prepare(self, settings: str, memory_mb: int) -> dict[str, Any]:
+    async def prepare(self, settings: str) -> dict[str, Any]:
         """Bring the helper there, and let it make the machine ready. Return its `commits`, its `first` one and the
         `settings` with which it was made."""
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
@@ -798,8 +834,7 @@ class _Machine:
             for module in (Path(__file__).with_name("on_machine.py"), patterns_module.__file__):
                 shutil.copy(module, folder)
             await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
-        # The rest is for the helper, and for what the provider itself runs there.
-        return await self.ask("prepare", settings=settings, memory_mb=memory_mb * 7 // 8)
+        return await self.ask("prepare", settings=settings)
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Asking again is always fine."""
@@ -820,23 +855,28 @@ class _Machine:
                 raise TransientError(answer["text"])
         raise MinicombError(f"`{do}` failed on the machine: {answer['text']}")
 
-    async def run(self, stdin: str, on_output: Callable[[str], None] | None, **arguments: Any) -> ExecResult:
-        """Run a command in a view. `stdin` starts with the command and a NUL."""
+    async def run(
+        self, stdin: str, on_output: Callable[[str], None] | None, **arguments: Any
+    ) -> tuple[ExecResult, bool]:
+        """Run a command in a view. `stdin` starts with the command and a NUL. Return its result, and whether its box
+        ended with it."""
         mark = new_id()
         result = await self.sandbox.exec(
             HELPER, stdin=_request("run", {**arguments, "mark": mark}) + stdin, on_output=on_output
         )
-        said = re.search(rf"{mark}(?:(\d{{3}})|.*)", result.stderr, re.DOTALL)
-        if not said or said[1] is None:  # The helper was killed, or could not start the command.
-            raise TransientError(f"a command did not run to its end: {said[0][len(mark) :] if said else result.stderr}")
+        said = re.search(f"{mark}(.*?){mark}", result.stderr, re.DOTALL)
+        # Without the mark, something killed the helper.
+        end: dict[str, Any] = json.loads(said[1]) if said else {"problem": result.stderr}
+        if not said or "problem" in end:
+            raise TransientError(f"a command did not run to its end: {end['problem']}")
         stderr = result.stderr[: said.start()] + result.stderr[said.end() :]
-        return ExecResult(int(said[1]), result.stdout, stderr)
+        return ExecResult(end["exit_code"], result.stdout, stderr), end["is_over"]
 
 
 def _unfit(problem: str) -> SettingsError:
     return SettingsError(
         f"sandbox.default: its image {problem}; use one that is based on Debian or Ubuntu, or install python3, "
-        "iproute2 and iptables in it"
+        "iproute2, iptables and curl in it"
     )
 
 
