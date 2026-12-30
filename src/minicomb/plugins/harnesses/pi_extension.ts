@@ -104,7 +104,8 @@ export default function (pi: ExtensionAPI) {
                 samplingParams: { max_tokens: undefined, max_completion_tokens: undefined }, // So `maxTokens` is not sent.
                 // Each request says in a header to which chat it belongs. A proxy with several accounts can then keep a
                 // chat on one of them, whose cache has it, and spread the chats, which often begin in the same way.
-                compat: { sendSessionAffinityHeaders: true },
+                // This is the format with one header, and without the `_` in a name that some services refuse.
+                compat: { sendSessionAffinityHeaders: true, sessionAffinityFormat: "openrouter" },
             },
         ],
     });

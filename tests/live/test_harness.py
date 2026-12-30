@@ -36,7 +36,7 @@ URL = f"http://127.0.0.1:{scripted_model.PORT}/v1"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
-CHAT = {"pi": "x-session-affinity", "claude-code": "x-claude-code-session-id"}
+CHAT = {"pi": "x-session-id", "claude-code": "x-claude-code-session-id"}
 """The header in which each program says to which chat a request belongs. CLIProxyAPI knows both."""
 CONFIGURING = {
     "CLAUDE.md": "Mention the heron.",
@@ -163,7 +163,9 @@ async def test_a_proxy_can_tell_chats_apart_that_begin_in_the_same_way(agent):
         await chat.turn("How are you?", says("Fine."))
         await agent.sandbox.exec(f"rm -rf {MEMORY}*")  # Each agent has a sandbox of its own, which costs time here.
 
-    one, still_one, two, still_two = [headers[CHAT[agent.name]] for headers in await agent.requests("headers")]
+    requests = await agent.requests("headers")
+    assert not [name for headers in requests for name in headers if "_" in name], "some services refuse such a name"
+    one, still_one, two, still_two = [headers[CHAT[agent.name]] for headers in requests]
     assert one == still_one
     assert two == still_two
     assert one != two
