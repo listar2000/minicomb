@@ -79,6 +79,7 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 - **C8.** Calls that run at the same time on one line may not overlap in what they write, and for a loop this includes what its checks write. The second one raises `WorkspaceBusy` before it does anything. A call that writes nothing never disturbs another. The checks of one group may overlap, and then C5 decides.
 - **C9.** What a loop's checks wrote lands with the loop.
 - **C10.** What the pipeline's own code writes may be collected, and becomes a commit before anybody else could notice that it is not one yet.
+- **C11.** On one machine, neither a commit nor a view copies a file that did not change, so a large folder or a long history does not make them slow.
 
 ## Saved calls
 
@@ -91,8 +92,8 @@ When a turn ends, `View.commit` ends the box in which it ran (W10), and sorts wh
 ## When something breaks
 
 - **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that was complete when it began, and no other.
-- **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, at the latest after thirty. There is one at a time. An older save is deleted only after the ID of the newer one is in the record.
-- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed.
+- **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, at the latest after two minutes. There is one at a time. An older save is deleted only after the ID of the newer one is in the record.
+- **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls, as when a run is resumed. A machine that ends before it has the whole history is only replaced by another one, because nobody has worked on it.
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing else is saved or counts as the item's result.
 - **F5.** After a lost machine, an item fails instead of starting again if its last three starts in this run found no more finished calls and turns to reuse, one after the other.
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
