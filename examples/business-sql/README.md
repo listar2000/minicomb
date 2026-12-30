@@ -36,7 +36,7 @@ minicomb run pipeline.py:make_task items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 6 minutes and about $0.60.
+A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 4 minutes and about $0.55.
 
 ## Source
 
