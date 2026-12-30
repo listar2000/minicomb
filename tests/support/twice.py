@@ -3,6 +3,7 @@ they have to agree."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -11,7 +12,7 @@ import re
 import tarfile
 import tempfile
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -19,7 +20,7 @@ import pytest
 
 from minicomb.engine import history as real
 from minicomb.engine.history import CommitId, History, ViewSpec, new_id
-from minicomb.errors import FileProblem, WorkspaceBusy
+from minicomb.errors import FileProblem, TransientError, WorkspaceBusy
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe, Tree
 
@@ -45,6 +46,16 @@ class Maker(Protocol):
         ...
 
 
+async def repeat[T](operation: Callable[[], Awaitable[T]]) -> T:
+    """As the engine does it: again and again, for a while."""
+    for wait in (0.1, 0.5, 2, 5):
+        try:
+            return await operation()
+        except TransientError:
+            await asyncio.sleep(wait)
+    return await operation()
+
+
 def tree(files: Mapping[str, str | File | Link]) -> Tree:
     """`{"a.txt": "text", "run": File(b"text", executable=True), "to": Link("a.txt")}` as the files of a commit."""
     return {name: File(what.encode()) if isinstance(what, str) else what for name, what in files.items()}
@@ -60,6 +71,8 @@ class Item:
     history: History
     trees: dict[CommitId, Tree] = field(default_factory=dict)
     """What each commit has to hold."""
+    uncertain: dict[CommitId, dict[str, bytes]] = field(default_factory=dict)
+    """Files of which only the kind of their lines is known, because a process went on writing until the commit."""
     digests: dict[frozenset[tuple[str, File | Link]], str] = field(default_factory=dict)
 
     async def begin(self, files: Tree) -> CommitId:
@@ -97,12 +110,15 @@ class Item:
             raise
         self.trees[id] = expected.commit
         told = await self.history.land(onto, base, end, id, only=only, folder=folder)
-        self.check_names(told, expected)
+        compare_all_names(told, expected)
         if not expected.changed:
             assert told.commit == onto, "nothing landed, so it has to be the commit from before"
         elif onto == base and expected.commit == self.trees[end]:
             assert told.commit == end, "all of it landed on its own base, so it has to be the end itself"
-        self.trees.setdefault(told.commit, expected.commit)
+        else:
+            assert told.commit == id
+        if told.commit != id:
+            del self.trees[id]
         await self.check(told.commit)
         return told.commit
 
@@ -121,14 +137,16 @@ class Item:
         await opened.check()
         return opened
 
-    async def check(self, commit: CommitId, wild: Collection[str] = ()) -> None:
+    async def check(self, commit: CommitId) -> None:
         """Compare the names, contents, modes and links of a commit."""
         found = {file.name: file for file in await self.history.files(commit)}
+        for name, line in self.uncertain.pop(commit, {}).items():
+            self.trees[commit][name] = check_written(line, File(await self.history.read(commit, name)))
         expected = {file.name: file for file in as_files(self.trees[commit])}
         different = {
             name: (found.get(name), expected.get(name))
-            for name in found.keys() | expected.keys()
-            if found.get(name) != expected.get(name) and name not in wild
+            for name in sorted(found.keys() | expected.keys())
+            if found.get(name) != expected.get(name)
         }
         assert not different, f"the commit differs in (found, expected): {different}"
 
@@ -139,10 +157,6 @@ class Item:
         content = frozenset(covered.items())
         assert self.digests.setdefault(content, digest) == digest, "the same files have two digests"
         assert len(set(self.digests.values())) == len(self.digests), "different files have the same digest"
-
-    def check_names(self, told: real.Committed, expected: model.Turn) -> None:
-        for kind in ("changed", "put_back", "left_out"):
-            compare_names(kind, getattr(told, kind), getattr(expected, kind))
 
     def _changed(self, files: Tree, changes: Sequence[real.Change]) -> Tree:
         for change in changes:
@@ -173,7 +187,8 @@ class View:
     """Files that a process in the background goes on writing, and with what each of its lines begins."""
 
     async def do(self, command: str) -> real.ExecResult:
-        return await self.view.exec(command, timeout_s=120)
+        """Run a command. If it breaks off, it is sent again, as a turn is."""
+        return await repeat(lambda: self.view.exec(command, timeout_s=120))
 
     async def look(self) -> Tree:
         """What is in `/workspace` now."""
@@ -185,8 +200,7 @@ class View:
         before = self.folders
         found, expected = await self.look(), self.model.shown()
         for name in self.writers.keys() & found.keys() & self.model.beside.keys():
-            self._check_written(name, found[name])
-            self.model.beside[name] = expected[name] = found[name]
+            self.model.beside[name] = expected[name] = check_written(self.writers[name], found[name])
         self.writers = {}
         for name in [name for name, what in self.model.beside.items() if isinstance(what, Pipe) and name not in found]:
             del self.model.beside[name], expected[name]  # W5 leaves open whether the next turn finds it.
@@ -199,16 +213,19 @@ class View:
     async def end_turn(self) -> CommitId:
         """End the turn and compare the commit, the names, and what the next turn finds."""
         left, id, before = await self.look(), new_id(), self.commit
+        top = "" if self.model.folder == "." else f"{self.model.folder}/"
+        written = {name: line for name, line in self.writers.items() if model.covers(self.model.writes, name)}
+        # If the answer never comes, this is what the commit has to hold, if there is one.
+        self.item.trees[id] = replace(self.model).end_turn(left).commit
+        self.item.uncertain[id] = {top + name: line for name, line in written.items()}
         told = await self.view.commit(id)
-        written = self.writers.keys() & {name for name in left if model.covers(self.model.writes, name)}
-        for name in written:  # Only now is it certain how far the process got.
-            top = "" if self.model.folder == "." else f"{self.model.folder}/"
-            left[name] = File(await self.item.history.read(told.commit, top + name))
-            self._check_written(name, left[name])
+        for name, line in written.items():  # Only now is it certain how far the process got.
+            left[name] = check_written(line, File(await self.item.history.read(told.commit, top + name)))
         expected = self.model.end_turn(left)
-        self.item.trees[id] = expected.commit
-        self.item.check_names(told, expected)
+        del self.item.trees[id], self.item.uncertain[id]
+        compare_all_names(told, expected)
         assert told.commit == (id if expected.changed else before)
+        self.item.trees[told.commit] = expected.commit
         await self.item.check(told.commit)
         self.commit = told.commit
         await self.check()
@@ -223,10 +240,6 @@ class View:
     async def close(self) -> None:
         await self.view.close()
 
-    def _check_written(self, name: str, what: File | Link | Pipe) -> None:
-        line = re.escape(self.writers[name]) + rb"\d+\n"
-        assert isinstance(what, File) and re.fullmatch(rb"(%s)?" % line, what.content), f"{name} holds {what}"
-
 
 def as_files(files: Tree) -> list[real.File]:
     """What `History.files` has to say about them."""
@@ -239,6 +252,17 @@ def as_files(files: Tree) -> list[real.File]:
             size, hash = len(what.content), hashlib.sha256(what.content).hexdigest()
             listed.append(real.File(name, size, hash, what.executable))
     return listed
+
+
+def compare_all_names(told: real.Committed, expected: model.Turn) -> None:
+    for kind in ("changed", "put_back", "left_out"):
+        compare_names(kind, getattr(told, kind), getattr(expected, kind))
+
+
+def check_written(line: bytes, what: File | Link | Pipe) -> File | Link | Pipe:
+    """Whether a process that writes such lines, each with a number, over and over into a file can have left this."""
+    assert isinstance(what, File) and re.fullmatch(rb"(%s\d+\n)?" % re.escape(line), what.content), what
+    return what
 
 
 def compare_names(kind: str, told: real.Names, expected: Collection[str]) -> None:
