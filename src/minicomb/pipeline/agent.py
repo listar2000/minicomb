@@ -427,6 +427,7 @@ class _Shown:
         try:
             yield
             ended = True
+            answered(self.of)  # A harness may tell nothing before the reply.
         finally:
             if not self._counted if ended else self._began:
                 emit_usage(self.of, Usage())

@@ -237,7 +237,7 @@ def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
 
 
 def answered(of: AgentSettings | LLMSettings) -> None:
-    """Remember that the model of an agent or LLM is answering, which `Run.answered` is for."""
+    """Remember in `Run.answered` that the model of an agent, LLM or solver answers."""
     current_call().run.answered[of.provider, of.model] = time.monotonic()
 
 

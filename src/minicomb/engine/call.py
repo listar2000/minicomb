@@ -57,7 +57,7 @@ class Run:
     turns: Iterator[int] = field(default_factory=lambda: count(1))
     """The numbers for `Event.turn`."""
     answered: dict[tuple[str, str], float] = field(default_factory=dict)
-    """When each provider and model last wrote something to an agent or LLM, by `time.monotonic`."""
+    """When each provider and model last answered, as far as minicomb can tell, by `time.monotonic`."""
 
     def publish(
         self,
