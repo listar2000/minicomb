@@ -53,7 +53,7 @@ Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-gra
 
 Puts the files of one [version](glossary.md#version) of an item into a new or empty folder. The [page of the item](#the-page-of-an-item) lists all versions, also those of attempts that the checks turned down. `VERSION` is the ID there, or as much of it as no other version has.
 
-[Where the files are](record.md#where-the-files-are) depends on the sandbox provider. With Docker, all versions are in the record, and `fetch` copies them from there. With Modal and Sail, they are in a [save](glossary.md#save) at the provider. Then `fetch` starts a sandbox from the last save, brings the files here and stops the sandbox, which takes a few seconds and needs the key of the provider. Ctrl-C stops it too, and one that is left behind ends after an hour. A provider keeps a save for 30 days. After that, and for a version that was lost with its machine, `fetch` says that the files are gone.
+[Where the files are](record.md#where-the-files-are) depends on the sandbox provider. With Docker, all versions are in the record, and `fetch` copies them from there. With Modal and Sail, they are in a [save](glossary.md#save) at the provider. Then `fetch` starts a sandbox from the last save, brings the files here and stops the sandbox, which needs the key of the provider and usually takes a few seconds. Ctrl-C stops it too, and one that is left behind ends after an hour. A provider keeps a save for 30 days. After that, and for a version that was lost with its machine, `fetch` says that the files are gone.
 
 The exit code is 0, or 2 if there is no such version or its files are gone. It works while the run goes on, but a version that was made a moment ago may not be in a save yet.
 

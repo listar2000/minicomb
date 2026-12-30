@@ -143,7 +143,7 @@ def test_a_command_that_lacks_something_says_how_to_write_it(record, capsys):
 
 
 @pytest.mark.skipif(not this_machine.is_ready(), reason="needs a machine that may be lost")
-async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(world, tmp_path):
+async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(world, monkeypatch, tmp_path):
     @step
     async def pipeline(ws):
         await Agent("scout").work(ws, "Write facts.md.")
@@ -154,6 +154,13 @@ async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(w
             world.lose_machines()
         turn.write("page.md", "Rain.")
 
+    save = this_machine.OneFolder.save
+
+    async def save_later(self, *given):
+        await world.may_save.wait()
+        return await save(self, *given)
+
+    monkeypatch.setattr(this_machine.OneFolder, "save", save_later)
     world.history = "layers"
     world.may_save.clear()
     world.agent("scout", lambda turn: turn.write("facts.md", f"Facts {len(world.turns('scout'))}."))
