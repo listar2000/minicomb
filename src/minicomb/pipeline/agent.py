@@ -194,7 +194,7 @@ class Agent:
 
         async def loop(mine: Workspace, start: Turn | None) -> Work:
             used = start.attempts if start else 0
-            last = max(used + 1, settings().run.attempts if attempts is None else attempts)
+            last = max(used, settings().run.attempts if attempts is None else attempts)
             message, text = prompt, start.text if start else ""
             found: list[tuple[str, ...]] = []
 
@@ -202,9 +202,14 @@ class Agent:
             agent = _OpenAgent(self.name, mine, seen, written, evidence=evidence, reading=folders, note=note)
             async with aclosing(agent):
                 report = await run_checks(mine, until, writes=written) if start or check_first else None
-                if report and used:
-                    found.append(report.problems)
                 while not (report and report.passed):
+                    if report and used:  # Also when an earlier run made the attempt.
+                        found.append(report.problems)
+                        stuck = patience and found[-patience:] == [report.problems] * patience
+                        if used >= last or stuck:
+                            reason = f"{self.name} left problems after attempt {used} of {last}: "
+                            reason += "".join(report.problems[:1])
+                            raise Reject(reason, problems=report.problems, version=mine.version)
                     used += 1
                     if not is_in_check():  # There, all of it is a part of the attempt that is checked.
                         emit("attempt_started", attempt=used, attempts=last, agent=self.name)
@@ -212,14 +217,7 @@ class Agent:
                     text = reply.text or text
                     # Before the checks, so that a judge that is down costs no turn.
                     await save_turn(mine, used, text)
-
                     report = await run_checks(mine, until, writes=written)
-                    found.append(report.problems)
-                    stuck = patience and found[-patience:] == [report.problems] * patience
-                    if not report.passed and (used >= last or stuck):
-                        reason = f"{self.name} left problems after attempt {used} of {last}: "
-                        reason += "".join(report.problems[:1])
-                        raise Reject(reason, problems=report.problems, version=mine.version)
                     message = reply.unfinished
 
             # The result about `writes` is not one of the pipeline's checks.

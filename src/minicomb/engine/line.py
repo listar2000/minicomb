@@ -179,13 +179,17 @@ class _Line(_Files):
         async with self._lock:
             pass
 
+    def check_open(self) -> None:
+        if self._has_ended:
+            raise MinicombError(
+                "this workspace belongs to a step or check that has ended, so a change of it would be lost; work on a "
+                "`fork()` of it, or on the workspace that you have"
+            )
+
     @asynccontextmanager
     async def _changing(self) -> AsyncIterator[None]:
         async with self._lock:
-            if self._has_ended:
-                raise MinicombError(
-                    "this workspace belongs to a step or check that has ended, so the change would be lost"
-                )
+            self.check_open()
             yield
 
     async def write(self, folder: str, name: str, content: bytes) -> None:
@@ -333,6 +337,7 @@ def claiming(ws: Workspace, *writes: Patterns) -> Iterator[None]:
     """Say what a call writes on `ws` while it runs, in lists that are each judged by themselves. Raise `WorkspaceBusy`
     when another call that still runs there may write the same (C8)."""
     line, mine = _line(ws), [below(ws.folder, some) for some in writes]
+    line.check_open()
     for other in line.claims:
         if any(overlap(some, other) for some in mine):
             what = "everything" if other is None else ", ".join(other)

@@ -187,7 +187,11 @@ async def test_problems_that_would_fill_the_chat_are_in_a_file_that_the_agent_ca
     assert told == [(True, "First is wrong."), (True, "Second is wrong.")], item.reason
 
 
-async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one_more(world):
+@pytest.mark.parametrize(
+    ("raised_to", "patience", "reason", "turns"),
+    [(1, None, "after attempt 1 of 1", 2), (3, 1, "after attempt 1 of 3", 2), (2, None, "after attempt 2 of 2", 3)],
+)
+async def test_a_loop_cut_off_after_its_last_turn_ends_as_without_the_break(world, raised_to, patience, reason, turns):
     broken = True
 
     @check
@@ -199,16 +203,19 @@ async def test_a_loop_cut_off_during_its_last_checks_keeps_that_turn_and_has_one
 
     @step
     async def pipeline(ws):
-        return (await Agent("writer").work(ws, "Write letter.md.", until=[signed], attempts=1)).attempts
+        return (await Agent("writer").work(ws, "Write letter.md.", until=[signed], patience=patience)).attempts
 
     world.agent("writer", lambda turn: turn.write("letter.md", "Dear Ben, " + turn.read("ending.md")))
+    world.limits["attempts"] = 1
     items = {"signed": {"ending.md": "love, Ada"}, "unsigned": {"ending.md": "love"}}
     await world.run(pipeline, items)
     broken = False
+    world.limits["attempts"] = raised_to
     outcomes = await world.run(pipeline, items)
 
     assert (outcomes["signed"].value, outcomes["unsigned"].status) == (1, "rejected"), outcomes
-    assert (len(world.turns("writer")), len(world.sandboxes)) == (3, 3), "only the unsigned letter needed the agent"
+    assert reason in outcomes["unsigned"].reason
+    assert len(world.turns("writer")) == turns
 
 
 async def test_files_that_passed_without_another_turn_still_depend_on_the_agent_that_made_them(world):
