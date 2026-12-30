@@ -61,7 +61,7 @@ async def test_containers_in_a_sandbox_can_talk_to_each_other(cloud, tmp_path):
 
 
 async def test_an_agent_that_is_privileged_can_use_docker(cloud, tmp_path):
-    """Its containers end with the turn, its images stay, and other views go on."""
+    """Its containers end with the reply, its images stay, and other views go on."""
     provider = load_plugin("sandbox", cloud, {})
     machines = Machines(Layers, provider, write_files(tmp_path), own_system=True)
     try:
@@ -74,7 +74,7 @@ async def test_an_agent_that_is_privileged_can_use_docker(cloud, tmp_path):
         assert "robin" in result.stdout, result.stdout + result.stderr
         await view.commit(new_id())
         left = (await history.views.machine.exec("ps -e -o args")).stdout
-        assert "http.server" not in left and "dockerd" not in left, "a container outlived the turn"
+        assert "http.server" not in left and "dockerd" not in left, "a container outlived the reply"
         await start_docker(view.exec)
         assert (await view.exec("docker run --rm workspace-server cat /built")).stdout == "built\n"
         assert (await other.exec("pgrep -c sleep")).stdout.strip() >= "1"

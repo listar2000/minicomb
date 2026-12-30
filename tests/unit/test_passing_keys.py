@@ -10,7 +10,7 @@ from minicomb import Agent, Rubric, check, open_sandbox, step
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import solve
-from minicomb.protocols import Trial, TurnEvent
+from minicomb.protocols import ReplyEvent, Trial
 from minicomb.settings import TrialSettings
 from tests.support.fakes import FakeHarness
 from tests.support.world import KEY, score, write_files
@@ -52,8 +52,8 @@ async def test_only_the_agent_that_a_key_is_passed_to_has_it(world):
         async with open_sandbox() as sandbox:
             await look("step", sandbox)
 
-    def agent(turn):
-        seen[turn.agent] = turn.read("seen.txt").strip()
+    def agent(reply):
+        seen[reply.agent] = reply.read("seen.txt").strip()
 
     world.agent("deployer", agent, harness=LOOKS, pass_env=[NAME])
     world.agent("reviewer", agent, harness=LOOKS)
@@ -73,11 +73,11 @@ async def test_a_key_that_an_agent_got_is_never_written_to_the_record(world, mon
 
     @step
     async def pipeline(ws):
-        await Agent("deployer").chat(ws).say(f"Deploy it with {TOKEN}.")
+        await Agent("deployer").session(ws).say(f"Deploy it with {TOKEN}.")
         monkeypatch.setenv(NAME, later)  # The record would not know this one.
         await Agent("deployer").work(ws, "Deploy it again.", until=[deployed], attempts=1)
 
-    world.agent("deployer", lambda turn: f"I used {turn.read('seen.txt')}", harness=LOOKS, pass_env=[NAME])
+    world.agent("deployer", lambda reply: f"I used {reply.read('seen.txt')}", harness=LOOKS, pass_env=[NAME])
     item = await world.run_one(pipeline, on_event=shown.append)
 
     assert item.status == "rejected", item.reason
@@ -100,14 +100,14 @@ class FailingHarness(FakeHarness):
 
     async def read(self, output):
         async for line in output:
-            yield TurnEvent("failed", json.loads(line)["fail"])
+            yield ReplyEvent("failed", json.loads(line)["fail"])
 
 
 @pytest.mark.parametrize(("agent", "why"), [("told", "failed"), ("broken", "broke off: exit code 3")])
 async def test_an_error_says_what_the_program_told_and_has_no_part_of_a_key_where_it_is_cut(world, agent, why):
     @step
     async def pipeline(ws):
-        await Agent(agent).chat(ws).say("Deploy it.")
+        await Agent(agent).session(ws).say("Deploy it.")
 
     world.agent(agent, harness=f"{__name__}:FailingHarness", pass_env=[NAME])
     item = await world.run_one(pipeline)
@@ -129,7 +129,7 @@ print(json.dumps({"model": model, "printed": [printed, *once], printed: None}))
 
 
 class SessionHarness(FakeHarness):
-    """Its agents have a session: what the variable was in the sandbox at each turn."""
+    """Its agents have a session: what the variable was in the sandbox at each reply."""
 
     run = f"""python3 -c '{TELL}' "$MODEL" "$({LOOK})" >> "$MEMORY/seen.jsonl"\n{FakeHarness.run}"""
     session = "seen.jsonl"
@@ -145,7 +145,7 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
         await Agent("deployer").work(ws, "Deploy it.", until=[good])
 
     harness = f"{__name__}:SessionHarness"
-    world.agent("deployer", lambda turn: "Deployed.", harness=harness, pass_env=[NAME])
+    world.agent("deployer", lambda reply: "Deployed.", harness=harness, pass_env=[NAME])
     world.agent("judge", [{"clear": score(0)}, {"clear": score(1, ("page.md", "It rains."))}], harness=harness)
     item = await world.run_one(pipeline, {"page.md": "It rains."})
 
@@ -158,7 +158,7 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     assert judge == [{"model": "judge/1", "printed": [none, *as_json(none)], none: None}]
 
 
-async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):
+async def test_a_session_is_there_when_the_item_fails_after_the_reply(world):
     @check
     def broken(ws):
         raise RuntimeError("the check is broken")
@@ -167,7 +167,7 @@ async def test_a_session_is_there_when_the_item_fails_after_the_turn(world):
     async def pipeline(ws):
         await Agent("deployer").work(ws, "Deploy it.", until=[broken])
 
-    world.agent("deployer", lambda turn: "Deployed.", harness=f"{__name__}:SessionHarness", pass_env=[NAME])
+    world.agent("deployer", lambda reply: "Deployed.", harness=f"{__name__}:SessionHarness", pass_env=[NAME])
     item = await world.run_one(pipeline)
 
     assert item.status == "failed"

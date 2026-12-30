@@ -8,6 +8,7 @@ import importlib
 import resource
 import shutil
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ import pytest
 
 from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, plugin, retrying
-from minicomb.engine.record import open_record
+from minicomb.engine.record import ItemWriter, open_record
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
@@ -98,14 +99,14 @@ async def test_retries_around_retries_do_not_multiply(world):
 
     @step
     async def pipeline(ws):
-        async def turn():
+        async def reply():
             try:
                 await ask("clerk")
             except TransientError:
-                raise TransientError("the turn failed")  # noqa: B904
+                raise TransientError("the reply failed")  # noqa: B904
 
         with pytest.raises(TransientError):
-            await retrying(turn)
+            await retrying(reply)
         try:
             await ask("clerk")
         except TransientError:
@@ -424,8 +425,33 @@ class Size(Base):
     assert (await world.run_one(pipeline)).status == "done"
 
 
+async def test_a_step_that_is_cancelled_while_it_is_saved_leaves_the_workspace_as_it_was(world, monkeypatch):
+    saving = threading.Event()
+    write_sessions = ItemWriter.write_sessions
+
+    def slowly(self, call, *others, **named):
+        saving.set()
+        time.sleep(0.05)
+        return write_sessions(self, call, *others, **named)
+
+    @step
+    async def draft(ws):
+        await ws.write("draft.md", "A heron.")
+
+    @step
+    async def pipeline(ws):
+        monkeypatch.setattr(ItemWriter, "write_sessions", slowly)
+        drafting = asyncio.create_task(draft(ws))
+        await asyncio.to_thread(saving.wait)
+        drafting.cancel()
+        await asyncio.wait([drafting])
+        return [drafting.cancelled(), await ws.files()]
+
+    assert (await world.run_one(pipeline)).value == [True, []]
+
+
 async def test_nothing_starts_on_the_workspace_of_a_step_that_has_ended(world):
-    world.agent("writer", lambda turn: turn.write("page.md", "Birds."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Birds."))
     kept = []
 
     @step
@@ -442,7 +468,7 @@ async def test_nothing_starts_on_the_workspace_of_a_step_that_has_ended(world):
 
     item = await world.run_one(pipeline)
     assert item.status == "done", item.reason
-    assert world.turns("writer") == [], "nobody would see what it did"
+    assert world.replies("writer") == [], "nobody would see what it did"
 
 
 async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_was_killed_at_its_end(world):
@@ -508,7 +534,7 @@ class SolverOfHarbor:
 
 
 async def test_a_solver_that_only_harbor_can_make_stops_no_agent(world):
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     world.agent("solver", harness=f"{__name__}:SolverOfHarbor")
 
     @step

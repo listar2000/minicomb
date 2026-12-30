@@ -53,8 +53,8 @@ async def test_every_page_can_be_had_as_json(world, show):
         await Agent("writer").work(ws, "Write page.md.", until=[is_long, quality], attempts=2)
         return {"title": "\u84bc\u9dfa", "problems": ["none"]}
 
-    def write(turn):
-        turn.write("page.md", "Rain." if turn.number == 1 else f"Rain falls {turn.number} times.")
+    def write(reply):
+        reply.write("page.md", "Rain." if reply.number == 1 else f"Rain falls {reply.number} times.")
         return "I wrote it."
 
     def judge(points: int) -> dict[str, Any]:
@@ -93,14 +93,14 @@ async def test_every_page_can_be_had_as_json(world, show):
 
     assert item["checks"][1]["problems"] == item["problems"], "in a check too, a problem is an object"
     assert attempt.items() >= item["history"][1].items()
-    assert [turn["agent"] for turn in attempt["turns"]] == ["writer", "judge"]
-    (did,) = attempt["turns"][0]["did"]
+    assert [reply["agent"] for reply in attempt["replies"]] == ["writer", "judge"]
+    (did,) = attempt["replies"][0]["did"]
     assert (did["text"], did["at"] >= attempt["started_at"]) == ("I wrote it.", True)
     nothing = {"count": 0, "first": []}
     changed = {"changed": {"count": 1, "first": ["page.md"]}} | dict.fromkeys(
         ["added", "deleted", "put_back", "left_out"], nothing
     )
-    written, judged = (turn["files"] for turn in attempt["turns"])
+    written, judged = (reply["files"] for reply in attempt["replies"])
     assert (written | changed, judged) == (written, None)
     assert written["commit"] == item["versions"][-1]["id"]
     assert item["versions"][-1]["part"] == 2, "the number of its row"
@@ -158,8 +158,8 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     assert run["cost_usd"] > run["last_run"]["cost_usd"] > 0
     assert item["history"][0]["results"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]
-    (turn,) = item["history"][-1]["turns"]
-    assert turn["trials"] == {"passed": 2, "valid": 2, "trials": 2}
+    (reply,) = item["history"][-1]["replies"]
+    assert reply["trials"] == {"passed": 2, "valid": 2, "trials": 2}
     assert [Path(folder).is_dir() for folder in show("heron", "6")["kept"]["trials"]] == [True]
 
     capsys.readouterr()

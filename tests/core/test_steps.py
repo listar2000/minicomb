@@ -62,10 +62,10 @@ async def test_what_a_step_does_not_write_is_scratch_that_ends_with_it(world):
         assert await ws.files() == ["facts.md", "notes.md", "page.md", "plan.md"]
         assert await ws.read("facts.md") == "Cut."
 
-    def writer(turn):
-        turn.write("notes.md", f"{turn.read('plan.md')} {turn.read('facts.md')}")
-        turn.write("page.md", "Page.")
-        turn.write("facts.md", "Cut.")
+    def writer(reply):
+        reply.write("notes.md", f"{reply.read('plan.md')} {reply.read('facts.md')}")
+        reply.write("page.md", "Page.")
+        reply.write("facts.md", "Cut.")
 
     world.agent("writer", writer)
     item = await world.in_step(draft, {"facts.md": "Rain is water."})
@@ -134,7 +134,7 @@ async def test_two_calls_cannot_change_one_workspace_at_the_same_time(world):
             slow(ws, "b"),
             slow(ws.at("part"), "c"),
             writer.work(ws, "Write."),
-            writer.chat(ws).say("Hello."),
+            writer.session(ws).say("Hello."),
             return_exceptions=True,
         )
         assert first is None
@@ -145,13 +145,13 @@ async def test_two_calls_cannot_change_one_workspace_at_the_same_time(world):
         await slow(ws, "e")
         return [await fork.files() for fork in forks]
 
-    world.agent("writer", lambda turn: "Hello.")
+    world.agent("writer", lambda reply: "Hello.")
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
     assert item.value == [["a", "c"], ["a", "d"]]
     assert sorted(item.files) == ["a", "e"]
-    assert not world.turns("writer"), "the one that is refused has not begun"
+    assert not world.replies("writer"), "the one that is refused has not begun"
 
 
 async def test_calls_still_running_when_a_step_ends_are_cancelled(world):

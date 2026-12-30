@@ -13,11 +13,11 @@ image = "python:3.12"
 | Where sandboxes run | On your machine | In your account at Modal | In your account at Sail |
 | What you need | Docker | An account, and the extra `modal` | An account, and the extra `sail` |
 | What it costs | Nothing | What Modal charges | What Sail charges |
-| Images | Any with bash | Those based on Debian or Ubuntu, or with `python3`, `ip`, `iptables` and `curl` | Those based on Debian or Ubuntu |
+| Images | Any with bash, and [for an agent](docker.md) not Alpine | Those based on Debian or Ubuntu, or with `python3`, `ip`, `iptables` and `curl` | Those based on Debian or Ubuntu |
 | Docker in the sandbox of a check | Does not work | Works | Works |
 | Docker in the sandbox of an agent | Does not work | With `privileged = true` | With `privileged = true` |
 | An agent with `network = false` | Does not work | Reaches only the service of its model | Reaches only the service of its model |
 
 These three are built in. For any other platform, [write your own](custom.md).
 
-Commands run as root, whatever user the image names. As in a container of Docker with the folders of its image, a program cannot rename a folder that an earlier turn left: `git mv src lib` and `os.rename` fail with "Invalid cross-device link", and `mv` works. The other keys, such as `cpus` and `network`, mean the same with each provider, and [settings](../settings.md) shows them all.
+Commands run as root, whatever user the image names. As in a container of Docker with the folders of its image, a program cannot rename a folder that an earlier reply left: `git mv src lib` and `os.rename` fail with "Invalid cross-device link", and `mv` works. The other keys, such as `cpus` and `network`, mean the same with each provider, and [settings](../settings.md) shows them all.

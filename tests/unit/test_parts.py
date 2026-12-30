@@ -15,7 +15,7 @@ from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, ve
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.parts import Part, Parts, Turn
+from minicomb.engine.parts import Part, Parts, Reply
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
 from tests.support.world import World, score
@@ -32,7 +32,7 @@ def parts_of(world: World) -> list[Part]:
 
 
 def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
-    return [(turn.agent, [(each.kind, each.text) for each in turn.did]) for turn in part.turns]
+    return [(reply.agent, [(each.kind, each.text) for each in reply.did]) for reply in part.replies]
 
 
 def told(part: Part) -> tuple[Any, ...]:
@@ -43,7 +43,7 @@ def plain(lines: list[Text]) -> str:
     return "\n".join(line.plain for line in lines)
 
 
-async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_none_of_them(world):
+async def test_every_reply_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_none_of_them(world):
     quality = Rubric(LLM("judge"), {"clear": "It is clear.", "true": "It is true."}, points=5, minimum_each=4)
 
     @step
@@ -62,9 +62,9 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
         await verify(ws, [is_long])
         await solve(ws, Agent("solver"), times=2)
 
-    def writer(turn):
-        turn.write("page.md", "Rain." if turn.number == 1 else "Rain falls from the clouds.")
-        return f"Reply {turn.number}"
+    def writer(reply):
+        reply.write("page.md", "Rain." if reply.number == 1 else "Rain falls from the clouds.")
+        return f"Reply {reply.number}"
 
     quote = ("page.md", "Rain")
     verdicts = [{"clear": score(n, quote, why=f"Fog {n}."), "true": score(5, quote, why="Yes.")} for n in (2, 4)]
@@ -88,7 +88,7 @@ async def test_every_turn_loop_verify_and_solve_is_a_part_and_so_is_a_step_with_
         (5, "pipeline", "", "0/0", True, ""),
         (6, "pipeline", "solver", "0/0", None, ""),
     ]
-    assert [turn.agent for turn in parts[2].turns] == ["writer", "judge"]
+    assert [reply.agent for reply in parts[2].replies] == ["writer", "judge"]
     assert sum(part.tokens for part in parts) == item.tokens
     assert sum(part.cost_usd for part in parts) == pytest.approx(item.cost_usd)
 
@@ -145,7 +145,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     assert sorted((part.passed, part.problems) for part in parts[:2]) == [(False, ("there is no page",)), (True, ())]
     assert [did(part) for part in parts[2:5]] == [[("editor", [("text", said)])] for said in ("RAIN", "WIND", "SNOW")]
     assert len({part.tokens for part in parts[2:5]}) == 1, "each has only its own"
-    assert [part.turns[0].trials for part in parts[5:7]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
+    assert [part.replies[0].trials for part in parts[5:7]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
     assert sorted([*json.loads(text)] for _, [(_, text)] in did(parts[7])) == [["clear"], ["true"]]
     assert all(part.ended_at for part in parts)
 
@@ -168,10 +168,10 @@ async def test_a_part_that_failed_says_so_and_why(world):
                 await attempt()
         await LLM("editor").ask("And now?")
 
-    def writer(turn):
-        if len(world.turns("writer")) == 1:
+    def writer(reply):
+        if len(world.replies("writer")) == 1:
             raise OSError("no such disk")
-        turn.write("page.md", "Rain falls from the clouds.")
+        reply.write("page.md", "Rain falls from the clouds.")
 
     world.limits = {"retries": 0}
     world.llm("editor", [TransientError("the service is down"), "On rain"])
@@ -199,23 +199,23 @@ async def test_a_part_that_failed_says_so_and_why(world):
     assert "It was rejected: too shy" in plain(part_page(ItemState("item"), parts[2], 0, 100))
 
 
-async def test_a_turn_that_was_retried_or_ran_out_of_time_says_so(world):
+async def test_a_reply_that_was_retried_or_ran_out_of_time_says_so(world):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.")
 
-    async def writer(turn):
-        if len(world.turns("writer")) == 1:
+    async def writer(reply):
+        if len(world.replies("writer")) == 1:
             raise TransientError("the line is busy")
-        if turn.number == 1:
+        if reply.number == 1:
             await asyncio.Event().wait()
 
-    world.agent("writer", writer, turn_timeout_s=0.1)
+    world.agent("writer", writer, reply_timeout_s=0.1)
     await world.run_one(pipeline)
 
-    turn = parts_of(world)[0].turns[0]
-    assert turn.did[0].kind == "retry" and turn.did[0].text.endswith("the line is busy")
-    assert turn.error == "The turn took longer than 0.1 seconds, so it was stopped."
+    reply = parts_of(world)[0].replies[0]
+    assert reply.did[0].kind == "retry" and reply.did[0].text.endswith("the line is busy")
+    assert reply.error == "The reply took longer than 0.1 seconds, so it was stopped."
 
 
 async def test_the_pages_say_where_the_last_files_are_and_the_sessions_of_each_attempt(world, capsys):
@@ -223,7 +223,7 @@ async def test_the_pages_say_where_the_last_files_are_and_the_sessions_of_each_a
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
 
-    world.agent("writer", lambda turn: turn.write("page.md", f"Rain {turn.number}."))
+    world.agent("writer", lambda reply: reply.write("page.md", f"Rain {reply.number}."))
     await world.run_one(pipeline, {"topic.md": "rain"})
     await world.run_one(pipeline, {"topic.md": "fog"}, again=("rejected",))
 
@@ -246,7 +246,7 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
         await LLM("editor").ask("A title?")
         await solve(ws, Agent("solver"), times=1)
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain falls from the clouds."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain falls from the clouds."))
     world.agent("solver")
     world.llm("editor", ["On rain"])
     world.trials(lambda trial: 1)
@@ -281,7 +281,7 @@ def events_of(*happened: tuple[Any, ...]) -> list[Event]:
 RUN = ("run_started", {"pipeline": "pipe", "items": ["a"], "only": []})
 ATTEMPT = {"attempts": 3, "agent": "writer"}
 BEGUN = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 1, **ATTEMPT})]
-TURN = ("turn_started", {"agent": "writer", "model": "some/model"})
+REPLY = ("reply_started", {"agent": "writer", "model": "some/model"})
 
 
 @pytest.mark.parametrize("died", [False, True])
@@ -312,7 +312,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
         for each in (("checks_ended", problems), ("attempt_started", {"attempt": n, **ATTEMPT}))
     ]
     work = [("tool", {"text": f"bash: ls {n}"}) for n in range(50)]
-    events = events_of(RUN, *BEGUN, *loop, TURN, *work)
+    events = events_of(RUN, *BEGUN, *loop, REPLY, *work)
     item = fold(events).items["a"]
 
     for width, height in ((40, 14), (100, 24), (200, 60)):
@@ -324,8 +324,8 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
 
 
 def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
-    noop = Turn("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
-    part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, turns=[noop], passed=True)
+    noop = Reply("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
+    part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, replies=[noop], passed=True)
     assert plain(item_page(ItemState("a", "done"), [part], 2, 80)).rstrip().endswith("0:02   passed")
 
 

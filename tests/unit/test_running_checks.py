@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from minicomb import Agent, Check, CheckResult, MinicombError, check, json_matches, step, verify
+from minicomb import Agent, Check, CheckResult, MinicombError, Reject, check, json_matches, open_sandbox, step, verify
 from tests.support.world import World
 
 
@@ -132,6 +132,30 @@ async def test_many_checks_at_once_that_wait_for_files_do_not_wait_for_each_othe
     item = await world.run_one(pipeline, {"page.md": "Herons wade."})
 
     assert item.value == 100, item.reason
+
+
+async def test_an_error_in_one_check_of_a_group_stops_the_others(world):
+    opened = asyncio.Event()
+
+    @check
+    async def builds(ws):
+        async with open_sandbox():
+            opened.set()
+            await asyncio.Event().wait()
+
+    @check
+    async def possible(ws):
+        await opened.wait()
+        raise Reject("there is no such bird")
+
+    @step
+    async def pipeline(ws):
+        await verify(ws, [(builds, possible)])
+
+    item = await world.run_one(pipeline)
+
+    assert (item.status, item.reason) == ("rejected", "there is no such bird")
+    assert (len(world.sandboxes), world.open_sandboxes) == (1, 0)
 
 
 async def test_a_file_with_not_a_number_is_not_json(world):

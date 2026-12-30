@@ -2,7 +2,7 @@
 
 from minicomb.engine.step import Step, step
 from minicomb.errors import FileProblem, MinicombError, Reject, SettingsError, TransientError, WorkspaceBusy
-from minicomb.pipeline.agent import LLM, Agent, Chat, Work
+from minicomb.pipeline.agent import LLM, Agent, Session, Work
 from minicomb.pipeline.checks import Check, CheckResult, Report, check, json_matches, verify
 from minicomb.pipeline.rubric import Rubric
 from minicomb.pipeline.sandbox import open_sandbox
@@ -11,7 +11,6 @@ from minicomb.workspace import Ran, Version, Workspace
 __all__ = [
     "LLM",
     "Agent",
-    "Chat",
     "Check",
     "CheckResult",
     "FileProblem",
@@ -20,6 +19,7 @@ __all__ = [
     "Reject",
     "Report",
     "Rubric",
+    "Session",
     "SettingsError",
     "Step",
     "TransientError",

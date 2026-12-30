@@ -348,8 +348,8 @@ def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]
             other for other in history.parts if (other.run, other.step, other.call) == (part.run, part.step, part.call)
         ]
         for folder in [calls / other.saved for other in same if other.saved]:
-            kept += [("messages", folder / "chat.json"), ("sessions", folder / "sessions")]
-    kept += [("trials", record.path / folder) for turn in part.turns for folder in turn.folders]
+            kept += [("messages", folder / "messages.json"), ("sessions", folder / "sessions")]
+    kept += [("trials", record.path / folder) for reply in part.replies for folder in reply.folders]
     return [(name, path) for name, path in kept if path.exists()]
 
 

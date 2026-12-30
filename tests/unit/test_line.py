@@ -269,7 +269,7 @@ async def test_a_branch_that_has_ended_takes_no_change_and_loses_none(start, tmp
 # Views
 
 
-async def test_what_a_turn_did_that_nobody_ended_is_dropped(start):
+async def test_what_a_reply_did_that_nobody_ended_is_dropped(start):
     ws = await start({"a": "1"})
     view = await line.open_view(ws, writes=("a",))
     await view.update()

@@ -7,9 +7,9 @@ import pytest
 
 from minicomb import Agent, MinicombError, open_sandbox, step
 from minicomb.engine.secrets import Secrets
-from minicomb.pipeline.harness import HarnessChat
+from minicomb.pipeline.harness import HarnessSession
 from minicomb.plugins.endpoint import OpenAIEndpoint
-from minicomb.protocols import SandboxSpec, TurnEvent
+from minicomb.protocols import ReplyEvent, SandboxSpec
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, load_plugin
 from tests.support.fakes import FakeSandbox
@@ -25,7 +25,7 @@ class Program:
 
     async def read(self, output):
         async for line in output:
-            yield TurnEvent(**json.loads(line))
+            yield ReplyEvent(**json.loads(line))
 
 
 class Repeats(Program):
@@ -34,14 +34,14 @@ class Repeats(Program):
     run = """
         given=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \\
             "$MODEL" "$MODEL_URL" "$MODEL_KEY" "$MODEL_OPTIONS" "$(ls -A "$MEMORY")" "$(cat)" "$(pwd)" "$(env)")
-        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$given"
+        python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$given"
     """
 
 
 async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
     @step
     async def pipeline(ws):
-        return json.loads(await Agent("helper").chat(ws).say("Look\naround."))
+        return json.loads(await Agent("helper").session(ws).say("Look\naround."))
 
     world.agent("helper", harness=f"{__name__}:Repeats", options={"effort": "low"}, env={"BIRDS_REGION": "north"})
     item = await world.run_one(pipeline)
@@ -56,7 +56,7 @@ async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
 async def test_only_the_sandbox_of_an_agent_has_its_program_and_reaches_its_model(world):
     @step
     async def pipeline(ws):
-        await Agent("helper").chat(ws).say("Look around.")
+        await Agent("helper").session(ws).say("Look around.")
         async with open_sandbox():
             pass
 
@@ -79,10 +79,10 @@ async def test_on_bedrock_a_program_gets_the_region_and_the_key_where_it_looks_f
     sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{tmp_path}/bin:{os.environ['PATH']}"}), tmp_path)
     provider = ProviderSettings("aws", use="bedrock", region="eu-west-1").completed()
     agent, endpoint = AgentSettings(harness=harness, model="a"), OpenAIEndpoint(provider.url, "sk-fake-123")
-    chat = HarnessChat(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))
+    session = HarnessSession(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))
 
     with pytest.raises(MinicombError, match="exit code 3"):
-        await chat.turn("Look.", limit_s=60, on_event=lambda event: None)
+        await session.reply("Look.", limit_s=60, on_event=lambda event: None)
 
     environment = (tmp_path / "environment").read_text()
     assert {told, "AWS_BEARER_TOKEN_BEDROCK=sk-fake-123", "AWS_REGION=eu-west-1"} <= {*environment.splitlines()}
@@ -109,25 +109,27 @@ class Remembers(Program):
                 sleep 60 &> /dev/null & wait
                 ;;
         esac
-        echo '{"kind": "reply", "text": "Yes."}'
+        echo '{"kind": "done", "text": "Yes."}'
     """
     session = "log-*.jsonl"
 
 
 @pytest.mark.parametrize(("message", "noted"), [("wait", ["wait", "interrupted"]), ("hang", ["hang"])])
-async def test_a_chat_forgets_a_turn_that_failed_and_remembers_one_that_was_stopped(world, monkeypatch, message, noted):
+async def test_a_session_forgets_a_reply_that_failed_and_remembers_one_that_was_stopped(
+    world, monkeypatch, message, noted
+):
     monkeypatch.setattr("minicomb.pipeline.harness.STOP_LIMIT_S", 0.5)
 
     @step
     async def pipeline(ws):
-        chat = Agent("helper").chat(ws)
-        await chat.say("start")
-        await chat.say("break")
+        session = Agent("helper").session(ws)
+        await session.say("start")
+        await session.say("break")
         with pytest.raises(MinicombError, match="took longer"):
-            await chat.say(message)
-        await chat.say("end")
+            await session.say(message)
+        await session.say("end")
 
-    world.agent("helper", harness=f"{__name__}:Remembers", turn_timeout_s=2)
+    world.agent("helper", harness=f"{__name__}:Remembers", reply_timeout_s=2)
     await world.run_one(pipeline)
 
     [session] = world.out.glob("items/item/calls/*/sessions/*")
@@ -141,7 +143,7 @@ class BreaksOff(Program):
     run = """
         message=$(cat)
         [[ -e ../broken ]] || { touch ../broken; eval "$message"; }
-        python3 -c 'import json, sys; print(json.dumps({"kind": "reply", "text": sys.argv[1]}))' "$message"
+        python3 -c 'import json, sys; print(json.dumps({"kind": "done", "text": sys.argv[1]}))' "$message"
     """
 
 
@@ -151,7 +153,7 @@ async def test_an_agent_that_killed_its_own_program_hears_that_it_was_killed(wor
 
     @step
     async def pipeline(ws):
-        return await Agent("helper").chat(ws).say(f"{work}; kill -KILL $$")
+        return await Agent("helper").session(ws).say(f"{work}; kill -KILL $$")
 
     world.agent("helper", harness=f"{__name__}:BreaksOff")
     item = await world.run_one(pipeline)

@@ -9,13 +9,12 @@ from pathlib import Path
 
 SCRIPTED = re.compile(r"\bworld\.(agent|llm|trials)\(")
 RUNS_AGENTS = (
-    "examples/*/*.py",
-    "examples/*/prompts/",
-    "examples/*/minicomb.toml",
+    "examples/*/**",
     "src/minicomb/pipeline/agent.py",
     "src/minicomb/pipeline/harness.py",
-    "src/minicomb/plugins/harnesses/",
+    "src/minicomb/plugins/harnesses/**",
 )
+DOCS = ("examples/*/README.md", "examples/*/NOTES.md", "examples/*/flow.svg")
 
 
 def git(*command: str) -> str:
@@ -35,6 +34,7 @@ def growth(base: str, *paths: str) -> int:
 
 
 def main(base: str, body: str) -> int:
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)  # The template explains these lines in a comment.
     problems = []
     for file in sorted(Path("tests").rglob("test_*.py")):
         text = file.read_text()
@@ -49,9 +49,8 @@ def main(base: str, body: str) -> int:
     tests, code = growth(base, "tests"), growth(base, "src", "examples")
     if tests > max(100, code) and not re.search(r"^Tests grew: *\S", body, re.MULTILINE):
         problems.append("The tests grew much more than the code. Say why in a line that begins with `Tests grew:`.")
-    changed = git(
-        "diff", "--name-only", base, "HEAD", "--", *(f":(glob){p}{'**' * p.endswith('/')}" for p in RUNS_AGENTS)
-    )
+    paths = [f":(glob){path}" for path in RUNS_AGENTS] + [f":(exclude,glob){path}" for path in DOCS]
+    changed = git("diff", "--name-only", base, "HEAD", "--", *paths)
     if changed and not re.search(r"^Real run: *\S", body, re.MULTILINE):
         problems.append(
             "What runs agents changed. Say in a line that begins with `Real run:` which item ran and how it"

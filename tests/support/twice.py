@@ -242,7 +242,7 @@ class View:
     """Files that a process in the background goes on writing, and with what each of its lines begins."""
 
     async def do(self, command: str) -> real.ExecResult:
-        """Run a command. If it breaks off, it is sent again, as a turn is."""
+        """Run a command. If it breaks off, it is sent again, as the message of a reply is."""
         return await repeat(lambda: self.view.exec(command, timeout_s=120))
 
     async def look(self) -> Tree:
@@ -277,26 +277,26 @@ class View:
         assert not leaked, f"the view gives away the names of folders that it does not show: {leaked}"
 
     def _leave_open(self, found: Tree) -> None:
-        """The rules do not say whether the next turn finds a pipe, or a key in a file that is in no commit."""
+        """The rules do not say whether the next reply finds a pipe, or a key in a file that is in no commit."""
         for name, what in list(self.model.beside.items()):
             if name in found and found[name] == model.without(KEY.encode(), {"": what})[""]:
                 self.model.beside[name] = found[name]
             elif name not in found and isinstance(what, Pipe):
                 del self.model.beside[name]
 
-    async def end_turn(self) -> CommitId:
-        """End the turn and compare the commit, the names, and what the next turn finds."""
+    async def end_reply(self) -> CommitId:
+        """End the reply and compare the commit, the names, and what the next reply finds."""
         left, id, before = await self.look(), new_id(), self.commit
         top = "" if self.model.folder == "." else f"{self.model.folder}/"
         written = {name: line for name, line in self.writers.items() if model.covers(self.model.writes, name)}
         # If the answer never comes, this is what the commit has to hold, if there is one.
-        self.item.trees[id] = replace(self.model).end_turn(left).commit
+        self.item.trees[id] = replace(self.model).end_reply(left).commit
         self.item.uncertain[id] = {top + name: line for name, line in written.items()}
         told = await self.view.commit(id)
         for name, line in written.items():  # Only now is it certain how far the process got.
             left[name] = check_written(line, File(await self.item.history.read(told.commit, top + name)))
         showed, tidy = self.model.shown(), cleaned(left)
-        expected = self.model.end_turn(left)
+        expected = self.model.end_reply(left)
         del self.item.trees[id], self.item.uncertain[id]
         # The rules do not say whether a file changed that is the same again once its key is replaced.
         open = {shown_name(name) for name, what in tidy.items() if showed.get(name) == what != left.get(name)}
@@ -310,7 +310,7 @@ class View:
         return told.commit
 
     async def move(self, to: CommitId, is_quiet: bool = False) -> None:
-        """As the engine does it: a look at the files is a turn too, so it is ended first. If the next turn is quiet,
+        """As the engine does it: a look at the files is a reply too, so it is ended first. If the next reply is quiet,
         nothing runs in it, not even a look."""
         await self.view.commit(new_id())
         await self.view.move(to)
@@ -320,7 +320,7 @@ class View:
             return await self.check()
         told = await self.view.commit(new_id())
         assert told.commit == to
-        compare_all_names(told, self.model.end_quiet_turn())
+        compare_all_names(told, self.model.end_quiet_reply())
 
     async def close(self) -> None:
         await self.view.close()
@@ -339,8 +339,8 @@ def as_files(files: Tree) -> list[real.File]:
     return listed
 
 
-def compare_all_names(told: real.Committed, expected: model.Turn, open: Collection[str] = ()) -> None:
-    """`open` are names that a turn may or may not say that it put back or left out."""
+def compare_all_names(told: real.Committed, expected: model.Reply, open: Collection[str] = ()) -> None:
+    """`open` are names that a reply may or may not say that it put back or left out."""
     assert KEY not in str(told)
     for kind in ("changed", "added", "deleted"):
         compare_names(kind, getattr(told, kind), getattr(expected, kind))

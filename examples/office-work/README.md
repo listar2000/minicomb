@@ -46,7 +46,7 @@ A finished task is in `runs/first/results/<item>/task/`. `community-bank-peers` 
 
 ## Source
 
-Sections 4.1.6 and 4.1.10 of the [Beam report](https://arxiv.org/abs/2611.26358), which describe the process without code or prompts. We follow its steps and numbers. The prompts, the criteria, the kinds of defects and the grader are ours. [The notes](NOTES.md) compare them.
+Sections 4.1.6 and 4.1.10 of the [Beam report](https://arxiv.org/abs/2611.26358), which describe the process without code or prompts. We follow its steps and numbers. The prompts, the criteria, the kinds of defects and the grader are ours. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

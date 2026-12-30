@@ -98,13 +98,13 @@ async def test_a_check_that_raises_ends_the_item_and_the_agent_is_not_asked_agai
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write.", until=[possible])
 
-    world.agent("writer", lambda turn: "Done.")
+    world.agent("writer", lambda reply: "Done.")
     items = await world.run(pipeline, {"rejects": {"impossible": ""}, "crashes": {}})
 
     assert (items["rejects"].status, items["rejects"].reason) == ("rejected", "the topic does not exist")
     assert items["crashes"].status == "failed"
     assert "division by zero" in items["crashes"].reason
-    assert len(world.turns("writer")) == 2, "one turn for each item"
+    assert len(world.replies("writer")) == 2, "one reply for each item"
 
 
 async def test_bind_sets_an_argument_of_a_check(world):
@@ -218,17 +218,17 @@ async def test_evidence_reaches_the_agent_and_lands_with_the_loop(world):
         until = [spelled_right, was_looked_at]
         await Agent("writer").work(ws, "Write page.md.", sees="topic.md", writes="page.md", until=until)
 
-    def writer(turn):
-        if turn.number == 2:
-            assert turn.read("logs/spelling.log") == "looked at We recieve."
-            turn.write("logs/spelling.log", "All good.")
-        turn.write("page.md", "We recieve." if turn.number == 1 else "We receive.")
+    def writer(reply):
+        if reply.number == 2:
+            assert reply.read("logs/spelling.log") == "looked at We recieve."
+            reply.write("logs/spelling.log", "All good.")
+        reply.write("page.md", "We recieve." if reply.number == 1 else "We receive.")
 
     world.agent("writer", writer)
     item = await world.run_one(pipeline, {"topic.md": "Post"})
 
     assert item.status == "done", item.reason
-    assert len(world.turns("writer")) == 2, "a check finds what the one before it wrote"
+    assert len(world.replies("writer")) == 2, "a check finds what the one before it wrote"
     assert item.files["page.md"] == "We receive."
     assert item.files["logs/spelling.log"] == "looked at We receive.", "it is the check's file, and not the agent's"
 
@@ -249,13 +249,13 @@ async def test_a_check_that_says_what_it_sees_sees_no_more(world):
         await verify(ws, [lists])
         await Agent("writer").work(ws, "Write.", until=[reads_more])
 
-    world.agent("writer", lambda turn: "Done.")
+    world.agent("writer", lambda reply: "Done.")
     item = await world.run_one(pipeline, {"page.md": "Page.", "facts/size.md": "9", "notes.md": "Notes."})
 
     assert listed == [(["facts/size.md", "page.md"], ["facts", "page.md"])]
     assert item.status == "failed", "otherwise a resumed run could reuse a result that is out of date"
     assert "notes.md" in item.reason
-    assert len(world.turns("writer")) == 1, "the agent cannot repair it"
+    assert len(world.replies("writer")) == 1, "the agent cannot repair it"
 
 
 async def test_a_report_can_be_saved_as_json_and_can_be_required_to_pass(world):

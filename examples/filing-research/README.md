@@ -41,7 +41,7 @@ A finished task is in `runs/first/results/<item>/task/`. With the default models
 
 ## Source
 
-Chroma trained and tested its search model [Context-1](https://www.trychroma.com/research/context-1) on such tasks, and published [the code](https://github.com/chroma-core/context-1-data-gen). We follow its part on SEC reports. The graded answer, and the test that one search is not enough, are ours. [The notes](NOTES.md) compare them step by step.
+Chroma trained and tested its search model [Context-1](https://www.trychroma.com/research/context-1) on such tasks, and published [the code](https://github.com/chroma-core/context-1-data-gen). We follow its part on SEC reports. The graded answer, and the test that one search is not enough, are ours. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

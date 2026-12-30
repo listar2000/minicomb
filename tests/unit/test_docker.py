@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -24,6 +24,16 @@ def docker(tmp_path, monkeypatch):
         monkeypatch.setenv("PATH", f"{command.parent}:{os.environ['PATH']}")
 
     return answer
+
+
+def test_docker_has_to_answer_before_a_run_and_may_restart_later(docker, tmp_path):
+    docker(f"[[ ! -e '{tmp_path}/off' ]] && echo 4")
+    provider, spec = DockerProvider(), SandboxSpec(image="nest")
+    provider.check(spec)
+    (tmp_path / "off").touch()
+    provider.check(spec)
+    with pytest.raises(SettingsError):
+        DockerProvider().check(spec)
 
 
 FETCHING = "failed to resolve source metadata for docker.io/library/finch:1: "
@@ -73,10 +83,19 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     assert type(caught.value) is expected
 
 
-async def test_a_setup_that_fails_may_work_later(docker):
-    docker("[[ $1 != build ]] || { bash $4/minicomb-setup.sh; exit 1; }")
+async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp_path):
+    images = tmp_path / "images"
+    images.mkdir()
+    docker(f"""
+        cd '{images}'
+        case "$1 $2" in
+            "build --tag") [[ ! -e $4/minicomb-setup.sh ]] || {{ bash $4/minicomb-setup.sh; exit 1; }}; touch "$3" ;;
+            "image rm") rm "${{@:3}}" ;;
+        esac
+    """)
     with pytest.raises(TransientError, match="no such bird: dodo"):
-        await DockerProvider().create(SandboxSpec(image="nest", setup="echo no such bird: dodo\n"))
+        await DockerProvider().create(SandboxSpec(build=tmp_path, setup="echo no such bird: dodo\n"))
+    assert not list(images.iterdir())
 
 
 async def test_a_sandbox_leaves_the_image_of_another_with_the_same_setup(docker, tmp_path):

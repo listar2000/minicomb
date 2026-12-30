@@ -18,7 +18,7 @@ import pytest
 
 from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
 from minicomb.engine.call import current_call
-from minicomb.engine.context import save_turn, saved_call
+from minicomb.engine.context import save_reply, saved_call
 from minicomb.engine.kept import Kept
 from minicomb.engine.record import Record, open_record
 from minicomb.engine.runner import run_pipeline
@@ -48,7 +48,7 @@ def pipeline_in(world):
             for attempt in range(start.attempts if start else 0, 2):
                 number = work("attempt")
                 await mine.write("draft.md", f"by {number}" if not attempt else await mine.read("draft.md") + ", twice")
-                await save_turn(mine, attempt + 1, "")
+                await save_reply(mine, attempt + 1, "")
 
         await saved_call("writer.work", ws, {}, loop)
 
@@ -147,9 +147,9 @@ BIRDS = "heron", "owl", "wren"
 
 
 def paid_pipeline_in(world):
-    """A chat that a step drives, a loop that is always rejected, three loops at once, a command, a judge, trials, and a
-    step that is saved whole. Each time that something is paid for, `work.log` gets the place of the call, and which of
-    its turns that was."""
+    """A session that a step drives, a loop that is always rejected, three loops at once, a command, a judge, trials,
+    and a step that is saved whole. Each time that something is paid for, `work.log` gets the place of the call, and
+    which of its replies that was."""
     log = world.folder / "work.log"
 
     async def work():
@@ -157,7 +157,7 @@ def paid_pipeline_in(world):
         while not call.key:
             call = call.around
         with log.open("a") as lines:
-            lines.write(f"{call.place} {len(call.turns) + 1}\n")
+            lines.write(f"{call.place} {len(call.replies) + 1}\n")
         await asyncio.sleep(random.uniform(0, 0.02))
 
     @check(writes="seen.txt")
@@ -185,8 +185,8 @@ def paid_pipeline_in(world):
 
     @step(writes="doubts.md")
     async def talk(ws):
-        chat = Agent("doubter").chat(ws)
-        return [await chat.say("Write doubts.md."), await chat.say("And again.")]
+        session = Agent("doubter").session(ws)
+        return [await session.say("Write doubts.md."), await session.say("And again.")]
 
     @step
     async def publish(ws):
@@ -203,15 +203,15 @@ def paid_pipeline_in(world):
         await publish(ws)
         return [said, judged.passed, trials.passes]
 
-    async def writer(turn):
+    async def writer(reply):
         await work()
-        lines = turn.read("draft.md").split() if turn.exists("draft.md") else []
-        turn.write("draft.md", " ".join([*lines, f"{turn.read('bird.txt')}-{len(lines) + 1}"]) + "\n")
+        lines = reply.read("draft.md").split() if reply.exists("draft.md") else []
+        reply.write("draft.md", " ".join([*lines, f"{reply.read('bird.txt')}-{len(lines) + 1}"]) + "\n")
 
-    async def doubter(turn):
+    async def doubter(reply):
         await work()
-        turn.write("doubts.md", "Is an owl a bird? " + (turn.read("doubts.md") if turn.exists("doubts.md") else ""))
-        return turn.read("doubts.md")
+        reply.write("doubts.md", "Is an owl a bird? " + (reply.read("doubts.md") if reply.exists("doubts.md") else ""))
+        return reply.read("doubts.md")
 
     async def judge(request):
         await work()
@@ -241,8 +241,8 @@ def last_save(world):
 
 
 def note_what_is_there(world):
-    """Write into `work.log` how many turns of each call never have to be paid for again: those whose commit has all its
-    contents, in the record or in the last save."""
+    """Write into `work.log` how many replies of each call never have to be paid for again: those whose commit has all
+    its contents, in the record or in the last save."""
     folder = world.out / "items/item/history"
     commits = {path.stem: json.loads(path.read_text()) for path in folder.glob("commits/*.json")}
     save = last_save(world)
@@ -260,7 +260,7 @@ def note_what_is_there(world):
     there, whole = {}, {commit for commit in commits if is_there(commit)}
     for call in kept_in(world).calls.values():
         if left := call.left_with(whole):
-            there[call.place] = len(left.turns) or 1
+            there[call.place] = len(left.replies) or 1
     with (world.folder / "work.log").open("a") as lines:
         lines.write(f"there {json.dumps(there)}\n")
 

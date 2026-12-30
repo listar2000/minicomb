@@ -8,7 +8,7 @@ from minicomb import LLM, Agent, step
 from minicomb.cli import main
 from minicomb.engine.prices import price_of
 from minicomb.engine.record import open_record
-from minicomb.protocols import Completion, TurnEvent, Usage
+from minicomb.protocols import Completion, ReplyEvent, Usage
 from tests.support.fakes import FakeEndpoint, FakeHarness
 
 REQUEST = Usage(10_000, 1_000)
@@ -87,12 +87,12 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
         return Completion("Done.", said)
 
     async def read(self, output):
-        yield TurnEvent("usage", usage=said)
-        yield TurnEvent("reply", "Done.")
+        yield ReplyEvent("usage", usage=said)
+        yield ReplyEvent("done", "Done.")
 
     @step
     async def pipeline(ws):
-        await Agent("writer").chat(ws).say("Write.")
+        await Agent("writer").session(ws).say("Write.")
         await LLM("judge").ask("Is it good?")
 
     monkeypatch.setattr(FakeEndpoint, "complete", complete)
@@ -111,13 +111,13 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     spent = Usage(100, 20, cache_read_tokens=60, cache_write_tokens=30)
 
     async def read(self, output):
-        yield TurnEvent("usage", usage=spent)
-        yield TurnEvent("reply", "Done.")
+        yield ReplyEvent("usage", usage=spent)
+        yield ReplyEvent("done", "Done.")
 
     @step
     async def pipeline(ws):
         for name in "writer", "painter", "painter":
-            await Agent(name).chat(ws).say("Work.")
+            await Agent(name).session(ws).say("Work.")
 
     monkeypatch.setattr(FakeHarness, "read", read)
     world.agent("writer", model=f"writer/{KNOWN}")

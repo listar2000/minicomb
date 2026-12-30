@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from minicomb.plugins.harnesses.pi import PiHarness
-from minicomb.protocols import TurnEvent, Usage
+from minicomb.protocols import ReplyEvent, Usage
 
 
 def says(*content, stop="stop", spent=(0, 0, 0, 0), cost=0.0, has_price=True, may_pass=False, **error) -> str:
@@ -42,7 +42,7 @@ def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: in
     return Usage(input_tokens, output_tokens, cost_usd, **in_cache)
 
 
-async def read(printed: str) -> list[TurnEvent]:
+async def read(printed: str) -> list[ReplyEvent]:
     async def lines() -> AsyncIterator[str]:
         for line in printed.splitlines():
             yield line
@@ -50,14 +50,14 @@ async def read(printed: str) -> list[TurnEvent]:
     return [event async for event in PiHarness().read(lines())]
 
 
-async def test_a_turn_reports_text_tools_and_what_each_request_spent():
+async def test_a_reply_reports_text_tools_and_what_each_request_spent():
     assert await read(LOOKS + REPLIES + SETTLES) == [
-        TurnEvent("usage", usage=told(1000, 100, 0.25, read=800, written=100)),
-        TurnEvent("text", "Looking."),
-        TurnEvent("tool", "bash: ls"),
-        TurnEvent("usage", usage=told(2000, 10, 0.5)),
-        TurnEvent("text", "One heron."),
-        TurnEvent("reply", "One heron."),
+        ReplyEvent("usage", usage=told(1000, 100, 0.25, read=800, written=100)),
+        ReplyEvent("text", "Looking."),
+        ReplyEvent("tool", "bash: ls"),
+        ReplyEvent("usage", usage=told(2000, 10, 0.5)),
+        ReplyEvent("text", "One heron."),
+        ReplyEvent("done", "One heron."),
     ]
 
 
@@ -87,21 +87,21 @@ async def test_a_cost_is_only_told_when_pi_knows_it(printed, spent):
 @pytest.mark.parametrize(
     ("printed", "kind", "text", "may_pass"),
     [
-        (IS_REFUSED + REPLIES, "reply", "One heron.", False),
+        (IS_REFUSED + REPLIES, "done", "One heron.", False),
         (LOOKS + IS_REFUSED, "failed", "503: Overloaded", True),
         (IS_REFUSED + CANNOT_SUM_UP, "failed", "Summarization failed: 400", False),
         (IS_CUT, "failed", "output limit", False),
     ],
-    ids=["Pi tried again", "it gave up", "the chat is too long", "the reply is cut off"],
+    ids=["Pi tried again", "it gave up", "the session is too long", "the reply is cut off"],
 )
-async def test_how_a_turn_ends_depends_on_the_last_thing_that_happened(printed, kind, text, may_pass):
+async def test_how_a_reply_ends_depends_on_the_last_thing_that_happened(printed, kind, text, may_pass):
     end = (await read(printed + SETTLES))[-1]
 
     assert (end.kind, end.may_pass) == (kind, may_pass)
     assert text in end.text
 
 
-async def test_a_turn_has_no_end_when_pi_was_killed_even_within_a_line():
+async def test_a_reply_has_no_end_when_pi_was_killed_even_within_a_line():
     events = await read(LOOKS + REPLIES + SETTLES[:20])
 
-    assert not {"reply", "failed"} & {event.kind for event in events}
+    assert not {"done", "failed"} & {event.kind for event in events}

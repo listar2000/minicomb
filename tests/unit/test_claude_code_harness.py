@@ -10,10 +10,10 @@ from typing import Any
 import pytest
 
 from minicomb.plugins.harnesses.claude_code import ClaudeCodeHarness
-from minicomb.protocols import TurnEvent, Usage
+from minicomb.protocols import ReplyEvent, Usage
 
 
-async def read(*messages: dict[str, Any]) -> list[TurnEvent]:
+async def read(*messages: dict[str, Any]) -> list[ReplyEvent]:
     async def lines() -> AsyncIterator[str]:
         for message in messages:
             yield json.dumps(message)
@@ -35,7 +35,7 @@ def spent(*tokens: int, cost: float = 0.0, basis: str = "list") -> dict[str, Any
 
 
 def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[str, Any]:
-    """The last line of a turn, with what each model spent in it."""
+    """The last line of a reply, with what each model spent in it."""
     used = {f"model-{n}": model for n, model in enumerate(models)}
     end = {"type": "result", "is_error": False, "result": text, "model_usage_since_last_result": used}
     return end | fields
@@ -46,7 +46,7 @@ def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: in
     return Usage(input_tokens, output_tokens, cost_usd, is_estimate=True, is_sum=True, **in_cache)
 
 
-async def test_a_turn_reports_texts_tools_and_what_it_spent():
+async def test_a_reply_reports_texts_tools_and_what_it_spent():
     events = await read(
         answer({"type": "text", "text": "Looking at the birds."}),
         answer(tool("Bash", description="List the birds", command="ls birds")),
@@ -58,13 +58,13 @@ async def test_a_turn_reports_texts_tools_and_what_it_spent():
     )
 
     assert events == [
-        TurnEvent("text", "Looking at the birds."),
-        TurnEvent("tool", "Bash: ls birds"),
-        TurnEvent("tool", "Edit: /workspace/heron.md"),
-        TurnEvent("tool", "mcp__birds__count"),
-        TurnEvent("text", "Two herons."),
-        TurnEvent("usage", usage=told(260, 55, 0.75, read=90, written=5)),
-        TurnEvent("reply", "Two herons."),
+        ReplyEvent("text", "Looking at the birds."),
+        ReplyEvent("tool", "Bash: ls birds"),
+        ReplyEvent("tool", "Edit: /workspace/heron.md"),
+        ReplyEvent("tool", "mcp__birds__count"),
+        ReplyEvent("text", "Two herons."),
+        ReplyEvent("usage", usage=told(260, 55, 0.75, read=90, written=5)),
+        ReplyEvent("done", "Two herons."),
     ]
 
 
@@ -94,6 +94,6 @@ async def test_only_some_failures_may_pass(status, error, may_pass):
     events = await read(message, result("API Error", spent(9, 0, 0, 1), is_error=True, api_error_status=status))
 
     assert events == [
-        TurnEvent("usage", usage=told(9, 1, 0.0)),
-        TurnEvent("failed", "API Error", may_pass=may_pass),
+        ReplyEvent("usage", usage=told(9, 1, 0.0)),
+        ReplyEvent("failed", "API Error", may_pass=may_pass),
     ]

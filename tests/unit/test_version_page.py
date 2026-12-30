@@ -21,7 +21,7 @@ def test_it_says_what_made_each_version_and_what_became_of_the_files():
         Event("item_started", 0, "a"),
         Event("committed", 0, "a", data=first),
         Event("attempt_started", 1, "a", "pipe", {"attempt": 1, "attempts": 3, "agent": "writer"}, "writer.work"),
-        Event("turn_started", 1, "a", "pipe", {"agent": "writer", "model": ""}, "writer.work", 1),
+        Event("reply_started", 1, "a", "pipe", {"agent": "writer", "model": ""}, "writer.work", 1),
         Event("committed", 1, "a", "pipe", wrote, "writer.work", 1),
         Event("committed", 2, "a", "pipe", commit("3", "1", changed=["old.md"], deleted=["old.md"])),
     ]

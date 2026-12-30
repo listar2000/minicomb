@@ -18,7 +18,7 @@ from minicomb.settings import AgentSettings
 from tests.support.world import write_files
 
 KEY = "sk-secret-0123456789"
-SOLVER = AgentSettings(harness="terminus-2", model="some/model", turn_timeout_s=600)
+SOLVER = AgentSettings(harness="terminus-2", model="some/model", reply_timeout_s=600)
 
 START = """
 import json, os, signal, sys, time

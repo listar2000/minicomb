@@ -5,7 +5,6 @@ The one name we use for each concept, in code, docs, commit messages, pull reque
 An entry says what a term means and links to where it is explained. If you need a concept that has no entry, add one in the same change.
 
 - **Not** names another term that it is easily confused with.
-- **Still called** names the old word that the code and the guides have until they are renamed. Use the new word for everything new.
 - **Proposed** says what the term would mean in a design that is not agreed yet. Until then, what stands above it holds.
 
 The ten words that everyone needs come first: a [run](#run) takes each [input](#input) through a pipeline as an [item](#item), and writes a [record](#record). A pipeline is made of [steps](#step). In a step, an agent has a [session](#session) and makes [attempts](#attempt), each of many [messages](#message), until the [checks](#check) pass. A [save](#save) keeps the files safe meanwhile.
@@ -40,16 +39,16 @@ An async function over a [workspace](#workspace), marked `@step`. Steps call oth
 
 ## Session
 
-All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message), from the first one on. Two agents never share a session.
+All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message), from the first one on. Two agents never share a session. **Not** called a chat.
 
 - Each call of `agent.work` begins a new session, and all [attempts](#attempt) of that call share it. If the pipeline calls the same agent again, it knows only its new prompt and the files.
 - A [judge](#judge) begins a new session each time it scores, so it does not know what it said about an earlier version.
-- A pipeline that wants to go on in one session opens it with `agent.chat`.
-- A [loop](#loop) that a crash cut off goes on with the files, but in a new session.
+- A pipeline that wants to go on in one session opens it with `agent.session`.
+- When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
+- An agent forgets a [reply](#reply) that a failure broke off. The files that it left stay, and it gets the message again.
+- A [loop](#loop) that was cut off, for example by a crash or Ctrl-C, goes on with the files, but in a new session.
 
 The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.
-
-**Still called** a chat in the code and the guides, as in `agent.chat` and `llm.chat`. There, a session is only what the record keeps of it.
 
 ## Attempt
 
@@ -57,7 +56,7 @@ An [agent](#agent) works until it stops, and then the [checks](#check) run. If t
 
 ## Message
 
-One entry in a [session](#session): what the agent or LLM is told, what it writes, or a tool call with what came back. An [attempt](#attempt) usually has many.
+One entry in a [session](#session): what the agent or LLM is told, what it writes, or a tool call with what came back. An [attempt](#attempt) usually has many. The record's `messages` are fewer: only what minicomb told an agent, and the last message of each [reply](#reply).
 
 ## Check
 
@@ -193,9 +192,7 @@ Said of an [item](#item) that was given up because its content was not good enou
 
 ## Reply
 
-All that an [agent](#agent) or an [LLM](#llm) does after it is told something, until it stops. In a [loop](#loop), a reply and the [checks](#check) after it are an [attempt](#attempt). Elsewhere, there are replies without attempts, such as a [judge](#judge)'s.
-
-**Still called** a turn in the code and the guides, as in `turn_timeout_s`. In talk about models, a turn often means one [message](#message).
+All that an [agent](#agent) or an [LLM](#llm) does after it is told something, until it stops. In a [loop](#loop), a reply and the [checks](#check) after it are an [attempt](#attempt). Elsewhere, there are replies without attempts, such as a [judge](#judge)'s. **Not** called a turn, which in talk about models often means one [message](#message).
 
 ## Report
 

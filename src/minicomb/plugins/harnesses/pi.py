@@ -1,7 +1,7 @@
 """The `pi` harness: runs Pi, an open-source agent program that works with any model.
 
 Pi (https://github.com/earendil-works/pi) decides how an agent works: its loop and its tools, every call to the model,
-repeating one that failed, and summing up a conversation that has become too long. This module installs it, starts it
+repeating one that failed, and summing up a session that has become too long. This module installs it, starts it
 and reads what it reports. `pi_extension.ts` runs inside Pi and writes those reports.
 """
 
@@ -14,14 +14,14 @@ from pathlib import Path
 from typing import Any
 
 from minicomb.errors import SettingsError, instead
-from minicomb.protocols import TurnEvent, Usage
+from minicomb.protocols import ReplyEvent, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
 VERSION = "1.11.0"
 
 RULES = """\
-Nobody can answer questions while you work, so decide for yourself. A reply without a tool call ends your turn, so \
+Nobody can answer questions while you work, so decide for yourself. A message without a tool call ends your work, so \
 send one only when you are finished. Start a server, or anything else that should go on after the command, with \
 `command > log 2>&1 &`."""
 """What Pi's own system prompt does not say."""
@@ -51,7 +51,7 @@ LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class PiHarness:
-    """Pi may send a failed request up to three more times. Minicomb can only repeat a whole turn, which is many
+    """Pi may send a failed request up to three more times. Minicomb can only repeat a whole reply, which is many
     requests, so one overload would cost all the work before it.
     """
 
@@ -65,7 +65,7 @@ curl -fsSL "https://github.com/earendil-works/pi/releases/download/v{VERSION}/pi
     tar -xz -C /opt
 if ! /opt/pi/pi --version; then
     echo "Pi does not run in this image. It needs glibc, which Alpine, for example, does not have." >&2
-    exit 1
+    exit 127  # As when there is no such program, so that nobody tries again.
 fi
 cat > /opt/pi/minicomb.ts << 'END'
 {Path(__file__).with_name("pi_extension.ts").read_text()}
@@ -106,7 +106,7 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
         if level not in LEVELS:
             raise SettingsError(f'Pi has no defaultThinkingLevel "{level}"; {instead(str(level), LEVELS)}')
 
-    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[TurnEvent]:
+    async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         text, failure, may_pass = "", None, False
         async for line in output:
             try:
@@ -115,23 +115,23 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
                 return
             match event:
                 case {"type": "tool_execution_start", "toolName": tool, "args": {**given}}:
-                    yield TurnEvent("tool", f"{tool}: {given.get('command') or given.get('path')}")
+                    yield ReplyEvent("tool", f"{tool}: {given.get('command') or given.get('path')}")
                 case {"type": "message_end", "message": reply, "has_price": has_price, "may_pass": may_pass}:
                     if reply["usage"]["totalTokens"] or reply["stopReason"] not in ("error", "aborted"):
-                        yield TurnEvent("usage", usage=_usage(reply["usage"], has_price))
+                        yield ReplyEvent("usage", usage=_usage(reply["usage"], has_price))
                     text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
                     failure = CUT if reply["stopReason"] == "length" else reply.get("errorMessage")
                     if text:
-                        yield TurnEvent("text", text)
+                        yield ReplyEvent("text", text)
                 case {"type": "session_compact", "usage": spent, "has_price": has_price}:
-                    yield TurnEvent("usage", usage=_usage(spent, has_price))
+                    yield ReplyEvent("usage", usage=_usage(spent, has_price))
                 case {"type": "session_compact_failed", "errorMessage": failure, "may_pass": may_pass}:
                     pass
                 case {"type": "agent_settled"}:  # Only now, because Pi may find a way out of a failure.
                     if failure is None:
-                        yield TurnEvent("reply", text)
+                        yield ReplyEvent("done", text)
                     else:
-                        yield TurnEvent("failed", failure, may_pass=may_pass)
+                        yield ReplyEvent("failed", failure, may_pass=may_pass)
 
 
 def _usage(spent: Mapping[str, Any], has_price: bool) -> Usage:

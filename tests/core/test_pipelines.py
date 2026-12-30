@@ -37,9 +37,9 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
             return list(rejection.problems)
         return "complete"
 
-    def translator(turn):
-        turn.write("fr/label.md", "Le castor" if turn.number == 1 else "# Le castor")
-        turn.write("de/label.md", "Der Biber wohnt am Fluss")
+    def translator(reply):
+        reply.write("fr/label.md", "Le castor" if reply.number == 1 else "# Le castor")
+        reply.write("de/label.md", "Der Biber wohnt am Fluss")
 
     world.agent("translator", translator)
     items = await world.run(labels, {"french": {"languages.json": ["fr"]}, "both": {"languages.json": ["fr", "de"]}})
@@ -47,7 +47,7 @@ async def test_labels_in_each_language_are_checked_and_the_good_part_of_a_reject
     assert items["french"].value == "complete", items["french"].reason
     assert items["both"].value == ["de: label.md has no title", "de: label.md is too long for the wall"]
     assert items["both"].files == {"languages.json": '["fr", "de"]', "fr/label.md": "# Le castor"}
-    again = [turn.message for turn in world.turns("translator") if turn.number == 2]
+    again = [reply.message for reply in world.replies("translator") if reply.number == 2]
     assert len(again) == 2
     assert all("fr: label.md has no title" in message for message in again)
 
@@ -71,23 +71,23 @@ async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipelin
         work = await Agent("designer").work(ws, "Write pages/ for the zoo.", writes="pages/", until=[renders])
         return work.attempts
 
-    def designer(turn):
-        if turn.number == 1:
-            turn.write("hours.txt", "always")
-            turn.write("pages/hours.html", "Open 9 to 5.")
-            turn.write(
+    def designer(reply):
+        if reply.number == 1:
+            reply.write("hours.txt", "always")
+            reply.write("pages/hours.html", "Open 9 to 5.")
+            reply.write(
                 "pages/render.sh", 'cd "$(dirname "$0")" && mkdir out && cat title.html hours.html > out/index.html'
             )
         else:
-            if turn.read("hours.txt") == "9 to 5" and "title.html" in turn.read("logs/render.log"):
-                turn.write("pages/title.html", "The zoo. ")
+            if reply.read("hours.txt") == "9 to 5" and "title.html" in reply.read("logs/render.log"):
+                reply.write("pages/title.html", "The zoo. ")
 
     world.agent("designer", designer)
     item = await world.run_one(website, {"hours.txt": "9 to 5", "pages/Dockerfile": "FROM web\nCOPY . /pages\n"})
 
     assert item.value == 2, item.reason
     assert (item.files["site/index.html"], item.files["hours.txt"]) == ("The zoo. Open 9 to 5.", "9 to 5")
-    second = world.turns("designer")[1].message
+    second = world.replies("designer")[1].message
     assert "hours.txt" in second and "read logs/render.log" in second, "it hears what was put back, and what is wrong"
     assert world.open_sandboxes == 0
 
@@ -101,14 +101,14 @@ async def test_the_first_pipeline_of_the_guide_works(world, monkeypatch):
     monkeypatch.setitem(sys.modules, file.stem, example)
     spec.loader.exec_module(example)
 
-    def author(turn):
-        turn.write("question.md", turn.read("topic.md"))
+    def author(reply):
+        reply.write("question.md", reply.read("topic.md"))
 
-    def reader(turn):
-        assert sorted(read_files(turn.folder)) == ["question.md", "text.md"], "neither finds the other's answer"
-        number = re.search(r"answers/(\d)\.txt", turn.message)[1]
-        is_clear = turn.read("question.md") == "How many herons?"
-        turn.write(f"answers/{number}.txt", "12" if is_clear or number == "1" else "13")
+    def reader(reply):
+        assert sorted(read_files(reply.folder)) == ["question.md", "text.md"], "neither finds the other's answer"
+        number = re.search(r"answers/(\d)\.txt", reply.message)[1]
+        is_clear = reply.read("question.md") == "How many herons?"
+        reply.write(f"answers/{number}.txt", "12" if is_clear or number == "1" else "13")
 
     world.agent("author", author)
     world.agent("reader", reader)

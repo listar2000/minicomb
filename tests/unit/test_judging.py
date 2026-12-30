@@ -70,12 +70,12 @@ async def test_an_agent_hears_what_a_rubric_still_needs_and_what_is_good_already
         await Agent("writer").work(ws, "Improve en/page.md.", until=[rubric.at("en")])
 
     quote = ("page.md", "Rain")
-    world.agent("writer", lambda turn: "Done.")
+    world.agent("writer", lambda reply: "Done.")
     world.llm("judge", [{"clear": score(5, quote, why="Short words."), "true": score(n, quote)} for n in (2, 4)])
     item = await world.run_one(pipeline, {"en/page.md": "Rain falls."})
 
     assert item.status == "done", item.reason
-    problems, _, note = world.turns("writer")[1].message.partition("\n\nen: rubric gives 7 of 10 points")
+    problems, _, note = world.replies("writer")[1].message.partition("\n\nen: rubric gives 7 of 10 points")
     assert "- en: true: 2 of 5 points" in problems
     needed, good = note.split("good already")
     assert "needs 9 in all and at least 3 for true" in needed
@@ -148,7 +148,7 @@ async def test_a_loop_returns_what_the_judge_said_last(world, writes):
         work = await Agent("writer").work(ws, "Improve page.md.", writes=writes, until=[rubric])
         return work.report.as_json()["results"][0]["reasons"]
 
-    world.agent("writer", lambda turn: "Done.")
+    world.agent("writer", lambda reply: "Done.")
     world.llm("judge", [{"clear": score(n, ("page.md", "Rain"), why=f"Worth {n}.")} for n in (2, 4)])
 
     assert (await world.run_one(pipeline, PAGE)).value == {"clear": "Worth 4."}

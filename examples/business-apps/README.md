@@ -8,7 +8,7 @@ One of the tasks that it made begins like this: "Karim Doyle and I have agreed o
 
 ![From the description of an app to Harbor tasks: the author writes requests, a database, the app and the tests, code checks each, Harbor tries a solution and a near miss, and a solver tries the tasks](flow.svg)
 
-A near miss is the same work with one mistake that is easy to make. The tests have to refuse it. Another chat writes it and the solution, without seeing the tests.
+A near miss is the same work with one mistake that is easy to make. The tests have to refuse it. Another session writes it and the solution, without seeing the tests.
 
 ## Roles and models
 
@@ -41,7 +41,7 @@ The finished tasks are in `runs/first/results/<item>/tasks/`. With the default m
 
 ## Source
 
-[Agent World Model](https://arxiv.org/abs/2602.10090) by Snowflake AI Research and UNC-Chapel Hill, which made 1,000 such apps and 10,000 tasks to train agents. We follow its steps up to the tests, with prompts of our own. The solution, the near miss and the proof in Harbor are ours. [The notes](NOTES.md) compare them step by step.
+[Agent World Model](https://arxiv.org/abs/2602.10090) by Snowflake AI Research and UNC-Chapel Hill, which made 1,000 such apps and 10,000 tasks to train agents. We follow its steps up to the tests, with prompts of our own. The solution, the near miss and the proof in Harbor are ours. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

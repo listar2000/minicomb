@@ -20,3 +20,16 @@ repos:
         entry: uv run --all-extras ty check
         language: system
         pass_filenames: false
+      # "Turn" as a verb is fine, and so are names of others, such as chat completions.
+      - id: old-words
+        name: "Not chat or turn, but session, attempt, message or reply (docs/glossary.md)"
+        entry: >-
+          (?x)
+          \b[Cc]hats?\b (?![\ /.]completion) | \BChat\b | \bTurn[A-Z] | [a-z]Turn | _(chat|turn)s?\b | \bturns?_(?!end)
+          | \b([Aa]n?|[Tt]he|[Ee]ach|[Ee]very|[Ii]ts|[Tt]his|last|next|one|'s)\ (\w+\ )?turn\b
+          | \b(the|its|all|of|many|more|\d+|\w+'s)\ turns\b
+          | [."`]turns?\b | \bturns?\ ?[:=]
+        language: pygrep
+        types: [text]
+        files: ^(README\.md|AGENTS\.md|docs/|src/)
+        exclude: ^docs/(glossary\.md$|releases/)

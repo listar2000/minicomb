@@ -24,7 +24,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 - **Inputs.** An input is one `blueprint.json`, and two are here. `python draw.py more-items 20 7` draws 20 more, and another number than 7 draws others.
 - **Tries of the solver.** `--set pipeline.tries=8`.
-- **Where the trials run.** On Sail by default. For Docker or Modal, change `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where the trials run.** On Sail by default. For Docker or Modal, change `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have tried Docker here, and not Modal.
 
 ## Run it
 
@@ -40,7 +40,7 @@ A finished task is in `runs/first/results/<item>/task/`. With the default models
 
 ## Source
 
-NVIDIA's [text-to-SQL recipe](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super), which made 96,500 training samples for Nemotron 3 Super. The steps up to the judge follow it closely. The rest is ours, because the recipe ends with a query. [The notes](NOTES.md) compare them step by step.
+NVIDIA's [text-to-SQL recipe](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super), which made 96,500 training samples for Nemotron 3 Super. The steps up to the judge follow it closely. The rest is ours, because the recipe ends with a query. [The notes](NOTES.md) say where they differ.
 
 ## Good to know
 

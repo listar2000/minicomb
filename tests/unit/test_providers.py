@@ -106,9 +106,9 @@ def test_a_provider_that_is_added_works_in_every_run_and_its_key_is_shown_nowher
     assert stat.S_IMODE((home / ".env").stat().st_mode) == 0o600
 
 
-def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, providers, monkeypatch):
-    providers("add", "proxy", "--url", "https://plans.example/v1", key="sk-of-the-machine")
-    Path("minicomb.toml").write_text(WRITER.format("proxy"))
+def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, providers, service, monkeypatch):
+    providers("add", "proxy", "--url", service, key="sk-of-the-machine")
+    Path("minicomb.toml").write_text('[llm.judge]\nmodel = "proxy:small"\n')
     Path("nearest.py").write_text(
         "import os\nfrom minicomb import step\n\n@step\nasync def pipe(ws):\n"
         "    await ws.write('key', os.environ['PROXY_KEY'][::-1])\n"
@@ -122,7 +122,7 @@ def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, pro
     assert f"PROXY_KEY is in {home}/.env" in providers()[1]
     assert used("machine") == "sk-of-the-machine"
     recorded = json.loads(Path("machine/run.json").read_text())["settings"]
-    assert recorded["providers"]["proxy"]["url"] == "https://plans.example/v1"
+    assert recorded["providers"]["proxy"]["url"] == service
     Path(".env").write_text("PROXY_KEY=sk-of-the-folder")
     assert "PROXY_KEY is in .env" in providers()[1]
     assert used("folder") == "sk-of-the-folder"

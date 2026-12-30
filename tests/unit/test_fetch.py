@@ -39,7 +39,7 @@ def record(world, monkeypatch, tmp_path) -> Record:
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.chdir(tmp_path)
     world.history = "layers"
-    world.agent("writer", lambda turn: turn.write("page.md", "Rain."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     asyncio.run(world.run_one(one_page))
     assert not [*(world.out / "items/item/history/data").iterdir()]
     note_save(open_record(world.out), until=TOMORROW)
@@ -162,18 +162,18 @@ async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(w
         await Agent("scout").work(ws, "Write facts.md.")
         await Agent("writer").work(ws, "Write page.md.")
 
-    def writer(turn):
-        if len(world.turns("writer")) == 1:
+    def writer(reply):
+        if len(world.replies("writer")) == 1:
             world.lose_machines()
-        turn.write("page.md", "Rain.")
+        reply.write("page.md", "Rain.")
 
     world.history = "layers"
     world.may_save.clear()
-    world.agent("scout", lambda turn: turn.write("facts.md", f"Facts {len(world.turns('scout'))}."))
+    world.agent("scout", lambda reply: reply.write("facts.md", f"Facts {len(world.replies('scout'))}."))
     world.agent("writer", writer)
     await world.run_one(pipeline)
     record = open_record(world.out)
-    lost, again, page = [version for version in record.versions("item") if version.by == "turn"]
+    lost, again, page = [version for version in record.versions("item") if version.by == "reply"]
 
     with pytest.raises(MinicombError, match="it was lost with the machine that held it"):
         await fetch(record, "item", lost.id, tmp_path / "lost")

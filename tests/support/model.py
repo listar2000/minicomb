@@ -114,8 +114,8 @@ def differences(one: Tree, other: Tree) -> set[str]:
 
 
 @dataclass(frozen=True)
-class Turn:
-    """What has to become of a turn, or of a line that lands."""
+class Reply:
+    """What has to become of a reply, or of a line that lands."""
 
     commit: Tree
     changed: set[str]
@@ -127,7 +127,7 @@ class Turn:
 
 @dataclass
 class View:
-    """What a view has to show, and what becomes of its turns."""
+    """What a view has to show, and what becomes of its replies."""
 
     at: Tree
     """The commit that it shows."""
@@ -138,13 +138,13 @@ class View:
     clean: Callable[[Tree], Tree] = dict
     """Leaves only what a commit can have (W9)."""
     beside: Tree = field(default_factory=dict)
-    """What earlier turns left that is in no commit."""
+    """What earlier replies left that is in no commit."""
 
     def shown(self) -> Tree:
         return self._of(self.at) | self.beside
 
-    def end_turn(self, left: Tree) -> Turn:
-        """`left` is what the turn left in `/workspace`."""
+    def end_reply(self, left: Tree) -> Reply:
+        """`left` is what the reply left in `/workspace`."""
         before, showed = inside(self.at, self.folder), self._of(self.at)
         outside = {name: what for name, what in before.items() if not covers(self.writes, name)}
         put_back = {name for name in outside if name in showed and left.get(name) != showed[name]}  # W2
@@ -157,11 +157,11 @@ class View:
         self.at = put(self.at, self.folder, after)
         self._keep_beside(left_out)
         changed = differences(before, after)
-        return Turn(self.at, changed, changed - before.keys(), changed - after.keys(), put_back, set(left_out))
+        return Reply(self.at, changed, changed - before.keys(), changed - after.keys(), put_back, set(left_out))
 
-    def end_quiet_turn(self) -> Turn:
+    def end_quiet_reply(self) -> Reply:
         """No command ran, so nothing changed."""
-        return Turn(self.at, set(), set(), set(), set(), set(self.beside))
+        return Reply(self.at, set(), set(), set(), set(), set(self.beside))
 
     def move(self, to: Tree) -> None:
         self.at = to
@@ -181,7 +181,7 @@ class View:
 # Commits
 
 
-def land(onto: Tree, base: Tree, end: Tree, only: Patterns = None, folder: str = ".") -> Turn:
+def land(onto: Tree, base: Tree, end: Tree, only: Patterns = None, folder: str = ".") -> Reply:
     ours, theirs = inside(end, folder), inside(onto, folder)
     different = differences(inside(base, folder), ours)
     changed = {name for name in different if covers(only, name)}
@@ -194,7 +194,7 @@ def land(onto: Tree, base: Tree, end: Tree, only: Patterns = None, folder: str =
     if any(clashes(name, landed) for name in landing if name in end):
         raise Busy  # C5
     added, deleted = changed - inside(base, folder).keys(), changed - ours.keys()
-    return Turn(landed, changed, added, deleted, put_back, different - changed - put_back)
+    return Reply(landed, changed, added, deleted, put_back, different - changed - put_back)
 
 
 def write(tree: Tree, name: str, content: bytes) -> Tree:

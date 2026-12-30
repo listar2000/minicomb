@@ -1,6 +1,6 @@
 # Record
 
-For anyone looking into a run, or building on what it saved.
+For anyone looking into a run, or building on what it saved. [Under the hood](under-the-hood.md#what-survives-a-crash) says what resuming means for how you write a pipeline. This page has the exact rules.
 
 ```text
 runs/june/
@@ -13,24 +13,24 @@ runs/june/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
     ├── last-attempt/     for a rejected item, the files that were turned down
-    ├── calls/            the chat and the sessions of each saved call that had some
+    ├── calls/            the messages and the sessions of each saved call that had some
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-A later run reads only `events.jsonl`, `history/` and `logs/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say, and in Python, `minicomb.engine.record.open_record` reads the events.
+A later run reads only `events.jsonl`, `history/` and `logs/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say.
 
 - **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
-- **`outcome.json`** says whether an item is done. In its `value`, a dataclass that the pipeline returned is an object, and a version is the names of its files.
-- **`sessions/`** in the folder of a saved call has a file for each chat with an agent in it, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command and what it printed, in the harness's own form. It is saved after each turn, so it is there when an item fails later. A chat that a step drives itself has none if the step also makes other calls, because such a step is not saved.
-- **`harbor/`** has all that Harbor wrote, and [Harbor's web page](harbor.md#looking-into-trials) shows it. No later run reads it.
-- **`logs/`** has the folders of the trials of each `solve`. If you delete those of one, a resumed run makes that `solve` again.
+- **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
+- **`harbor/`** is for [Harbor's web page](harbor.md#looking-into-trials). If you delete a folder in `logs/`, a resumed run makes its `solve` again.
 
-**Look for secrets before you pass a record on.** Minicomb writes no key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). A model may spell a key out with spaces, or a program may print a sign in front of each of its lines. So if an agent has a key from `pass_env`, treat all sessions as if they held it. Minicomb does not know other secrets, such as a `MODAL_TOKEN_SECRET` that no `pass_env` names. While Harbor runs, its folders [may hold a key](harbor.md#looking-into-trials).
+**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While Harbor runs, its folders [may hold a key](harbor.md#looking-into-trials).
+
+**A record is as trusted as code,** because resuming imports the modules that it names, and `fetch` the sandbox provider. Do not use one from someone whose code you would not run. A version of minicomb reads only records in its own format. For any other, it stops and names the version that wrote it.
 
 ## Every version of the files
 
-Each turn, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb fetch`](cli.md#minicomb-fetch-record-item-version---to-folder) puts the files of one into a folder. In Python:
+Each reply, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb fetch`](cli.md#minicomb-fetch-record-item-version---to-folder) puts the files of one into a folder. In Python:
 
 ```python
 from pathlib import Path
@@ -45,18 +45,16 @@ for version in record.versions("otter"):
 await fetch(record, "otter", "b6d0852", Path("otter-b6d0852"))
 ```
 
-Where they are depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`:
+The record always has the names, sizes and hashes of the files of each version. Where their contents are depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`:
 
 - **With Docker,** they are in the record, in `history/data/`, each content once, and stay there.
-- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, within about two minutes, and keeps the last save for 30 days, also when the item has ended.
-
-The record always has the names, sizes and hashes of the files of each version, in `history/commits/`. The contents that no save has are lost with their machine. After 30 days, only the results, the chats and what else is in the record are left.
+- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, within about two minutes, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine.
 
 ## Resuming
 
-Running a command again with the same `--out` resumes the run. An item that is done or rejected stays as it is, also when you have changed the pipeline, the settings or its folder, until you ask for it with `--redo` or `--again`. The others start again and reuse their saved calls.
+Running a command again with the same `--out` resumes the run. An item that is done or rejected stays as it is, also when you have changed the pipeline, the settings or its folder. The others start again and reuse their saved calls.
 
-These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.run` that ended with exit code 0, and any step that calls none of the first three and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved.
+These calls are saved when they finish: `agent.work`, `verify`, `solve`, a `ws.run` that ended with exit code 0, and any step that calls none of the first three and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again on a rerun.
 
 A saved call is reused if the files that it made are still there, and if everything it depends on is the same:
 
@@ -64,36 +62,27 @@ A saved call is reused if the files that it made are still there, and if everyth
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, and the model and options of each LLM.
 
-So if you change a late step, an item that runs again keeps the earlier calls. No other setting counts, so you can raise `turn_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `turn_timeout_s` of its solver, because more time can change how many trials pass. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `reply_timeout_s` of its solver. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
-A loop that was cut off, by an error, a crash or Ctrl-C, continues from the last turn that the agent finished. Those files are checked first. If the checks refuse them, a new chat starts with them and has the attempts that were left. If none was left, the loop ends as it would have without the break.
+A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, a new session starts with them and has the attempts that were left.
 
-A rejection is saved too, and raised again on a rerun, so a pipeline that catches one takes the same path.
+Two options make more again:
 
-`--again rejected` starts rejected items again and gives them a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
-
-`--redo STEP` makes the calls in that step again, and starts each item again that called it, even one that is done. What it had finished before that step is kept, so name the innermost step that you want again.
+- **`--again rejected`** gives rejected items a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
+- **`--redo STEP`** makes the calls in that step again, in each item that called it, even one that is done. What came before that step is kept, so name the innermost step that you want again.
 
 ### With Modal and Sail
 
-If a machine is lost during the run, its item starts again from the last save at once. Its page says how often this happened, and also when a save failed, because then a new machine lacks what came after the one before. The next commit tries again. The item fails when three starts, one after the other, found nothing more to reuse than the one before.
+If a machine is lost during the run, its item starts again from the last save at once. When a save fails, the page of the item says why, because a new machine would lack what came after the save before. The next version tries again. The item fails when three starts, one after the other, found nothing more to reuse than the one before.
 
 A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew, and `run` says before it starts how many these are.
 
-A run that is killed cannot stop its sandboxes. `show` lists them, and the next run with the same `--out` stops them. If there is none, each ends by itself after its `lifetime_s`.
+A run that is killed cannot stop its sandboxes. `show` lists them, and the next run with the same `--out` stops them. Without one, each ends by itself after its `lifetime_s`. It also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
 
 ### What it cannot see
 
 - An outer step's own code runs on every rerun. Put anything slow, random or external in a step of its own, also a timestamp, because files that differ each time make every later call differ too.
 - A change in a helper function that a step or check calls does not count. Use `--redo STEP`.
 - Neither does a value that a step or check takes from the function around it. Pass it as an argument, or to a check with `bind`.
-- A `Path` that you pass to a step counts by its name, and not by what is in the file, unlike a folder in `reading`, where one changed line makes the agent's work again. Copy the file into the workspace, or pass its text.
+- A `Path` that you pass to a step counts by its name, and not by what is in the file. Copy the file into the workspace, or pass its text.
 - Minicomb reads the source of a step or check when Python defines it. If it is defined inside a function, that happens during the run, so do not edit the file until the run has ended.
-
-`sys.exit` in a step or a check fails its item. In a task of your own that is neither, it ends the run, with that exit code, even while items still wait.
-
-A run that is killed leaves files in the temporary folder of your system, in folders called `minicomb-...`. Delete them yourself.
-
-A version of minicomb reads only records in its own format, whose number is in `run.json`. For any other, `run`, `watch` and `show` stop before they do anything, and name the version that wrote it.
-
-A record is as trusted as code, because resuming imports the modules that it names, and `fetch` the sandbox provider. Do not use a record from someone whose code you would not run.

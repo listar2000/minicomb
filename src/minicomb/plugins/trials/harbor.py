@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import signal
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
@@ -43,6 +44,12 @@ _LIMIT_S = 24 * _HOUR_S
 _CLEANUP_S = 120
 _LOOK_AGAIN_S = 2
 """How often to look how many trials have ended."""
+
+_NO_COMPOSE = "unknown flag: --project-name"
+"""What `docker compose` says without Compose."""
+_COMPOSE = "Harbor runs these trials with Docker Compose"
+_ANSWER_S = 30
+"""How long Compose may take to answer before a run starts, when nothing else would end the wait."""
 
 _UNBUILT = re.compile(r"ImageBuildError: Image build for (im-\w+) failed")
 """How Modal's error names an image that it could not build."""
@@ -92,6 +99,8 @@ class HarborRunner:
         except ValueError as error:
             raise SettingsError(f"Harbor says: {error}") from error
         where = self._environment
+        if where.type == "docker":
+            _check_compose()
         # Singularity shares the network of this machine, and what somebody's own files or code do is not known.
         may_be_here = where.type == "singularity" or where.import_path or where.extra_docker_compose
         if provider.is_here and not runs_here and not may_be_here:
@@ -152,11 +161,26 @@ class HarborRunner:
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
         trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
+            raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
         trials = await _with_build_logs(trials, variables)
         if solver and _read_result(out)["stats"]["n_retries"]:
             # Harbor deletes a trial that it repeats, so nobody knows what that one spent.
             return [replace(trial, usage=None) for trial in trials]
         return trials
+
+
+def _check_compose() -> None:
+    """Raise `SettingsError` when Docker or its Compose is missing or does not answer."""
+    try:
+        asked = subprocess.run(["docker", "compose", "ls"], capture_output=True, text=True, timeout=_ANSWER_S)
+    except FileNotFoundError:
+        raise SettingsError(f"{_COMPOSE}, and there is no `docker` command") from None
+    except subprocess.TimeoutExpired:
+        raise SettingsError(f"{_COMPOSE}, which does not answer within {_ANSWER_S} seconds") from None
+    if asked.returncode:
+        said = asked.stderr.strip().partition("\n")[0].rstrip(".")
+        raise SettingsError(f"{_COMPOSE}, which does not work here: {said}")
 
 
 def _links_out(task: Path) -> list[str]:
@@ -193,8 +217,8 @@ def _agent(
         "kwargs": dict(solver.options),
         # The task's own limit holds if it is shorter. Harbor applies the maximum only where there is a limit, and the
         # override to every step, so a step loses its own limit if another step has none.
-        "max_timeout_sec": solver.turn_timeout_s,
-        "override_timeout_sec": None if limited else solver.turn_timeout_s,
+        "max_timeout_sec": solver.reply_timeout_s,
+        "override_timeout_sec": None if limited else solver.reply_timeout_s,
     }
 
 

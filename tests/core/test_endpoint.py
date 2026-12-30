@@ -138,7 +138,7 @@ async def test_usage_is_reported_and_has_a_cost_only_when_the_service_gives_one(
     assert unpriced.usage == Usage(100, 20, None)
 
 
-async def test_the_chat_is_sent_in_the_services_format(service):
+async def test_the_session_is_sent_in_the_services_format(service):
     await complete(
         service,
         Answer(REPLY),

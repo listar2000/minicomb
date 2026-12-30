@@ -275,17 +275,17 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
 
 
 def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_uses_it(capsys):
-    def turn(item: str, number: int, agent: str) -> list[Event]:
+    def reply(item: str, number: int, agent: str) -> list[Event]:
         data = {"agent": agent, "model": "some/model"}
         return [
-            Event("turn_started", 102, item, "pipe", data, turn=number),
-            Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}, turn=number),
+            Event("reply_started", 102, item, "pipe", data, reply=number),
+            Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}, reply=number),
         ]
 
     run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
-    judge, critic = turn("a", 2, "judge"), turn("a", 3, "critic")
+    judge, critic = reply("a", 2, "judge"), reply("a", 3, "critic")
     with display([run, Event("item_started", 101, "a")], item="a") as show:
-        for event in (*turn("a", 1, "writer"), *turn("b", 1, "writer"), judge[0], critic[0], judge[1], critic[1]):
+        for event in (*reply("a", 1, "writer"), *reply("b", 1, "writer"), judge[0], critic[0], judge[1], critic[1]):
             show(event)
     lines = [line for line in capsys.readouterr().out.splitlines() if "→" in line]
     assert lines == [f"   0:03  a  running   {agent} → bash: ls a pwd" for agent in ("writer", "judge", "critic")]

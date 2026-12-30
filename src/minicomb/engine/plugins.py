@@ -15,7 +15,7 @@ from minicomb.settings import DEFAULT, AgentSettings, SandboxSettings, Settings,
 
 _SETUP = """\
 set -euo pipefail
-command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; }
+command -v curl > /dev/null || { apt-get update && apt-get install -y curl ca-certificates; } || exit
 """
 
 
@@ -68,7 +68,7 @@ class Plugins:
             return agent.harness in built_in("harness")
         try:
             harness = self.get("harness", agent.harness)
-        except SettingsError:  # Harbor gives its agents arguments. The same error comes when a chat needs this harness.
+        except SettingsError:  # Harbor gives its agents arguments. A session with this harness gets the same error.
             return False
         return all(isinstance(getattr(harness, name, None), str) for name in ("install", "run"))
 

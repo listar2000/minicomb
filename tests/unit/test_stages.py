@@ -64,9 +64,9 @@ async def test_an_agent_in_a_step_is_a_stage_and_work_that_goes_back_to_it_is_co
 
     seen = {}
 
-    def write(turn):
-        turn.write("page.md", "Fog." if turn.number == 1 else "Rain falls from the clouds.")
-        seen[len(world.turns("writer"))] = read(world)[1]
+    def write(reply):
+        reply.write("page.md", "Fog." if reply.number == 1 else "Rain falls from the clouds.")
+        seen[len(world.replies("writer"))] = read(world)[1]
 
     world.agent("writer", write)
     world.llm("critic", ["Bad.", "Good.", "Bad.", "Bad.", "Bad."])
@@ -216,11 +216,11 @@ async def test_a_run_that_goes_on_in_a_later_round_does_not_count_the_earlier_on
 
     for name in ("critic", "editor", "judge"):
         world.llm(name, lambda _: "Yes.")
-    world.agent("writer", lambda turn: seen.append(read(world)[1]))
-    world.agent("painter", lambda turn: "Done.")
+    world.agent("writer", lambda reply: seen.append(read(world)[1]))
+    world.agent("painter", lambda reply: "Done.")
     writer, judge, critic, editor = ("", "writer"), ("", "judge"), ("review", "critic"), ("review", "editor")
 
-    await world.interrupt(pipeline, {"heron": {}}, agent="writer", turn=3)
+    await world.interrupt(pipeline, {"heron": {}}, agent="writer", reply=3)
     assert read(world)[1][writer].items == {"heron": "waiting"}
     await world.run(pipeline, {"heron": {}})
     assert [stage.items for stage in seen[-1].values()] == [{"heron": "running"}, {}, {}, {}], "it comes there again"
@@ -238,7 +238,7 @@ async def test_a_loop_that_begins_with_its_checks_is_one_stage(world):
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2, check_first=True)
 
-    world.agent("writer", lambda turn: turn.write("page.md", "Fog."))
+    world.agent("writer", lambda reply: reply.write("page.md", "Fog."))
     await world.run_one(pipeline, {"page.md": "Fog."})
 
     ((name, writer),) = read(world)[1].items()
@@ -278,20 +278,20 @@ async def test_the_graph_fits_the_terminal(world, width, monkeypatch):
 
 
 def test_a_card_says_what_is_known_about_its_stage():
-    def event(kind, at, item=None, agent="", turn=None, **data):
+    def event(kind, at, item=None, agent="", reply=None, **data):
         data |= {"agent": agent} if agent else {}
-        return Event(kind, at, item, "book" if item else None, data, turn=turn)
+        return Event(kind, at, item, "book" if item else None, data, reply=reply)
 
     items = ["heron", "lynx", "newt"]
     events = [event("run_started", 0, pipeline="book", only=[], items=items)]
     for n, item in enumerate(items):
         events += [event("item_started", 0, item), event("step_started", 0, item)]
-        events.append(event("turn_started", 0, item, "painter", n, model="m"))
-    events.append(event("usage", 1, "heron", turn=0, input_tokens=0, output_tokens=0, cost_usd=None))
-    events.append(event("turn_ended", 60, "heron", "painter", 0, outcome="done", error=None))
-    events.append(event("turn_started", 60, "lynx", "writer", 3, model="m"))
+        events.append(event("reply_started", 0, item, "painter", n, model="m"))
+    events.append(event("usage", 1, "heron", reply=0, input_tokens=0, output_tokens=0, cost_usd=None))
+    events.append(event("reply_ended", 60, "heron", "painter", 0, outcome="done", error=None))
+    events.append(event("reply_started", 60, "lynx", "writer", 3, model="m"))
     for n, item in enumerate(items[1:], 1):
-        events.append(event("retry_started", 61, item, turn=n, error="busy", retry=1, retries=3, wait_s=9))
+        events.append(event("retry_started", 61, item, reply=n, error="busy", retry=1, retries=3, wait_s=9))
 
     state = fold(events)
     page = [line.plain for line in graph_page(state, Stages(events).read(state.items), 90, 100)]

@@ -56,13 +56,13 @@ class Names:
 
 @dataclass(frozen=True)
 class Committed:
-    """What became of one turn, or of a line that landed."""
+    """What became of one reply, or of a line that landed."""
 
     commit: CommitId
     """The one from before, if nothing changed that is kept."""
     changed: Names = Names()
     added: Names = Names()
-    """Those of `changed` that the turn or the line did not find when it began."""
+    """Those of `changed` that the reply or the line did not find when it began."""
     deleted: Names = Names()
     """Those of `changed` that it left no more."""
     put_back: Names = Names()
@@ -151,8 +151,8 @@ def shown_by(files: Tree, sees: Patterns, writes: Patterns, evidence: Iterable[P
 
 
 @dataclass(frozen=True)
-class Turn:
-    """What becomes of a turn."""
+class Reply:
+    """What becomes of a reply."""
 
     files: Tree
     """What the commit has now."""
@@ -162,11 +162,11 @@ class Turn:
     left_out: Collection[str]
 
 
-def sort_turn(
+def sort_reply(
     before: Tree, shown: Tree, writes: Patterns, left: Tree, no_files: Collection[str], secrets: Secrets
-) -> Turn:
-    """Sort what a turn `left`, W1 to W5 and W9. It began with `before`, of which it saw `shown`. `no_files` names pipes
-    and the like."""
+) -> Reply:
+    """Sort what a reply `left`, W1 to W5 and W9. It began with `before`, of which it saw `shown`. `no_files` names
+    pipes and the like."""
     kept = {name: file for name, file in before.items() if not covers(writes, name)}
     folders = folders_of(kept)
     never = {*no_files, *(name for name in left if name not in before and secrets.are_in_name(name))}
@@ -178,7 +178,7 @@ def sort_turn(
         elif name not in shown:
             beside[name] = file
     put_back = {name for name in shown.keys() & kept.keys() if left.get(name) != kept[name]}
-    return Turn(kept | new, beside, put_back, beside.keys() | (set(no_files) - put_back))
+    return Reply(kept | new, beside, put_back, beside.keys() | (set(no_files) - put_back))
 
 
 def fitting_beside(shown: Collection[str], beside: Iterable[str]) -> list[str]:
