@@ -102,6 +102,30 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
     assert "may still run: stuck" in " ".join(capsys.readouterr().out.split())
 
 
+async def test_the_events_say_when_a_machine_starts_and_when_it_is_saved(world):
+    world.agent("writer", writer)
+    world.sandbox_errors.append(TransientError("no machine is free"))
+    await world.run_one(two_pages)
+
+    told = [event for event in open_record(world.out).events() if event.kind.startswith("machine_")]
+    starts = [(event.kind, event.data) for event in told if event.kind != "machine_saved"]
+    assert starts == [("machine_starting", {"save": None}), ("machine_started", {"error": None})] * 2
+    assert {"save", "seconds"} == {key for event in told if event.kind == "machine_saved" for key in event.data}
+    state = open_record(world.out).state().items["item"]
+    assert (state.starting, state.from_save) == (0, False)
+
+
+async def test_the_events_say_why_a_machine_did_not_start(world):
+    world.agent("writer", writer)
+    world.limits["retries"] = 0
+    world.sandbox_errors.append(TransientError("no machine is free"))
+    item = await world.run_one(two_pages)
+
+    assert item.status == "failed"
+    [error] = [event.data["error"] for event in open_record(world.out).events() if event.kind == "machine_started"]
+    assert "no machine is free" in error
+
+
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):
     monkeypatch.delattr(fakes.FakeSandboxProvider, "forget")
     with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/sandboxes/custom\.md"):
