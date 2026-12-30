@@ -50,6 +50,7 @@ def test_nothing_is_read_or_written_outside_the_folder(tmp_path, members):
     outside, target, archive = tmp_path / "outside", tmp_path / "target", io.BytesIO()
     outside.mkdir()
     (outside / "secret").write_text("secret")
+    target.symlink_to(outside)
     with tarfile.open(fileobj=archive, mode="w") as tar:
         for each in members:
             name, link = (text.replace("OUTSIDE", str(outside)) for text in (each.name, each.linkname))

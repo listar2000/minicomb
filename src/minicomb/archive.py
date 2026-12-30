@@ -38,11 +38,14 @@ def unpack(archive: BinaryIO, target: Path) -> None:
     """Make `target` equal the folder in `archive`.
 
     An agent may have made the archive so that it writes elsewhere. So no name may leave `target`, and the links, which
-    may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link.
+    may point anywhere, are made last. By then every folder and file is in place, so nothing is made through a link. A
+    link in the place of `target` is replaced, too.
 
     The folders in it keep their modes, except that the owner can always read and change them. If not, only root could
     copy or remove a workspace in which an agent made a folder read-only.
     """
+    if target.is_symlink():
+        target.unlink()
     target.mkdir(parents=True, exist_ok=True)
     for path in target.iterdir():
         if path.is_dir() and not path.is_symlink():
