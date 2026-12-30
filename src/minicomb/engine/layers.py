@@ -68,10 +68,11 @@ esac
 if ! lacks_tools; then
     folder=/usr/local/lib/minicomb
     mkdir -p $folder
-    curl -fsSL --retry 5 -o $folder/crun \\
+    curl -fsSL --retry 5 -o $folder/crun.$$ \\
         https://github.com/containers/crun/releases/download/1.32/crun-1.32-linux-$name-disable-systemd || exit 1
-    echo "$hash  $folder/crun" | sha256sum -c > /dev/null || exit 1
-    chmod +x $folder/crun
+    echo "$hash  $folder/crun.$$" | sha256sum -c > /dev/null || exit 1
+    chmod +x $folder/crun.$$
+    mv $folder/crun.$$ $folder/crun  # Whoever finds it there can use it.
 fi
 """
 """Installs what the machine needs beside its image. `crun` makes and ends the box of each turn. Where something cannot
@@ -96,12 +97,14 @@ MOST_STEPS = 100
 """How many small commits are followed back to one whose files are known, before the machine is asked."""
 
 ASK_LIMIT_S = 1800
-KILL_LIMIT_S = 30
+KILL_LIMIT_S = 120
 STOP_LIMIT_S = 60
 LAST_SAVE_LIMIT_S = 120
 QUIET_S = 2
 """A save begins when nothing was asked of the machine for this long. At some providers, whatever is asked during a save
 waits for its end."""
+SAVE_PAUSE = 9
+"""And not before this many times as long as the last save took, so that saves take at most a tenth of the time."""
 MOST_UNSAVED_S = 120
 """How long a save waits for that at most. When a machine is lost, this much work may have to be done again."""
 LOST_LIMIT_S = 5
@@ -166,6 +169,8 @@ class Layers:
         self._starting: asyncio.Task[None] | None = None
         self._saving: asyncio.Task[None] | None = None
         self._is_saved = True
+        self._next_save = 0.0
+        """When another save may begin."""
         self._ending = asyncio.Event()
         self._at_home = asyncio.Lock()
         """Held while something works with the commits at home, and while they go over to a machine (F7)."""
@@ -301,7 +306,7 @@ class Layers:
             # The rest is for the helper, and for what the provider itself runs there.
             memory_mb = self._spec("default").memory_mb * 7 // 8
             view = _View(self, at, spec.env)
-            asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb}
+            asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
             await self.ask("open_view", view=view.id, spec=asked)
             return view
 
@@ -375,7 +380,10 @@ class Layers:
         await self._closed.wait()
         raise asyncio.CancelledError
 
-    async def _unless_lost[T](self, work: Awaitable[T]) -> T:
+    async def _unless_lost[T](self, work: Coroutine[Any, Any, T]) -> T:
+        if self._closed.is_set():  # The next history with the same folder may be there already.
+            work.close()
+            raise asyncio.CancelledError
         try:
             result = await work
         except Exception:
@@ -542,7 +550,11 @@ class Layers:
             while not self._is_saved:
                 machine = await self.running()
                 latest = time.monotonic() + MOST_UNSAVED_S
-                while (wait_s := min(machine.quiet_in(), latest - time.monotonic())) > 0 and not self._ending.is_set():
+                while not self._ending.is_set():
+                    now = time.monotonic()
+                    wait_s = min(max(machine.quiet_in(), self._next_save - now), latest - now)
+                    if wait_s <= 0:
+                        break
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
                 self._is_saved = True
@@ -554,6 +566,7 @@ class Layers:
                 except MinicombError:  # The save before is still there, and the next commit tries again.
                     self._is_saved = False
                     return
+                self._next_save = time.monotonic() + SAVE_PAUSE * seconds
                 older, self._saved = self._saved, saved
                 self._on_saved(saved, commits, seconds)
                 await in_thread(self._home.forget, commits)
@@ -715,7 +728,9 @@ class Layers:
 
     async def _bring(self, machine: _Machine, at: CommitId, files: Iterable[File]) -> None:
         """Bring the contents of files of a commit here, if they are not here yet."""
-        missing = {file.hash: file for file in files if file.link is None and not self._content(file).exists()}
+        wanted = {file.hash: file for file in files if file.link is None}
+        here = await in_thread(lambda: {hash for hash, file in wanted.items() if self._content(file).exists()})
+        missing = {hash: file for hash, file in wanted.items() if hash not in here}
         places = {hash: (at, file.name) for hash, file in missing.items()}
 
         async def in_the_answer() -> None:
@@ -925,11 +940,10 @@ class _Machine:
         """Asking again is always fine."""
         with self._in_use():
             result = await self.sandbox.exec(HELPER, stdin=_request(do, arguments), timeout_s=ASK_LIMIT_S)
-        hash, _, text = result.stdout.partition(" ")
-        if _hash(text) != hash:
+        if result.exit_code:  # Something killed the helper.
             said = result.stderr.strip()[-1000:]
-            raise TransientError(f"the machine gave no whole answer to `{do}`, exit code {result.exit_code}: {said}")
-        answer = json.loads(text)
+            raise TransientError(f"the machine did not finish `{do}`, exit code {result.exit_code}: {said}")
+        answer = json.loads(result.stdout)
         match answer.get("problem"):
             case None:
                 return answer
@@ -978,11 +992,7 @@ def _unfit(problem: str) -> SettingsError:
 def _request(do: str, arguments: Mapping[str, Any]) -> str:
     """In ASCII, so names that are no text arrive as they are."""
     text = json.dumps({"do": do, **arguments})
-    return f"{len(text)} {_hash(text)}\n{text}"
-
-
-def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode(errors="replace")).hexdigest()
+    return f"{len(text)}\n{text}"
 
 
 def _entry(file: File | None) -> list[Any] | None:
