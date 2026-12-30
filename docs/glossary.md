@@ -26,7 +26,7 @@ Code that judges a [workspace](#workspace) and yields each [problem](#problem) i
 
 ## Commit
 
-The files of an [item](#item) at one moment, under an ID. It never changes ([history](dev/history.md)). A pipeline's author meets it as a [version](#version). **Not** a commit in Git.
+What a [version](#version) is called inside minicomb. **Not** a commit in Git.
 
 ## Core suite
 
@@ -58,7 +58,7 @@ Said of an [item](#item) stopped by an [error](#problem): a bug, a wrong setting
 
 ## Fork
 
-A [workspace](#workspace) of its own that a pipeline makes with `fork`, for example to try something several times. Nothing in it reaches the first one unless the pipeline copies it ([forks](pipelines.md#versions-and-forks)).
+A [workspace](#workspace) of its own that a pipeline makes with `fork`, for example to try something several times ([forks](pipelines.md#versions-and-forks)).
 
 ## Harness
 
@@ -66,7 +66,7 @@ The program that lets a [model](#model) work in a [sandbox](#sandbox), such as C
 
 ## History
 
-All [commits](#commit) of an [item](#item). Resuming a run, going back to a [version](#version) and showing what happened all read it ([history](dev/history.md)).
+All [commits](#commit) of an [item](#item) ([history](dev/history.md)).
 
 ## Item
 
@@ -78,11 +78,11 @@ The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric). **Not** a [r
 
 ## Land
 
-What the changes of a finished call do when they become part of the [workspace](#workspace) that the call was given.
+How what a finished call `writes` becomes part of the [workspace](#workspace) that it was given.
 
 ## Line
 
-Where one call works: [commits](#commit) one after the other, which [land](#land) together when the call has finished.
+The [commits](#commit) of one call, which [land](#land) together when it has finished.
 
 ## Live test
 
@@ -98,7 +98,7 @@ A call of `agent.work`: the [agent](#agent) takes [turns](#turn) until the [chec
 
 ## Machine
 
-The [sandbox](#sandbox) that holds the [history](#history) of an [item](#item), and in which its agents work, each in a [view](#view) of its own. With a [sandbox provider](#sandbox-provider) that cannot do this, such as Docker, each view is a sandbox, and the history is in the [record](#record).
+The one [sandbox](#sandbox) that an [item](#item) has at Modal or Sail, with its [history](#history) and a [view](#view) for each agent. With Docker, each view is a sandbox, and the history is in the [record](#record).
 
 ## Model
 
@@ -110,7 +110,7 @@ What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attemp
 
 ## Pattern
 
-What says which files a call `sees` or `writes`: a name of a file or a folder, or one with `*`. With `!` in front, it leaves something out ([workspaces](pipelines.md#workspaces)).
+A name, or one with `*`, that says which files a call `sees` or `writes` ([workspaces](pipelines.md#workspaces)).
 
 ## Pipeline
 
@@ -194,7 +194,7 @@ A finished call kept in the [record](#record). Resuming reuses it if nothing it 
 
 ## Scratch
 
-Files that a [step](#step) or its agents make and that the step does not `write`. They end with it ([steps](pipelines.md#steps)).
+Files of a [step](#step) that it does not `write`, and that end with it ([steps](pipelines.md#steps)).
 
 ## Session
 
@@ -254,11 +254,11 @@ A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes f
 
 ## Version
 
-A [workspace](#workspace) as it was at one moment: what `ws.version` gives, and what a [rejection](#rejected) of a [loop](#loop) carries. It can be read, compared and copied from, and never changes ([versions](pipelines.md#versions-and-forks)). `minicomb fetch` [brings its files here](record.md#getting-the-files-of-a-version).
+A [workspace](#workspace) as it was at one moment. It never changes, a pipeline can [read it and copy from it](pipelines.md#versions-and-forks), and `minicomb fetch` [brings its files here](record.md#every-version-of-the-files).
 
 ## View
 
-A [commit](#commit) as one agent or command finds it: only what it `sees`, and all of it its own to change. What it `writes` becomes the next commit.
+A [version](#version) as one agent or command finds it: only what it `sees`, and all of it its own to change.
 
 ## Workspace
 

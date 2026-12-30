@@ -63,7 +63,7 @@ A plain name in `sees` has to exist when an agent starts, and one in `writes` wh
 
 ## Steps
 
-What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. So a workspace never holds half a step's work.
+What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does.
 
 Other files that the step or its agents make are scratch, and end with it. If your own code changes a file outside `writes` that was there before, that is an error. A step without `writes` has no scratch: all its files reach the workspace.
 
@@ -95,7 +95,7 @@ except Reject as rejection:
     await ws.copy("notes", of=rejection.version)
 ```
 
-A program that the agent starts, such as a server, ends with its turn. A turn that breaks off uses up no attempt, whether a service failed or a command of the agent killed the program that runs it, and the agent goes on from there. If its sandbox is gone, it goes on from the end of the turn before.
+A program that the agent starts, such as a server, ends with its turn. A turn that breaks off, because a service failed or a command of the agent killed its own program, uses up no attempt, and the agent goes on from there.
 
 `check_first=True` skips the agent if the files already pass. `patience=2` gives up after two attempts in a row with the same problems. `reading={"corpus": Path("corpus")}` puts a folder of your computer beside the workspace, at `/reading/corpus`, and tells the agent.
 
@@ -122,7 +122,7 @@ await gather(translate(ws, "German"), translate(ws, "French"))
 
 Two calls of one step write the same files, so they need a fork each too, or a subfolder each, as in `build(ws.at("apps/1"))`.
 
-Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. A check that asks for a file that is there, without saying that it sees it, raises an error.
+Say what each call `sees`, and its checks too, as in `@check(sees="answers/")`. When a run is [resumed](record.md#resuming), a finished call is reused only if nothing that it sees has changed, and without `sees` that includes the work of the others. With `sees`, a check that asks for another file that is there raises an error.
 
 ## Versions and forks
 
@@ -176,7 +176,7 @@ async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
     result = await sandbox.exec("make -C /site", timeout_s=300)
 ```
 
-A server that you start there in the background may be gone after a command that took too long. A Dockerfile that does not build raises `FileProblem` with the end of the log. If `exec` breaks off, a check runs again as a whole, and in a step the item fails, because the command may have done half its work.
+A Dockerfile that does not build raises `FileProblem` with the end of the log. If `exec` breaks off, a check runs again as a whole, and in a step the item fails, because the command may have done half its work.
 
 ## Rubrics
 

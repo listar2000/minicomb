@@ -53,7 +53,7 @@ class Copies:
         on_machine: Callable[[str, bool], None],
         on_start: Callable[[str | None], AbstractContextManager[None]],
         on_saved: Callable[[str, Sequence[CommitId], float], None],
-        on_lost: Callable[[], None],
+        on_lost: Callable[[str], None],
     ) -> None:
         self.commits = PlainCommits(folder, secrets)
         self.repeat = repeat
@@ -143,10 +143,10 @@ class Copies:
         """Await something about a sandbox that may be repeated. If that does not help, the sandbox is lost."""
         try:
             return await self.repeat(operation)
-        except TransientError:
+        except TransientError as error:
             if not self.is_lost and not self._closed.is_set():
                 self.is_lost = True
-                self._on_lost()
+                self._on_lost(str(error))
         return await self._wait_for_the_end()
 
     async def stop(self, view: _View, sandbox: Sandbox) -> None:

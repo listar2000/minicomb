@@ -38,7 +38,7 @@ class FakeMachine:
         folder: Path,
         saved: str | None,
         on_saved: Callable[[str, Sequence[CommitId], float], None],
-        on_lost: Callable[[], None],
+        on_lost: Callable[[str], None],
         **others: Any,
     ) -> None:
         self._copies = copies.Copies(folder=folder, saved=None, on_saved=_ignore, on_lost=self.lose, **others)
@@ -57,14 +57,14 @@ class FakeMachine:
         self._saving: asyncio.Task[None] | None = None
         self._lost, self._closed = asyncio.Event(), asyncio.Event()
 
-    def lose(self) -> None:
+    def lose(self, why: str = "it ended") -> None:
         """End the machine without a warning."""
         if self._lost.is_set() or self._closed.is_set():
             return
         self._lost.set()
         if self._saving:
             self._saving.cancel()
-        self._on_lost()
+        self._on_lost(why)
 
     # What the engine calls
 

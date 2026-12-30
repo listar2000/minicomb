@@ -16,7 +16,7 @@ from minicomb.cli import main
 from minicomb.cli.run_page import live_page
 from minicomb.engine.record import Command, open_record
 from minicomb.harbor import solve
-from tests.support.fakes import FakeTrialRunner
+from tests.support.fakes import FakeSandboxProvider, FakeTrialRunner
 from tests.support.world import score
 
 ROOT = Path(__file__).parents[2]
@@ -145,8 +145,13 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
         on_ended(1)
         return await run_trials(self, *arguments, **named)
 
-    run_trials = FakeTrialRunner.run
+    async def create_and_tell(self, spec):
+        seen["sandbox"] = show()
+        return await create(self, spec)
+
+    run_trials, create = FakeTrialRunner.run, FakeSandboxProvider.create
     monkeypatch.setattr(FakeTrialRunner, "run", run_and_tell)
+    monkeypatch.setattr(FakeSandboxProvider, "create", create_and_tell)
     for agent in ("writer", "painter", "solver"):
         world.agent(agent, looks(agent))
     world.llm("editor", looks("editor"))
@@ -161,6 +166,7 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
 
     await world.run(pipeline, {"heron": {}}, command=command)
     (writing,), (asking,), (waiting,) = (seen[name]["items"] for name in ("writer", "editor", "trial"))
+    assert (seen["sandbox"]["items"][0]["starts_a_sandbox"], writing["starts_a_sandbox"]) == (True, False)
     assert (seen["writer"]["status"], seen["writer"]["ended_at"], seen["trial"]["resume"]) == ("running", None, None)
     assert writing["at"] == {"step": "pipeline", "agent": "writer", "attempt": 1, "attempts": 2}
     assert asking["at"] == {"step": "pipeline", "agent": "editor", "attempt": None, "attempts": None}
