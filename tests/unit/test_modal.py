@@ -54,16 +54,16 @@ class LocalSandbox:
         """What Modal raises after the first output."""
 
     async def _exec(self, *command: str, workdir: str | None = None, env: Any = None, **_: Any) -> Any:
+        group = Path(command[-1])
+        if KILL in command and group.exists():
+            with suppress(FileNotFoundError, ProcessLookupError):
+                os.killpg(os.getpgid(int((group / "cgroup.procs").read_text())), signal.SIGKILL)
+            shutil.rmtree(group)
         pipe = asyncio.subprocess.PIPE
         environment = {**os.environ, "PATH": f"{self._path}:{os.environ['PATH']}", **(env or {})}
         process = await asyncio.create_subprocess_exec(
             *command, cwd=workdir, env=environment, stdin=pipe, stdout=pipe, stderr=pipe, start_new_session=True
         )
-        if KILL in command:
-            await process.wait()
-            if (Path(command[-1]) / "cgroup.kill").exists():
-                with suppress(ProcessLookupError):
-                    os.killpg(int((Path(command[-1]) / "cgroup.procs").read_text()), signal.SIGKILL)
         stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
         assert stdin and stdout and stderr
 

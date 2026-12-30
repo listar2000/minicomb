@@ -271,6 +271,34 @@ async def test_two_views_share_the_processors_equally(view):
     assert 0.7 < int(one.stdout) / int(two.stdout) < 1.4
 
 
+async def test_a_call_that_comes_after_the_end_of_a_history_does_nothing(maker, tmp_path):
+    """The next history may use the same folder already, and nobody would stop a machine that starts now."""
+    record = tmp_path / "record"
+    history = await maker.make(record)
+    at = await history.begin(None, new_id())
+    await history.close()
+    before = [*record.rglob("*")]
+    for call in history.begin(record, new_id()), history.open(at, ViewSpec()):
+        with pytest.raises(asyncio.CancelledError):
+            await call
+    assert not history.machine and [*record.rglob("*")] == before
+
+
+async def test_a_privileged_view_can_do_what_docker_needs(view):
+    """And its box ends as any other. That Docker itself runs in one, only a real machine shows."""
+    here = "mount -t tmpfs none /mnt && mkdir /sys/fs/cgroup/a && echo 1000000 > /sys/fs/cgroup/a/memory.max; echo $?; "
+    around = "df --output=target /var/lib/docker | tail -1; sysctl -qw net.ipv4.ip_forward=1 && echo set"
+    free = await view.history.open((await view.commit(new_id())).commit, ViewSpec(privileged=True))
+    for _ in range(2):
+        assert (await free.exec(here + around)).stdout.split() == ["0", "/var/lib/docker", "set"]
+        await free.exec("mkdir /run/docker && touch /run/docker.pid; echo kept > /var/lib/docker/image; sleep 1000 &")
+        await free.commit(new_id())
+    assert (await free.exec("ls -d /mnt/* /run/docker*; cat /var/lib/docker/image")).stdout == "kept\n"
+    assert (await view.exec(here + around)).stdout.split() == ["32"]
+    await free.close()
+    assert not Path(f"/sys/fs/cgroup/mc/{free.id}").exists()
+
+
 async def test_a_program_may_open_as_many_files_as_in_docker(view):
     assert (await view.exec("ulimit -Sn; ulimit -Hn")).stdout.split() == ["1048576", "1048576"]
 
@@ -313,6 +341,28 @@ async def test_a_save_waits_until_nothing_is_asked_of_the_machine_but_not_for_ev
     monkeypatch.setattr(layers, "MOST_UNSAVED_S", 0.5)
     await ask_for(3)
     assert len(saves) == 2
+
+
+async def test_saves_take_at_most_a_tenth_of_the_time(view, monkeypatch):
+    sandbox, saves = view.history.machine, []
+    save = sandbox.save
+
+    async def slow(*given: Any) -> str:
+        began = time.monotonic()
+        await asyncio.sleep(0.05)
+        saved = await save(*given)
+        saves.append((began, time.monotonic()))
+        return saved
+
+    await asyncio.sleep(1)  # The first save is over.
+    monkeypatch.setattr(sandbox, "save", slow)
+    monkeypatch.setattr(layers, "SAVE_PAUSE", 9)
+    until = time.monotonic() + 4
+    while time.monotonic() < until or len(saves) < 2:
+        await view.exec("echo $RANDOM$RANDOM > a")
+        await view.commit(new_id())
+    for (began, ended), (again, _) in itertools.pairwise(saves):
+        assert again - ended >= 8.9 * (ended - began)
 
 
 async def test_a_save_and_a_copy_wait_for_each_other(view, monkeypatch, tmp_path):

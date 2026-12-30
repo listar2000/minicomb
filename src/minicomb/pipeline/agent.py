@@ -42,7 +42,7 @@ from minicomb.engine.waiting import to_the_end
 from minicomb.errors import FileProblem, MinicombError, Reject, TransientError
 from minicomb.patterns import Patterns, checked, leads_to, names_in, within
 from minicomb.pipeline.checks import Checks, Report, mismatches, require_checks, run_checks, seen_by, written_by
-from minicomb.pipeline.harness import HarnessChat, TimeIsUp
+from minicomb.pipeline.harness import HarnessChat, ProgramKilled, TimeIsUp
 from minicomb.pipeline.sandbox import version_of
 from minicomb.protocols import READING, WORKSPACE, CompletionRequest, Message, TurnEvent, Usage
 from minicomb.settings import AgentSettings, LLMSettings
@@ -51,6 +51,11 @@ from minicomb.workspace import Version, Workspace, awaited, strict_json
 _BROKE_OFF = """\
 Your last turn broke off because a service failed, and you do not remember it. The files are as it left them, so look \
 at them first, and go on from there. It was the answer to this message:"""
+
+_KILLED = """\
+Your last turn broke off because the program that you run in was killed, and you do not remember that turn. One of \
+your commands did it, or they took all the memory. Stop only programs that you started, by their number. The files are \
+as you left them, so look at them first, and go on from there. The turn was the answer to this message:"""
 
 _PROBLEMS = f"{READING}/problems.md"
 """Where an agent finds the problems that are too long for a message."""
@@ -313,18 +318,21 @@ class _OpenAgent:
         """Take one turn on the workspace as it is now, and leave there what is kept of it. The message ends with what
         checks `found`.
 
-        When a service breaks the turn off, the next try goes on with the files that it left."""
+        When something breaks the turn off, the next try goes on with the files that it left."""
         mine = agent_settings(self.name)
         broken: list[Committed] = []
+        killed = False
 
         async def turn() -> _Reply:
+            nonlocal killed
             try:
                 told = await self._whole(message, schema, found, view)
-                if any(done.changed.count for done in broken):
+                if killed or any(done.changed.count for done in broken):
                     in_vain = _in_vain(_after(broken), self._writes, self._not_kept)
-                    told = "\n\n".join(filter(None, [_BROKE_OFF, told, in_vain]))
+                    told = "\n\n".join(filter(None, [_KILLED if killed else _BROKE_OFF, told, in_vain]))
                 return await self._try(told, view, mine, shown)
-            except TransientError:
+            except TransientError as error:
+                killed = killed or isinstance(error, ProgramKilled)
                 broken.append(await view.pause())
                 raise
 
@@ -360,6 +368,7 @@ class _OpenAgent:
             sandbox=mine.sandbox,
             reading=self._reading,
             env=variables_for(mine),
+            privileged=mine.privileged,
         )
         return self._view
 
