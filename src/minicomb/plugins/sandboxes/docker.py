@@ -252,6 +252,10 @@ class DockerSandbox:
     async def save(self, folder: str, keep_s: float) -> str:
         raise MinicombError("docker cannot save a sandbox")
 
+    async def restart(self) -> None:
+        # To the end, because a container that is stopped and not started again would look like one that has ended.
+        await self._check(await _to_the_end(_docker("restart", "-t", "0", self._name)))
+
     async def stop(self) -> None:
         await _to_the_end(self._remove())
 
