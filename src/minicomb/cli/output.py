@@ -291,7 +291,7 @@ def describe_part(record: Record, state: RunState, id: str, parts: Sequence[Part
     facts = [("started", when(part.started_at))]
     facts += [(name, f"{path_here(path)}{'/' if path.is_dir() else ''}") for name, path in kept]
     below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
-    if part.attempt and part.call and part.ended_at and "files" not in dict(kept):  # v0.1.0 did not name the call.
+    if part.attempt and part.ended_at and "files" not in dict(kept):
         below.append(Text("The record has no files of this attempt, only of the last one whose turn ended.", "dim"))
     return [Text(), *part_page(state.items[id], part, time.time(), width), *below]
 

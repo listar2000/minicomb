@@ -450,6 +450,7 @@ def events_of(*happened: tuple[Any, ...]) -> list[Event]:
 RUN = ("run_started", {"pipeline": "pipe", "items": ["a"], "only": []})
 ATTEMPT = {"attempts": 3, "agent": "writer"}
 BEGUN = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 1, **ATTEMPT})]
+TURN = ("turn_started", {"agent": "writer", "model": "some/model"})
 
 
 @pytest.mark.parametrize("died", [False, True])
@@ -472,12 +473,6 @@ def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on(died)
     assert "passed" in page[5]
 
 
-def test_every_turn_of_an_item_that_ended_has_ended_also_in_a_record_of_v0_1_0():
-    turns = [("turn_started", {"agent": agent}) for agent in ("editor", "critic")]
-    events = events_of(RUN, *BEGUN[:2], *turns, ("item_ended", {"status": "done", "reason": None}))
-    assert [part.ended_at for part in History("a", events).parts] == [6, 6]
-
-
 def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_did_last():
     problems = {"passed": False, "problems": ["The page is too short. " * 9], "results": []}
     loop = [
@@ -486,7 +481,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
         for each in (("checks_ended", problems), ("attempt_started", {"attempt": n, **ATTEMPT}))
     ]
     work = [("tool", {"text": f"bash: ls {n}"}) for n in range(50)]
-    events = events_of(RUN, *BEGUN, *loop, ("turn_started", {"agent": "writer"}), *work)
+    events = events_of(RUN, *BEGUN, *loop, TURN, *work)
     item = fold(events).items["a"]
 
     for width, height in ((40, 14), (100, 24), (200, 60)):
@@ -498,7 +493,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
 
 
 def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
-    events = events_of(RUN, *BEGUN, ("turn_started", {"agent": "writer"}))
+    events = events_of(RUN, *BEGUN, TURN)
     item, parts = fold(events).items["a"], History("a", events).parts
     assert "quiet for" not in "\n".join(plain(live_item_page(item, parts, 200, 80, 24)).splitlines())
     assert "quiet for 16:35" in "\n".join(plain(live_item_page(item, parts, 1000, 80, 24)).splitlines())
@@ -516,16 +511,16 @@ def test_the_page_of_an_item_that_runs_says_how_long_it_has_been_quiet():
     ],
 )
 def test_while_an_item_runs_its_page_leaves_out_only_an_answer_in_json(text, shown):
-    events = events_of(RUN, *BEGUN, ("turn_started", {"agent": "writer"}), ("text", {"text": text}))
+    events = events_of(RUN, *BEGUN, TURN, ("text", {"text": text}))
     page = live_item_page(fold(events).items["a"], History("a", events).parts, 0, 80, 24)
     assert page[-1].plain.endswith(f"   {shown}")
 
 
 def test_the_page_of_an_item_that_runs_keeps_what_the_agent_before_did_while_there_is_room():
-    turns = [("turn_started", {"agent": "writer"}), ("tool", {"text": "bash: ls"}), ("text", {"text": "It is done."})]
+    turns = [TURN, ("tool", {"text": "bash: ls"}), ("text", {"text": "It is done."})]
     turns += [
         ("turn_ended", {"agent": "writer", "error": None}),
-        ("turn_started", {"agent": "judge"}),
+        ("turn_started", {"agent": "judge", "model": "some/model"}),
         ("tool", {"text": "read: a.md"}),
     ]
     events = events_of(RUN, *BEGUN, *turns)

@@ -60,8 +60,7 @@ class Event:
 type _Call = tuple[str | None, str | None]
 """A step, and a call in it or None for what happens outside of any call. Both are named as in an event."""
 type _Turn = tuple[str | None, str | None, int | None]
-"""A step, a call in it and a turn in that. The events of v0.1.0 name only the step, so there it does one thing at a
-time."""
+"""A step, a call in it or None as above, and a turn in that."""
 
 
 @dataclass(frozen=True)

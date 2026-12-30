@@ -83,7 +83,7 @@ class Record:
     @property
     def command(self) -> Command | None:
         """What started its last run, or None if that was not the command line."""
-        told = json.loads((self.path / "run.json").read_bytes()).get("command")
+        told = json.loads((self.path / "run.json").read_bytes())["command"]
         return Command(told["folder"], tuple(told["arguments"])) if told else None
 
     @property
@@ -225,7 +225,7 @@ class SavedCall:
             self.outcome,
             self.files,
             tuple(self.problems),
-            tuple(map(_message, messages)),
+            tuple(Message(**message) for message in messages),
             tuple(sorted(self.folder.glob("sessions/*"), key=_number)),
         )
 
@@ -552,10 +552,6 @@ def _write_json(path: Path, value: Any) -> None:
     new = path.with_name(f".new-{path.name}")
     new.write_bytes(_to_bytes(value))
     new.replace(path)
-
-
-def _message(told: dict[str, Any]) -> Message:
-    return Message(told["role"], told["text"])  # A record from an earlier version has more fields.
 
 
 def _class_name(value: object) -> str:
