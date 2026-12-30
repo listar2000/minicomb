@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -38,8 +39,10 @@ def is_ready() -> bool:
         return False
     if os.geteuid():
         raise RuntimeError("MINICOMB_THROWAWAY=1 needs root")
-    if not Path("/usr/local/lib/minicomb/crun").exists():
-        subprocess.run(["bash", "-c", layers.SETUP], check=True)
+    with Path("/run/minicomb-tests").open("w") as lock:  # Several runs of pytest may begin at once.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not Path("/usr/local/lib/minicomb/crun").exists():
+            subprocess.run(["bash", "-c", layers.SETUP], check=True)
     return True
 
 
