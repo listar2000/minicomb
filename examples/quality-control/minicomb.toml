@@ -1,0 +1,34 @@
+[run]
+at_once = 4
+
+[sandbox.default]
+use = "sail"
+image = "python:3.12-bookworm"  # with Python, SQLite, Git and jq's work done by scripts
+cpus = 2
+memory_mb = 4096
+
+[agent.default]  # the maker of probes, and the helper
+model = "vercel:openai/gpt-6.2-sol"
+
+[agent.judge]  # of another family than the maker
+model = "vercel:google/gemini-4-neon"
+
+[agent.second_judge]
+model = "vercel:openai/gpt-6.2-sol"
+
+[llm.editor]
+model = "vercel:openai/gpt-6.2-sol"
+
+[agent.solver]  # tries a task from which something is taken away
+service = "harbor"
+harness = "pi"
+model = "vercel:deepseek/deepseek-v4.1-flash-1214"
+reply_timeout_s = 1800
+options = { version = "1.11.0", model_api = "openai-completions", reasoning_effort = "high", context_window = 1048576, max_output_tokens = 131072 }
+
+[service.harbor]
+pass_env = ["SAIL_API_KEY", "AI_GATEWAY_API_KEY"]  # the second for tasks that a model grades
+
+[service.harbor.options]
+environment = { type = "sail" }
+retry = { max_retries = 2, min_wait_sec = 10 }
