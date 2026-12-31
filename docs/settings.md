@@ -97,7 +97,7 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 - **A service:** its options lack one that it needs or have one that it does not know, a key that it needs is not in `pass_env`, or the service itself refuses them.
 - **An agent that a service runs:** the pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or Docker Compose does not work.
 
-What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-path---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
+What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-path). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
 
 ## Solvers
 

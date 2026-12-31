@@ -12,7 +12,7 @@ import pytest
 from minicomb import step
 from minicomb.engine import runner
 from minicomb.engine.events import RunState, fold
-from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_items, open_record
+from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_run
 from minicomb.engine.runner import How, resume
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import SettingsError
@@ -41,7 +41,7 @@ async def test_a_command_stops_a_machine_that_an_ended_item_left_before_it_start
     add_event(world.out, "machine_runs", id="left", use="tests.support.fakes:FakeSandboxProvider", options={})
     monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
     assert await world.run_one(pipeline, redo=["pipeline"] if redo else []) == before
-    assert open_record(world.out).state().machines == {}
+    assert Record(world.out).state().machines == {}
     assert happened == ["started", "stopped left", *(["started"] if redo else [])]
 
 
@@ -56,7 +56,7 @@ async def test_an_item_that_another_command_takes_meanwhile_is_left_alone(world,
 
     assert (await world.run(pipeline, {"a": {}, "b": {}}, on_event=take)).keys() == {"a"}
     assert world.state.items.keys() == {"a"}
-    assert "item_started" not in [event.kind for event in open_record(world.out).events("b")]
+    assert "item_started" not in [event.kind for event in Record(world.out).events("b")]
 
 
 @pytest.mark.parametrize("left", [True, False])
@@ -122,15 +122,15 @@ async def test_what_another_command_did_since_someone_looked_is_neither_paid_aga
 
     def look(event):
         if event.kind == "step_started":
-            seen.append(open_record(world.out).state())
+            seen.append(Record(world.out).state())
 
     if since == "it was done":
-        seen.append(open_record(world.out).state())
+        seen.append(Record(world.out).state())
     await redo("new", on_event=look)
     with pytest.raises(SettingsError, match="in use by another command"):
         await redo("old", seen=seen[0])
     assert ran == ["old", "new"]
-    assert json.loads((world.out / "items/item/item.json").read_text())["settings"]["pipeline"] == {"tone": "new"}
+    assert json.loads((world.out / "item/item.json").read_text())["settings"]["pipeline"] == {"tone": "new"}
 
 
 async def test_an_item_that_someone_keeps_locked_does_not_hold_up_the_others(world, monkeypatch):
@@ -159,13 +159,13 @@ def test_only_what_a_killed_command_left_is_removed(tmp_path):
 
 async def test_an_item_goes_on_when_a_new_command_takes_it_during_a_look(world, monkeypatch):
     await world.run_one(pipeline)
-    reader, other = open_record(world.out).follow("item"), RecordWriter(world.out, Secrets([]), RunState())
+    reader, other = Record(world.out).follow("item"), RecordWriter(world.out, Secrets([]), RunState())
     look = _Place.read
 
     def take_first(*arguments, **named):
         other.begin()
         add_event(world.out, "item_queued", **queued("item", pipeline="pipeline", by=other.id)[0].data)
-        named["end"] = (world.out / "items/item/events.jsonl").stat().st_size
+        named["end"] = (world.out / "item/events.jsonl").stat().st_size
         return look(*arguments, **named)
 
     with monkeypatch.context() as patch:
@@ -178,7 +178,7 @@ async def test_an_item_goes_on_when_a_new_command_takes_it_during_a_look(world, 
 
 
 async def killed_before_its_end(world):
-    path = world.out / "items/item/events.jsonl"
+    path = world.out / "item/events.jsonl"
     path.write_text("".join(line for line in path.open() if '"item_ended"' not in line))
 
 
@@ -187,7 +187,7 @@ async def killed_after_it_was_asked_for_again(world):
 
 
 async def without_its_outcome(world):
-    path = world.out / "items/item/item.json"
+    path = world.out / "item/item.json"
     path.write_text(json.dumps({name: told for name, told in json.loads(path.read_text()).items() if name in ASKED}))
 
 
@@ -205,7 +205,7 @@ async def cancelled_while_its_end_is_written(world):
     run.uncancel()
 
 
-ASKED = ("format", "version", "pipeline", "command", "settings", "input", "output")
+ASKED = ("format", "version", "pipeline", "command", "settings", "name", "run", "input", "output")
 ITEMS = {"item": {}, "other": {}}
 
 
@@ -225,7 +225,7 @@ async def test_after_any_interruption_the_files_of_an_item_say_what_its_events_d
 
     def look(event):
         if event.kind == "items_chosen":
-            record = open_record(world.out)
+            record = Record(world.out)
             status = record.state().items["item"].status
             seen.append((world.outcomes().get("item"), status, "output" in record.folders("item")))
 
@@ -240,16 +240,16 @@ async def test_what_was_typed_for_an_item_stays_with_it(world):
     hows = {id: How(pipeline, world.settings, typed[n]) for n, id in enumerate(ITEMS, start=1)}
     await resume(world.out, hows, "item", redo=["pipeline"])
 
-    record = open_record(world.out)
+    record = Record(world.out)
     assert [record.command(id) for id in ITEMS] == [typed[1], typed[0]]
-    assert json.loads((world.out / "items/other/item.json").read_text())["input"] == {"folder": f"{world.items}/other"}
+    assert json.loads((world.out / "other/item.json").read_text())["input"] == {"folder": f"{world.items}/other"}
 
 
 def test_whoever_follows_several_items_gets_each_event_once_and_those_of_an_item_in_their_order(tmp_path):
     reader = Record(tmp_path).follow()
 
     def write(id: str, *events: tuple[str, float], rest: str = "") -> None:
-        path = tmp_path / "items" / id / "events.jsonl"
+        path = tmp_path / id / "events.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.with_name("item.json").write_text(json.dumps({"format": FORMAT}))
         with path.open("a") as file:
@@ -273,12 +273,12 @@ def test_whoever_follows_several_items_gets_each_event_once_and_those_of_an_item
 @pytest.mark.parametrize("clock", [0, -100])
 async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_in_it(world, clock):
     await world.run_one(pipeline)
-    path = world.out / "items/item/events.jsonl"
+    path = world.out / "item/events.jsonl"
     *lines, last = map(json.loads, path.read_text().splitlines()[:4])
     latest = last["at"] if clock == 0 else lines[-1]["at"]  # So it never ends before something in it began.
     last["at"] += clock
     path.write_text("\n".join([*map(json.dumps, [*lines, last]), '{"kind": "te']))
-    reader = open_record(world.out).follow()
+    reader = Record(world.out).follow()
 
     died = reader.look()[-1]
     assert (died.kind, died.data, died.at) == ("item_stopped", {"how": "died"}, latest)
@@ -286,13 +286,13 @@ async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_
 
     await world.run_one(pipeline)
     assert [event.kind for event in reader.look()][:2] == ["item_queued", "item_started"]
-    assert open_record(world.out).events().count(died) == 1
-    told = json.loads((world.out / "items/item/item.json").read_text())
+    assert Record(world.out).events().count(died) == 1
+    told = json.loads((world.out / "item/item.json").read_text())
     assert told["ran"][0]["to"] == round(died.at, 6)
 
 
 def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
-    path = tmp_path / "items/a/events.jsonl"
+    path = tmp_path / "a/events.jsonl"
     path.parent.mkdir(parents=True)
     path.write_text("")
     path.with_name("item.json").write_text(json.dumps({"format": FORMAT}))
@@ -314,14 +314,14 @@ async def test_an_item_that_another_command_finished_while_its_run_starts_is_not
         ran.append(await ws.read("id"))
 
     @contextmanager
-    def and_another_command(out):
-        with new_items(out) as new:
-            yield new
+    def and_another_command(records, count):
+        with new_run(records, count) as made:
+            yield made
         with ThreadPoolExecutor() as threads:
             hows = {"b": How(pipeline, world.settings)}
-            threads.submit(asyncio.run, resume(out, hows, "b")).result()
+            threads.submit(asyncio.run, resume(world.out, hows, "b")).result()
 
-    monkeypatch.setattr(runner, "new_items", and_another_command)
+    monkeypatch.setattr(runner, "new_run", and_another_command)
     await world.run(pipeline, {id: {"id": id} for id in ("a", "b")})
     assert (ran, world.state.items.keys()) == (["b", "a"], {"a"})
 
@@ -342,4 +342,4 @@ async def test_a_redo_that_is_killed_before_it_starts_keeps_what_was_asked_for(w
         else:
             patch.setattr(ItemWriter, "clear", killed)
         await resume(world.out, {"a": how}, redo=["pipeline"])
-    assert "pipeline.amount=1" in (world.out / "items/a/item.json").read_text()
+    assert "pipeline.amount=1" in (world.out / "a/item.json").read_text()

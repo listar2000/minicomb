@@ -3,9 +3,9 @@
 For anyone looking into a run, or building on what it saved. [Under the hood](under-the-hood.md#what-survives-a-crash) says what resuming means for how you write a pipeline. This page has the exact rules.
 
 ```text
-runs/june/
+records/runs/brave-silver-otter/      a run
 ├── input.json            the input file, with the paths of the copies below
-└── items/<id>/           an item, with all that belongs to it
+└── happy-winter-horse/   an item, with all that belongs to it
     ├── item.json         its input, pipeline, settings and command, and how it ended: status, reason, problems, value, time, cost
     ├── events.jsonl      every event, one on each line
     ├── input/            a copy of the file or folder that it starts from, if it has one
@@ -17,11 +17,11 @@ runs/june/
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. When no command works in it, you can copy, move or rename the whole record, and resuming still finds the saved calls.
+Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. When no command works in it, you can copy or move all of `records/`, or the folder of a run into the `records/runs/` of another place, and resuming still finds the saved calls. The [name](cli.md#names) of a run or an item is that of its folder.
 
-- **`item.json`** is there before the item starts, with what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name of its folder when you export it, from the input file, or else the ID. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
-- **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i runs/june/input.json --out RECORD` starts a new run from them, also when your files are gone.
-- **`output/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. [`minicomb export`](cli.md#minicomb-export-record-item---to-folder) copies it out of the record. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out. If a pattern with `*` and a slash at its end, such as `*/` or `tasks/*/`, delivers several folders, each of them [stands alone](under-the-hood.md#what-comes-to-your-computer).
+- **`item.json`** is there before the item starts, with its `name`, that of its `run`, and what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name of its folder when you export it: the one from the input file, or else its own name. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
+- **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i records/runs/brave-silver-otter/input.json` starts a new run from them, also when your files are gone.
+- **`output/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. [`minicomb export`](cli.md#minicomb-export-name---to-folder) copies it out of the record. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out. If a pattern with `*` and a slash at its end, such as `*/` or `tasks/*/`, delivers several folders, each of them [stands alone](under-the-hood.md#what-comes-to-your-computer).
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
 - **`services/<name>/`** has a folder for each call of that [service](services.md), such as `call-1/`. If you delete one whose files the call returned, resuming makes the call again. In `harbor/`, each has the `logs` of a `solve`, and in `jobs/` what [Harbor's web page](harbor.md#looking-into-trials) shows.
@@ -38,26 +38,26 @@ What a run has of its own is added up from its items: the cost is their sum, and
 
 ## Every version of the files
 
-Each reply, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show RECORD ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb export --version`](cli.md#minicomb-export-record-item---to-folder) copies all files of one. In Python:
+Each reply, command or step that changes files makes a new [version](glossary.md#version) of the item's files. [`minicomb show ITEM`](cli.md#the-page-of-an-item) lists them, also those that a check turned down, and [`minicomb export --version`](cli.md#minicomb-export-name---to-folder) copies all files of one. In Python:
 
 ```python
 from pathlib import Path
 
 from minicomb.engine.export import export
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 
-record = open_record(Path("runs/june"))
-for version in record.versions("otter"):
+record = Record(Path("records/runs/brave-silver-otter"))
+for version in record.versions("happy-winter-horse"):
     print(version.id, version.by, version.agent, version.files["changed"]["first"])
 
-await export(record, Path("before"), "otter", "b6d0852")  # They are in before/otter/ then.
+await export(record, Path("before"), "happy-winter-horse", "b6d0852")  # They are in before/happy-winter-horse/ then.
 ```
 
 The record always has the names, sizes and hashes of the files of each version. Their contents are on the item's [machine](glossary.md#machine). The [sandbox provider](sandboxes/README.md) saves them in the background, usually seconds after a change, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine. With Docker, the save is [a volume on your computer](sandboxes/docker.md#where-the-files-are).
 
 ## Resuming
 
-`minicomb resume RECORD` goes on with a run, and `minicomb resume RECORD ITEM` with one item. An item that is done or rejected stays as it is, also when you have changed the pipeline or the settings. The others start again, from the copy of their input in the record, and reuse their saved calls. Each keeps what `--set` changed for it. [The command line](cli.md#minicomb-resume-record-item) says where the pipeline and the settings are read from.
+`minicomb resume` goes on with the run that was started last, and `minicomb resume NAME` with another run or with one item. An item that is done or rejected stays as it is, also when you have changed the pipeline or the settings. The others start again, from the copy of their input in the record, and reuse their saved calls. Each keeps what `--set` changed for it. [The command line](cli.md#minicomb-resume-name) says where the pipeline and the settings are read from.
 
 These calls are saved when they finish: `agent.work`, `verify`, `solve`, a [service](services.md), a `ws.run` that ended with exit code 0, and any step that calls none of the first four and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again when the item goes on.
 
@@ -87,7 +87,7 @@ If a machine is lost during the run, its item starts again from the last save at
 
 A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew. When that is because 30 days are over, `resume` says before it starts how many these are.
 
-A run that is killed cannot stop its sandboxes. `show` lists them, and `minicomb resume RECORD` stops them, also those of items that it does not go on with. Before an item starts again, its old sandbox is stopped. Without that, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
+A run that is killed cannot stop its sandboxes. `show` lists them, and `minicomb resume` stops them, also those of items that it does not go on with. Before an item starts again, its old sandbox is stopped. Without that, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
 
 ### Sessions that go on
 

@@ -1,7 +1,7 @@
 """The record: the folder that holds everything a run did. See docs/record.md.
 
-`open_record` reads one, also while commands write into it. `new_items` and `make_item` begin one, and `RecordWriter` is
-for `runner` and `context`. Whoever writes into the folder of an item has the lock on its events, so that several
+`Record` reads one, also while commands write into it. `new_run` and `make_item` begin one, and `RecordWriter` is for
+`runner` and `context`. Whoever writes into the folder of an item has the lock on its events, so that several
 commands can work in one record. What is written is either there as a whole or not at all, because it gets its name
 last. A name that starts with a dot is unfinished work or waste.
 """
@@ -14,7 +14,6 @@ import itertools
 import json
 import os
 import re
-import shlex
 import shutil
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -29,15 +28,16 @@ from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.home import aside
 from minicomb.engine.inputs import Entry, input_file, is_name
 from minicomb.engine.kept import Kept
+from minicomb.engine.names import INPUT_FILE, RUNS, new_names, to_paste
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import MinicombError, SettingsError, instead, nearest
+from minicomb.errors import MinicombError, SettingsError, instead
 from minicomb.folders import copy_folder
 from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 11
+FORMAT = 12
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -59,11 +59,11 @@ class Command:
 @dataclass(frozen=True)
 class Record:
     path: Path
+    """The folder of the run, which `names.find` gives. Its name is that of the run."""
 
     def command(self, id: str) -> Command | None:
         """What was typed to run an item, with what later commands changed for it, or None if that was not the command
         line."""
-        _refuse_old(self.path)
         told = _read_item(self.path, id)["command"]
         return told and Command(told["folder"], told["pipeline"], told["settings"], tuple(told["changes"]))
 
@@ -120,15 +120,15 @@ class Record:
         read the events again."""
         items = (state or self.state(id)).items
         if id not in items:
-            raise MinicombError(f'{self.path} has no item "{id}"; {instead(id, self.ids())}')
+            raise MinicombError(f'{self.path.name} has no item "{id}"; {instead(id, self.ids())}')
         return items[id]
 
     def ids(self) -> list[str]:
-        return sorted(path.parent.name for path in self.path.glob(f"items/*/{_EVENTS}"))
+        return sorted(path.parent.name for path in self.path.glob(f"*/{_EVENTS}"))
 
     def folder(self, id: str) -> Path:
         """The folder of an item, with all that belongs to it."""
-        return self.path / "items" / id
+        return self.path / id
 
     def folders(self, id: str) -> dict[str, Path]:
         """Those folders in the folder of an item that are there, by name: its files that came home, in `OUTPUT`,
@@ -203,8 +203,6 @@ class Follower:
     def look(self) -> list[Event]:
         """What happened since the last look, the events of each item in their order. An item whose process died has an
         `item_stopped`, whether or not that is in the record already."""
-        if not self._places:
-            _refuse_old(self._record.path)
         self.commands = self._record.commands()  # First, for the same reason as the lock in `_look`.
         new = [self._look(id) for id in self._record.ids() if self._only in (None, id)]
         # Not sorted, because a clock can be set back, and the events of an item have to stay in their order.
@@ -233,24 +231,6 @@ class Follower:
             return self._places[id].read(file, path, live=live, end=end)
 
 
-def open_record(path: Path) -> Record:
-    """Raise `MinicombError` when `path` holds no record, naming those in it or beside it."""
-    if is_record(path):
-        return Record(path)
-    if inside := _records_in(path):
-        raise MinicombError(f"{path} is not a record itself; {instead('', inside)}")
-    beside = _records_in(path.parent)
-    others = f"; {instead('', beside)}" if beside else ""
-    raise MinicombError(f"{path} holds no record{nearest(path, map(Path, beside)) or others}")
-
-
-def is_record(path: Path) -> bool:
-    try:
-        return (path / _OLD).is_file() or bool(Record(path).ids())
-    except PermissionError:  # Before Python 3.14, as for a folder of someone else beside it.
-        return False
-
-
 def _read_item(record: Path, id: str) -> dict[str, Any]:
     """What `item.json` says. Raise `SettingsError` if it has another format than this version writes."""
     path = Record(record).folder(id) / _ITEM
@@ -260,26 +240,13 @@ def _read_item(record: Path, id: str) -> dict[str, Any]:
     return told
 
 
-def _refuse_old(record: Path) -> None:
-    """Raise `SettingsError` for a record of a version that wrote one file for the whole run."""
-    path = record / _OLD
-    if path.is_file():
-        told = _from_json(path.read_bytes(), path)
-        # The first two versions did not name themselves, and v0.1.0 wrote no command.
-        raise _other_format(record, told.get("version", "0.1.1" if "command" in told else "0.1.0"))
-
-
 def _other_format(record: Path, by: str) -> SettingsError:
-    told = f"{record} was written by minicomb {by}, and version {version('minicomb')} cannot read it"
+    told = f"{record.name} was written by minicomb {by}, and version {version('minicomb')} cannot read it"
     if ".dev" in by:
         return SettingsError(f"{told}. No release has {by}, so only the commit that wrote it can.")
     source = f"git+https://github.com/listar2000/minicomb@v{by}"
-    show = shlex.join(["uvx", "--from", source, "minicomb", "show", str(record)])
+    show = f"uvx --from {source} {to_paste('show', record, record.name)}"
     return SettingsError(f"{told}. To look at it with the version that wrote it:\n\n  {show}")
-
-
-def _records_in(folder: Path) -> list[str]:
-    return [str(path) for path in sorted(folder.iterdir()) if is_record(path)] if folder.is_dir() else []
 
 
 type KeptSession = tuple[str, Sequence[Mapping[str, Any]]]
@@ -545,17 +512,13 @@ OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", 
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
 _INPUT, _HISTORY, _EVENTS, _ITEM = "input", "history", "events.jsonl", "item.json"
-_ASKED = ("format", "version", "pipeline", "command", "settings", "input", "output")
+_ASKED = ("format", "version", "name", "run", "pipeline", "command", "settings", "input", "output")
 """What `item.json` says of an item before it starts, and after its end too."""
-_UNFINISHED, _INPUT_FILE = ".items", "input.json"
-"""The folder of the items of a new run, until all of them are there, and the input file that would make them again."""
 _RUNNING = ".running-"
 """Begins the name of the file on which a command holds a lock while it goes on. Its ID follows."""
-_OLD = "run.json"
-"""Up to format 8, a record had this file, and one list of events for all items."""
 
 
-def _lock(file: BinaryIO, kind: int) -> bool:
+def _lock(file: BinaryIO | int, kind: int) -> bool:
     """Lock an open file, unless another process, or this one, has it. The lock ends when the file is closed."""
     try:
         fcntl.flock(file, kind | fcntl.LOCK_NB)
@@ -568,70 +531,84 @@ def _size(file: BinaryIO) -> int:
     return os.fstat(file.fileno()).st_size
 
 
-def check_unused(path: Path) -> None:
-    """Raise `SettingsError` unless a new record can go there: nothing, or an empty folder."""
-    if is_record(path):
-        resume = shlex.join(["minicomb", "resume", str(path)])
-        raise SettingsError(f"{path} has a run already. To go on with it:\n\n  {resume}")
-    if path.exists() and (not path.is_dir() or any(path.iterdir())):
-        begun = ", and another command is starting a run in it, or was killed when it did"
-        why = begun if (path / _UNFINISHED).is_dir() else " and holds no record"
-        raise SettingsError(f"{path} is not empty{why}; choose another --out")
+@contextmanager
+def new_run(records: Path, count: int) -> Iterator[tuple[Path, list[str]]]:
+    """The folder of a new run, and the names of its items. Each has an empty folder in it, for `make_item`.
+
+    At the end of the block, the run gets its own name and appears as a whole, so `write_input_file` before that.
+    Without an end, nothing is left. Raise `SettingsError` when another command keeps the names in `records` to itself
+    for a minute."""
+    runs = records / RUNS
+    runs.mkdir(parents=True, exist_ok=True)
+    with _alone_in(runs):  # Not for longer, so that nobody waits while the inputs of another run are copied.
+        _delete_unfinished(runs)
+        run, *items = new_names(runs, 1 + count)
+        new = runs / f".{run}"
+        new.mkdir()
+        making = os.open(new, os.O_RDONLY)
+        _lock(making, fcntl.LOCK_EX)
+        for item in items:
+            (new / item).mkdir()
+    try:
+        yield new, items
+        with _alone_in(runs):  # Whoever lists the names has to see it, under the one name or the other.
+            new.rename(runs / run)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    finally:
+        os.close(making)
 
 
 @contextmanager
-def new_items(path: Path) -> Iterator[Path]:
-    """A folder in which to `make_item` for every item of a new record, and to `write_input_file`. At the end of the
-    block, all of it appears in the record at once, and without an end nothing is left. A process that is killed leaves
-    the unfinished folder, and nobody deletes it, because it could be someone's own. Raise `SettingsError` as
-    `check_unused`."""
-    check_unused(path)
-    was_there = path.exists()
-    path.mkdir(parents=True, exist_ok=True)
-    # The dot folder is in the record and not beside it, because the record may be on a disk of its own.
-    new = path / _UNFINISHED
+def _alone_in(runs: Path) -> Iterator[None]:
+    """Keep other commands from drawing names and from giving a run its name."""
+    folder = os.open(runs, os.O_RDONLY)
     try:
-        new.mkdir()
-    except FileExistsError:
-        check_unused(path)
-        raise
-    try:
-        if (path / "items").exists():  # Another command was faster.
-            check_unused(path)
-        yield new
-        (new / f".{_INPUT_FILE}").rename(path / _INPUT_FILE)
-        try:
-            new.rename(path / "items")
-        except BaseException:  # Any earlier, an `input.json` there would be that of another command.
-            (path / _INPUT_FILE).unlink()
-            raise
-    except BaseException:
-        shutil.rmtree(new, ignore_errors=True)
-        if not was_there:
-            with suppress(OSError):  # Something else may be in it by now.
-                path.rmdir()
-        raise
+        if not any(_lock(folder, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3000)):
+            raise SettingsError(f"another command is starting a run in {runs.parent} and does not get on; try again")
+        yield
+    finally:
+        os.close(folder)
+
+
+def _delete_unfinished(runs: Path) -> None:
+    """Delete what starts left that were killed. One that goes on has a lock on its folder."""
+    for folder in runs.iterdir():
+        if re.fullmatch(r"\.[a-z]+-[a-z]+-[a-z]+", folder.name) and folder.is_dir():  # Not a `.git`.
+            lock = os.open(folder, os.O_RDONLY)
+            if _lock(lock, fcntl.LOCK_EX):
+                shutil.rmtree(folder, ignore_errors=True)
+            os.close(lock)
+
+
+def runs_in(folder: Path, records: Path) -> str | None:
+    """Where in `folder` the runs of `records` are, if they are there. They are no part of an input, because a run would
+    get a copy of itself and of all others."""
+    runs, folder = (records / RUNS).resolve(), folder.resolve()
+    return runs.relative_to(folder).as_posix() if runs.is_relative_to(folder) else None
 
 
 def make_item(folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Secrets) -> Event:
-    """Make the folder of a new item, with a copy of its file or folder and what was `asked` for, as `asked_for` gives
+    """Fill the folder of a new item with a copy of its file or folder and what was `asked` for, as `asked_for` gives
     it. Neither has keys, as the item's history would have none. Return the first event of that history. Raise
     `SettingsError` when its input is gone."""
-    folder.mkdir()
+    run = folder.parent
     if to := _with_copy(entry, folder).path:
         assert entry.path
         if not entry.path.exists():
             raise SettingsError(secrets.clean(f"{entry.path} is gone, so the record cannot get a copy of it"))
         with aside() as copy:  # A process that is killed leaves no key in the record.
             if entry.folder:
-                copy_folder(entry.folder, copy)
+                copy_folder(entry.folder, copy, without=runs_in(entry.folder, run.parents[1]))
             else:
                 shutil.copy2(entry.path, copy / to.name)
             secrets.clean_files(copy)
             copy_folder(copy, folder / _INPUT)
     given = secrets.clean(entry.as_json())
     output = given.pop("output", folder.name)
-    _write_json(folder / _ITEM, {**asked, "input": given, "output": output})
+    names = {"name": folder.name, "run": run.name.removeprefix(".")}
+    _write_json(folder / _ITEM, {**asked, **names, "input": given, "output": output})
     data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)
     (folder / _EVENTS).write_bytes(_to_bytes(vars(queued)) + b"\n")
@@ -639,11 +616,11 @@ def make_item(folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Sec
 
 
 def write_input_file(new: Path, entries: Mapping[str, Entry], secrets: Secrets) -> None:
-    """Write the input file of a run whose items are in `new`, the folder of `new_items`. It leads to their copies, so a
+    """Write the input file of a run whose items are in `new`, the folder of `new_run`. It leads to their copies, so a
     new run can start from it."""
     # With every output, because a new run would give those without one other names.
-    copies = [replace(_with_copy(entry, Path("items", id)), output=entry.output or id) for id, entry in entries.items()]
-    _write_json(new / f".{_INPUT_FILE}", secrets.clean(input_file(copies)))
+    copies = [replace(_with_copy(entry, Path(id)), output=entry.output or id) for id, entry in entries.items()]
+    _write_json(new / INPUT_FILE, secrets.clean(input_file(copies)))
 
 
 def _with_copy(entry: Entry, folder: Path) -> Entry:

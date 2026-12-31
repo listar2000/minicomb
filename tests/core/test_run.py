@@ -9,8 +9,9 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, Rubric, SettingsError, check, step, verify
 from minicomb.engine.inputs import Entry
-from minicomb.engine.record import open_record
-from minicomb.engine.runner import How, resume, run_pipeline
+from minicomb.engine.names import find
+from minicomb.engine.record import Record
+from minicomb.engine.runner import How, resume
 from tests.support.world import KEY, KEY_ENV, read_files, score
 
 
@@ -129,7 +130,7 @@ async def test_a_link_in_what_a_run_delivers_becomes_the_file(world):
     item = await world.run_one(pipeline, {"style.css": "h1 {}", "fonts/one.ttf": "One"})
 
     assert item.status == "done", item.reason
-    output = world.out / "items/item/output"
+    output = world.out / "item/output"
     assert [path.name for path in output.rglob("*")] == ["site", "style.css"], "a link to a folder is left out"
     assert (output / "site/style.css").read_text() == "h1 {}"
 
@@ -162,7 +163,7 @@ async def test_each_folder_that_a_pattern_delivers_stands_alone(world, tmp_path)
     item = await world.run_one(pipeline, {**files, "draft/two.txt": "Two"})
 
     assert item.status == "done", item.reason
-    tasks = world.out / "items/item/output/tasks"
+    tasks = world.out / "item/output/tasks"
     for name in "a", "b":  # What each has when it is the only one.
         (tasks / name).rename(tmp_path / name)
     a, b = tmp_path / "a", tmp_path / "b"
@@ -298,7 +299,7 @@ async def test_cancelling_a_run_stops_every_sandbox_and_ends_the_record(world):
     assert run.cancelled()
     assert len(world.sandboxes) == 2
     assert world.open_sandboxes == 0
-    record = open_record(world.out)
+    record = Record(world.out)
     assert not record.live
     assert record.events()[-1].data == {"how": "stopped"}
 
@@ -315,7 +316,7 @@ async def test_the_settings_give_a_pipeline_its_arguments(world):
     assert (await world.run_one(pipeline)).value == [2, "plain"]
 
     for arguments in [{}, {"rounds": 2, "colour": "red"}]:
-        world.out = world.folder / "another"
+        world.records = world.folder / "another"
         world.arguments = arguments
         with pytest.raises(SettingsError):
             await world.run_one(pipeline)
@@ -359,7 +360,7 @@ async def test_no_key_is_ever_written_to_the_record(world):
     assert "[secret]" in items["fails"].reason
     written = [path for path in world.out.rglob("*") if path.is_file()]
     assert [path for path in written if KEY.encode() in path.read_bytes()] == []
-    events = open_record(world.out).events()
+    events = Record(world.out).events()
     text = "".join(event.data["text"] for event in events if event.kind == "text" and event.item == "ends")
     assert text == "I used [secret].Yes, [secret] is", "a key arrives in two parts, and an s could be the start of one"
 
@@ -370,7 +371,7 @@ async def test_the_record_shows_what_happens_as_it_happens(world):
 
     def look():
         """What `minicomb watch` has to show now."""
-        item = open_record(world.out).state().items["item"]
+        item = Record(world.out).state().items["item"]
         seen.append((item.steps[-1], item.attempt, item.text, item.problems))
 
     @check
@@ -441,7 +442,7 @@ async def test_a_record_tells_how_an_item_went(world):
     world.agent("writer", lambda reply: reply.write("draft.md", "A start" if reply.number == 1 else "The end"))
     world.agent("critic", lambda reply: "I would rather not.")
     await world.run(pipeline, {"rainy-day": {}})
-    record = open_record(world.out)
+    record = Record(world.out)
     item, folders = record.item("rainy-day"), record.folders("rainy-day")
 
     assert item.status == "rejected"
@@ -460,7 +461,7 @@ async def test_a_record_tells_how_an_item_went(world):
     with pytest.raises(MinicombError, match="rainy-day"):
         record.item("nobody")
     with pytest.raises(MinicombError):
-        open_record(world.items)
+        find(world.items)
 
 
 async def test_two_commands_work_in_one_record_and_never_on_the_same_item(world):
@@ -479,7 +480,7 @@ async def test_two_commands_work_in_one_record_and_never_on_the_same_item(world)
     world.limits["at_once"] = 1
     run = await world.start(pipeline, {"a": {}, "b": {}, "c": {}}, until=working)
 
-    assert open_record(world.out).live
+    assert Record(world.out).live
     hows = dict.fromkeys("abc", How(pipeline, world.settings))
     second = await resume(world.out, hows)
     assert second.items["c"].status == "done", "it waited for the first command"
@@ -490,7 +491,7 @@ async def test_two_commands_work_in_one_record_and_never_on_the_same_item(world)
 
     assert {id: item.status for id, item in (await run).items()} == {"a": "done", "b": "done", "c": "done"}
     assert "c" not in world.state.items
-    assert not open_record(world.out).live
+    assert not Record(world.out).live
     assert len(world.replies("writer")) == 3
 
 
@@ -502,10 +503,8 @@ async def test_a_run_that_makes_no_sense_is_refused_before_anything_starts(world
         started.append("started")
 
     with pytest.raises(SettingsError):
-        await run_pipeline(pipeline, [Entry(prompt="Rain")], world.out, world.settings)
+        await world.start_run(pipeline, [Entry(prompt="Rain")])
     await world.run_one(pipeline)
-    with pytest.raises(SettingsError, match="minicomb resume"):
-        await run_pipeline(pipeline, [Entry()], world.out, world.settings)
     with pytest.raises(SettingsError):
         await world.run_one(pipeline, redo=["no_such_step"])
     assert started == ["started"]

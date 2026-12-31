@@ -34,9 +34,10 @@ from minicomb import (
 from minicomb.cli import main
 from minicomb.engine import plugins
 from minicomb.engine.preflight import check_settings
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.protocols import Usage
 from minicomb.settings import ServiceSettings
+from tests.support.world import last_run
 
 KEY = "rk-0123456789abcdef"
 
@@ -138,10 +139,10 @@ async def test_a_service_gets_one_folder_and_its_result_is_reused(world, tables,
     assert item.value == [1, "key [secret]", "PNG", ["secret.md", "site/index.html"]], item.reason
     assert server.asked == [("/draw?width=800", [".", "./index.html"])] * 2, "it was down once, and then answered"
     assert KEY not in "".join(path.read_text(errors="replace") for path in world.out.rglob("*") if path.is_file())
-    assert await asyncio.to_thread(main, ["show", str(world.out), "item", "1"]) == 0
+    assert await asyncio.to_thread(main, ["show", "item", "1", "--records", str(world.records)]) == 0
     page = capsys.readouterr().out
     assert "drawing it 800 wide" in page
-    assert "items/item/services/render/call-1" in page.replace("\n", "")
+    assert "item/services/render/call-1" in page.replace("\n", "")
 
 
 @pytest.mark.parametrize(
@@ -336,12 +337,14 @@ def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tm
         keys = {"LAB_KEY": "lab-0123456789", "MODEL_KEY": "model-0123456789"}
         return subprocess.run(command, cwd=tmp_path, env={**os.environ, **keys, **variables}).returncode
 
-    assert minicomb("run", "lab.py:pipe", "--out", "june", START="first") == 9
-    assert minicomb("resume", "june", START="second", **{changed: "another-0123456789"}) == 0
+    assert minicomb("run", "lab.py:pipe", START="first") == 9
+    assert minicomb("resume", START="second", **{changed: "another-0123456789"}) == 0
 
-    ended = json.loads((tmp_path / "june/items/item/item.json").read_text())
+    record = last_run(tmp_path / "records")
+    [item] = map(record.folder, record.ids())
+    ended = json.loads((item / "item.json").read_text())
     assert ended["value"] == "second: [secret] [secret]"
-    assert "0123456789" not in (tmp_path / "june/items/item/events.jsonl").read_text()
+    assert "0123456789" not in (item / "events.jsonl").read_text()
 
 
 def told_with(key: str) -> object:
@@ -502,7 +505,7 @@ async def test_a_call_with_what_a_service_made_for_another_item_is_refused_befor
             await writes(ws, "Herons.", found[0])
         with pytest.raises(TypeError, match="made for another item"):
             await writes(found[0], "Herons.")
-        folder = world.out / "items/a/services/writes/call-1"
+        folder = world.out / "a/services/writes/call-1"
         await ws.copy("page.md", of=(await writes(folder, "Herons."))[0])
         await ws.copy("page.md", "copy.md", of=found[0])
 
@@ -511,7 +514,7 @@ async def test_a_call_with_what_a_service_made_for_another_item_is_refused_befor
     assert [item.status for item in ran.values()] == ["done", "done"], ran["b"].reason
     assert ran["b"].files == {"copy.md": "Otters.", "page.md": "Otters.Herons."}
 
-    world.out = world.out.rename(world.out.with_name("moved"))
+    world.records = world.records.rename(world.folder / "moved")
 
     @step
     async def pipeline(ws):
@@ -531,7 +534,7 @@ async def test_a_service_never_writes_where_a_saved_call_expects_its_files(world
         return [await each.read("page.md") for each in kept]
 
     await world.run_one(pipeline)
-    shutil.rmtree(world.out / "items/item/services/writes/call-2")
+    shutil.rmtree(world.out / "item/services/writes/call-2")
     texts[0] = "Newts."
     item = await world.run_one(pipeline)
     assert item.value == ["Newts.", "Herons."], item.reason
@@ -563,18 +566,18 @@ async def test_a_path_that_a_service_returned_leads_to_its_file_after_the_record
         assert len(text) == 4, "the first runs stop here"
         return [page.read_text(), warnings.exists(), other == outside]
 
-    first, moved = world.out, world.out.with_name("moved")
+    first, moved = world.records, world.folder / "moved"
     await world.run_one(pipeline)
     first.rename(moved)
     text.append("Herons.")
     await world.run_one(pipeline)
-    world.out = moved
+    world.records = moved
     text += ["Newts.", "Owls."]
     item = await world.run_one(pipeline)
     assert item.value == ["Otters.", False, True], item.reason
     assert read == [("Otters.", False), ("Herons.", True)], "the moved record reuses its step"
 
-    shutil.rmtree(moved / "items/item/services")
+    shutil.rmtree(world.out / "item/services")
     item = await world.run_one(pipeline, redo=["reads"])
     assert item.value == ["Owls.", True, True], item.reason
 
@@ -674,7 +677,7 @@ async def test_only_the_batches_that_broke_off_have_an_unknown_cost(world):
 
     item = await world.run_one(pipeline)
     assert item.status == "done", item.reason
-    costs = [event.data["cost_usd"] for event in open_record(world.out).events() if event.kind == "usage"]
+    costs = [event.data["cost_usd"] for event in Record(world.out).events() if event.kind == "usage"]
     assert costs == [0.25, 0.25, 0.25, None]
 
 

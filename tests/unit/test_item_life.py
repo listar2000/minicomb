@@ -15,7 +15,7 @@ from minicomb.cli.doubts import doubts_about_saves
 from minicomb.engine import item, layers
 from minicomb.engine.home import History
 from minicomb.engine.inputs import Entry
-from minicomb.engine.record import RecordWriter, open_record
+from minicomb.engine.record import Record, RecordWriter
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
 from minicomb.protocols import ReplyEvent
@@ -39,7 +39,7 @@ def writer(reply):
 
 
 def change_save(world, **change):
-    save = open_record(world.out).item("item").kept.save
+    save = Record(world.out).item("item").kept.save
     about = {"save": save.id, "settings": save.settings, "until": save.until, **save.machine._asdict(), **change}
     add_event(world.out, "machine_saved", **about)
 
@@ -47,16 +47,16 @@ def change_save(world, **change):
 async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    assert doubts_about_saves(world.settings, open_record(world.out).state().items) == []
+    assert doubts_about_saves(world.settings, Record(world.out).state().items) == []
 
     change_save(world, save="gone", until=time.time() - 1)
-    [doubt] = doubts_about_saves(world.settings, open_record(world.out).state().items)
+    [doubt] = doubts_about_saves(world.settings, Record(world.out).state().items)
     assert "kept the files of item for 30 days" in doubt and "4 finished calls and replies" in doubt
 
     item = await world.run_one(two_pages)
     assert item.status == "done", item.reason
     assert len(world.replies("writer")) == 4
-    [gone] = [event for event in open_record(world.out).events() if event.kind == "calls_gone"]
+    [gone] = [event for event in Record(world.out).events() if event.kind == "calls_gone"]
     assert gone.data["count"] == 4
 
 
@@ -88,15 +88,15 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
 
     assert item.status == "done", item.reason
     assert stopped == ["left"]
-    machines = [event for event in open_record(world.out).events() if event.kind in ("machine_runs", "machine_stopped")]
+    machines = [event for event in Record(world.out).events() if event.kind in ("machine_runs", "machine_stopped")]
     started = [event.data["id"] for event in machines if event.kind == "machine_runs"]
     assert len(started) == 1 + 2 + 1, "F9: with the same settings, the machine from the save is the only one"
     [ended] = [n for n, event in enumerate(machines) if (event.kind, event.data["id"]) == ("machine_stopped", "left")]
     assert machines[ended + 1].data["id"] == started[-1], "it may need what the one before had"
-    assert open_record(world.out).state().machines.keys() == {"item"}
-    assert main(["show", str(world.out), "--json"]) == 0
+    assert Record(world.out).state().machines.keys() == {"item"}
+    assert main(["show", "--json", "--records", str(world.records)]) == 0
     assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": {"stuck": USE}}
-    assert main(["show", str(world.out)]) == 0
+    assert main(["show", "--records", str(world.records)]) == 0
     assert "may still run: stuck" in " ".join(capsys.readouterr().out.split())
 
 
@@ -123,7 +123,7 @@ async def test_a_machine_that_does_not_stop_keeps_no_other_item_waiting(world, m
     monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
     monkeypatch.setattr(item, "_STOP_LIMIT_S", 0.5)
     assert [item.status for item in (await world.run(pipeline, items)).values()] == ["done", "done"]
-    assert open_record(world.out).state().machines.keys() == {"item"}, "nobody knows whether it still runs"
+    assert Record(world.out).state().machines.keys() == {"item"}, "nobody knows whether it still runs"
     if how == "never answers":
         assert ended[2:] == ["other", "item"]
 
@@ -132,7 +132,7 @@ async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world,
     monkeypatch.delattr(FakeSandboxProvider, "forget")
     given = Entry(folder=world.folder)  # After another test, `two_pages` wants one.
     with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/sandboxes/custom\.md"):
-        await check_run(two_pages, [given], world.settings)
+        await check_run(two_pages, [given], world.records, world.settings)
 
 
 async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(world, capsys):
@@ -155,11 +155,11 @@ async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(worl
     item = await world.run_one(pipeline, {"notes.md": "Mine."})
 
     assert item.value == "Mine.", item.reason
-    assert main(["show", str(world.out), "item", "--json"]) == 0
+    assert main(["show", "item", "--json", "--records", str(world.records)]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert shown["put_back"] == {"pipeline/rewrite": {"count": 1, "first": ["notes.md"]}}
     number = shown["history"][-1]["number"]
-    assert main(["show", str(world.out), "item", str(number), "--json"]) == 0
+    assert main(["show", "item", str(number), "--json", "--records", str(world.records)]) == 0
     [reply] = json.loads(capsys.readouterr().out)["replies"]
     assert reply["files"]["put_back"] == {"count": 1, "first": ["notes.md"]}
 
@@ -180,7 +180,7 @@ async def test_an_item_is_done_when_its_files_are_here_whatever_becomes_of_its_l
     item = await world.run_one(pipeline, on_event=lose)
 
     assert (item.status, item.files) == ("done", {"page.md": "Rain."})
-    kinds = [event.kind for event in open_record(world.out).events()]
+    kinds = [event.kind for event in Record(world.out).events()]
     assert "machine_saved" not in kinds and "machine_lost" not in kinds
 
 
@@ -214,11 +214,11 @@ async def test_a_save_that_fails_is_told_on_both_pages(world, monkeypatch, capsy
     else:
         await world.run_one(two_pages)
 
-    told = [event.data["error"] for event in open_record(world.out).events() if event.kind == "save_failed"]
+    told = [event.data["error"] for event in Record(world.out).events() if event.kind == "save_failed"]
     assert {*told} == {why}
-    assert main(["show", str(world.out)]) == 0
+    assert main(["show", "--records", str(world.records)]) == 0
     assert "1 item not saved" in capsys.readouterr().out
-    assert main(["show", str(world.out), "item"]) == 0
+    assert main(["show", "item", "--records", str(world.records)]) == 0
     assert f"what it did since the one before: {why}" in " ".join(capsys.readouterr().out.split())
 
 
@@ -309,7 +309,7 @@ async def test_a_run_that_is_stopped_while_a_lost_item_cleans_up_starts_no_new_m
 
     assert run.cancelled()
     assert cleaned.is_set()
-    assert [event.kind for event in open_record(world.out).events()].count("item_started") == 1
+    assert [event.kind for event in Record(world.out).events()].count("item_started") == 1
     assert len(world.sandboxes) == 1
 
 
@@ -339,7 +339,7 @@ async def saved_page(world, after=0):
     while True:
         await asyncio.sleep(0.02)
         with suppress(MinicombError):  # There is no record yet.
-            kept = open_record(world.out).item("item").kept.save
+            kept = Record(world.out).item("item").kept.save
             views = world.folder / "machines" / "saves" / (kept.id if kept else "none") / "views"
             for page in views.glob("*/workspace/up/page.md"):
                 if (number := int(page.read_text() or 0)) > after:
@@ -378,7 +378,7 @@ async def test_a_stop_says_when_the_end_of_a_long_reply_is_in_no_save(world, mon
     run.cancel()
     await asyncio.wait([run, holding])
 
-    told = [event.data["error"] for event in open_record(world.out).events() if event.kind == "save_failed"]
+    told = [event.data["error"] for event in Record(world.out).events() if event.kind == "save_failed"]
     assert told == ["the last save took longer than 0.5 s"]
 
 
@@ -399,7 +399,7 @@ async def test_a_save_that_was_asked_for_while_one_failed_is_made(world, monkeyp
         await Agent("writer").work(ws, "Write two.md.")
         asked.set()
         async with asyncio.timeout(10):
-            while not open_record(world.out).item("item").kept.save:
+            while not Record(world.out).item("item").kept.save:
                 await asyncio.sleep(0.02)
 
     monkeypatch.setattr(FakeSandbox, "save", fail_first)

@@ -4,7 +4,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 
 ## How a run works
 
-1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
+1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`. That draws a [name](../glossary.md#name) for the run and for each item, and copies their inputs.
 2. `engine/runner.py` notes in each item that this command is going to run it, and then runs several at once. For each, `engine/item.py` makes a [history](history.md), whose first commit has the item's file or folder, and calls the pipeline. It catches what the pipeline raises and gives the item its status.
 3. A step works on a line of its own, from the commit where it starts. Each change makes a commit on that line. At the end, what the step may write lands on the line of its caller.
 4. A loop opens a view of a commit, which is a folder in a sandbox where the harness's program runs for a reply. After that, what the agent may write becomes the next commit. The checks look at that commit, and the loop sends the problems back.
@@ -49,6 +49,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **`cli/display.py` and the three pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `layers.py` and `on_machine.py` know where the views are.** Everything else uses the [history](history.md) and its rules.
+- **Only `engine/names.py` knows what a name means.** Every command gives it what was typed and gets the folder of a run, and the item if there is one. It reads only the names of folders, and which `input.json` is the newest.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for a service or another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
 - **Harbor stays in `harbor.py`, `components/harbor.py` and `plugins/trials/harbor.py`.** Importing `minicomb.components` alone must not register the Harbor service. `harbor.py` is a [service](../services.md) like any user's, so it uses only the public names of `minicomb` and three types of settings and cost.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.

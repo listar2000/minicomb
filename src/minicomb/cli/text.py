@@ -314,7 +314,3 @@ def path_here(path: Path) -> str:
     """A path as one would type it here."""
     path = path.absolute()
     return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
-
-
-def as_argument(id: str) -> str:
-    return f"-- {shlex.quote(id)}" if id.startswith("-") else shlex.quote(id)

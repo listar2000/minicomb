@@ -29,15 +29,18 @@ import asyncio
 import json
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from minicomb import step
 from minicomb.engine.events import Event, RunState
 from minicomb.engine.inputs import Entry
-from minicomb.engine.record import is_record, open_record
+from minicomb.engine.names import RECORDS, draw, find
+from minicomb.engine.record import Record
 from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.step import Step
 from minicomb.protocols import CompletionRequest
@@ -74,10 +77,10 @@ class Outcome:
     """The text of every file that the loop which ended the item had."""
 
 
-def add_event(out: Path, kind: str, **data: object) -> None:
-    """As a run writes it for the item `item`."""
-    with (out / "items/item/events.jsonl").open("a") as events:
-        events.write(json.dumps({"kind": kind, "at": time.time(), "item": "item", "data": data}) + "\n")
+def add_event(out: Path, kind: str, item: str = "item", **data: object) -> None:
+    """As a run writes it for an item."""
+    with (out / item / "events.jsonl").open("a") as events:
+        events.write(json.dumps({"kind": kind, "at": time.time(), "item": item, "data": data}) + "\n")
 
 
 def queued(*ids: str, at: float = 0, pipeline: str = "pipe", **data: Any) -> list[Event]:
@@ -86,12 +89,24 @@ def queued(*ids: str, at: float = 0, pipeline: str = "pipe", **data: Any) -> lis
     return [Event("item_queued", at, id, data=data) for id in ids]
 
 
+def last_run(records: Path = RECORDS) -> Record:
+    """The run that a command without a name takes."""
+    return Record(find(records)[0])
+
+
+def name_of(input: str) -> str:
+    """The name that an item of the last run got, by that of its file or folder."""
+    record = last_run()
+    [name] = [id for id in record.ids() if (path := record.entry(id).path) and path.name == input]
+    return name
+
+
 class World:
     """Scripts for everything outside minicomb, and a count of what was asked of it."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.out = folder / "record"
+        self.records = folder / "records"
         self.items = folder / "items"
         self.limits: dict[str, Any] = {}
         """Fields of `RunSettings`, such as `attempts`. Retries never wait unless this says so."""
@@ -120,6 +135,11 @@ class World:
         self._sessions: dict[str, list[Path]] = {}
         self._interruption: tuple[str, int, asyncio.Event] | None = None
         fakes.current = self
+
+    @property
+    def out(self) -> Path:
+        """The folder of its run."""
+        return self.records / "runs/the-only-run"
 
     # What a test sets up
 
@@ -172,8 +192,8 @@ class World:
         shutil.rmtree(self.items, ignore_errors=True)
         if items:
             pipeline.input = pipeline.input or "./"
-        if is_record(self.out):
-            hows = dict.fromkeys(open_record(self.out).ids(), How(pipeline, self.settings))
+        if self.out.exists():
+            hows = dict.fromkeys(Record(self.out).ids(), How(pipeline, self.settings))
             self.state = await resume(self.out, hows, **options)
             return self.outcomes()
         for name, files in (items or {}).items():
@@ -182,8 +202,22 @@ class World:
         if items and pipeline.input and not pipeline.input.endswith("/"):
             write_files(self.items, {f"{name}.given": files[pipeline.input] for name, files in items.items()})
             entries = [Entry(file=self.items / f"{name}.given") for name in sorted(items)]
-        self.state = await run_pipeline(pipeline, entries or [Entry()], self.out, self.settings, **options)
+        self.state = await self.start_run(pipeline, entries or [Entry()], sorted(items or ["item"]), **options)
         return self.outcomes()
+
+    async def start_run(
+        self,
+        pipeline: Step,
+        entries: Sequence[Entry] = (Entry(),),
+        names: Sequence[str] = ("item",),
+        settings: Settings | None = None,
+        **options: Any,
+    ) -> RunState:
+        """Call `run_pipeline`, so that the items get these names, and the run the one that `out` ends with."""
+        drawn = iter([self.out.name, *names])
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("minicomb.engine.names.draw", lambda: next(drawn, None) or draw())
+            return await run_pipeline(pipeline, entries, self.records, settings or self.settings, **options)
 
     async def run_one(self, pipeline: Step, files: Files | None = None, **options: Any) -> Outcome:
         """Run a pipeline for one item, whose ID is `item`."""
@@ -241,7 +275,7 @@ class World:
     def outcomes(self) -> dict[str, Outcome]:
         """How each item that ended did so."""
         outcomes = {}
-        for path in sorted(self.out.glob("items/*/item.json")):
+        for path in sorted(self.out.glob("*/item.json")):
             told = json.loads(path.read_text())
             if "status" not in told:  # It has not ended yet.
                 continue

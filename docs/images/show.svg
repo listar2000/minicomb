@@ -11,18 +11,18 @@
   path.yellow { stroke: #ffca34 }
 </style>
 <rect width="880" height="610" rx="11" fill="#231b0e"/>
-<text x="32" y="50">$ minicomb show runs/harder odd-invoice</text>
+<text x="32" y="50">$ minicomb show clever-amber-owl</text>
 <path class="green" d="M32 102m1 -6 4 5 6 -10"/>
-<text class="bold" x="53.6" y="102">odd-invoice</text>
-<text class="green" x="204.8" y="102">done</text>
-<text x="280.4" y="102">6:21</text>
-<text x="356" y="102">$0.057</text>
+<text class="bold" x="53.6" y="102">clever-amber-owl</text>
+<text class="green" x="258.8" y="102">done</text>
+<text x="334.4" y="102">6:21</text>
+<text x="410" y="102">$0.057</text>
 <text class="dim" x="53.6" y="154">run</text>
-<text x="150.8" y="154">runs/harder</text>
+<text x="150.8" y="154">quiet-amber-fox</text>
 <text class="dim" x="53.6" y="180">result</text>
 <text x="150.8" y="180">pass_rate: 1.0</text>
 <text class="dim" x="53.6" y="206">output</text>
-<text x="150.8" y="206">runs/harder/items/odd-invoice/output/</text>
+<text x="150.8" y="206">records/runs/quiet-amber-fox/clever-amber-owl/output/</text>
 <text class="bold" x="32" y="258">environment</text>
 <path class="green" d="M53.6 284m1 -6 4 5 6 -10"/>
 <text x="86" y="284">1</text>
@@ -71,5 +71,5 @@
 <text x="377.6" y="492">$0.014</text>
 <text class="dim" x="129.2" y="518">4 of 4 trials passed</text>
 <text class="dim" x="32" y="570">One attempt:</text>
-<text class="dim" x="183.2" y="570">minicomb show runs/harder odd-invoice 4</text>
+<text class="dim" x="183.2" y="570">minicomb show clever-amber-owl 4</text>
 </svg>

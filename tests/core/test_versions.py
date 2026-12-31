@@ -7,7 +7,7 @@ import pytest
 
 from minicomb import Agent, MinicombError, Reject, check, step
 from minicomb.engine.export import export
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from tests.support.world import read_files
 
 
@@ -29,7 +29,7 @@ async def test_each_version_says_what_made_it_and_what_it_changed(world):
 
     world.agent("writer", lambda reply: reply.write("draft.md", "A start" if reply.number == 1 else "The end"))
     item = await world.run_one(pipeline, {"topic.md": "Weather"})
-    versions = open_record(world.out).versions("item")
+    versions = Record(world.out).versions("item")
 
     assert item.status == "done", item.reason
     assert [(one.by, one.agent, *named(one)) for one in versions] == [
@@ -63,7 +63,7 @@ async def test_calls_side_by_side_are_lines_that_land(world):
     for name, file in (("reader", "notes.md"), ("painter", "photo.svg"), ("writer", "page.md")):
         world.agent(name, lambda reply, file=file: reply.write(file, "Something"))
     await world.run_one(pipeline)
-    first, *others = open_record(world.out).versions("item")
+    first, *others = Record(world.out).versions("item")
     beside = sorted(others[:2], key=lambda one: one.agent)
     landing, code, writing, landed = others[2:]
 
@@ -94,7 +94,7 @@ async def test_a_run_that_goes_on_names_what_it_makes_anew(world):
     world.agent("critic", lambda reply: reply.write("review.md", "Good."))
     await world.interrupt(pipeline, {"item": {}}, agent="critic")
     await world.run_one(pipeline)
-    versions = open_record(world.out).versions("item")
+    versions = Record(world.out).versions("item")
 
     assert [(one.run, one.by, one.agent) for one in versions] == [
         (1, "input", ""),
@@ -118,7 +118,7 @@ async def test_the_files_of_every_version_can_be_brought_back_when_the_run_is_ov
     world.limits["attempts"] = 2
     world.agent("writer", lambda reply: reply.write("draft.md", f"Start {reply.number}"))
     item = await world.run_one(pipeline, {"topic.md": "Weather"})
-    record = open_record(world.out)
+    record = Record(world.out)
     first, command, *attempts = record.versions("item")
 
     assert item.status == "rejected"

@@ -32,11 +32,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a
 
 ```sh
 export AI_GATEWAY_API_KEY=... MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=...
-minicomb run pipeline.py:find_task seeds/*/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:find_task seeds/*/
+minicomb show
 ```
 
-The result is in `runs/first/items/leader-lease/output/`. Start with its `README.md`. Our last runs took 5 to 6 minutes and less than $0.10.
+The result is in `records/runs/<run>/<item>/output/`. Start with its `README.md`. Our last runs took 5 to 6 minutes and less than $0.10.
 
 ## Source
 

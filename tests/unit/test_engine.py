@@ -20,14 +20,14 @@ import pytest
 from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, plugin, retrying
 from minicomb.engine.inputs import Entry
-from minicomb.engine.record import ItemWriter, open_record
+from minicomb.engine.record import ItemWriter, Record, new_run
 from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.waiting import in_thread
-from tests.support.world import KEY, KEY_ENV, write_files
+from tests.support.world import KEY, write_files
 
 
 @dataclass
@@ -156,21 +156,8 @@ async def test_an_item_that_is_rejected_after_all_has_no_output_any_more(world):
 
     enough = 2
     await world.run(pipeline, items, redo=["count"])
-    record = open_record(world.out)
+    record = Record(world.out)
     assert [id for id in items if "output" in record.folders(id)] == ["lake"]
-
-
-async def test_a_run_never_writes_into_a_folder_of_something_else(world):
-    @step
-    async def pipeline(ws):
-        pass
-
-    world.out.mkdir()
-    (world.out / ".env").touch()
-
-    with pytest.raises(SettingsError):
-        await world.run_one(pipeline)
-    assert [path.name for path in world.out.iterdir()] == [".env"]
 
 
 async def test_the_folders_that_a_call_fetched_are_deleted_when_it_ends(world):
@@ -188,7 +175,7 @@ async def test_the_folders_that_a_call_fetched_are_deleted_when_it_ends(world):
 async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
     @step
     async def pipeline(ws):
-        events = world.out / "items/item/events.jsonl"
+        events = world.out / "item/events.jsonl"
         before = resource.getrlimit(resource.RLIMIT_FSIZE)
         resource.setrlimit(resource.RLIMIT_FSIZE, (events.stat().st_size + 40, before[1]))
         try:
@@ -199,7 +186,7 @@ async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
         emit("text", text="It waits.")
 
     assert (await world.run_one(pipeline)).status == "done"
-    record = open_record(world.out)
+    record = Record(world.out)
     assert [event.data["text"] for event in record.events() if event.kind == "text"] == ["It waits."]
     assert record.state().items["item"].status == "done"
 
@@ -237,7 +224,7 @@ async def test_an_item_that_changes_the_current_folder_harms_no_other(world, mon
         monkeypatch.chdir(world.folder.parent if await ws.exists("tool") else world.folder)
 
     monkeypatch.chdir(world.folder)
-    world.items, world.out = Path("items"), Path("record")  # As one types them.
+    world.items, world.records = Path("items"), Path("records")  # As one types them.
     world.limits["at_once"] = 1  # So the owl starts while the heron's folder is the current one.
     items = await world.run(pipeline, {"heron": {"tool": ""}, "owl": {"bird.md": ""}})
 
@@ -302,12 +289,12 @@ async def test_an_item_whose_input_is_gone_does_not_run_on_an_empty_workspace(wo
         return await ws.files()
 
     before = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {}})
-    shutil.rmtree(world.out / "items/owl/input")
+    shutil.rmtree(world.out / "owl/input")
     after = await world.run(pipeline, None, redo=["pipeline"])
 
     assert after["wren"] == before["wren"], "a folder without files is an input too"
     assert after["owl"].status == "failed"
-    assert "items/owl/input is gone" in after["owl"].reason
+    assert "/owl/input is gone" in after["owl"].reason
 
 
 async def test_an_item_does_not_go_on_with_half_of_its_input(world):
@@ -328,12 +315,12 @@ async def test_an_item_does_not_go_on_with_half_of_its_input(world):
 
     is_fixed = False
     assert (await world.run_one(pipeline, {"a.md": "", "b.md": ""})).status == "failed"
-    is_fixed, half = True, world.out / "items/item/input/b.md"
+    is_fixed, half = True, world.out / "item/input/b.md"
     half.unlink()
     for _ in range(2):
         item = await world.run_one(pipeline)
         assert item.status == "failed", "so it goes on when the input is whole again"
-        assert "items/item/input or `input=` in the pipeline has changed" in item.reason
+        assert "/item/input or `input=` in the pipeline has changed" in item.reason
     half.touch()
     pipeline.input = "given/"
     assert "`input=` in the pipeline has changed" in (await world.run_one(pipeline)).reason
@@ -355,7 +342,7 @@ async def test_items_with_different_keys_do_not_go_on_together(world, monkeypatc
     world.agent("writer", pass_env=["BIRD_KEY"])
     hows = {"owl": plain, "wren": How(pipeline, world.settings), "crow": plain}
     with pytest.raises(
-        SettingsError, match=r"wren: with other keys than the rest.*\n\n  minicomb resume .*record wren$"
+        SettingsError, match=r"wren: with other keys than the rest.*\n\n  minicomb resume wren --records .*/records$"
     ):
         await resume(world.out, hows, redo=["pipeline"])
     assert {path: path.read_bytes() for path in world.out.rglob("*") if path.is_file()} == before
@@ -372,7 +359,7 @@ async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, mo
     async def refused(says, error=SettingsError):
         with pytest.raises(error, match=says):
             await world.run(pipeline, items)
-        assert not world.out.exists()
+        assert not [*(world.records / "runs").iterdir()]
 
     items = {"owl": {"bird.md": "An owl"}, "wren": {"bird.md": f"key = {KEY}", "link": Path(f"/{KEY}")}}
     with monkeypatch.context() as patch:
@@ -387,29 +374,22 @@ async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, mo
     items[KEY] = {}
     await refused(r"\[secret\] cannot be kept")
     del items[KEY]
-    with monkeypatch.context() as patch:
-        patch.setenv(KEY_ENV, "owl-and-wren-2")
-        twice = [Entry(folder=world.items / "owl-and-wren")] * 2
-        write_files(twice[0].folder, {})
-        with pytest.raises(SettingsError, match=r"can be called \[secret\]"):
-            await run_pipeline(pipeline, twice, world.out, world.settings)
-    for output, says in ((KEY, r'the name "\[secret\]"'), ("OWL-and-wren", 'two items have the output "OWL-and-wren"')):
+    given = Entry(folder=world.items / "wren")
+    for output, says in ((KEY, r'the name "\[secret\]"'), ("Wren", 'two items have the output "Wren"')):
         with pytest.raises(SettingsError, match=says):
-            await run_pipeline(pipeline, [twice[0], replace(twice[0], output=output)], world.out, world.settings)
-    inside = Entry(folder=world.items / KEY / "owl")
-    write_files(inside.folder, {})
-    with pytest.raises(SettingsError, match=r"\[secret\]/owl, and gets a copy"):
-        await run_pipeline(pipeline, [inside], inside.folder / "june", world.settings)
+            await world.start_run(pipeline, [replace(given, output="wren"), replace(given, output=output)])
+    for name in (f"my-{KEY}", "wren"):
+        with pytest.raises(SettingsError, match="a name was drawn that holds a key or is an output already"):
+            await world.start_run(pipeline, [replace(given, output="wren"), given], ["owl", name])
+    inside = world.items / KEY / "records"
+    write_files(inside, {"runs/owl/input.json": ""})
+    with pytest.raises(SettingsError, match=r"\[secret\]/records is where the runs are"):
+        await run_pipeline(pipeline, [Entry(folder=inside)], inside, world.settings)
+    assert not [*(world.records / "runs").iterdir()]
 
-    write_files(world.out / ".items/owl", {"bird.md": "Someone's own"})
-    for items_in_it in (items, None):
-        with pytest.raises(SettingsError, match="is not empty, and another command is starting a run in it, or was"):
-            await world.run(pipeline, items_in_it)
-    assert (world.out / ".items/owl/bird.md").read_text() == "Someone's own"
-    shutil.rmtree(world.out / ".items")
     outcomes = await world.run(pipeline, items)
     assert [outcomes[id].value for id in items] == ["An owl", "key = [secret]"]
-    copy = world.out / "items/wren/input"
+    copy = world.out / "wren/input"
     assert ((copy / "bird.md").read_text(), str((copy / "link").readlink())) == ("key = [secret]", "/[secret]")
 
 
@@ -418,14 +398,16 @@ async def test_a_start_that_is_killed_leaves_no_key_in_the_record(world, monkeyp
     async def pipeline(ws): ...
 
     def look_and_clean(secrets, folder):
-        written.append([path for path in world.out.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()])
+        written.append(
+            [path for path in world.records.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()]
+        )
         clean(secrets, folder)
 
     written, clean = [], Secrets.clean_files
     monkeypatch.setattr(Secrets, "clean_files", look_and_clean)
     write_files(world.items, {"owl.md": KEY, "wren/bird.md": KEY})
     given = [Entry(file=world.items / "owl.md"), Entry(folder=world.items / "wren")]
-    await run_pipeline(pipeline, given, world.out, world.settings)
+    await world.start_run(pipeline, given, ["owl", "wren"])
     assert written[:2] == [[], []]
 
 
@@ -486,14 +468,34 @@ async def test_a_value_or_a_rejection_with_a_key_is_the_same_in_every_run(world)
     assert len(told) == 2 and told[0] == told[1]
 
 
-async def test_a_record_in_an_input_is_refused(world):
+async def test_a_folder_with_the_records_in_it_is_an_input_without_their_runs(world):
     @step
     async def pipeline(ws):
-        pass
+        return await ws.files()
 
-    world.out = world.items / "heron/record"
-    with pytest.raises(SettingsError, match="gets a copy of it"):
-        await world.run(pipeline, {"heron": {"bird.md": ""}})
+    write_files(world.folder, {"bird.md": "", "records/mine.md": "", f"records/runs/calm-red-owl/{KEY}.md": ""})
+    world.agent("writer")  # So that the key is known, and no file of an input may have it in its name.
+    state = await world.start_run(pipeline, [Entry(folder=world.folder)])
+    assert state.items["item"].ended["value"] == ["input/bird.md", "input/records/mine.md"]
+    for folder in ("records", "records/runs"):
+        with pytest.raises(SettingsError, match="is where the runs are"):
+            await world.start_run(pipeline, [Entry(folder=world.folder / folder)])
+
+
+def test_starts_at_the_same_time_share_no_name_and_only_a_killed_one_is_cleaned_up(tmp_path, monkeypatch):
+    names = iter(["calm-red-owl", "calm-red-newt", "calm-red-owl", "calm-red-newt", "big-red-owl", "big-red-newt"])
+    monkeypatch.setattr("minicomb.engine.names.draw", lambda: next(names))
+    runs = tmp_path / "runs"
+    write_files(runs, {".old-red-owl/old-red-newt/events.jsonl": "", ".git/HEAD": ""})
+    with new_run(tmp_path, 1) as (first, items), new_run(tmp_path, 1) as (second, others):
+        assert [first.name, *items, second.name, *others] == [
+            ".calm-red-owl",
+            "calm-red-newt",
+            ".big-red-owl",
+            "big-red-newt",
+        ]
+        assert {path.name for path in runs.iterdir()} == {".git", first.name, second.name}
+    assert {path.name for path in runs.iterdir()} == {".git", "calm-red-owl", "big-red-owl"}
 
 
 async def test_a_damaged_file_of_the_record_is_named(world):
@@ -502,7 +504,7 @@ async def test_a_damaged_file_of_the_record_is_named(world):
         raise RuntimeError("a bug")
 
     await world.run_one(pipeline)
-    events = world.out / "items/item/events.jsonl"
+    events = world.out / "item/events.jsonl"
     events.write_bytes(events.read_bytes()[4:])
     with pytest.raises(MinicombError, match=r"events.jsonl.* line 1, is damaged"):
         await world.run_one(pipeline)
@@ -612,7 +614,7 @@ async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_w
 
     assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
 
-    events = world.out / "items/item/events.jsonl"  # As if it was killed before it wrote the last ones.
+    events = world.out / "item/events.jsonl"  # As if it was killed before it wrote the last ones.
     events.write_text("".join(line for line in events.open() if '"item_ended"' not in line))
     item = await world.run_one(pipeline)
 
@@ -802,5 +804,5 @@ async def test_a_run_that_is_stopped_while_a_late_item_cleans_up_does_not_end_th
     await asyncio.wait([run])
 
     assert run.cancelled()
-    assert open_record(world.out).state().items["a"].status == "waiting"
+    assert Record(world.out).state().items["a"].status == "waiting"
     assert cleaned == [True], "it is not cancelled a second time"

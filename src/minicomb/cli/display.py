@@ -34,28 +34,42 @@ from minicomb.engine.stages import Stages
 
 
 def display(
-    earlier: Sequence[Event] = (), *, name: str = "", item: str | None = None, graph: bool = False
+    earlier: Sequence[Event] = (),
+    *,
+    name: Callable[[], str] = str,
+    item: str | None = None,
+    graph: bool = False,
 ) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
     thread.
 
     In a terminal it keeps drawing the page of the run or the item, and takes it away when the block ends. The page of
-    the run begins with its `name`.
-    Elsewhere it prints a line for each change and when an item goes quiet, and with an `item` also one for each tool
-    that an agent uses and each new version of its files. What happened `earlier` in the same record counts in the
-    state, but no line is printed for it, except to say what is running already.
+    the run begins with its `name`, which is asked for only after the first event.
+    Elsewhere it prints that name, and then a line for each change and when an item goes quiet. With an `item`, it
+    prints no name, but also a line for each tool that an agent uses and each new version of its files. What happened
+    `earlier` in the same record counts in the state, but no line is printed for it, except to say what is running
+    already.
     """
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console, earlier, name=name, item=item, graph=graph) if in_terminal else _print_changes(earlier, item)
+    return (
+        _draw(console, earlier, name=name, item=item, graph=graph)
+        if in_terminal
+        else _print_changes(earlier, item, name)
+    )
 
 
 @contextmanager
 def _draw(
-    console: Console, earlier: Sequence[Event] = (), *, name: str = "", item: str | None = None, graph: bool = False
+    console: Console,
+    earlier: Sequence[Event] = (),
+    *,
+    name: Callable[[], str] = str,
+    item: str | None = None,
+    graph: bool = False,
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = Parts(item, earlier) if item else None
@@ -77,9 +91,9 @@ def _draw(
             elif history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
             elif stages:
-                lines = graph_page(state, stages.read(state.items), name, now, width, room)
+                lines = graph_page(state, stages.read(state.items), name(), now, width, room)
             else:
-                lines = live_page(state, name, now, width, room)
+                lines = live_page(state, name(), now, width, room)
         return Group(Text(), *(cut(line, width) for line in lines))
 
     # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
@@ -126,12 +140,15 @@ _SLOW_S = 10
 
 
 @contextmanager
-def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterator[Callable[[Event], None]]:
+def _print_changes(
+    earlier: Sequence[Event], only: str | None = None, name: Callable[[], str] = str
+) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = Parts(only, earlier) if only else None
     printed: dict[str, tuple[object, ...]] = {}
     told: dict[tuple[str, float | None], float] = {}
     """How long nothing had happened in an item when a line said so, by its ID and when something last did."""
+    named = bool(only)
     lock = threading.Lock()
     over = threading.Event()
 
@@ -173,6 +190,10 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             tell_all_about(event)
 
     def tell_all_about(event: Event) -> None:
+        nonlocal named
+        if not named:  # At once, because nothing else tells it if this command is killed.
+            print(f"run {name()}", flush=True)
+            named = True
         if not printed:
             for item in state.items.values():
                 if item.status == "running" and only in (None, item.id):

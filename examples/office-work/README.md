@@ -38,11 +38,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 ```sh
 uv run fetch.py        # once: downloads the documents into items/
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:office_work items/*/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:office_work items/*/
+minicomb show
 ```
 
-A finished task is in `runs/first/items/<item>/output/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
+A finished task is in `records/runs/<run>/<item>/output/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
 
 ## Source
 

@@ -33,11 +33,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 ```sh
 uv run index.py        # once, about six minutes: downloads the reports
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:research items/*/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:research items/*/
+minicomb show
 ```
 
-A finished task is in `runs/first/items/<item>/output/task/`. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
+A finished task is in `records/runs/<run>/<item>/output/task/`. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
 
 ## Source
 

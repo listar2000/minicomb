@@ -206,9 +206,9 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
         providers={service.provider.name: service.provider},
         sandboxes={"default": SandboxSettings(use=cloud, image="python:3.12", network=False)},
     )
-    state = await run_pipeline(pipeline, [Entry(folder=tmp_path / "items/door")], tmp_path / "record", settings)
+    state = await run_pipeline(pipeline, [Entry(folder=tmp_path / "items/door")], tmp_path / "records", settings)
 
-    made = tmp_path / "record/items/door/output"
+    [made] = tmp_path.glob("records/runs/*/*/output")
     assert (made / "note.txt").read_text().strip() == "The door is blue."
     assert (made / "word.txt").read_text().strip().lower() == "heron"
     assert "curl: (" in (made / "page.txt").read_text(), "the sandbox has no other network"

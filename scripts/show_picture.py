@@ -1,7 +1,8 @@
 """Draw docs/images/show.svg for the README, as `minicomb show` prints it: `uv run python scripts/show_picture.py`.
 
 What happened is in show_picture.jsonl: the events of a real run, without what the agents wrote. The code of today makes
-the page from them. The run is older than versions, so theirs were made afterwards, from the same files.
+the page from them. The run is older than versions and names,
+so these were made afterwards, the versions from the same files.
 
 The font stays in the picture. It has the weights 500 to 700 of ASCII, `·` and `…`.
 
@@ -25,7 +26,7 @@ from minicomb.engine.record import OUTPUT, Record
 
 EVENTS = Path(__file__).with_suffix(".jsonl")
 PICTURE = Path(__file__).parents[1] / "docs/images/show.svg"
-RECORD = Record(Path("runs/harder"))
+RECORD = Record(Path("records/runs/quiet-amber-fox"))
 COLUMNS = 80
 
 WIDTH, INSET, SIZE, LINE = 880, 32, 18, 26
@@ -61,7 +62,7 @@ def page() -> list[Text]:
     folders = patch.object(Record, "folders", return_value={OUTPUT: RECORD.folder(item) / OUTPUT})
     with terminal, folders:
         printed = describe_item(RECORD, fold(events), Parts(item, events))
-    return [Text(f"$ minicomb show {RECORD.path} {item}"), *printed]
+    return [Text(f"$ minicomb show {item}"), *printed]
 
 
 def picture(page: list[Text], font: str) -> str:

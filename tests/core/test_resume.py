@@ -17,7 +17,7 @@ import pytest
 
 from minicomb import LLM, Agent, Reject, Version, check, step, verify
 from minicomb.engine.line import digest
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.errors import WorkspaceBusy
 from minicomb.harbor import solve
 from tests.support.fakes import FakeHarness  # noqa: F401  (a test names it in the settings)
@@ -61,14 +61,14 @@ def scout(reply):
 KILLED_RUN = f"""
 import asyncio, os, sys
 from pathlib import Path
-from {__name__} import open_record, research_then_write, scout
+from {__name__} import Record, research_then_write, scout
 from tests.support.world import World
 
 world = World(Path(sys.argv[1]))
 world.agent("scout", scout)
 
 async def die(reply):
-    while not open_record(world.out).item("item").kept.save:
+    while not Record(world.out).item("item").kept.save:
         await asyncio.sleep(0.01)  # What no save has yet would be done again.
     os._exit(7)
 
@@ -82,8 +82,8 @@ async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     command = [sys.executable, "-c", KILLED_RUN, world.folder]
     killed = subprocess.run(command, env=environment, timeout=20)
     assert killed.returncode == 7, "the process died while the writer worked"
-    assert not open_record(world.out).live
-    with (world.out / "items/item/events.jsonl").open("a") as events:
+    assert not Record(world.out).live
+    with (world.out / "item/events.jsonl").open("a") as events:
         events.write('{"kind": "te')  # A crash can also cut the last line short.
 
     world.agent("scout", scout)
@@ -94,7 +94,7 @@ async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     assert (len(world.replies("scout")), len(world.replies("writer"))) == (0, 1)
     assert item.files["page.md"].startswith("Facts by ")
     assert item.files["page.md"] != f"Facts by {os.getpid()}."
-    assert open_record(world.out).state().items["item"].status == "done"
+    assert Record(world.out).state().items["item"].status == "done"
 
 
 async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(world):
