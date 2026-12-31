@@ -33,21 +33,18 @@ Answer each finding with a fix, or with a reason not to. Push fixes as new commi
 
 The reviewer is an agent, and never the one that wrote the change. It reads the diff, tries the code, and looks for what would hurt later. It does not fix anything itself.
 
-It asks, in this order:
+It looks for:
 
-1. **Is it right?** Does it do what the specification says, also when something fails, is cancelled, or happens twice? Would a test catch it if it broke?
-2. **Is it safe?** No keys, no name of a private project or company, no sandbox left running, no path that escapes a workspace.
-3. **Does it belong?** Do the [boundaries](architecture.md#boundaries) hold? Could a pipeline do this itself? Does it build or optimise something that nobody needs yet?
-4. **Is it as simple as it can be?** What could be deleted? Is there a second way to do something that already has one?
-5. **Are the tests worth having?** Do they follow [testing](testing.md)? Pick one of the new tests that the description names, break what it is there for, and see that it fails and no other does. If an existing test changed, was its behaviour meant to change?
-6. **Does it read well?** Glossary words, plain sentences, docs changed together with behaviour.
+- a wrong result, also when something fails, is cancelled, or happens twice;
+- a key, the name of a private project or company, a sandbox left running, a path that escapes a workspace;
+- a broken [boundary](architecture.md#boundaries), code that could be deleted, and anything that nobody needs yet;
+- tests that [testing](testing.md) advises against, and a test that changed although the behaviour was not meant to;
+- docs that don't match the behaviour, or don't use the glossary's words.
 
 A finding names the file and line, says what goes wrong and when, and suggests a fix if there is a clear one. It is one of two kinds:
 
-- **Blocking**: a wrong result, a leak, a broken boundary, or complexity that the next person will have to undo.
+- **Blocking**: a wrong result, a leak, a broken boundary, or complexity that the next person will have to undo. Never a matter of taste.
 - **Minor**: worth fixing, but the change is better merged than not.
-
-A reviewer who finds nothing says so. Do not make up findings to look thorough, and do not block on taste.
 
 The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since. So does another base, because it changes what the pull request brings.
 
@@ -61,8 +58,6 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 | `core` | A core test fails. |
 | `layers` | A core test or a rule of an item's history fails on a real machine. |
 | `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
-
-When a check fails, find out why. Do not rerun it hoping for a pass. A test that sometimes fails is a bug.
 
 ## Merging
 
@@ -80,9 +75,7 @@ gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha
 
 The file has the commit message. Leave links and comments that only concern the author's tools out of it.
 
-Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge.
-
-If `main` is broken, fixing or reverting comes before all other work.
+Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge. If it fails, repair that first.
 
 ## A change in many parts
 

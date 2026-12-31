@@ -12,7 +12,7 @@ Know what we are building: pipelines of agents, their checks, and what an item's
 2. Read [how the code is organised](docs/dev/architecture.md) and the [style guide](docs/dev/style.md).
 3. Read [testing](docs/dev/testing.md) before you write a test, and [writing](docs/dev/writing.md) before you write docs, comments or a pull request.
 
-The specification is the docstrings in `src/minicomb`, the user guides in `docs/`, and the core suite. If they disagree or leave a question open, say so in your pull request. Do not settle it silently.
+The specification is the docstrings in `src/minicomb`, the user guides in `docs/`, and the core suite.
 
 ## Commands
 
