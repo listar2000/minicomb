@@ -110,7 +110,9 @@ class Record:
 
     def events(self, id: str | None = None) -> list[Event]:
         """Every event so far, of all items or of one. Raise `SettingsError` if the record has another format."""
-        return self.follow(id).look()
+        reader = self.follow(id)
+        # The second look is short. It has what happened to the first items while the others were read.
+        return [*reader.look(), *reader.look()]
 
     def state(self, id: str | None = None) -> RunState:
         return fold(self.events(id))
@@ -125,13 +127,6 @@ class Record:
 
     def ids(self) -> list[str]:
         return sorted(path.parent.name for path in self.path.glob(f"*/{_EVENTS}"))
-
-    def totals(self) -> RunState:
-        """The state of the run without what the agents write, which is most of a record. Good for how its items stand
-        and what they spent."""
-        reader = Follower(self, brief=True)
-        # The second look is short. It has what happened to the first items while the others were read.
-        return fold([*reader.look(), *reader.look()])
 
     def ask_to_pause(self, id: str, queued_by: str) -> None:
         """Ask the command that `queued_by` names to pause an item. It does so before the item starts, or while it runs.
@@ -175,19 +170,15 @@ class _Place:
     died: Event | None = None
     """The end that was added because its process had died, until it is in the file."""
 
-    def read(self, file: BinaryIO, name: Path, *, live: bool, end: int, brief: bool = False) -> list[Event]:
+    def read(self, file: BinaryIO, name: Path, *, live: bool, end: int) -> list[Event]:
         """What is new up to the byte `end`. The last line is left out if it is not whole, because a run is writing it,
         or was killed then. An item that is not `live` gets the end that its process could not write, so that its clock
-        stands still. If it is `brief`, what an agent writes is left out, except at the very end, which says when
-        something happened last."""
+        stands still."""
         file.seek(self.at)
         whole = file.read(end - self.at).rpartition(b"\n")[0]
         events = []
-        lines = whole.split(b"\n") if whole else []
-        for n, line in enumerate(lines, start=1):
+        for line in whole.split(b"\n") if whole else []:
             self.lines += 1
-            if brief and n < len(lines) and line.startswith(_TEXT):
-                continue
             event = Event(**_from_json(line, f"{name}, line {self.lines},"))
             if event.kind in ("item_started", "item_ended", "item_stopped"):
                 self.unfinished = event if event.kind == "item_started" else None
@@ -207,14 +198,13 @@ class _Place:
 class Follower:
     """Reads the events of the items in a record, each time only what is new."""
 
-    def __init__(self, record: Record, only: str | None = None, *, brief: bool = False) -> None:
+    def __init__(self, record: Record, only: str | None = None) -> None:
         self.live: set[str] = set()
         """The items that a command had at the last look: those that run, or whose old machine it was stopping."""
         self.commands: set[str] = set()
         """The commands that were going then."""
         self._record = record
         self._only = only
-        self._brief = brief
         self._places: dict[str, _Place] = {}
 
     def look(self) -> list[Event]:
@@ -246,7 +236,7 @@ class Follower:
             end = _size(file)  # What is written from now on belongs to a process that this look did not see.
             fcntl.flock(file, fcntl.LOCK_UN)
             (self.live.add if live else self.live.discard)(id)
-            return self._places[id].read(file, path, live=live, end=end, brief=self._brief)
+            return self._places[id].read(file, path, live=live, end=end)
 
 
 def _read_item(record: Path, id: str) -> dict[str, Any]:
@@ -296,6 +286,10 @@ class ItemWriter:
         """What `item.json` says of what was asked for, from `take` on."""
         self._numbers = itertools.count(1)
         self._events: BinaryIO | None = None
+        self._texts: dict[tuple[object, ...], Event] = {}
+        """What was written in each reply since the last event that is in the file."""
+        self._text_until = 0.0
+        """Until when more text waits for the next event."""
 
     def take(self) -> bool:
         """Keep every other command from the item until `close`, or until this process ends. Read its state again, and
@@ -328,9 +322,25 @@ class ItemWriter:
         return True
 
     def write(self, event: Event) -> Event:
-        """Write an event, and return it without keys."""
-        assert self._events
+        """Write an event, and return it without keys. A stream of text becomes one event for each second of it. What is
+        left waits for the next event, and is written before that."""
         event = replace(event, data=self._record.secrets.clean(event.data))
+        if event.kind == "text":
+            of = event.step, event.call, event.reply
+            before = self._texts.pop(of).data["text"] if of in self._texts else ""
+            self._texts[of] = replace(event, data={"text": before + event.data["text"]})
+            if 0 <= self._text_until - event.at <= _TEXT_S:  # A clock can be set back.
+                return event
+        texts, self._texts = self._texts, {}
+        for text in texts.values():
+            self._append(text)
+        self._text_until = event.at + _TEXT_S if event.kind == "text" else 0
+        if event.kind != "text":
+            self._append(event)
+        return event
+
+    def _append(self, event: Event) -> None:
+        assert self._events
         line = _to_bytes(vars(event)) + b"\n"
         end = _size(self._events)
         try:
@@ -341,7 +351,6 @@ class ItemWriter:
             raise
         if event.kind in ("item_queued", "item_stopped", "item_ended"):  # That answers a request to pause it.
             (self._folder / _PAUSE).unlink(missing_ok=True)
-        return event
 
     def close(self) -> None:
         """Let others take it."""
@@ -543,8 +552,8 @@ OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", 
 _INPUT, _HISTORY, _EVENTS, _ITEM = "input", "history", "events.jsonl", "item.json"
 _PAUSE = ".pause"
 """A request to pause the item: the `queued_by` of the command that is asked."""
-_TEXT = b'{"kind": "text", '
-"""How the line of an event begins that has a piece of what an agent wrote."""
+_TEXT_S = 1
+"""How much text of a reply becomes one event, in seconds."""
 _ASKED = ("format", "version", "name", "run", "pipeline", "command", "settings", "input", "output")
 """What `item.json` says of an item before it starts, and after its end too."""
 _RUNNING = ".running-"

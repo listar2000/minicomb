@@ -288,6 +288,38 @@ async def test_a_key_stays_hidden_when_a_request_ends_in_the_middle_of_it(world,
     assert "".join(event.data["text"] for event in events if event.kind == "text") == "The key is [secret]."
 
 
+async def test_the_pieces_of_a_text_are_few_events_and_stay_between_the_others_of_their_reply(world, monkeypatch):
+    @step
+    async def pipeline(ws):
+        await asyncio.gather(*(Agent("helper").session(fork).say("Look around.") for fork in (ws.fork(), ws.fork())))
+
+    async def read(self, output):
+        for event in (ReplyEvent("tool", "ls"), ReplyEvent("done", "Done.")):
+            for n in range(50):
+                yield ReplyEvent("text", f"{n} herons. ")
+                await asyncio.sleep(0)  # Now the other one writes.
+            yield event
+
+    def told(events):
+        """What each reply did, with the pieces of each text together, and when the last one came."""
+        replies = {}
+        for event in events:
+            if event.reply:
+                did = replies.setdefault(event.reply, [])
+                text = did.pop()[1] if event.kind == "text" and did and did[-1][0] == "text" else ""
+                did.append((event.kind, text + event.data.get("text", ""), event.at))
+        return replies
+
+    monkeypatch.setattr(FakeHarness, "read", read)
+    world.agent("helper")
+    shown = []
+    await world.run(pipeline, {"item": {}}, on_event=shown.append)
+
+    kept = Record(world.out).events()
+    assert told(kept) == told(shown)
+    assert [sum(event.kind == "text" for event in events) < 100 for events in (shown, kept)] == [False, True]
+
+
 async def test_json_in_a_code_block_is_accepted(world):
     @step
     async def pipeline(ws):

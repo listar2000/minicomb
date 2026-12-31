@@ -37,7 +37,7 @@ type EventKind = Literal[
     "reply_ended",  # agent: str, outcome and error: see below
     "decided",  # agent: str, the decider, model: str, seconds: float, how long the answers took, and text: str, what it
     # was asked about and its answers, in short. It belongs to no reply. Its `usage` comes next.
-    "text",  # text: str
+    "text",  # text: str, what a reply wrote within about a second, or for the screen of the command, each piece
     "tool",  # text: str
     "checks_started",
     "checks_ended",  # passed: bool, problems: list[str], results: list, as `Report.as_json` gives them
