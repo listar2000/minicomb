@@ -584,7 +584,7 @@ def _diagnose(view: str, box: int, commands: Any, error: Any) -> None:  # TEMPOR
     again[-1] = ["strace", "-f", "-s", "300", "-o", f"/tmp/strace-{view}", *commands[-1]]
     made = subprocess.run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, again))], capture_output=True, text=True, check=False)
     more = subprocess.run(
-        ["bash", "-c", f"""grep -v 'close(\\|futex\\|= 0$' /tmp/strace-{view} | tail -n 70; echo; dmesg | tail -n 12; free -m; cat /proc/key-users; df -h {TOP} | tail -1; ls -la {VIEWS}/{view} {VIEWS}/{view}/system/up; ls -d /proc/[0-9]* | wc -l; cat {VIEWS}/{view}/view.json | cut -c1-1500; nproc; ulimit -a | grep -i 'proc\\|files\\|lock'"""],
+        ["bash", "-c", f"""grep -n 'killed\\|SIG\\| = -1' /tmp/strace-{view} | tail -n 30; echo; tail -n 50 /tmp/strace-{view}; ls -laR {RUN}/crun | head -30; echo; dmesg | tail -n 12; free -m; cat /proc/key-users; df -h {TOP} | tail -1; ls -la {VIEWS}/{view} {VIEWS}/{view}/system/up; ls -d /proc/[0-9]* | wc -l; cat {VIEWS}/{view}/view.json | cut -c1-1500; nproc; ulimit -a | grep -i 'proc\\|files\\|lock'"""],
         capture_output=True, text=True, check=False).stdout
     with open(f"/tmp/cut/diag-{uuid.uuid4().hex}", "w") as file:
         file.write(f"DIAG view={view} box={box} {error}\n{first}\nagain: {made.returncode} {made.stderr}\n{more}\nDIAGEND\n")

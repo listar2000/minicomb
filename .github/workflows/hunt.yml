@@ -20,6 +20,7 @@ jobs:
           persist-credentials: false
       - shell: bash
         run: |
+          uname -r; sudo python3 scripts/hunt_kill.py || true
           test=tests/unit/test_interruptions.py::test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not
           scripts/test.sh -q tests/unit/test_data.py > /dev/null 2>&1 || true
           work() {
