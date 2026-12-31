@@ -1,1 +1,0 @@
-OpenRouter is a [built-in provider](/docs/providers/openrouter.md): `minicomb providers add openrouter` asks for your key, and `openrouter:company/model` works for LLMs and agents. We have not tried Claude and GPT models with it.

@@ -1,1 +1,0 @@
-When the program of an agent broke off for a reason that may pass, and a harness of your own then raised an error for the output that was cut off, the item could end as failed. Now minicomb goes by why the program ended, and sends the message again or starts on a new machine.
