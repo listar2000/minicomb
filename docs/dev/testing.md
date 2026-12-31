@@ -24,7 +24,7 @@ A test with a `world` runs whole items, and an item needs a [machine](../glossar
 scripts/test.sh tests/core/test_loops.py -k patience
 ```
 
-It needs Docker with Linux 6.8 or newer. CI uses the same command.
+It needs Docker with Linux 6.8 or newer. CI uses the same command, with `--part 1/8` to `--part 8/8` on eight machines side by side.
 
 `uv run pytest` runs the others without a container, and skips those with a `world`. Pytest then runs in a [box](../../tests/support/box.py), a process namespace of Linux, so that a test can end only what is in there. If your computer does not allow this, pytest says how to change that, and does not run.
 
@@ -48,6 +48,8 @@ uv run --env-file .env --all-extras pytest tests/live
 ```
 
 Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The [workflow `Docker`](../../.github/workflows/docker.yml) runs them when a file that matters to them changes. In a pull request, each test of the provider runs on one of two versions of Docker, except the few that run alone, which run on both. On `main` and for every [release](../../.github/workflows/release.yml), all of them run on both. The tests of the harnesses run only on the version that GitHub's machine has. A merge does not wait for this workflow. So when it runs for your pull request, merge or turn on auto-merge only after it has passed on the latest commit.
+
+Mark a test as `long` if it takes ten seconds or more: it then begins before the others, so that they don't wait for it at the end.
 
 Mark a live test as `alone` if it counts all sandboxes, volumes or images, because the others run side by side.
 

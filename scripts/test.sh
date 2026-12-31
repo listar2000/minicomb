@@ -8,8 +8,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 docker build --quiet --tag tests-of-minicomb - > /dev/null << 'END'
-FROM ghcr.io/astral-sh/uv:0.13.6-python3.12-trixie
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends iproute2 iptables e2fsprogs
+FROM ghcr.io/astral-sh/uv:0.13.6-python3.12-trixie-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl e2fsprogs git iproute2 iptables procps
 END
 
 terminal=()
@@ -21,6 +21,6 @@ begin='cd /sys/fs/cgroup; if [ -e cgroup.type ]; then mkdir first; echo $$ > fir
 # processes, systemd sets one, which can be too small for a view that may have 16,384 and the tests beside it.
 exec docker run --rm --privileged --cgroupns private --pids-limit 65536 ${terminal[@]+"${terminal[@]}"} \
     --volume "$PWD:/minicomb:ro" --workdir /minicomb --volume /tmp --volume tests-of-minicomb:/root/.cache \
-    --env UV_PROJECT_ENVIRONMENT=/root/.cache/venv --env PYTHONDONTWRITEBYTECODE=1 \
+    --env UV_PROJECT_ENVIRONMENT=/root/.cache/venv \
     --env MINICOMB_THROWAWAY=1 --env MINICOMB_SECONDS --env MINICOMB_SEED --env MINICOMB_BREAKS \
     tests-of-minicomb bash -ec "$begin" bash uv run --locked --all-extras pytest -p no:cacheprovider "$@"

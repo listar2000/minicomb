@@ -703,6 +703,7 @@ async def test_a_file_that_stays_as_it_is_keeps_its_time(shared, tmp_path):
     await view.close()
 
 
+@pytest.mark.long
 async def test_what_a_reply_does_with_a_file_reaches_no_other_commit_or_view(shared, tmp_path):
     """C1 and S4, however commits and views share what is the same in them. Each way has a folder with the same files,
     so what one does could also reach those of another."""
@@ -931,6 +932,7 @@ async def test_work_goes_on_while_the_commits_go_over_to_a_machine(maker, tmp_pa
     await item.history.close()
 
 
+@pytest.mark.long
 async def test_a_commit_is_there_as_a_whole_or_not_at_all(maker, tmp_path):
     """F1 and F6: what works for the history is killed in the middle, and it goes on by itself."""
     item = Item(await maker.make(tmp_path / "record"))
@@ -956,6 +958,7 @@ async def _a_round(item: Item, view: View, number: int) -> None:
     await view.move(await item.land(onto, before, end))
 
 
+@pytest.mark.long
 async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     """F1, F4 and F7."""
     losses = asyncio.Queue()

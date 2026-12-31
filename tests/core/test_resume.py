@@ -97,6 +97,7 @@ async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     assert Record(world.out).state().items["item"].status == "done"
 
 
+@pytest.mark.long
 async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(world):
     measured = []
 
