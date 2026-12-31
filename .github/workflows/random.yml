@@ -1,0 +1,38 @@
+name: Random work
+
+# Long random work on many items at once, on Docker, with other random numbers each night. Those of a pull request work for
+# ten seconds and always with the same numbers, so that a pull request never fails by chance. docs/dev/history.md has the
+# rules. To repeat a failure, start this workflow by hand with the seed that it printed.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The seed to begin with
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  random:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MINICOMB_SECONDS: 900
+      MINICOMB_MACHINES: 4
+      MINICOMB_SEED: ${{ inputs.seed || format('{0}000', github.run_number) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: true
+      - run: uv sync --locked --python 3.12
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run pytest tests/live/test_history.py -k "random and docker" -s

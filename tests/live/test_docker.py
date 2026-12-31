@@ -142,6 +142,7 @@ async def test_a_dockerfile_that_does_not_build_is_a_problem_that_shows_the_end_
     assert "load build definition" not in caught.value.reason, "what Docker did before says nothing"
 
 
+@pytest.mark.alone
 async def test_the_images_that_were_built_for_a_sandbox_are_removed_with_it(tmp_path):
     (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nRUN echo wren > /bird\n")
     before = images()
@@ -152,6 +153,7 @@ async def test_the_images_that_were_built_for_a_sandbox_are_removed_with_it(tmp_
     assert images() == before
 
 
+@pytest.mark.alone
 async def test_no_container_is_left_when_creating_it_is_cancelled(tmp_path):
     (tmp_path / "Dockerfile").write_text(f"FROM {IMAGE}\nRUN echo robin > /bird\n")
     before = containers()
@@ -201,6 +203,7 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
         await machines.stop_all()
 
 
+@pytest.mark.alone
 async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_it():
     """`minicomb fetch` may come in the middle of a run. What the first container has may not change under it."""
     before = containers(), volumes()
@@ -229,6 +232,7 @@ async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_
     assert (containers(), volumes()) == before
 
 
+@pytest.mark.alone
 async def test_a_volume_is_removed_when_its_own_last_save_has_expired():
     """A later run does that. It belongs to somebody, so it stays when anything about it is in doubt."""
     before, now = (containers(), volumes()), int(time.time())
@@ -259,6 +263,7 @@ async def test_a_volume_is_removed_when_its_own_last_save_has_expired():
     assert (containers(), volumes()) == before
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("wait_s", [0.5, 1.5, 3, None])
 async def test_the_trial_before_a_run_leaves_nothing_also_when_it_is_cancelled(wait_s):
     before = containers(), volumes()

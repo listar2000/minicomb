@@ -33,7 +33,10 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests/core"]
 pythonpath = ["."]
 timeout = 30
-markers = ["live: needs keys and spends money; run within an approved budget"]
+markers = [
+    "live: needs keys and spends money; run within an approved budget",
+    "alone: counts all sandboxes, volumes or images, so nothing else may make some meanwhile",
+]
 
 [tool.ruff]
 line-length = 120

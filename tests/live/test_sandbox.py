@@ -306,6 +306,7 @@ async def existing(use: str) -> set[str]:
     pytest.skip(f"this test cannot list the sandboxes of {use}")
 
 
+@pytest.mark.alone
 async def test_no_sandbox_is_left_behind_even_if_nobody_stops_it(use, provider):
     before = await existing(use)
     stopped = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=300))
