@@ -16,6 +16,7 @@ If you are new here, start with the cloud task ideas, because that pipeline has 
 | [Thread mining](thread-mining/README.md) | Broken machines to practise on, from the few threads of a forum that are worth it. It shows what a [decider](../docs/deciders.md) is good for. | Ours |
 | [Terminal tasks](terminal-tasks/README.md) | Tasks in which the solver repairs a machine, from questions on Server Fault. | MiniMax, [M2](https://arxiv.org/abs/2605.26494), and [SETA](https://arxiv.org/abs/2607.10891) |
 | [Office work](office-work/README.md) | Tasks in which a manager asks for a memo or a workbook that rests on a real document. | Reflection AI, [Beam](https://arxiv.org/abs/2611.26358) |
+| [Quality control](quality-control/README.md) | A report on a finished task: where its reward is wrong, and who would meet that. | Ours |
 
 In each folder, `inputs.json` lists the inputs, and `minicomb run pipeline.py:<name> -i inputs.json` starts one item for each. Each finished task is a folder of its own, `task-<name>-<id>/`, that needs nothing beside it. The ID comes from its files, so you can put the tasks of many runs into one folder.
 

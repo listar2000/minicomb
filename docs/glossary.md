@@ -9,6 +9,14 @@ An entry says what a term means and links to where it is explained. If you need 
 
 The ten words that everyone needs come first: a [run](#run) takes each [input](#input) through a pipeline as an [item](#item), and writes a [record](#record). A pipeline is made of [steps](#step). In a step, an agent has a [session](#session) and makes [attempts](#attempt), each of many [messages](#message), until the [checks](#check) pass. A [save](#save) keeps the files safe meanwhile.
 
+## Angle
+
+One way to look for faults in a [task](#task), such as right work of another build, or work that breaks one rule. A maker writes [probes](#probe) for it ([`components.quality`](../examples/quality-control/README.md)).
+
+## Finding
+
+A [probe](#probe) or [trial](#trial) whose reward is not what the work deserves. It is **agreed** if two parties say so without knowing of each other. **Not** a [problem](#problem), which a [check](#check) reports about files.
+
 ## Input
 
 What an [item](#item) starts from: a prompt, a file or a folder, or a prompt with one of the two. The [record](#record) keeps a copy of it, and only that is used once the [run](#run) has started. The same input may be there several times, and each is an item.
@@ -20,6 +28,10 @@ The JSON file that lists the [inputs](#input) of a [run](#run) ([the input file]
 ## Item
 
 One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. It has a [name](#name) of its own. So one input can be several items, for example to try it more than once. **Not** a [task](#task), which is always a Harbor task.
+
+## Probe
+
+A piece of work that is handed in to a [task](#task) to test the task and not the solver: its writer says beforehand what it deserves. **Not** a [trial](#trial), in which a solver does its best.
 
 ## Run
 
@@ -132,7 +144,7 @@ One call of a [service](#service), as its class sees it: the files that it got, 
 
 ## Judge
 
-The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric). **Not** a [reviewer](#reviewer), which reviews pull requests.
+The [agent](#agent) or [LLM](#llm) that scores a [rubric](#rubric), or says what a [probe](#probe) deserves. **Not** a [reviewer](#reviewer), which reviews pull requests.
 
 ## Land
 
@@ -220,7 +232,7 @@ All that an [agent](#agent) or an [LLM](#llm) does after it is told something, u
 
 ## Report
 
-The results of a list of [checks](#check), from `verify`.
+The results of a list of [checks](#check), from `verify`. Also the file in which the quality control example says what is wrong with a [task](#task).
 
 ## Retry
 
@@ -300,7 +312,7 @@ One graded try at a [task](#task), in a new sandbox, by a [solver](#solver) or w
 
 ## Verdict
 
-A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes for each [criterion](#criterion).
+A [judge](#judge)'s answer to a [rubric](#rubric): points, a reason and quotes for each [criterion](#criterion). Also what a judge says about a [probe](#probe), and what the quality control example says about a whole task: pass, warn or reject.
 
 ## Version
 

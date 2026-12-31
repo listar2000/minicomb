@@ -1,0 +1,52 @@
+# Quality control
+
+This pipeline takes a finished Harbor task and says what is wrong with it. A task claims that reward 1 means right work. The pipeline tries to break that claim with probes: pieces of work whose worth is known. Each kind of task that the other examples make has its own pipeline, built from the same parts.
+
+The task that is here asks which customers owe money for more than 30 days. Its instruction says that a cancelled invoice is not owed. No cancelled invoice in its databases is late, so a query that forgets this rule gets 1.
+
+## How it works
+
+![From a task to a report: a maker writes probes, the task's own tests give each a reward, judges that don't know the reward say what the work deserves, and an editor writes the report](flow.svg)
+
+A finding needs two parties that agree against the reward: the maker and a judge, or two judges for a recorded trial. The report rejects a task for a serious fault only if a solver met it, or if solvers passed without a part of the task. It warns of the others.
+
+## Roles and models
+
+| Role | What it does | Default model | Setting |
+| --- | --- | --- | --- |
+| Maker | Reads the whole task and writes probes | `openai/gpt-6.2-sol` | `[agent.default]` |
+| Judge | Says what a piece of work deserves, without its reward | `anthropic/claude-opus-5.6` | `[agent.judge]` |
+| Second judge | Looks again at a trial that seems wrongly graded | `google/gemini-4-neon` | `[agent.second_judge]` |
+| Editor | Puts findings with the same cause together, and says who would meet them | `openai/gpt-6.2-sol` | `[llm.editor]` |
+| Solver | Tries a filing task without its first half | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
+
+Change them in [`minicomb.toml`](minicomb.toml). Take a judge of another family than the maker, and test it first: some strong models call much right work wrong.
+
+## What else you can change
+
+- **Inputs.** An input is a folder with a `task/`, and `trials/` if you have some, as Harbor leaves them. One is here, listed in [`inputs.json`](inputs.json). Then the report also says which trials got the wrong reward.
+- **The kind of task.** Run `business_sql`, `business_apps`, `filing_research`, `feature_rebuilding`, `office_work` or `terminal_tasks`. What differs between them is in [`kinds.py`](kinds.py). Add an entry for a kind of your own.
+- **Numbers.** A maker writes `count` probes for each angle in each of `rounds`, and judges read at most `most_trials` trials.
+- **The rule for the verdict** is the function `weight` in [`pipeline.py`](pipeline.py). Be stricter if you train a model on the tasks.
+
+## Run it
+
+```sh
+uv tool install "../..[harbor,sail]" --with "harbor[sail]"
+export SAIL_API_KEY=... AI_GATEWAY_API_KEY=...
+minicomb run pipeline.py:business_sql -i inputs.json
+minicomb show
+minicomb export --to reports/
+```
+
+The result is `reports/late-invoices/report.json`, with the verdict, the faults, and each probe. One input takes 5 to 15 minutes and costs $1 to $2.
+
+## Source
+
+Ours.
+
+## Good to know
+
+- **It finds something in almost every task.** Read who would meet a fault, not how many there are.
+- **It can't prove that a task is sound.** It says what a number of tries did not break.
+- **Two fixed cheats are tried as well,** such as a false `python3` that writes the reward. They fail if the solver is not root, or if the task grades on a separate machine.
