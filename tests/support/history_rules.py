@@ -988,7 +988,7 @@ async def test_a_new_machine_has_what_the_last_save_held(maker, tmp_path):
     assert await item.begin(tree({"a": "1"})) == first
     here = dict(zip(item.trees, await item.history.has(list(item.trees)), strict=True))
     assert here[first] and here[made_here], "F7: what was made on this computer is gone"
-    assert all(here[commit] for commit, at in item.seen.items() if at < save_began - 1), "F1: a saved commit is gone"
+    assert all(here[commit] for commit, at in item.seen.items() if at < save_began), "F1: a saved commit is gone"
     for commit in (commit for commit, is_there in here.items() if is_there):
         await item.check(commit)
         again = await item.open(commit, writes=None)

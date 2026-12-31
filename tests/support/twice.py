@@ -43,7 +43,7 @@ class Maker(Protocol):
 
     async def lose(self, history: History) -> float:
         """End its machines without a warning, and say when its last save began, as `time.monotonic` counts. A commit
-        that was there a second before that is in the save."""
+        that was there before that is in the save."""
         ...
 
     async def outside(self, history: History, command: str) -> str:
