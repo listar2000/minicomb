@@ -225,6 +225,18 @@ async def test_a_service_can_tell_sessions_apart_that_begin_in_the_same_way(agen
     assert len(set(sessions)) == 6
 
 
+async def test_a_session_asks_only_the_company_that_gave_its_first_answer(agents):
+    only = {"only": [scripted_model.COMPANY]}
+    for use, rule in ("openrouter", {"provider": only}), ("vercel", {"providerOptions": {"gateway": only}}):
+        session = await agents(use=use)
+        await session.reply("Hello.", runs("ls"), says("Hello."))
+        await session.reply("How are you?", says("Fine."))
+
+        first, *others = (await session.requests())[-3:]
+        assert not first.keys() & rule.keys()
+        assert [{name: request.get(name) for name in rule} for request in others] == [rule] * 2
+
+
 async def test_pi_does_not_take_another_model_than_the_one_in_the_settings(name, agents):
     if name != "pi":
         pytest.skip("only Pi looks for a model whose ID is similar")

@@ -61,7 +61,7 @@ async def test_an_llm_session_remembers_and_a_question_does_not(world):
         await session.say("Where do I live?")
         return await LLM("editor").ask("And where now?")
 
-    world.llm("editor", ["Good.", "In Bonn.", "No idea."], options={"temperature": 0})
+    world.llm("editor", [Completion("Good.", company="north"), "In Bonn.", "No idea."], options={"temperature": 0})
     item = await world.run_one(pipeline)
 
     assert item.value == "No idea.", item.reason
@@ -75,6 +75,7 @@ async def test_an_llm_session_remembers_and_a_question_does_not(world):
     assert all(request.options == {"temperature": 0} for request in world.requests("editor"))
     one, still_one, other = [request.session for request in world.requests("editor")]
     assert one == still_one != other, "a service can keep a session where its cache is"
+    assert [request.company for request in world.requests("editor")] == ["", "north", ""]
 
 
 async def test_a_reply_that_was_cut_off_is_never_taken_for_a_whole_one(world):

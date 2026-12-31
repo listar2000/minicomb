@@ -244,8 +244,11 @@ class CompletionRequest:
     options: Mapping[str, Any] = field(default_factory=dict)
     """Extra request fields from the settings, such as `temperature` or `reasoning`."""
     session: str = ""
-    """An ID that all requests of the session share, and no other session has. A service that has several companies
-    behind it can then keep the session on the one whose cache has it."""
+    """An ID that all requests of the session share, and no other session has. A service can then send them all to the
+    same cache."""
+    company: str = ""
+    """The only one that may answer, if the service has several companies behind the model. It is the one that the
+    settings name, or the one that gave the first answer of the session."""
 
 
 @dataclass(frozen=True)
@@ -256,6 +259,8 @@ class Completion:
     usage: Usage = Usage()
     cut: bool = False
     """Whether the model stopped only because it reached its output limit."""
+    company: str = ""
+    """Who answered, if the service has several companies behind the model."""
 
 
 @runtime_checkable
@@ -418,7 +423,7 @@ class Harness(Protocol):
     prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
     program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes
     the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider,
-    adds the key, and notes what the answer cost.
+    adds the key, keeps the session with one company, and notes what the answer cost.
 
     All sessions of a run use the same object, so it must not remember anything about one of them.
     """

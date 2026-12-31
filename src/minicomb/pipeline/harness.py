@@ -59,6 +59,7 @@ class HarnessSession:
             "MODEL": agent.model,
             "MODEL_PROVIDER": provider.service,
             "MODEL_REGION": provider.region,
+            "MODEL_COMPANY": agent.company,
             "MODEL_URL": endpoint.url,
             "MODEL_KEY": endpoint.key or "",
             "MODEL_OPTIONS": json.dumps(dict(agent.options)),

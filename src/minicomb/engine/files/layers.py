@@ -45,6 +45,7 @@ MODULES = (
     "engine/secrets",
     "engine/files/store",
     "engine/files/trees",
+    "providers",
 )
 """What runs on the machine."""
 

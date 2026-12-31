@@ -123,6 +123,9 @@ class AgentSettings:
     privileged: bool = False
     """Whether it has all rights on the machine of its item, as with `docker run --privileged`, so that Docker works.
     The other agents of the item share that machine, so it could reach them."""
+    company: str = ""
+    """The only one that may run the model, if the provider has several. Without it, that is whoever gives the first
+    answer of a session, for the whole session."""
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,8 @@ class LLMSettings:
     model: str = ""
     provider: str = ""
     options: Mapping[str, Any] = field(default_factory=dict)
+    company: str = ""
+    """As for an agent."""
 
 
 @dataclass(frozen=True)

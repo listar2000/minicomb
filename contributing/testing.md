@@ -46,7 +46,7 @@ Copy [`.env.example`](../.env.example) to `.env`, which Git ignores, and fill in
 uv run --env-file .env --all-extras pytest tests/live
 ```
 
-When you add a harness or a provider, or take a new version of a harness, look at [which company answers](../docs/setup/providers/README.md#one-company-for-each-session), for each harness with each provider and for LLMs. A session under a wrong name fails nothing: it only costs more. These tests show it for each request, with what came from the cache. Choose a model that many companies run, such as GLM 5.3, because with only one they always pass.
+When you add a harness or a provider, or take a new version of a harness, look at [which company answers](../docs/setup/providers/README.md#one-company-for-each-session), for each harness with each provider and for LLMs. A session that changes its company fails nothing: it only costs more. These tests show it for each request, with what came from the cache. Choose a model that many companies run, such as GLM 5.3, because with only one they always pass.
 
 ```sh
 uv run --env-file .env --all-extras pytest tests/live -k stays_with_the_company -rP

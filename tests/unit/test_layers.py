@@ -99,7 +99,8 @@ async def test_no_other_view_can_use_the_relay_of_an_agent(view, tmp_path):
     (tmp_path / "models").write_text("some/model")
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=tmp_path)) as service:
         threading.Thread(target=service.serve_forever, args=(0.01,), daemon=True).start()
-        env = {"MODEL_URL": f"http://127.0.0.1:{service.server_port}", "MODEL_KEY": KEY}
+        url = f"http://127.0.0.1:{service.server_port}"
+        env = {"MODEL_URL": url, "MODEL_KEY": KEY, "MODEL_PROVIDER": "", "MODEL_COMPANY": ""}
         address: asyncio.Queue[str] = asyncio.Queue()
         agent = 'echo "$MODEL_URL/models $MODEL_KEY"; until [ -e go ]; do sleep 0.1; done; curl -s $MODEL_URL/models'
         agents = asyncio.create_task(view.exec(agent, env=env, relay="mark", on_output=address.put_nowait))

@@ -34,6 +34,7 @@ lifetime_s = 21600     # it is stopped after this long; the item then goes on in
 [agent.default]
 model = "vercel:your/model"  # the provider, and the ID that it has for the model
 harness = "pi"         # or "claude-code"
+company = ""           # who runs the model, if several do; otherwise the provider chooses for each session
 reply_timeout_s = 3600  # a longer reply is stopped, and the checks run on what is there
 privileged = false     # true lets it run Docker, but only at Modal and Sail, as their pages say
 
@@ -46,7 +47,7 @@ env = { NODE_ENV = "test" }  # variables for its sandbox; never a key
 model = "vercel:your/model"
 options = { reasoning = { effort = "high" } }  # goes into each request to the model
 
-[decider.default]      # the same keys as for an LLM
+[decider.default]      # the same keys as for an LLM, but no company
 model = "openrouter:typesafe/jev-1.16"
 
 [provider.proxy]       # only if this machine should not have to know it
@@ -98,6 +99,7 @@ Settings that cannot work are refused by `run` and by `run --dry` before anythin
 | A table by itself | A key that minicomb does not know, a wrong type, a number that cannot work, such as `at_once = 0`, or both `image` and `build` |
 | An agent with its harness | An option that Pi does not have, or Claude Code on Bedrock with a model of another company |
 | An agent with its sandbox | A provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. With Docker: it does not answer, or has fewer CPUs than the settings ask for. |
+| A model with its provider | A `company`, where the provider [has no choice](../setup/providers/README.md#one-company-for-each-session) |
 | An LLM or a decider with its provider | Nothing answers at the address, the service refuses the model or the key, or it [has no decision models](../write/deciders.md#which-providers-have-them) |
 | A service | An option that is missing or unknown, a key that is not in `pass_env`, or anything else that the service itself refuses |
 | An agent that a service runs | The pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or a Docker Compose that does not work. |

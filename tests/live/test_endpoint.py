@@ -62,11 +62,15 @@ async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(service
     options = CACHES_CLAUDE[service.provider.name] if "claude" in service.model else {}
     server = relay(tmp_path, service.provider.url, port=0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    endpoint = OpenAIEndpoint(url=f"http://127.0.0.1:{server.server_port}/v1", key=service.key)
+    endpoint = OpenAIEndpoint(
+        url=f"http://127.0.0.1:{server.server_port}/v1", key=service.key, service=service.provider.name
+    )
+    company = ""
     try:
         for _ in range(4):
-            request = CompletionRequest(service.model, messages, options=options, session=session)
+            request = CompletionRequest(service.model, messages, options=options, session=session, company=company)
             completion = await endpoint.complete(request)
+            company = completion.company
             messages += (Message("assistant", completion.text), Message("user", "Say it again."))
     finally:
         server.shutdown()
@@ -75,7 +79,7 @@ async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(service
     answers = [json.loads(line) for line in (tmp_path / "answers.jsonl").read_text().splitlines()]
     print(*answers, sep="\n")
     assert [answer["session"] for answer in answers] == [session] * 4
-    [company] = {answer["company"] for answer in answers}
+    assert [answer["company"] for answer in answers] == [company] * 4
     assert company
     # Not all of them, because even the same company may miss its cache.
     assert any(answer["cached"] > answer["input"] / 2 for answer in answers[1:])
