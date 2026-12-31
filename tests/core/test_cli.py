@@ -3,6 +3,7 @@
 import itertools
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -117,8 +118,12 @@ def start(*arguments: str) -> subprocess.Popen[str]:
 
 def wait_for_start(run: subprocess.Popen[str]) -> None:
     """Wait until the pipeline of a run in another process has begun."""
+    wait_for_calls(run, ["started"])
+
+
+def wait_for_calls(run: subprocess.Popen[str], made: list[str]) -> None:
     limit = time.monotonic() + 10
-    while calls() != ["started"]:
+    while calls() != made:
         assert run.poll() is None, f"the run ended before it began:\n{run.communicate()[0]}"
         assert time.monotonic() < limit, "it took too long"
         time.sleep(0.02)
@@ -173,9 +178,8 @@ async def pipe(ws, tone="plain"):
         ((*run, "--set", "pipeline.tonne=dry"), "tonne"),
         ((*run, "--set", "sandbox.default.use=dokcer"), "dokcer"),
         ((*run, "--set", "provider.other.key_env=NO_SUCH_KEY"), "NO_SUCH_KEY"),
-        ((*run, "--only", "nobody"), "nobody"),
-        ((*run, "--redo", "no_step"), "no_step"),
-        ((*run, "--agian", "rejected"), "--agian"),
+        ((*run, "--sett", "run.attempts=5"), "--sett"),
+        (("resume", "no-record"), "no-record"),
         (("watch", "no-record"), "no-record"),
         (("show", "no-record"), "no-record"),
     ):
@@ -186,8 +190,21 @@ async def pipe(ws, tone="plain"):
 
     assert calls() == []
 
+    assert minicomb(*run) == 0
+    before = read_files(Path("june"))
+    for arguments, named in (
+        (run, "minicomb resume june"),
+        ((*run, "--dry"), "minicomb resume june"),
+        (("resume", "june", "nobody"), "nobody"),
+        (("resume", "june", "--redo", "no_step"), "no_step"),
+        (("resume", "june", "--redo", "pipe", "--set", "pipeline.tonne=dry"), "tonne"),
+    ):
+        assert minicomb(*arguments) == 2, arguments
+        assert named in capsys.readouterr().err, arguments
+    assert read_files(Path("june")) == before
 
-def test_the_same_command_resumes_and_rejected_items_run_again_only_when_asked():
+
+def test_resume_goes_on_with_what_is_left_and_rejected_items_run_again_only_when_asked():
     items("good", "bad", "broken")
     pipe = pipeline("""
 @step
@@ -203,34 +220,53 @@ async def pipe(ws):
 
     assert minicomb(*command) == 1
     assert calls() == ["bad", "broken", "good"]
-
-    Path("fixed").touch()
-    assert minicomb(*command) == 1, "one item is still rejected"
+    assert minicomb("resume", "june") == 1, "one item failed again"
     assert calls() == ["bad", "broken", "broken", "good"]
 
-    assert minicomb(*command, "--again", "rejected") == 0
-    assert calls() == ["bad", "bad", "broken", "broken", "good"]
+    Path("fixed").touch()
+    assert minicomb("resume", "june") == 0, "only the items that it goes on with count"
+    assert minicomb("resume", "june") == 0, "and there is none left"
+    assert calls() == ["bad", "broken", "broken", "broken", "good"]
+    assert minicomb("watch", "june") == 1, "one item is still rejected"
+
+    assert minicomb("resume", "june", "--rejected") == 0
+    assert calls() == ["bad", "bad", "broken", "broken", "broken", "good"]
 
 
-def test_only_runs_the_items_it_names():
+def test_resume_finishes_a_killed_run_from_the_record_alone_also_one_item_of_it():
     items("a", "b", "c")
     pipe = pipeline("""
 @step
-async def pipe(ws):
-    note(await ws.read("name.txt"))
-    if await ws.read("name.txt") == "b":
-        raise Reject("the topic is taken")
+async def look(ws):
+    note("looked-at-" + await ws.read("name.txt"))
+
+@step(writes="page.md")
+async def pipe(ws, tone):
+    await look(ws)
+    while not Path("go-on").exists():
+        await asyncio.sleep(0.02)
+    await ws.write("page.md", f"{tone} {await ws.read('name.txt')}")
 """)
-    command = ("run", pipe, "items", "--out", "june")
+    looked = ["looked-at-a", "looked-at-b", "looked-at-c"]
+    run = start("run", pipe, "items", "--out", "june", "--set", "pipeline.tone=dry")
+    try:
+        wait_for_calls(run, looked)
+        while not all(item.kept.calls for item in open_record(Path("june")).state().items.values()):
+            time.sleep(0.02)
+    finally:
+        run.kill()
+        run.wait()
+    shutil.rmtree("items")
+    Path("go-on").touch()
 
-    assert minicomb(*command, "--only", "a", "--only", "c") == 0
-    assert calls() == ["a", "c"]
+    def pages() -> dict[str, str]:
+        return {path.parts[2]: path.read_text() for path in Path("june").glob("items/*/output/page.md")}
 
-    assert minicomb(*command) == 1
-    assert calls() == ["a", "b", "c"]
-    assert minicomb(*command, "--only", "a") == 0, "only the items it names count"
-    assert minicomb(*command, "--only", "a", "--redo", "pipe") == 0
-    assert minicomb("watch", "june") == 0, "it ends as the run did"
+    assert minicomb("resume", "june", "a") == 0
+    assert pages() == {"a": "dry a"}
+    assert minicomb("resume", "june") == 0
+    assert pages() == {"a": "dry a", "b": "dry b", "c": "dry c"}
+    assert calls() == looked, "no finished call is made again"
 
 
 def test_redo_repeats_the_saved_calls_of_the_step_it_names():
@@ -252,11 +288,11 @@ async def pipe(ws):
 """)
 
     assert minicomb("run", pipe, "--out", "june") == 1
-    assert minicomb("run", pipe, "--out", "june") == 1
+    assert minicomb("resume", "june") == 1
     assert calls() == ["first", "second"], "saved calls are reused"
 
     Path("fixed").touch()
-    assert minicomb("run", pipe, "--out", "june", "--redo", "second") == 0
+    assert minicomb("resume", "june", "--redo", "second") == 0
     assert calls() == ["first", "second", "second"]
 
 
@@ -385,7 +421,7 @@ async def pipe(ws):
     if await ws.read("name.txt") == "b":
         Path("fixed").touch()
         entry = "from minicomb.cli import entry; entry()"
-        again = ["run", f"{Path(__file__).name}:pipe", "items", "--out", "june", "--only", "a"]
+        again = ["resume", "june", "a"]
         other = await asyncio.create_subprocess_exec(sys.executable, "-c", entry, *again)
         note(f"exit-{await other.wait()}")
     elif not Path("fixed").exists():
@@ -413,7 +449,7 @@ def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
     assert not open_record(Path("june")).live
 
     Path("go-on").touch()
-    assert minicomb("run", pipe, "items", "--out", "june") == 0
+    assert minicomb("resume", "june") == 0
     assert calls() == ["started", "started"]
 
 

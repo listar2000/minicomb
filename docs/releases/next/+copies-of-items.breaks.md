@@ -1,0 +1,1 @@
+**The record gets a [copy of every item](/docs/cli.md#minicomb-run-pipeline-items---out-record) before the run starts,** so it grows by their size. A change in your folder afterwards has no effect on the run, and minicomb doesn't point it out.

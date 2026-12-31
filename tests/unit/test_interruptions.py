@@ -20,8 +20,8 @@ from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
 from minicomb.engine.call import current_call
 from minicomb.engine.context import save_reply, saved_call
 from minicomb.engine.kept import Kept
-from minicomb.engine.record import Record, open_record
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.record import Record, is_record, open_record
+from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.store import Store, copy_file
 from minicomb.harbor import solve
 from tests.support import this_machine
@@ -286,7 +286,11 @@ def go_on(world, how, after_s, saves):
         if not saves:
             world.may_save.clear()
         pipeline = paid_pipeline_in(world)
-        running = asyncio.ensure_future(run_pipeline(pipeline, world.items, world.out, world.settings))
+        start = run_pipeline(pipeline, world.items, world.out, world.settings)
+        if is_record(world.out):
+            start.close()
+            start = resume(world.out, {"item": How(pipeline, world.settings)})
+        running = asyncio.ensure_future(start)
         if how != "kill":
             await asyncio.wait([running], timeout=after_s)
             if not running.done() and how == "lose":

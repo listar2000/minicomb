@@ -9,7 +9,7 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, Rubric, SettingsError, check, step, verify
 from minicomb.engine.record import open_record
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.runner import How, resume, run_pipeline
 from tests.support.world import KEY, KEY_ENV, read_files, score
 
 
@@ -479,11 +479,12 @@ async def test_two_commands_work_in_one_record_and_never_on_the_same_item(world)
     run = await world.start(pipeline, {"a": {}, "b": {}, "c": {}}, until=working)
 
     assert open_record(world.out).live
-    second = await run_pipeline(pipeline, world.items, world.out, world.settings)
+    hows = dict.fromkeys("abc", How(pipeline, world.settings))
+    second = await resume(world.out, hows)
     assert second.items["c"].status == "done", "it waited for the first command"
     assert "a" not in second.items
     with pytest.raises(SettingsError, match="in use"):
-        await run_pipeline(pipeline, world.items, world.out, world.settings, only=["a"])
+        await resume(world.out, hows, "a")
     go_on.set()
 
     assert {id: item.status for id, item in (await run).items()} == {"a": "done", "b": "done", "c": "done"}
@@ -496,36 +497,24 @@ async def test_a_run_that_makes_no_sense_is_refused_before_anything_starts(world
     started = []
 
     @step
-    async def first(ws):
-        started.append("first")
+    async def pipeline(ws):
+        started.append("started")
 
-    @step
-    async def second(ws):
-        started.append("second")
-
-    await world.run_one(first)
     with pytest.raises(SettingsError):
-        await world.run_one(second)
-
-    world.out = world.folder / "another"
-    for items, options in [
-        ({}, {}),
-        ({"a": {}}, {"only": ["b"]}),
-        ({"a": {}}, {"redo": ["no_such_step"]}),
-    ]:
-        with pytest.raises(SettingsError):
-            await world.run(first, items, **options)
-    assert started == ["first"]
+        await world.run(pipeline, {})
+    await world.run_one(pipeline)
+    with pytest.raises(SettingsError, match="minicomb resume"):
+        await run_pipeline(pipeline, None, world.out, world.settings)
+    with pytest.raises(SettingsError):
+        await world.run_one(pipeline, redo=["no_such_step"])
+    assert started == ["started"]
 
 
-async def test_a_pipeline_can_run_for_some_items_or_for_none(world):
+async def test_a_pipeline_can_run_without_a_folder_of_items(world):
     @step
     async def pipeline(ws):
         return await ws.files()
 
-    chosen = await world.run(pipeline, {"a": {"a.md": ""}, "b": {"b.md": ""}, "c": {}}, only=["b", "c"])
-    world.out = world.folder / "another"
     alone = await world.run(pipeline, None)
 
-    assert {name: item.value for name, item in chosen.items()} == {"b": ["b.md"], "c": []}
     assert {name: item.value for name, item in alone.items()} == {"item": []}

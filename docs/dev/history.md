@@ -101,7 +101,7 @@ The view of an agent has a name, and a memo: the replies of its session, each wi
 - **V3.** A reply from the memo counts if the same one begins again: with the same number, answering the same, and with the same files. What the checks wrote may differ. What a reply of a loop answers is the whole report of the checks. If it was finished, its change lands again. If not, its change so far is put on the files as they are now, with the new evidence, and the agent goes on, in a loop also when the checks say something else now. Any other reply begins with the files as they are now, in the same session, and everything in the memo from that number on is dropped.
 - **V4.** A loop goes on after its last reply in the record (R4). So it begins with the next number, also if the save has not seen that reply.
 - **V5.** A session that a stop or a passing error ends is left as it is, for a later start. What counts is the error that ended its `async with`, its loop or its step, and not one that the pipeline caught before. After its end, `close`, a `Reject` or a lasting error, its view is closed, so nobody goes on in a session that is over or will never work. Both ask for a save. So does each reply, also one that changed no file.
-- **V6.** `--redo` gives all sessions of an item new names, and so does `--again rejected` if the item was rejected.
+- **V6.** `--redo` gives all sessions of an item new names, and so does `--rejected` if the item was rejected.
 
 ## When something breaks
 

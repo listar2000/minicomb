@@ -44,7 +44,7 @@ from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
 type Reuse = Literal["always", "until_again", "never"]
-"""How long a finished call is reused: always, until `--again rejected` starts its item again, or never. One that is
+"""How long a finished call is reused: always, until `--rejected` starts its item again, or never. One that is
 never reused is not saved."""
 
 

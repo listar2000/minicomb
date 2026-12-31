@@ -41,7 +41,7 @@ class SavedCall:
     """What it used in the settings, such as `agent.writer`, and a hash of the values that count."""
     outcome: Literal["done", "rejected", "cut off"]
     until_again: bool = False
-    """Whether `--again rejected` makes it again."""
+    """Whether `--rejected` makes it again."""
     base: CommitId | None = None
     end: CommitId | None = None
     """What it changed lies between these two. Both are None if it changed nothing. Of what a call left that raised a

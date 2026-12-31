@@ -4,29 +4,41 @@ For anyone running a pipeline. `--help` after a command shows what it takes. Thi
 
 ## `minicomb run PIPELINE [ITEMS] --out RECORD`
 
-Runs a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace.
+Starts a run: a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace. `RECORD` is a new folder.
 
 | Option | What it does |
 | --- | --- |
 | `--settings FILE` | Use this settings file. |
 | `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
-| `--only ID` | Run only this item. It can be repeated. |
-| `--again rejected` | Also run items that ended `rejected`. `failed` items always run again. |
-| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it. An item that was done has no output until it is done again. It can be repeated. |
-| `--dry` | Check that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them and the items, and start nothing. With `--out`, it also says which items would run in that record. |
+| `--dry` | Check that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them and the items, and start nothing. |
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.
 
-**The same command goes on with a run that stopped.** It says first what it will do again. What it can reuse depends on [what each call uses](record.md#resuming). Name `ITEMS` each time.
+**The record gets a copy of every item** before the first one starts. From then on you can change or delete your folders. The record grows by their size, and a run for which the disk is too small doesn't start. In the copy, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
 
 **Ctrl-C is safe.** It stops the sandboxes and keeps the record, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
 
 A run starts no more items when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering).
 
-**[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing.
+The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. An item that another command has taken doesn't count.
 
-The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. With `--only`, just the items it names count. An item that another command has doesn't count.
+## `minicomb resume RECORD [ITEM]`
+
+Goes on with a run, or with one item of it, from the record alone. It takes each item that was stopped or cut off, or that `failed`, and says first how many these are. What it can reuse depends on [what each call uses](record.md#resuming).
+
+| Option | What it does |
+| --- | --- |
+| `--rejected` | Also take items that ended `rejected`. |
+| `--redo STEP` | Make this step again, with all that is inside it, in each item that called it, however that ended. An item that was done has no output until it is done again. It can be repeated. |
+| `--set KEY=VALUE` | Override a setting, on top of what `run` was given. It stays so for these items when you resume them again. It can be repeated. |
+| `--at-once N` | Work on this many items at the same time. This holds for one command only. |
+
+**The pipeline and the settings are read again,** from the files that `run` used, in the folder where you typed it. So you can repair them first. If one of the files is gone, nothing starts. If that whole folder is gone, because you moved your project, the folder where you are counts. Code of a pipeline that opens a file by a relative path always looks where you are, so begin such a path with `Path(__file__).parent`.
+
+**[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing, and the exit code is 2.
+
+The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected without `--rejected`.
 
 ## `minicomb watch RECORD [ITEM | --graph]`
 
@@ -56,7 +68,7 @@ The exit code is 0, or 2 for a mistake. Then nothing is written.
 
 ## The page of a run
 
-`run`, `watch` and `show` all show it. While the run goes on, the page keeps up with it:
+`run`, `resume`, `watch` and `show` all show it. While the run goes on, the page keeps up with it:
 
 ```text
   item      status      time     cost
@@ -83,7 +95,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 - **The totals** at the bottom are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
 - **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known.
 
-With too many items for the screen, those that are quiet or being retried come first. When the run ends, every item has its row, and below the totals are the commands that you may want next.
+With too many items for the screen, those that are quiet or being retried come first. When the run ends, every item has its row, and below the totals are the commands that show more.
 
 ## A run as a graph
 
@@ -155,8 +167,6 @@ See all that happened in row 4:
   minicomb show runs/june otter 4
 Get the files of a version:
   minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
-Try it again:
-  minicomb run guide.py:field_guide items/ --out runs/june --again rejected --only otter
 ```
 
 The first table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Outside a loop, a row is a reply, a `verify`, a `solve` or a [service](services.md). A step in which nothing of this happened has no number. Time and cost include the judges.
@@ -208,7 +218,7 @@ Get its files:
 
 | Command | What it prints |
 | --- | --- |
-| `show RECORD` | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, `resume` is the command that goes on with the run, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
+| `show RECORD` | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
 | `show RECORD ITEM` | [An item](../src/minicomb/engine/events.py), with its `history` of [rows](../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent. `folders` has the paths, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
 | `show RECORD ITEM ATTEMPT` | A row, with what each agent `did` in its `replies`, the `results` of the checks, and the paths that are `kept`. |
 
@@ -220,7 +230,7 @@ minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected")
 
 ## When the output is not a terminal
 
-`run` and `watch` print one plain line for each change of an item, each retry, and each item that goes quiet. Each line begins with how long the run has taken. The whole page follows at the end.
+`run`, `resume` and `watch` print one plain line for each change of an item, each retry, and each item that goes quiet. Each line begins with how long the run has taken. The whole page follows at the end.
 
 ```text
    4:12  heron    running   writer in draft, attempt 2/3  1 problem: clear 3/5
@@ -228,4 +238,4 @@ minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected")
   12:50  otter    rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  1 problem: honest 2/5
 ```
 
-With an item, `watch` also prints a line for each tool that an agent uses, and one for each new version of its files.
+With an item, `watch` and `resume` also print a line for each tool that an agent uses, and one for each new version of its files.

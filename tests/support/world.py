@@ -19,9 +19,9 @@ A test says what each agent, LLM and trial does, runs a pipeline, and looks at h
         assert item.files["plan.md"] == "Swim."
         assert len(world.replies("writer")) == 1
 
-`world.run` does the same for several items. Calling either again resumes the run. `world.in_step` is for a test that
-needs only a workspace. The `world` fixture is in `tests/conftest.py`, and the core suite has one for each kind of
-history, in `tests/core/conftest.py`.
+`world.run` does the same for several items. Calling either again resumes the run, without the folders of the items.
+`world.in_step` is for a test that needs only a workspace. The `world` fixture is in `tests/conftest.py`, and the core
+suite has one for each kind of history, in `tests/core/conftest.py`.
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ import pytest
 
 from minicomb import step
 from minicomb.engine.events import Event, RunState
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.record import is_record, open_record
+from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.step import Step
 from minicomb.protocols import CompletionRequest
 from minicomb.providers import ProviderSettings
@@ -89,7 +90,7 @@ def add_event(out: Path, kind: str, **data: object) -> None:
 
 def queued(*ids: str, at: float = 0, pipeline: str = "pipe", **data: Any) -> list[Event]:
     """What a command writes before it runs these items."""
-    data = {"by": "", "pipeline": pipeline, "only": [], "again": [], "redo": [], **data}
+    data = {"by": "", "pipeline": pipeline, "rejected": False, "redo": [], **data}
     return [Event("item_queued", at, id, data=data) for id in ids]
 
 
@@ -127,7 +128,6 @@ class World:
         self._replies: list[AgentReply] = []
         self._requests: list[CompletionRequest] = []
         self._sessions: dict[str, list[Path]] = {}
-        self._written: Mapping[str, Files] | None = None
         self._interruption: tuple[str, int, asyncio.Event] | None = None
         fakes.current = self
 
@@ -179,13 +179,17 @@ class World:
     # Running
 
     async def run(self, pipeline: Step, items: Mapping[str, Files] | None, **options: Any) -> dict[str, Outcome]:
-        """Run a pipeline and return how each item ended. `options` are those of `run_pipeline`."""
-        if items is not None and items != self._written:
-            shutil.rmtree(self.items, ignore_errors=True)
-            self.items.mkdir()
-            for name, files in items.items():
-                write_files(self.items / name, files)
-            self._written = items
+        """Run a pipeline and return how each item ended. `options` are those of `run_pipeline`, or those of `resume` if
+        there is a run already. Then the `items` are those that the record has."""
+        shutil.rmtree(self.items, ignore_errors=True)
+        if is_record(self.out):
+            hows = dict.fromkeys(open_record(self.out).ids(), How(pipeline, self.settings))
+            self.state = await resume(self.out, hows, **options)
+            return self.outcomes()
+        for name, files in (items or {}).items():
+            write_files(self.items / name, files)
+        if items is not None:
+            self.items.mkdir(exist_ok=True)
         folder = self.items if items is not None else None
         self.state = await run_pipeline(pipeline, folder, self.out, self.settings, **options)
         return self.outcomes()

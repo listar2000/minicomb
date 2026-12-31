@@ -8,7 +8,7 @@ from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from minicomb.cli.output import Phase, asked_for, kept_of, last_command, to_resume
+from minicomb.cli.output import Phase, kept_of
 from minicomb.cli.text import MARKS
 from minicomb.engine.events import ItemState, RunState
 from minicomb.engine.parts import Part, Parts, spent_by_agent
@@ -18,12 +18,10 @@ from minicomb.engine.stages import Stage, Stages
 
 
 def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now: float) -> dict[str, Any]:
-    left = phase != "live" and any(state.items[id].status in ("waiting", "failed") for id in asked_for(state))
     return {
         "record": _plain(record.path),
         "phase": phase,
         "pipeline": state.pipeline,
-        "only": state.only,
         "started_at": _plain(state.started_at),
         "models": state.models,
         "without_price": state.without_price,
@@ -31,7 +29,6 @@ def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now:
         **_plain(state.spent),
         "counts": {status: state.count(status) for status in MARKS},
         "stages": [_stage(stage, now) for stage in stages.read(state.items).values()],
-        "resume": to_resume(record, state) if left and last_command(record, state) else None,
         "sandboxes_left": {} if phase == "live" else _left_behind(state),
         "items": [item_data(record, item, now) for item in state.items.values()],
     }

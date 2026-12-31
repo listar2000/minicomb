@@ -153,7 +153,7 @@ def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_d
     screen = console(width, terminal=True)
     names = ["a" * 90 + "z", "b" * 90 + "z"]
     with _draw(
-        screen, note=lambda: "Ctrl-C stops the run. The same command goes on with it.", watch="minicomb watch june"
+        screen, note=lambda: "Ctrl-C stops the run. To go on: minicomb resume june", watch="minicomb watch june"
     ) as show:
         for each in queued(*names, at=0):
             show(each)

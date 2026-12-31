@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,7 +24,7 @@ from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.waiting import in_thread
-from tests.support.world import KEY
+from tests.support.world import KEY, write_files
 
 
 @dataclass
@@ -292,18 +293,48 @@ def test_a_function_with_some_arguments_set_is_refused_with_what_would_work():
         check(wren)
 
 
-async def test_an_item_whose_folder_is_gone_does_not_run_on_an_empty_one(world):
-    world.limits["at_once"] = 1
+async def test_an_item_whose_input_is_gone_does_not_run_on_an_empty_workspace(world):
+    @step
+    async def pipeline(ws):
+        return await ws.files()
+
+    before = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {}})
+    shutil.rmtree(world.out / "items/owl/input")
+    after = await world.run(pipeline, None, redo=["pipeline"])
+
+    assert after["wren"] == before["wren"], "a folder without files is an input too"
+    assert after["owl"].status == "failed"
+    assert "items/owl/input is gone" in after["owl"].reason
+
+
+async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, monkeypatch):
+    """Whatever breaks the copying off, nothing is left that looks like a run, and the same command starts it."""
 
     @step
     async def pipeline(ws):
-        shutil.rmtree(world.items / "wren", ignore_errors=True)
-        return await ws.files()
+        return await ws.read("bird.md")
 
-    items = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {"bird.md": ""}})
+    async def refused(says, error=SettingsError):
+        with pytest.raises(error, match=says):
+            await world.run(pipeline, items)
+        assert not world.out.exists()
 
-    assert items["owl"].status == "done"
-    assert items["wren"].status == "failed", items["wren"]
+    items = {"owl": {"bird.md": "An owl"}, "wren": {"bird.md": f"key = {KEY}", "link": Path(f"/{KEY}")}}
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+        await refused("has 1 MB too little")
+    with monkeypatch.context() as patch:
+        patch.setattr("minicomb.engine.secrets.Secrets.clean_files", lambda *_: 1 / 0)
+        await refused("division", ZeroDivisionError)
+    items["owl"][f"{KEY}.md"] = ""
+    await refused(r"owl/\[secret\].md cannot be kept")
+    del items["owl"][f"{KEY}.md"]
+
+    write_files(world.out / ".items/owl", {"input/bird.md": "What a killed start had copied"})
+    outcomes = await world.run(pipeline, items)
+    assert [outcomes[id].value for id in items] == ["An owl", "key = [secret]"]
+    copy = world.out / "items/wren/input"
+    assert ((copy / "bird.md").read_text(), str((copy / "link").readlink())) == ("key = [secret]", "/[secret]")
 
 
 async def test_redo_makes_a_step_again_that_a_check_calls(world):

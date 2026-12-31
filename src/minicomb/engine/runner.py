@@ -6,30 +6,34 @@ import asyncio
 import importlib
 import inspect
 import json
+import math
 import re
 import shlex
+import shutil
 import sys
 from collections import deque
-from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from minicomb.engine.call import Run, unwrapped
 from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
-from minicomb.engine.item import hash_of, run_item, stop_left_machines
+from minicomb.engine.item import run_item, stop_left_machines
 from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.preflight import check_settings
-from minicomb.engine.record import Command, Record, RecordWriter, is_record, is_unused
+from minicomb.engine.record import Command, Record, RecordWriter, asked_for, check_unused, make_item, new_items
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.step import Step
-from minicomb.errors import MinicombError, SettingsError, instead, nearest
+from minicomb.errors import SettingsError, instead, nearest
+from minicomb.folders import files_and_links
 from minicomb.settings import DEFAULT, Settings
 from minicomb.waiting import in_thread
 
 
-def load_pipeline(reference: str) -> Step:
-    """Import the step that `file.py:name` or `package.module:name` names. Raise `SettingsError` if it is not one.
+def load_pipeline(reference: str, folder: Path = Path()) -> Step:
+    """Import the step that `file.py:name` or `package.module:name` names, as seen from `folder`. Raise `SettingsError`
+    if it is not one.
 
     An error in the pipeline's own code comes through as it is.
     """
@@ -38,7 +42,7 @@ def load_pipeline(reference: str) -> Step:
         source, name = reference, ""
     elif not colon:
         raise SettingsError(f"{reference}: name the pipeline as file.py:name or package.module:name")
-    module = _import_file(Path(source)) if source.endswith(".py") else _import_module(source)
+    module = _import_file(folder / source) if source.endswith(".py") else _import_module(source, folder)
     found = getattr(module, name, None)
     if not isinstance(found, Step):
         steps = [known for known, value in vars(module).items() if isinstance(value, Step)]
@@ -48,111 +52,82 @@ def load_pipeline(reference: str) -> Step:
     return found
 
 
-async def check_run(
-    pipeline: Step,
-    items: Path | None,
-    settings: Settings,
-    out: Path | None = None,
-    *,
-    only: Collection[str] = (),
-    again: Collection[Literal["rejected", "failed"]] = ("failed",),
-    redo: Collection[str] = (),
-) -> Plan:
-    """What `run_pipeline` would do, in a new record if `out` is None. Start nothing, and raise `SettingsError` for what
-    it would."""
-    folders, plugins = _prepare(pipeline, items, settings, only, out)
-    if out is None:
-        plan = Plan(list(folders))
-    else:
-        state, plan = _plan(pipeline, folders, out, only, again, redo)
-        _check_saves(state, plan.items, plugins)
-    if plan.items:
-        await check_settings(plugins)
-    return plan
+@dataclass(frozen=True)
+class How:
+    """How an item runs."""
+
+    pipeline: Step
+    settings: Settings
+    command: Command | None = None
+    """What someone typed to start it. The record keeps it, so that the command line can go on with the item."""
 
 
-def items_to_run(
-    pipeline: Step,
-    items: Path | None,
-    out: Path,
-    *,
-    only: Collection[str] = (),
-    again: Collection[Literal["rejected", "failed"]] = ("failed",),
-    redo: Collection[str] = (),
+async def check_run(pipeline: Step, items: Path | None, settings: Settings, out: Path | None = None) -> list[str]:
+    """The IDs of the items that `run_pipeline` would run. Start nothing, and raise `SettingsError` for what it would.
+    `out` may be None if nobody has chosen it yet."""
+    folders = _item_folders(items, out)
+    await check_settings(_plugins_for(pipeline, settings))
+    return [*folders]
+
+
+def items_to_resume(
+    out: Path, item: str | None = None, *, rejected: bool = False, redo: Collection[str] = ()
 ) -> list[str]:
-    """The IDs of the items that `run_pipeline` would run. It takes the same arguments."""
-    folders = {id: folder for id, folder in _item_folders(items).items() if not only or id in only}
-    return _plan(pipeline, folders, out, only, again, redo)[1].items
+    """The IDs of the items that `resume` would run. It takes the same arguments."""
+    return _plan(out, item, rejected, redo)[1].items
 
 
-def _plan(
-    pipeline: Step,
-    folders: Mapping[str, Path | None],
-    out: Path,
-    only: Collection[str],
-    again: Collection[Literal["rejected", "failed"]],
-    redo: Collection[str],
-) -> tuple[RunState, Plan]:
-    """The state of the record in `out`, and what to do with the items. Raise `SettingsError` when `out` holds something
-    else, for a step in `redo` that no item called, and when others have all the items that are left to run."""
-    if not is_record(out) and not is_unused(out):
-        raise SettingsError(f"{out} is not empty and holds no record; choose another --out")
-    reader = Record(out).follow()
+def _plan(out: Path, item: str | None, rejected: bool, redo: Collection[str]) -> tuple[RunState, Plan]:
+    """The state of the record in `out`, or of one `item`, and what to do with it. Raise `SettingsError` for a step in
+    `redo` that no item called, and when others have all the items that are left to run."""
+    reader = Record(out).follow(item)
     state = fold(reader.look())
-    if state.pipeline not in ("", pipeline.name):
-        raise SettingsError(f"{out} is a record of {state.pipeline}, not of {pipeline.name}; choose another --out")
+    if item:
+        Record(out).item(item, state)  # Raises an error for an unknown one.
     called = sorted(set().union(*(item.kept.steps for item in state.items.values())))
     if unknown := [name for name in redo if name not in called]:
         raise SettingsError(
             f"no item in {out} has called {', '.join(unknown)}; they called {', '.join(called) or 'none'}"
         )
-    plan = Plan(only=[*only])
-    for id, folder in folders.items():
-        if not _has_to_run(state, id, again, redo):
-            if folder and _is_changed(state.items[id], folder):
-                plan.changed.append(id)
-        elif id in reader.live:
-            plan.in_use.append(id)
-        else:
-            plan.items.append(id)
-            if id in state.items and state.items[id].status == "done":
+    plan = Plan()
+    for id, each in state.items.items():
+        if _has_to_run(each, rejected, redo):
+            (plan.in_use if id in reader.live else plan.items).append(id)
+            if id not in reader.live and each.status == "done":
                 plan.replaced.append(id)
     if plan.in_use and not plan.items:
-        id = plan.in_use[0]
-        watch = shlex.join(["minicomb", "watch", str(out), *([id] if not plan.in_use[1:] else [])])
-        raise SettingsError(f"{', '.join(plan.in_use)}: in use by another run. To follow that one:\n\n  {watch}")
+        raise _all_in_use(out, plan.in_use)
     # Those that failed go last, because they may do it again, and then no more start.
-    plan.items.sort(key=lambda id: id in state.items and state.items[id].status == "failed")
+    plan.items.sort(key=lambda id: state.items[id].status == "failed")
     return state, plan
 
 
-def _is_changed(item: ItemState, folder: Path) -> bool:
-    """Whether an item that has ended started from something else than what is in its folder now."""
-    try:
-        return item.ended["input"] not in (None, hash_of(folder))
-    except MinicombError:  # It could be read then.
-        return True
+def _all_in_use(out: Path, ids: Sequence[str]) -> SettingsError:
+    watch = shlex.join(["minicomb", "watch", str(out), *(ids if len(ids) == 1 else [])])
+    return SettingsError(f"{', '.join(ids)}: in use by another command. To follow that one:\n\n  {watch}")
 
 
-def _check_saves(state: RunState, items: Iterable[str], plugins: Plugins) -> None:
+def _check_saves(state: RunState, ways: Mapping[str, _Way]) -> None:
     """Raise `SettingsError` when the sandbox provider cannot read the save of an item that is about to run."""
-    use = plugins.settings.sandbox(DEFAULT).use
-    for id in items:
-        if id not in state.items or not (save := state.items[id].kept.save):
+    for id, way in ways.items():
+        if not (save := state.items[id].kept.save):
             continue
-        if save.machine.use != use or not plugins.get("sandbox", DEFAULT).saves:
+        plugins = way.run.plugins
+        if save.machine.use != plugins.settings.sandbox(DEFAULT).use or not plugins.get("sandbox", DEFAULT).saves:
             options = "".join(f" and `{name} = {json.dumps(it)}`" for name, it in save.machine.options.items())
             raise SettingsError(
                 f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says something else now; go on with "
-                f'`use = "{save.machine.use}"`{options}, or choose another --out to start from nothing'
+                f'`use = "{save.machine.use}"`{options}, or start a new run'
             )
 
 
-def _has_to_run(
-    state: RunState, id: str, again: Collection[Literal["rejected", "failed"]], redo: Collection[str]
-) -> bool:
-    item = state.items.get(id)
-    return not item or not item.ended or item.status in again or not item.kept.steps.isdisjoint(redo)
+def _has_to_run(item: ItemState, rejected: bool, redo: Collection[str]) -> bool:
+    return (
+        not item.ended
+        or item.status == "failed"
+        or (rejected and item.status == "rejected")
+        or not item.kept.steps.isdisjoint(redo)
+    )
 
 
 _ALIKE = 3
@@ -167,40 +142,108 @@ async def run_pipeline(
     settings: Settings,
     *,
     on_event: Callable[[Event], None] | None = None,
-    only: Collection[str] = (),
-    again: Collection[Literal["rejected", "failed"]] = ("failed",),
-    redo: Collection[str] = (),
     command: Command | None = None,
 ) -> RunState:
-    """Run `pipeline` once for each folder in `items` and keep the record in `out`. See docs/record.md for resuming.
+    """Start a run: make an item for each folder in `items`, with a copy of that folder, in a new record in `out`. Then
+    do for each what `resume` does.
 
-    `items` None gives one item named `item` with an empty workspace. The folders in `items` are never changed.
-    One item's rejection or failure does not stop the others. When several in a row fail in the same way, no more items
-    start, and those that did not are left for the next run. An item that already ended keeps its status, unless
-    `again` names that status. `redo` names steps whose saved calls are not reused; an item that called one runs again
-    however it ended. `command` is what someone typed to start this, and the record keeps it.
+    `items` None gives one item named `item` with an empty workspace. The folders in `items` are never changed, and not
+    needed any more once the first item has started. `command` is what someone typed to start this.
 
-    Several of these can run in one record at the same time. Each leaves alone what another one is working on, and what
+    Raise `SettingsError` before anything starts when `out` is not empty, when `items` has no folders, when the name of
+    a file in one holds a key, when the disk is too small for the copies, when the settings' `pipeline` table does not
+    fit the pipeline's arguments, when the key of a provider or a variable in a `pass_env` is not set, when a provider
+    or the service of a sandbox cannot be made, or when the settings cannot work together.
+    """
+    folders = _item_folders(items, out)
+    plugins = _plugins_for(pipeline, settings)
+    await check_settings(plugins)
+    how = How(pipeline, settings, command)
+    secrets = _secrets_of([plugins])
+    asked = asked_for(pipeline.name, settings, command, secrets)
+    with new_items(out) as new:
+        await in_thread(_check_copies, folders, new, secrets)
+        for id, folder in folders.items():  # One at a time, so that a cancellation comes through after each.
+            given = {"folder": secrets.clean(str(folder))} if folder else {}
+            await in_thread(make_item, new / id, folder, {**asked, "input": given}, secrets)
+    state = await in_thread(Record(out).state)
+    return await _go_on(out, state, Plan([*folders]), dict.fromkeys(folders, how), [plugins], on_event=on_event)
+
+
+async def resume(
+    out: Path,
+    hows: Mapping[str, How],
+    item: str | None = None,
+    *,
+    on_event: Callable[[Event], None] | None = None,
+    rejected: bool = False,
+    redo: Collection[str] = (),
+) -> RunState:
+    """Go on with the items of the record in `out`, or with one `item`. See docs/record.md for what is reused.
+
+    An item that ended keeps its status, unless it failed, or was `rejected` and that is asked for. `redo` names steps
+    whose saved calls are not reused; an item that called one runs again however it ended. Of these items, those run
+    that `hows` names, each as it says there. One item's rejection or failure does not stop the others. When several in
+    a row fail in the same way, no more items start.
+
+    Several of these can work in one record at the same time. Each leaves alone what another one is working on, and what
     another one has chosen since then. The state that this returns is without those items.
 
-    Raise `SettingsError` before anything starts when `only` or `redo` names something unknown, when `items` has no
-    folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of a provider or
-    a variable in a `pass_env` is not set, when a provider or the service of a sandbox cannot be made, when the settings
-    cannot work together, when `out` holds the record of another pipeline, or when live runs have all the items that are
-    left. On cancellation, save the history of each item, stop every sandbox, and tell each service to stop.
+    Raise `SettingsError` before anything starts when `redo` names something unknown, when other commands have all the
+    items that are left, and as `run_pipeline` for the settings. On cancellation, save the history of each item, stop
+    every sandbox, and tell each service to stop.
     """
-    folders, plugins = _prepare(pipeline, items, settings, only, out)
-    keys = [key_of(provider) for provider in settings.providers.values()]
-    state, plan = await in_thread(_plan, pipeline, folders, out, only, again, redo)
-    if plan.items:
-        _check_saves(state, plan.items, plugins)
-        await check_settings(plugins)
-    secrets = Secrets(key for key in (*keys, *plugins.passed.values()) if key)
-    record = RecordWriter(out, secrets, state, pipeline.name, settings, command)
-    run = Run(settings, plugins, record, on_event)
+    state, plan = await in_thread(_plan, out, item, rejected, redo)
+    plan = replace(plan, items=[id for id in plan.items if id in hows])
+    plugins = [_plugins_for(how.pipeline, how.settings) for how in _different(hows[id] for id in plan.items)]
+    for each in plugins:
+        await check_settings(each)
+    return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
+
+
+@dataclass(frozen=True)
+class _Way:
+    """`How`, ready to run."""
+
+    run: Run
+    pipeline: Step
+    asked: Mapping[str, Any]
+    """What `item.json` says of it."""
+
+
+def _different(hows: Iterable[How]) -> list[How]:
+    """Each of them once. Many items have the same object."""
+    return [*{id(how): how for how in hows}.values()]
+
+
+async def _go_on(
+    out: Path,
+    state: RunState,
+    plan: Plan,
+    hows: Mapping[str, How],
+    plugins: Sequence[Plugins],
+    *,
+    on_event: Callable[[Event], None] | None,
+    rejected: bool = False,
+    redo: Collection[str] = (),
+) -> RunState:
+    """Run the items of the `plan`. `plugins` are those of each different one of their `hows`."""
+    secrets = _secrets_of(plugins)
+    record = RecordWriter(out, secrets, state)
+    made = {
+        id(how): _Way(
+            Run(how.settings, each, record, on_event),
+            how.pipeline,
+            asked_for(how.pipeline.name, how.settings, how.command, secrets),
+        )
+        for how, each in zip(_different(hows[item] for item in plan.items), plugins, strict=True)
+    }
+    ways = {item: made[id(hows[item])] for item in plan.items}
+    _check_saves(state, ways)
+    run = Run(Settings(), Plugins(Settings()), record, on_event)  # For what belongs to no item that runs.
     try:
-        plan = await _queue(run, pipeline, plan, again, redo)
-        await _run_items(run, pipeline, {id: folders[id] for id in plan.items})
+        plan = await _queue(run, ways, plan, rejected, redo)
+        await _run_items(run, {id: ways[id] for id in plan.items})
     except ExceptionGroup as group:
         raise unwrapped(group) from group
     finally:
@@ -208,26 +251,20 @@ async def run_pipeline(
     return state
 
 
-async def _queue(
-    run: Run,
-    pipeline: Step,
-    plan: Plan,
-    again: Collection[Literal["rejected", "failed"]],
-    redo: Collection[str],
-) -> Plan:
+async def _queue(run: Run, ways: Mapping[str, _Way], plan: Plan, rejected: bool, redo: Collection[str]) -> Plan:
     """Write into each item that this command is going to run it, and clear it for that. Return what is left of the
     plan, because others may have taken some of the items since it was made. An item with a machine to stop stays
     locked from here on, or another command could take it for that, and then nobody would run it."""
     record = run.record
 
-    def known(id: str) -> tuple[str, int] | None:
+    def known(id: str) -> tuple[str, int]:
         """Who queued an item last, and how often it has started. Another command that ran it has changed one."""
-        item = record.state.items.get(id)
-        return (item.queued_by, len(item.ran(0))) if item else None
+        item = record.state.items[id]
+        return item.queued_by, len(item.ran(0))
 
     before = {id: known(id) for id in plan.items}
     await in_thread(record.mend)
-    queued = replace(plan, items=[], in_use=[*plan.in_use])
+    queued = Plan(in_use=[*plan.in_use])
     for id in plan.items:
         item = record.item(id)
         if not await in_thread(item.take) or known(id) != before[id]:
@@ -236,28 +273,30 @@ async def _queue(
             continue
         if not queued.items:
             await in_thread(record.begin)
-        asked: dict[str, Any] = {"only": plan.only, "again": [*again], "redo": [*redo]}
-        run.publish("item_queued", id, by=record.id, pipeline=pipeline.name, **asked)
+        pipeline = ways[id].pipeline.name
+        run.publish("item_queued", id, by=record.id, pipeline=pipeline, rejected=rejected, redo=[*redo])
         # After the event. A run that is killed in between only does it again.
-        await in_thread(item.clear, record.about)
+        await in_thread(item.clear, ways[id].asked)
         queued.items.append(id)
         if not item.kept.machines:
             item.close()
-    queued = replace(queued, replaced=[id for id in plan.replaced if id in queued.items])
+    if queued.in_use and not queued.items:
+        raise _all_in_use(record.path, queued.in_use)
+    queued.replaced.extend(id for id in plan.replaced if id in queued.items)
     run.publish("items_chosen", **vars(queued))
     return queued
 
 
-async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None]) -> None:
+async def _run_items(run: Run, ways: Mapping[str, _Way]) -> None:
     """Run the queued items, and stop the sandboxes that earlier runs left in some items."""
     record, state = run.record, run.record.state
-    places = asyncio.Semaphore(run.settings.run.at_once)
-    waiting, last = [*folders], deque[str](maxlen=_ALIKE)
+    places = asyncio.Semaphore(min((way.run.settings.run.at_once for way in ways.values()), default=1))
+    waiting, last = [*ways], deque[str](maxlen=_ALIKE)
 
     async def stop_left(id: str) -> None:
         item = record.item(id)
-        if id in folders:  # `_queue` has kept the lock.
-            return await stop_left_machines(run, item)
+        if id in ways:  # `_queue` has kept the lock.
+            return await stop_left_machines(ways[id].run, item)
         try:
             if await in_thread(item.take):
                 await stop_left_machines(run, item)
@@ -275,7 +314,7 @@ async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None
 
     async def run_one(id: str) -> None:
         try:
-            await run_item(run, id, pipeline, folders[id])
+            await run_item(ways[id].run, id, ways[id].pipeline)
             item = state.items[id]
             # Without its numbers, such as the time until a service answers again.
             last.append(re.sub(r"\d+", "", item.reason or "") if item.status == "failed" else "")
@@ -310,26 +349,16 @@ async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None
             if tasks:
                 await asyncio.wait(tasks)
         except asyncio.CancelledError:
-            for id in folders:  # Before the group cancels them.
+            for id in ways:  # Before the group cancels them.
                 if id in state.items and state.items[id].status == "running":
                     run.publish("item_stopping", id)
             raise
+    if ways and state.items.keys().isdisjoint(ways):  # Others have taken all of them meanwhile.
+        raise _all_in_use(record.path, [*ways])
 
 
-def _prepare(
-    pipeline: Step, items: Path | None, settings: Settings, only: Collection[str], out: Path | None
-) -> tuple[Mapping[str, Path | None], Plugins]:
-    """The folder of each item to run, and the plug-ins. Raise `SettingsError` for every mistake that shows without a
-    record."""
-    folders = _item_folders(items)
-    if items and out and out.resolve().is_relative_to(items.resolve()):
-        raise SettingsError(f"{out} is in {items}, where every folder is an item; choose another --out")
-    if unknown := [id for id in only if id not in folders]:
-        where = items or "a run without ITEMS"
-        parts = unknown[0].split(",")
-        several = len(parts) > 1 and {Path(part).name for part in parts} <= folders.keys()
-        meant = "repeat --only for each one" if several else instead(Path(unknown[0]).name, folders)
-        raise SettingsError(f'{where} has no item "{unknown[0]}"; {meant}')
+def _plugins_for(pipeline: Step, settings: Settings) -> Plugins:
+    """Raise `SettingsError` for every mistake that shows without a record."""
     if settings.run.at_once < 1:
         raise SettingsError(f"at_once has to be at least 1, not {settings.run.at_once}")
     _check_arguments(pipeline, settings.pipeline)
@@ -340,7 +369,28 @@ def _prepare(
             plugins.get("provider", alias)
     for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
         plugins.get("sandbox", name)
-    return {id: folder for id, folder in folders.items() if not only or id in only}, plugins
+    return plugins
+
+
+def _secrets_of(plugins: Iterable[Plugins]) -> Secrets:
+    """The keys of all their settings."""
+    keys = [key_of(provider) for each in plugins for provider in each.settings.providers.values()]
+    return Secrets(key for key in (*keys, *(key for each in plugins for key in each.passed.values())) if key)
+
+
+def _check_copies(folders: Mapping[str, Path | None], to: Path, secrets: Secrets) -> None:
+    """Raise `SettingsError` when the name of a file in one of these folders holds a key, because the history of an item
+    refuses such a file, and when the disk of `to` is too small for a copy of all of them."""
+    size = 0
+    for folder in filter(None, folders.values()):
+        for name in files_and_links(folder):
+            if secrets.are_in_name(name):
+                raise SettingsError(f"{secrets.clean(f'{folder}/{name}')} cannot be kept, because its name holds a key")
+            size += (folder / name).lstat().st_size
+    if (missing := size - shutil.disk_usage(to).free) > 0:
+        raise SettingsError(
+            f"the record gets a copy of every item, and its disk has {math.ceil(missing / 1e6)} MB too little for that"
+        )
 
 
 def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
@@ -357,7 +407,13 @@ def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
         raise SettingsError(f"[pipeline] does not fit {pipeline.name}: {error}") from error
 
 
-def _item_folders(items: Path | None) -> dict[str, Path | None]:
+def _item_folders(items: Path | None, out: Path | None) -> dict[str, Path | None]:
+    """The folder that each item starts from, by its ID. Raise `SettingsError` when there are none, or when a new record
+    cannot go to `out`."""
+    if items and out and out.resolve().is_relative_to(items.resolve()):
+        raise SettingsError(f"{out} is in {items}, where every folder is an item; choose another --out")
+    if out:
+        check_unused(out)
     if items is None:
         return {"item": None}
     if not items.exists():
@@ -368,8 +424,8 @@ def _item_folders(items: Path | None) -> dict[str, Path | None]:
     folders = sorted(path for path in items.iterdir() if path.is_dir() and not path.name.startswith("."))
     if not folders:
         raise SettingsError(
-            f"{items} has no folders, and each item is one. If it is an item itself, give the folder around it, and "
-            f"--only {items.resolve().name}"
+            f"{items} has no folders, and each item is one. If it is an item itself, put it into a folder of its own, "
+            "and give that one"
         )
     # Absolute, because a step may change the current folder while other items run.
     return {folder.name: folder.absolute() for folder in folders}
@@ -386,9 +442,9 @@ def _import_file(path: Path) -> Any:
     return module
 
 
-def _import_module(name: str) -> Any:
+def _import_module(name: str, folder: Path) -> Any:
     try:
-        return _import_from(Path.cwd(), name)
+        return _import_from(folder.absolute(), name)
     except ModuleNotFoundError as error:
         if error.name and f"{name}.".startswith(f"{error.name}."):
             raise SettingsError(f"{name}: there is no such module") from error

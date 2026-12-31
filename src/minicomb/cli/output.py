@@ -18,7 +18,7 @@ from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import item_page, part_page
-from minicomb.cli.run_page import asked_for, final_page, goes_on, left_alone, no_more
+from minicomb.cli.run_page import final_page, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
     MARKS,
@@ -33,7 +33,6 @@ from minicomb.cli.text import (
     listed,
     many,
     offered,
-    only_option,
     path_here,
     typed,
     when,
@@ -43,7 +42,7 @@ from minicomb.cli.version_page import short_ids, version_lines
 from minicomb.engine.events import RunState
 from minicomb.engine.kept import Machine
 from minicomb.engine.parts import Part, Parts, spent_by_agent
-from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Command, Record
+from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
 from minicomb.settings import SandboxSettings, Settings
@@ -152,7 +151,7 @@ def _pairs(key: str, value: Any) -> list[str]:
 
 
 def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages | None = None) -> list[Text]:
-    """The page of a run, how it stands, and what one can do about it. With its `stages`, the page is their graph."""
+    """The page of a run, how it stands, and where to see more. With its `stages`, the page is their graph."""
     returned = {item.id: item.ended.get("value") for item in state.items.values() if item.status == "done"}
     now, width = time.time(), width_here()
     height = max(_console().height, 40) if sys.stdout.isatty() else None
@@ -164,7 +163,7 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
 
     if state.started_at:
         lines += map(Text, wrap(_started(state, state.started_at), min(width, READABLE) if height else width))
-    left = count_left(state)
+    left = state.count("waiting")
     if phase == "died":
         lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and left and state.no_more:
@@ -188,7 +187,7 @@ def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
     more = f"; and {len(told) - 10} more, which `minicomb show --json` names" if told[10:] else ""
     hours = SandboxSettings.lifetime_s / 3600
     return (
-        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. The next run of this record stops them. "
+        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `minicomb resume` stops them. "
         "Otherwise each stops by itself when its `lifetime_s` is over, which is "
         f"{hours:g} hours if the settings do not say otherwise."
     )
@@ -201,13 +200,8 @@ def _started(state: RunState, at: float) -> str:
     return f"Started {when(at)}{' with ' if models else ''}{', '.join(models)}"
 
 
-def count_left(state: RunState) -> int:
-    """How many items still wait that the last command was for."""
-    return sum(state.items[id].status == "waiting" for id in asked_for(state))
-
-
 def _next(record: Record, phase: Phase, state: RunState, width: int, *, graph: bool) -> list[Text]:
-    ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
+    ids = {status: [id for id, item in state.items.items() if item.status == status] for status in MARKS}
     here = path_here(record.path)
     offers = [("Follow the run", f"minicomb watch {here}")] if phase == "live" else []
     if stopped := ids["rejected"] + ids["failed"]:
@@ -216,55 +210,7 @@ def _next(record: Record, phase: Phase, state: RunState, width: int, *, graph: b
         offers.append((f"See how {clean(done[0])} went", f"minicomb show {here} {as_argument(done[0])}"))
     if len(state.items) > 1 and not graph:
         offers.append(("See the run as a graph", f"minicomb show {here} --graph"))
-    if phase != "live" and (ids["waiting"] or ids["failed"]):
-        does = ["Go on with what is left"] if ids["waiting"] else []
-        does += ["and try what failed again" if does else "Try what failed again"] if ids["failed"] else []
-        offers.append((", ".join(does), to_resume(record, state)))
-    if phase != "live":
-        offers += _run_again(record, state)
     return offered(offers, width)
-
-
-def describe_resumed(record: Record, state: RunState, command: Command) -> list[Text]:
-    """What `command` would do in a record that has a run already, and how to run more than that. `state` is the one
-    just after its start."""
-    offers = offered(_run_again(record, state, command), width_here())
-    return [*goes_on(state), *([Text(), *offers] if offers else [])]
-
-
-def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[str, str]]:
-    """The commands for items that ended and that a run leaves as they are, for `command` or else for the last one."""
-    ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
-    offers = []
-    if ids["rejected"]:
-        does = "Also try what was rejected again" if ids["waiting"] or ids["failed"] else "Try what was rejected again"
-        offers.append((does, to_resume(record, state, "--again", "rejected", command=command)))
-    if changed := [id for id in ids["done"] if id in state.plan.changed]:
-        options = ["--redo", state.pipeline, *(option for id in changed for option in only_option(id))]
-        does = "Run again what has changed since it was done"
-        offers.append((does, _again(record, command or last_command(record, state), *options)))
-    return offers
-
-
-def last_command(record: Record, state: RunState) -> Command | None:
-    return record.command(state.last.id) if state.last else None
-
-
-def to_resume(record: Record, state: RunState, *options: str, command: Command | None = None) -> str:
-    """The command that goes on with a run, and starts only what the last one was for."""
-    only = [option for id in state.only for option in only_option(id)]
-    return _again(record, command or last_command(record, state), *only, *options)
-
-
-def _again(record: Record, command: Command | None, *options: str) -> str:
-    """The `command` that goes on with a run, with more `options`."""
-    if command is None:
-        return shlex.join(["minicomb", "run", "...", *options])
-    if Path(command.folder) == Path.cwd():
-        start = shlex.join(["minicomb", *command.arguments, "--out"])
-        return f"{start} {path_here(record.path)} {shlex.join(options)}".rstrip()
-    whole = shlex.join(["minicomb", *command.arguments, "--out", str(record.path.resolve()), *options])
-    return f"cd {shlex.quote(command.folder)} && {whole}"
 
 
 def describe_item(record: Record, phase: Phase, state: RunState, history: Parts) -> list[Text]:
@@ -294,9 +240,6 @@ def describe_item(record: Record, phase: Phase, state: RunState, history: Parts)
         offers.append((f"See all that happened in row {numbers[-1]}", f"minicomb show {here} {numbers[-1]}"))
     if history.versions:
         offers.append(("Get the files of a version", to_fetch(record, history, history.versions[-1].id)))
-    if phase != "live" and item.status in ("rejected", "failed", "waiting"):
-        options = ["--again", "rejected"] if item.status == "rejected" else []
-        offers.append(("Try it again", _again(record, record.command(id), *options, *only_option(id))))
     below += [Text(), *offered(offers, width)] if offers else []
 
     page = item_page(item, parts, now, width, versions=history.versions)

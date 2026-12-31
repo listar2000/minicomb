@@ -10,7 +10,6 @@ import pytest
 
 from minicomb import LLM, Agent, CheckResult, Rubric, check, step
 from minicomb.cli import main
-from minicomb.engine.record import Command
 from minicomb.harbor import solve
 from tests.support.fakes import FakeTrialRunner
 from tests.support.world import score
@@ -70,7 +69,7 @@ async def test_every_page_can_be_had_as_json(world, show):
     run, item, attempt = show(), show("heron"), show("heron", "2")
     heron, owl = run["items"]
     no_items = dict.fromkeys(["waiting", "running", "done", "rejected", "failed"], 0)
-    assert (run["phase"], run["counts"], run["resume"]) == ("ended", {**no_items, "rejected": 1, "done": 1}, None)
+    assert (run["phase"], run["counts"]) == ("ended", {**no_items, "rejected": 1, "done": 1})
     assert (heron["status"], heron["reason"].partition(":")[0]) == (
         "rejected",
         "writer left problems after attempt 2 of 2",
@@ -106,7 +105,7 @@ async def test_every_page_can_be_had_as_json(world, show):
     assert item["versions"][-1]["part"] == 2, "the number of its row"
 
 
-async def test_json_says_where_an_item_is_and_whether_something_is_left(world, show, capsys, monkeypatch):
+async def test_json_says_where_an_item_is(world, show, capsys, monkeypatch):
     @step
     async def pipeline(ws):
         await Agent("writer").work(ws, "Write page.md.", until=[Votes()], attempts=2)
@@ -136,8 +135,6 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     world.agent("solver")
     world.llm("editor", looks("editor"))
     world.trials(looks("trial", 1))
-    command = Command(str(Path.cwd()), ("run", "guide.py:guide"))
-
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
     stopped = show()
     (heron,) = stopped["items"]
@@ -145,15 +142,15 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     at = {"step": "pipeline", "attempt": 1, "attempts": 1, "checking": False}
     assert heron["cut_off"] == at | {"agent": "painter"}
 
-    await world.run(pipeline, {"heron": {}}, command=command)
+    await world.run(pipeline, {"heron": {}})
     (writing,), (asking,), (waiting,) = (seen[name]["items"] for name in ("writer", "editor", "trial"))
-    assert (seen["writer"]["phase"], seen["trial"]["resume"]) == ("live", None)
+    assert seen["writer"]["phase"] == "live"
     assert writing["place"] == at | {"agent": "writer", "attempts": 2}
     assert asking["place"] == at | {"agent": "editor", "attempt": 0, "attempts": 0}
     assert (waiting["told"], waiting["waits_outside"]) == ("1 of 2 trials ended", True)
 
     run, item = show(), show("heron")
-    assert (run["phase"], run["resume"]) == ("ended", None), "nothing is left"
+    assert run["phase"] == "ended"
     assert (run["seconds"], run["cost_usd"]) == (item["seconds"], item["cost_usd"])
     told = json.loads((world.out / "items/heron/item.json").read_text())
     assert (told["cost"], told["some_cost_unknown"]) == (item["cost_usd"], item["some_cost_unknown"])
