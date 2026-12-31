@@ -287,7 +287,7 @@ def test_a_card_says_what_is_known_about_its_stage():
     for n, item in enumerate(items):
         events += [event("item_started", 0, item), event("step_started", 0, item)]
         events.append(event("reply_started", 0, item, "painter", n, model="m"))
-    events.append(event("usage", 1, "heron", reply=0, input_tokens=0, output_tokens=0, cost_usd=None))
+    events.append(event("usage", 1, "heron", "painter", 0, input_tokens=0, output_tokens=0, cost_usd=None))
     events.append(event("reply_ended", 60, "heron", "painter", 0, outcome="done", error=None))
     events.append(event("reply_started", 60, "lynx", "writer", 3, model="m"))
     for n, item in enumerate(items[1:], 1):
