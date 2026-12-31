@@ -28,7 +28,7 @@ For an agent in a sandbox, the proxy needs an address that the sandbox can reach
 
 ## Which API it needs
 
-An LLM and the harness `pi` use OpenAI's chat completions, and `claude-code` uses Anthropic's Messages API. CLIProxyAPI has both.
+An LLM and the harness `pi` use OpenAI's chat completions, and `claude-code` uses Anthropic's Messages API. CLIProxyAPI has both. A [decider](../deciders.md) uses the address with `/systemone` behind it.
 
 ### GPT models
 

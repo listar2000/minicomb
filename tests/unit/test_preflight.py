@@ -40,6 +40,7 @@ def project(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "sk-secret-0123456789")
     monkeypatch.setenv("PROXY_KEY", "sk-secret-0123456789")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "sk-secret-0123456789")
 
 
 @pytest.mark.parametrize(
@@ -69,6 +70,9 @@ def project(tmp_path, monkeypatch) -> None:
             HERE + '[llm.judge]\nmodel = "proxy:some/model"',
             "provider.proxy: nothing answers at http://127.0.0.1:9/v1",
         ),
+        (HERE + '[decider.triage]\nmodel = "proxy:some/model"', "provider.proxy: the connection to .*:9/v1 failed"),
+        ('[decider.triage]\nmodel = "bedrock:some/model"', "decider.triage: bedrock has no decision models"),
+        ('[llm.judge]\nmodel = "typesafe:jev-latest"', "llm.judge: typesafe has only decision models"),
     ],
 )
 async def test_what_cannot_work_with_the_other_settings_is_refused(text, problem):

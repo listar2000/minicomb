@@ -41,7 +41,7 @@ from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import Message
-from minicomb.settings import AgentSettings, Settings
+from minicomb.settings import AgentSettings, ModelSettings, Settings
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
@@ -648,7 +648,7 @@ def _version(plugins: Plugins, table: str) -> str | None:
             service = plugins.get("service", name)
             options = service.options
             return _hash([service._source, asdict(options) if is_dataclass(options) else options])
-        used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
+        used: ModelSettings = getattr(plugins.settings, kind)(name)
     except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
     limit = used.reply_timeout_s if isinstance(used, AgentSettings) and used.service else None

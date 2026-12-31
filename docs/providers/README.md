@@ -22,13 +22,14 @@ These are the kinds. All but the last are built in, so minicomb knows their addr
 | [`vercel`](vercel.md) | Vercel AI Gateway: models of many companies, with one key. | A key |
 | [`openrouter`](openrouter.md) | OpenRouter: models of many companies, with one key. | A key |
 | [`bedrock`](bedrock.md) | Amazon Bedrock: models in your AWS account. | A key, and a region if it is not `us-east-1` |
+| `typesafe` | TypeSafe: decision models such as Jev, and only for [deciders](../deciders.md). | A key |
 | [`proxy`](proxy.md) | Any other address with an OpenAI-compatible API, such as a model on your own machine, or a proxy in front of your [subscription plans](plans.md). | A URL, and mostly a key |
 
 For a service with an API of its own, you can [write a plug-in](custom.md).
 
 ## Who uses which
 
-Each agent and each LLM has its own model, so each can have its own provider:
+Each agent, LLM and [decider](../deciders.md) has its own model, so each can have its own provider:
 
 ```toml
 [agent.default]
