@@ -21,7 +21,7 @@ class Reject(MinicombError):
 
     `problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the
     last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. It
-    is None when a check or your own code gave the item up. This one keeps the draft:
+    is None when a check gave the item up, or your own code without a `version`. This one keeps the draft:
 
     ```python
     try:

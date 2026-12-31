@@ -208,10 +208,10 @@ class Agent:
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the problems,
         and the last attempt's files as its `version`. A reply that takes longer than `reply_timeout_s` is stopped, and
         the checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as
-        they are then. Without `attempts`, the settings say how many there are. `patience` ends the loop early after
-        that many attempts in a row with the same problems. In a run that goes on with a loop, the last attempt before
-        counts, and none before that. With `check_first`, the checks run before the first reply, which is skipped if
-        they pass and otherwise carries their problems.
+        they are then. Without `attempts`, there are as many as `run.attempts` in the settings says, which is 3 if
+        nobody sets it. `patience` ends the loop early after that many attempts in a row with the same problems. In a
+        run that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the
+        checks run before the first reply, which is skipped if they pass and otherwise carries their problems.
 
         ```python
         work = await writer.work(

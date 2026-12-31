@@ -271,7 +271,7 @@ Each attempt is one reply in the same session, followed by the checks. The probl
 
 `until` is a list of checks and rubrics. They run in order after each reply, and those in a tuple at the same time. The first with a problem ends the list, so put the cheap ones first. `reading` are folders to read beside the workspace, by name: a `Path` on this computer, a version or a workspace. Each has to hold a file. The agent finds it at `/reading/<name>`, and is told so.
 
-When the last attempt still has problems, `ws` stays as it was and the call raises [`Reject`](pipelines.md#class-reject), with the problems, and the last attempt's files as its `version`. A reply that takes longer than `reply_timeout_s` is stopped, and the checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as they are then. Without `attempts`, the settings say how many there are. `patience` ends the loop early after that many attempts in a row with the same problems. In a run that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks run before the first reply, which is skipped if they pass and otherwise carries their problems.
+When the last attempt still has problems, `ws` stays as it was and the call raises [`Reject`](pipelines.md#class-reject), with the problems, and the last attempt's files as its `version`. A reply that takes longer than `reply_timeout_s` is stopped, and the checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as they are then. Without `attempts`, there are as many as `run.attempts` in the settings says, which is 3 if nobody sets it. `patience` ends the loop early after that many attempts in a row with the same problems. In a run that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks run before the first reply, which is skipped if they pass and otherwise carries their problems.
 
 ```python
 work = await writer.work(
@@ -668,7 +668,7 @@ Reject(
 
 Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
 
-`problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. It is None when a check or your own code gave the item up. This one keeps the draft:
+`problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. It is None when a check gave the item up, or your own code without a `version`. This one keeps the draft:
 
 ```python
 try:
