@@ -48,7 +48,7 @@ def record(world, monkeypatch, tmp_path) -> Record:
 
 def note_save(record: Record, **change: object) -> None:
     if not change:
-        events = record.path / "events.jsonl"
+        events = record.folder("item") / "events.jsonl"
         return events.write_text("".join(line for line in events.open() if '"machine_saved"' not in line))
     save = record.item("item").kept.save
     about = {"save": save.id, "settings": save.settings, "until": save.until, **save.machine._asdict(), **change}

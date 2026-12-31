@@ -104,9 +104,8 @@ def _draw(
 
     def show(event: Event) -> None:
         with lock:
-            resumed = event.kind == "run_started" and bool(state.items)
             state.apply(event)
-            if resumed:
+            if earlier and event.kind == "items_chosen":
                 console.print(*goes_on(state), sep="\n", soft_wrap=True)
             for reader in filter(None, (history, stages)):
                 reader.apply(event)
@@ -118,7 +117,16 @@ def _draw(
         live.stop()
 
 
-_ENDS = ("step_started", "call_reused", "checks_ended", "committed", "call_saved", "call_stopped", "step_ended")
+_ENDS = (
+    "item_queued",
+    "step_started",
+    "call_reused",
+    "checks_ended",
+    "committed",
+    "call_saved",
+    "call_stopped",
+    "step_ended",
+)
 """Events after which no line says at once where the item is, because what comes next does. A step may only find again
 what is saved."""
 
@@ -182,9 +190,8 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             for item in state.items.values():
                 if item.status == "running" and only in (None, item.id):
                     tell(item, event.at)
-        resumed = event.kind == "run_started" and bool(state.items)
         state.apply(event)
-        if resumed:
+        if earlier and event.kind == "items_chosen":
             print(*(line.plain for line in goes_on(state)), sep="\n", flush=True)
         if event.kind == "no_more_items":
             print(f"{duration(state.seconds(event.at)):>7}  {no_more(state)}", flush=True)

@@ -1,13 +1,15 @@
 """The record: the folder that holds everything a run did. See docs/record.md.
 
-`open_record` reads one, also while a run writes it. `RecordWriter` is for `runner` and `context`. What it writes is
-either there as a whole or not at all, because it gets its name last. A name that starts with a dot is unfinished work
-or waste.
+`open_record` reads one, also while commands write into it. `RecordWriter` is for `runner` and `context`. Whoever writes
+into the folder of an item has the lock on its events, so that several commands can work in one record. What is written
+is either there as a whole or not at all, because it gets its name last. A name that starts with a dot is unfinished
+work or waste.
 """
 
 from __future__ import annotations
 
 import fcntl
+import heapq
 import itertools
 import json
 import os
@@ -15,12 +17,13 @@ import re
 import shlex
 import shutil
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, BinaryIO
+from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.kept import Kept
@@ -31,14 +34,14 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 8
+FORMAT = 9
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
 
 @dataclass(frozen=True)
 class Command:
-    """How a run was started, so that the command line can show how to go on with it."""
+    """What was typed to run an item, so that the command line can show how to go on with it."""
 
     folder: str
     """The folder in which it was typed."""
@@ -50,41 +53,50 @@ class Command:
 class Record:
     path: Path
 
-    @property
-    def command(self) -> Command | None:
-        """What started its last run, or None if that was not the command line."""
-        told = _read_run(self.path)["command"]
+    def command(self, id: str) -> Command | None:
+        """What was typed to run an item last, or None if that was not the command line."""
+        told = _read_item(self.path, id).get("command")
         return Command(told["folder"], tuple(told["arguments"])) if told else None
 
     @property
     def live(self) -> bool:
-        """Whether a process is running it now. A record that is neither live nor ended belongs to a run that died, or
-        no run has begun in it."""
-        path = self.path / "events.jsonl"
-        if not path.exists():
-            return False
-        with path.open("rb") as events:
-            return not _lock(events, fcntl.LOCK_SH)
+        """Whether a command works in it now."""
+        reader = self.follow()
+        reader.look()
+        return bool(reader.live or reader.commands)
 
-    def events(self) -> list[Event]:
-        """Every event so far. The last line is left out if it is not whole, because a run is writing it, or was killed
-        then. Raise `SettingsError` if the record has another format."""
-        if is_record(self.path):
-            _read_run(self.path)
-        path = self.path / "events.jsonl"
-        *lines, _ = path.read_bytes().split(b"\n") if path.exists() else [b""]
-        return [Event(**_from_json(line, f"{path}, line {number},")) for number, line in enumerate(lines, start=1)]
+    def commands(self, *, tidy: bool = False) -> set[str]:
+        """The IDs of the commands that are running items here. `tidy` removes what killed ones left."""
+        going = set()
+        for path in self.path.glob(f"{_RUNNING}*"):
+            with suppress(FileNotFoundError), path.open("rb") as file:  # It goes when the command ends.
+                if not _lock(file, fcntl.LOCK_SH):
+                    going.add(path.name.removeprefix(_RUNNING))
+                elif tidy:
+                    path.unlink()
+        return going
 
-    def state(self) -> RunState:
-        return fold(self.events())
+    def follow(self, id: str | None = None) -> Follower:
+        """For reading the events of all items, or of one, again and again."""
+        return Follower(self, id)
+
+    def events(self, id: str | None = None) -> list[Event]:
+        """Every event so far, of all items or of one. Raise `SettingsError` if the record has another format."""
+        return self.follow(id).look()
+
+    def state(self, id: str | None = None) -> RunState:
+        return fold(self.events(id))
 
     def item(self, id: str, state: RunState | None = None) -> ItemState:
-        """Raise `MinicombError` for an unknown item, naming the known ones. With the `state` of the record, it does not
-        read all events again."""
-        items = (state or self.state()).items
+        """Raise `MinicombError` for an unknown item, naming the known ones. With a `state` of the record, it does not
+        read the events again."""
+        items = (state or self.state(id)).items
         if id not in items:
-            raise MinicombError(f'{self.path} has no item "{id}"; {instead(id, items)}')
+            raise MinicombError(f'{self.path} has no item "{id}"; {instead(id, self.ids())}')
         return items[id]
+
+    def ids(self) -> list[str]:
+        return sorted(path.parent.name for path in self.path.glob(f"items/*/{_EVENTS}"))
 
     def folder(self, id: str) -> Path:
         """The folder of an item, with all that belongs to it."""
@@ -96,13 +108,98 @@ class Record:
         places = {name: self.folder(id) / name for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS)}
         return {name: folder for name, folder in places.items() if folder.exists()}
 
+    def agrees(self, id: str, item: ItemState) -> bool:
+        """Whether `item.json` and the folders say of an item what its events do. A process that is killed between the
+        two leaves them apart, and then the events count."""
+        has_files = not {OUTPUT, WORKSPACE, LAST_ATTEMPT}.isdisjoint(self.folders(id))
+        return ("status" in _read_item(self.path, id)) == bool(item.ended) and (bool(item.ended) or not has_files)
+
     def versions(self, id: str) -> list[ItemVersion]:
         """Every version of an item's files, in the order they were made, also those of attempts that were rejected."""
-        return Parts(id, self.events()).versions
+        return Parts(id, self.events(id)).versions
 
     def history(self, id: str) -> Path:
         """The folder of an item's history, for `engine/home.py`."""
         return self.folder(id) / _HISTORY
+
+
+@dataclass
+class _Place:
+    """How far the events of an item have been read."""
+
+    at: int = 0
+    """After so many bytes."""
+    lines: int = 0
+    unfinished: Event | None = None
+    """The latest event since the item was started, if it has no end yet."""
+    died: Event | None = None
+    """The end that was added because its process had died, until it is in the file."""
+
+    def read(self, file: BinaryIO, name: Path, *, live: bool, end: int) -> list[Event]:
+        """What is new up to the byte `end`. The last line is left out if it is not whole, because a run is writing it,
+        or was killed then. An item that is not `live` gets the end that its process could not write, so that its clock
+        stands still."""
+        file.seek(self.at)
+        whole = file.read(end - self.at).rpartition(b"\n")[0]
+        events = []
+        for line in whole.split(b"\n") if whole else ():
+            self.lines += 1
+            event = Event(**_from_json(line, f"{name}, line {self.lines},"))
+            if event.kind in ("item_started", "item_ended", "item_stopped"):
+                self.unfinished = event if event.kind == "item_started" else None
+            elif self.unfinished:
+                self.unfinished = max(self.unfinished, event, key=lambda each: each.at)  # A clock can be set back.
+            if event != self.died:
+                events.append(event)
+            self.died = None
+        self.at += len(whole) + bool(whole)
+        if self.unfinished and not live:
+            self.died = Event("item_stopped", self.unfinished.at, self.unfinished.item, data={"how": "died"})
+            self.unfinished = None
+            events.append(self.died)
+        return events
+
+
+class Follower:
+    """Reads the events of the items in a record, each time only what is new."""
+
+    def __init__(self, record: Record, only: str | None = None) -> None:
+        self.live: set[str] = set()
+        """The items that a command had at the last look: those that run, or whose old machine it was stopping."""
+        self.commands: set[str] = set()
+        """The commands that were going then."""
+        self._record = record
+        self._only = only
+        self._places: dict[str, _Place] = {}
+
+    def look(self) -> list[Event]:
+        """What happened since the last look, the events of each item in their order. An item whose process died has an
+        `item_stopped`, whether or not that is in the record already."""
+        if not self._places:
+            _refuse_old(self._record.path)
+        self.commands = self._record.commands()  # First, for the same reason as the lock in `_look`.
+        new = [self._look(id) for id in self._record.ids() if self._only in (None, id)]
+        # Not sorted, because a clock can be set back, and the events of an item have to stay in their order.
+        return [*heapq.merge(*new, key=lambda event: event.at)]
+
+    def goes_on(self, state: RunState) -> bool:
+        """Whether more is to come for the items in `state`, which has the events up to the last look: one runs, or
+        a command that is still going has it in line."""
+        items = state.items.values()
+        return any(not each.ended and (each.id in self.live or each.queued_by in self.commands) for each in items)
+
+    def _look(self, id: str) -> list[Event]:
+        if id not in self._places:
+            _read_item(self._record.path, id)
+            self._places[id] = _Place()
+        path = self._record.folder(id) / _EVENTS
+        with path.open("rb") as file:
+            # The lock first. Otherwise an item that ends now could end unseen.
+            live = not _lock(file, fcntl.LOCK_SH)
+            end = _size(file)  # What is written from now on belongs to a process that this look did not see.
+            fcntl.flock(file, fcntl.LOCK_UN)
+            (self.live.add if live else self.live.discard)(id)
+            return self._places[id].read(file, path, live=live, end=end)
 
 
 def open_record(path: Path) -> Record:
@@ -118,25 +215,37 @@ def open_record(path: Path) -> Record:
 
 def is_record(path: Path) -> bool:
     try:
-        return (path / "run.json").is_file()
+        return (path / _OLD).is_file() or bool(Record(path).ids())
     except PermissionError:  # Before Python 3.14, as for a folder of someone else beside it.
         return False
 
 
-def _read_run(record: Path) -> dict[str, Any]:
-    """What `run.json` says. Raise `SettingsError` if the record has another format than this version writes."""
-    run = _from_json((record / "run.json").read_bytes(), record / "run.json")
-    # The first two versions wrote neither of the two, and v0.1.0 no command.
-    run = ({"format": 1, "version": "0.1.1"} if "command" in run else {"format": 0, "version": "0.1.0"}) | run
-    if run["format"] != FORMAT:
-        by = run["version"]
-        told = f"{record} was written by minicomb {by}, and version {version('minicomb')} cannot read it"
-        if ".dev" in by:
-            raise SettingsError(f"{told}. No release has {by}, so only the commit that wrote it can.")
-        source = f"git+https://github.com/listar2000/minicomb@v{by}"
-        show = shlex.join(["uvx", "--from", source, "minicomb", "show", str(record)])
-        raise SettingsError(f"{told}. To look at it with the version that wrote it:\n\n  {show}")
-    return run
+def _read_item(record: Path, id: str) -> dict[str, Any]:
+    """What `item.json` says, or nothing if a killed process had not written it yet. Raise `SettingsError` if it has
+    another format than this version writes."""
+    path = Record(record).folder(id) / _ITEM
+    told = _from_json(path.read_bytes(), path) if path.exists() else {}
+    if told and told["format"] != FORMAT:
+        raise _other_format(record, told["version"])
+    return told
+
+
+def _refuse_old(record: Path) -> None:
+    """Raise `SettingsError` for a record of a version that wrote one file for the whole run."""
+    path = record / _OLD
+    if path.is_file():
+        told = _from_json(path.read_bytes(), path)
+        # The first two versions did not name themselves, and v0.1.0 wrote no command.
+        raise _other_format(record, told.get("version", "0.1.1" if "command" in told else "0.1.0"))
+
+
+def _other_format(record: Path, by: str) -> SettingsError:
+    told = f"{record} was written by minicomb {by}, and version {version('minicomb')} cannot read it"
+    if ".dev" in by:
+        return SettingsError(f"{told}. No release has {by}, so only the commit that wrote it can.")
+    source = f"git+https://github.com/listar2000/minicomb@v{by}"
+    show = shlex.join(["uvx", "--from", source, "minicomb", "show", str(record)])
+    return SettingsError(f"{told}. To look at it with the version that wrote it:\n\n  {show}")
 
 
 def _records_in(folder: Path) -> list[str]:
@@ -148,8 +257,8 @@ type KeptSession = tuple[str, Sequence[Mapping[str, Any]]]
 
 
 class ItemWriter:
-    """One item's folder in the record, while a run writes it. What it needs of the folder is named from there, so that
-    the folder can be moved."""
+    """One item's folder in the record. Nothing is written there but between `take` and `close`. What it needs of the
+    folder is named from there, so that the folder can be moved."""
 
     def __init__(self, record: RecordWriter, id: str) -> None:
         self.id = id
@@ -158,17 +267,67 @@ class ItemWriter:
         self.history = self._folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
         self._numbers = itertools.count(1)
+        self._events: BinaryIO | None = None
+
+    def take(self) -> bool:
+        """Keep every other command from the item until `close`, or until this process ends. Read its state again, and
+        repair what a killed process left half done. Return False if another command has it. Raise `SettingsError` if
+        its folder cannot be written."""
+        path = self._folder / _EVENTS
+        try:
+            self._folder.mkdir(parents=True, exist_ok=True)
+            self._events = path.open("ab+", buffering=0)
+        except OSError as error:
+            raise SettingsError(f"{path.parent} cannot be written: {error.strerror}") from error
+        # Whoever reads the events takes the lock for a moment, so one refusal does not mean that a run has it.
+        if not any(_lock(self._events, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3)):
+            self.close()
+            return False
+        place = _Place()
+        events = place.read(self._events, path, live=False, end=_size(self._events))
+        self._events.truncate(place.at)  # A crash may have cut the last line short.
+        if place.died:
+            self.write(place.died)
+        self._record.state.items |= fold(events).items
+        item, record = self._record.state.items.get(self.id), Record(self._record.path)
+        if item and not record.agrees(self.id, item):
+            told = _read_item(record.path, self.id) or self._record.about
+            asked = {name: told[name] for name in self._record.about}
+            if item.ended and item.ended_at:
+                _write_json(self._folder / _ITEM, asked | self._outcome(item.ended, item.ended_at))
+            else:
+                self.clear(asked)
+        return True
+
+    def write(self, event: Event) -> Event:
+        """Write an event, and return it without keys."""
+        assert self._events
+        event = replace(event, data=self._record.secrets.clean(event.data))
+        line = _to_bytes(vars(event)) + b"\n"
+        end = _size(self._events)
+        try:
+            while line:  # A disk that is nearly full takes a part of it, and then raises.
+                line = line[self._events.write(line) :]
+        except OSError:
+            self._events.truncate(end)  # So that the next event starts on a new line.
+            raise
+        return event
+
+    def close(self) -> None:
+        """Let others take it."""
+        if self._events:
+            self._events.close()
 
     @property
     def kept(self) -> Kept:
         """What its events say that a later run needs."""
         return self._record.state.items[self.id].kept
 
-    def clear(self) -> None:
-        """Delete what an earlier end of the item left."""
-        (self._folder / _ITEM).unlink(missing_ok=True)
+    def clear(self, asked: Mapping[str, Any]) -> None:
+        """Delete what an earlier end of the item left, and write into `item.json` only what was `asked` for."""
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             shutil.rmtree(self._folder / name, ignore_errors=True)
+        _write_json(self._folder / _ITEM, asked)
 
     # Its saved calls
 
@@ -213,12 +372,14 @@ class ItemWriter:
 
     def end(self, ended: Mapping[str, Any], at: float) -> None:
         """Put every `new_folder` in its place. Write the data of `item_ended`, which happens `at` that time, with when
-        the item ran and what it cost over all runs, where a person finds them."""
-        self._folder.mkdir(parents=True, exist_ok=True)
+        the item ran and what it cost in all, where a person finds them."""
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             new = self._folder / f".new-{name}"
             if new.exists() and (name == OUTPUT) == (ended["status"] == "done"):
                 new.rename(self._folder / name)
+        _write_json(self._folder / _ITEM, self._record.about | self._outcome(ended, at))
+
+    def _outcome(self, ended: Mapping[str, Any], at: float) -> dict[str, Any]:
         item = self._record.state.items[self.id]
         spent = {
             "ran": [{"from": round(start, 6), "to": round(end, 6)} for start, end in item.ran(at)],
@@ -227,7 +388,7 @@ class ItemWriter:
             "some_cost_unknown": item.some_cost_unknown,
             "some_cost_estimated": item.some_cost_estimated,
         }
-        _write_json(self._folder / _ITEM, self._record.secrets.clean({**ended, **spent}))
+        return self._record.secrets.clean({**ended, **spent})
 
     def new_folder_in(self, group: str, name: str) -> Path:
         """An empty folder in `group`, a folder of the item, named after `name`, where no service wrote before."""
@@ -246,10 +407,6 @@ class ItemWriter:
         path, own = folder.resolve(), self._folder.resolve()
         return path.relative_to(own).as_posix() if path.is_relative_to(own) else None
 
-    def is_of_another(self, folder: Path) -> bool:
-        """Whether a folder belongs to another item of the record."""
-        return folder.resolve().is_relative_to(self._folder.parent.resolve()) and self.path_of(folder) is None
-
     def folder_at(self, path: str) -> Path:
         """The folder for what `path_of` gave. Raise `LookupError` when it is gone or cannot be read."""
         folder = self._folder / path
@@ -261,74 +418,34 @@ class ItemWriter:
 
 
 class RecordWriter:
-    """The record while a run writes it. No other run can use it until `close`, or until this process ends."""
+    """What one command writes into a record."""
 
-    def __init__(self, path: Path, secrets: Secrets) -> None:
-        self.path = path
+    def __init__(
+        self, path: Path, secrets: Secrets, state: RunState, pipeline: str, settings: Settings, command: Command | None
+    ) -> None:
+        self.path = path.absolute()  # A step may change the current folder.
         self.secrets = secrets
-        self.state = RunState()
-        self._events: BinaryIO | None = None
+        self.state = state
+        """That of the record before this command, and of each item that it took since then."""
+        self.id = uuid4().hex
+        about = {"pipeline": pipeline, "command": readable(command), "settings": readable(settings)}
+        self.about = {"format": FORMAT, "version": version("minicomb"), **secrets.clean(about)}
+        """What `item.json` says of each item that it runs."""
         self._items: dict[str, ItemWriter] = {}
+        self._going: BinaryIO | None = None
 
-    def check(self, pipeline: str) -> None:
-        """Raise `SettingsError` if `open` would."""
-        self._check_content(pipeline)
-        if Record(self.path).live:
-            raise self._in_use()
-
-    def _in_use(self) -> SettingsError:
-        watch = shlex.join(["minicomb", "watch", str(self.path)])
-        return SettingsError(f"{self.path} is in use by another run. To follow that one:\n\n  {watch}")
-
-    def _check_content(self, pipeline: str) -> None:
-        if is_record(self.path):
-            other = _read_run(self.path)["pipeline"]
-            if other != pipeline:
-                raise SettingsError(f"{self.path} is a record of {other}, not of {pipeline}; choose another --out")
-        elif self.path.exists() and not (self.path.is_dir() and _is_unused(self.path)):
-            raise SettingsError(f"{self.path} is not empty and holds no record; choose another --out")
-
-    def open(self, pipeline: str) -> None:
-        """Take the record for a run of `pipeline`, and make it if there is none. Raise `SettingsError` if it is in use
-        or holds something else."""
-        self._check_content(pipeline)
-        try:
-            self.path.mkdir(parents=True, exist_ok=True)
-            self._events = (self.path / "events.jsonl").open("ab", buffering=0)
-        except OSError as error:
-            raise SettingsError(f"{self.path} cannot be written: {error.strerror}") from error
-        # Reading `Record.live` takes the lock for a moment, so one refusal does not mean that a run has it.
-        if not any(_lock(self._events, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3)):
-            raise self._in_use()
-        content = (self.path / "events.jsonl").read_bytes()
-        self._events.truncate(content.rfind(b"\n") + 1)  # A crash may have cut the last line short.
-        self.state = Record(self.path).state()
-        self.path = self.path.absolute()  # A step may change the current folder. The errors above name it as typed.
-
-    def describe(self, pipeline: str, settings: Settings, items: Collection[str], command: Command | None) -> None:
-        known = sorted({*self.state.items, *items})
-        described = {
-            "format": FORMAT,
-            "version": version("minicomb"),
-            "pipeline": pipeline,
-            "command": readable(command),
-            "settings": readable(settings),
-            "items": known,
-        }
-        _write_json(self.path / "run.json", self.secrets.clean(described))
+    def begin(self) -> None:
+        """Let others see until `close` that this command is going, also between two of its items."""
+        path = self.path / f"{_RUNNING}{self.id}"
+        # Before it is locked, another command may remove it, as one that a killed command left.
+        while not self._going or not os.fstat(self._going.fileno()).st_nlink:
+            self._going = path.open("wb")
+            fcntl.flock(self._going, fcntl.LOCK_EX)  # A reader has it for a moment at most.
 
     def add(self, event: Event) -> Event:
-        """Write an event and update `state`. Return the event without keys."""
-        assert self._events
-        event = replace(event, data=self.secrets.clean(event.data))
-        line = _to_bytes(vars(event)) + b"\n"
-        end = os.fstat(self._events.fileno()).st_size
-        try:
-            while line:  # A disk that is nearly full takes a part of it, and then raises.
-                line = line[self._events.write(line) :]
-        except OSError:
-            self._events.truncate(end)  # So that the next event starts on a new line.
-            raise
+        """Update `state`, and write the event if it is about an item. Return it without keys."""
+        if event.item:
+            event = self.item(event.item).write(event)
         self.state.apply(event)
         return event
 
@@ -338,15 +455,30 @@ class RecordWriter:
             self._items[id] = ItemWriter(self, id)
         return self._items[id]
 
+    def mend(self) -> None:
+        """Repair the items whose files say something else than their events, unless another command has them.
+        Remove what killed commands left."""
+        Record(self.path).commands(tidy=True)
+        for id, item in [*self.state.items.items()]:
+            if not Record(self.path).agrees(id, item) and self.item(id).take():
+                self.item(id).close()
+
     def close(self) -> None:
-        if self._events:
-            self._events.close()
+        for item in self._items.values():
+            item.close()
+        if self._going:
+            (self.path / f"{_RUNNING}{self.id}").unlink(missing_ok=True)
+            self._going.close()
 
 
 OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", "calls"
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
-_HISTORY, _ITEM = "history", "item.json"
+_HISTORY, _EVENTS, _ITEM = "history", "events.jsonl", "item.json"
+_RUNNING = ".running-"
+"""Begins the name of the file on which a command holds a lock while it goes on. Its ID follows."""
+_OLD = "run.json"
+"""Up to format 8, a record had this file, and one list of events for all items."""
 
 
 def _lock(file: BinaryIO, kind: int) -> bool:
@@ -358,9 +490,13 @@ def _lock(file: BinaryIO, kind: int) -> bool:
     return True
 
 
-def _is_unused(folder: Path) -> bool:
-    """Whether a new record can go there. A run that died before it had written `run.json` leaves these two."""
-    return {*os.listdir(folder)} <= {"events.jsonl", ".new-run.json"}
+def _size(file: BinaryIO) -> int:
+    return os.fstat(file.fileno()).st_size
+
+
+def is_unused(path: Path) -> bool:
+    """Whether a new record can go there. A command that was killed may have left empty folders."""
+    return not path.exists() or (path.is_dir() and all(each.is_dir() for each in path.rglob("*")))
 
 
 def _file_name(name: str) -> str:

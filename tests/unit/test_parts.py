@@ -18,7 +18,7 @@ from minicomb.engine.events import Event, ItemState, fold
 from minicomb.engine.parts import Did, Part, Parts, Reply
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
-from tests.support.world import World, score
+from tests.support.world import World, queued, score
 
 
 @check
@@ -268,24 +268,21 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
 
 
 def events_of(*happened: tuple[Any, ...]) -> list[Event]:
-    """One a second, in the step `pipe/draft` of the item `a`, or of none if it is about the run."""
+    """One a second, in the step `pipe/draft` of the item `a`, or in none if it is about the item."""
     events = []
     for at, (kind, data) in enumerate(happened, start=1):
-        of_run, of_item = kind.startswith("run_"), kind.startswith("item_")
-        step = None if of_run or of_item else "pipe/draft"
-        events.append(Event(kind, at, None if of_run else "a", step, data))
+        events.append(Event(kind, at, "a", None if kind.startswith("item_") else "pipe/draft", data))
     return events
 
 
-RUN = ("run_started", {"pipeline": "pipe", "items": ["a"], "only": []})
+RUN = ("item_queued", queued("a")[0].data)
 ATTEMPT = {"attempts": 3, "agent": "writer"}
 BEGUN = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 1, **ATTEMPT})]
 REPLY = ("reply_started", {"agent": "writer", "model": "some/model"})
 
 
-@pytest.mark.parametrize("died", [False, True])
-def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on(died):
-    end = [] if died else [("step_ended", {"outcome": "failed"}), ("run_ended", {})]
+def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on():
+    end = [("step_ended", {"outcome": "failed"}), ("item_stopped", {"how": "stopped"})]
     again = [("item_started", {}), ("step_started", {}), ("attempt_started", {"attempt": 2, **ATTEMPT})]
     found = ("checks_ended", {"passed": True, "problems": [], "results": []})
     parts = Parts("a", events_of(RUN, *BEGUN, *end, RUN, *again, found)).parts
@@ -294,7 +291,7 @@ def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on(died)
         (1, 1, 1, "stopped"),
         (2, 2, 2, ""),
     ]
-    assert parts[0].ended_at == (4 if died else 5), "not when the next run began"
+    assert parts[0].ended_at == 5, "not when the next run began"
 
     item = ItemState("a", "done", started_at=1, ended_at=9)
     page = plain(item_page(item, parts, 0, 100)).splitlines()

@@ -141,26 +141,24 @@ async def test_json_says_where_an_item_is_and_whether_something_is_left(world, s
     await world.interrupt(pipeline, {"heron": {}}, agent="painter")
     stopped = show()
     (heron,) = stopped["items"]
-    assert (stopped["phase"], stopped["last_run"], heron["status"]) == ("ended", None, "waiting")
+    assert (stopped["phase"], heron["status"]) == ("ended", "waiting")
     at = {"step": "pipeline", "attempt": 1, "attempts": 1, "checking": False}
     assert heron["cut_off"] == at | {"agent": "painter"}
 
     await world.run(pipeline, {"heron": {}}, command=command)
     (writing,), (asking,), (waiting,) = (seen[name]["items"] for name in ("writer", "editor", "trial"))
-    assert (seen["writer"]["phase"], seen["writer"]["ended_at"], seen["trial"]["resume"]) == ("live", None, None)
+    assert (seen["writer"]["phase"], seen["trial"]["resume"]) == ("live", None)
     assert writing["place"] == at | {"agent": "writer", "attempts": 2}
     assert asking["place"] == at | {"agent": "editor", "attempt": 0, "attempts": 0}
     assert (waiting["told"], waiting["waits_outside"]) == ("1 of 2 trials ended", True)
 
     run, item = show(), show("heron")
     assert (run["phase"], run["resume"]) == ("ended", None), "nothing is left"
-    assert run["ended_at"] >= item["ended_at"] >= item["started_at"] >= run["started_at"]
-    assert run["seconds"] >= run["last_run"]["seconds"]
-    assert run["cost_usd"] > run["last_run"]["cost_usd"] > 0
+    assert (run["seconds"], run["cost_usd"]) == (item["seconds"], item["cost_usd"])
     told = json.loads((world.out / "items/heron/item.json").read_text())
     assert (told["cost"], told["some_cost_unknown"]) == (item["cost_usd"], item["some_cost_unknown"])
     before, last = [(each["from"], each["to"]) for each in told["ran"]]
-    assert before[0] < before[1] <= run["started_at"] <= last[0] < last[1] == item["ended_at"]
+    assert run["started_at"] == before[0] < before[1] <= last[0] < last[1] == item["ended_at"]
     assert told["seconds"] == item["seconds"] == pytest.approx(before[1] - before[0] + last[1] - last[0], abs=1e-5)
     assert item["history"][0]["results"][0]["scores"] == {"rain": 3}
     assert [row["status"] for row in item["history"]] == ["done", "done", "stopped", "done", "done", "done"]

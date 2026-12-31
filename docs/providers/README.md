@@ -84,7 +84,7 @@ On a server or in CI, `vercel` and `bedrock` need only their key in the environm
 A plan can be used up in the middle of a run, a key can be withdrawn, or a service can be down for longer than the [retries](../settings.md) take. Each further item would then only fail in the same way. So after three items in a row that failed for the same reason, no more start. Those that run go on as far as they can, and then the run ends with that reason:
 
 ```text
-No more items started, because several in a row failed like this: https://plans.example.com/v1: HTTP 429, come back in
+No more items start, because several in a row failed like this: https://plans.example.com/v1: HTTP 429, come back in
 1:57:32: The usage limit has been reached (trips.py:31, in draft)
 380 items are left.
 ```

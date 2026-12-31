@@ -1,7 +1,5 @@
 """A run whose items fail one after the other for the same reason."""
 
-import json
-
 import pytest
 
 from minicomb import LLM, MinicombError, step
@@ -33,8 +31,6 @@ async def test_no_more_items_start_and_the_same_command_goes_on(world, capsys):
     assert sum(line in printed for printed in capsys.readouterr().out.splitlines()) == 1
     assert main(["show", str(world.out)]) == 0
     assert "1 item is left." in capsys.readouterr().out
-    assert main(["show", str(world.out), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["no_more"].startswith(USED_UP.format(2))
 
     second = await world.run(ask_once, ITEMS)
 

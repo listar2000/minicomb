@@ -90,7 +90,7 @@ def test_a_later_ctrl_c_ends_a_run_whose_pipeline_blocks_the_event_loop():
 
     assert run.returncode == 1
     assert "Traceback" not in output
-    assert open_record(Path("june")).state().ended_at is not None
+    assert open_record(Path("june")).events()[-1].data == {"how": "stopped"}
 
 
 @pytest.mark.parametrize("options", [[], ["--dry"]])
@@ -379,12 +379,11 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
     assert main(run) == 0
     capsys.readouterr()
     Path("started").unlink()
-    path = Path("june/run.json")
-    now = json.loads(path.read_text())
+    now = json.loads(Path("june/items/item/item.json").read_text())
     of_v0_1_1 = {name: value for name, value in now.items() if name not in ("format", "version")}
     of_later = now | {"format": now["format"] + 1, "version": "7.8.9"}
-    for told, by in ((of_v0_1_1, "0.1.1"), (of_later, "7.8.9")):
-        path.write_text(json.dumps(told))
+    for name, told, by in (("items/item/item.json", of_later, "7.8.9"), ("run.json", of_v0_1_1, "0.1.1")):
+        Path("june", name).write_text(json.dumps(told))
         before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
         for command in (["show", "june"], ["watch", "june"], run, [*run, "--dry"], [*run, "--redo", "pipe"]):
             assert main(command) == 2

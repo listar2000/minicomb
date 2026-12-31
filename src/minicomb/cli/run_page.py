@@ -424,7 +424,7 @@ def to_follow(state: RunState, watch: str, now: float, *, graph: bool = False) -
 
 def goes_on(state: RunState) -> list[Text]:
     """What a run that has just started does in a record that had one before: how many items it runs, which lose
-    their output until they are done again, and which stay as they are."""
+    their output until they are done again, which stay as they are, and which another run has."""
     count = len(state.plan.items)
     kept = [state.items[id].status for id in asked_for(state) if id not in state.plan.items]
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
@@ -441,7 +441,13 @@ def goes_on(state: RunState) -> list[Text]:
     if changed := state.plan.changed:
         which = "The folder of {} has" if len(changed) == 1 else "The folders of {} have"
         lines.append(Text(f"{which.format(_some(changed))} changed since then."))
-    return lines
+    return [*lines, *left_alone(state)]
+
+
+def left_alone(state: RunState) -> list[Text]:
+    """What a run says of items that it would have run if another one had not taken them."""
+    ids = state.plan.in_use
+    return [Text(f"Another run has these, so this one leaves them alone: {_some(ids)}.")] if ids else []
 
 
 def _some(ids: Sequence[str]) -> str:
@@ -449,13 +455,13 @@ def _some(ids: Sequence[str]) -> str:
 
 
 def asked_for(state: RunState) -> Sequence[str]:
-    """The items that the last run was for. Others in the record may wait, but nobody asked for them."""
-    return state.only or tuple(state.items)
+    """The items that the last command was for. Others in the record may wait, but nobody asked for them."""
+    only = state.only
+    return [id for id in state.items if not only or id in only]
 
 
 def no_more(state: RunState) -> str:
-    start = "started" if state.ended_at else "start"
-    return f"No more items {start}, because several in a row failed like this: {clean(state.no_more or '')}"
+    return f"No more items start, because several in a row failed like this: {clean(state.no_more or '')}"
 
 
 def totals(state: RunState, now: float, width: int) -> list[Text]:
@@ -475,15 +481,12 @@ def totals(state: RunState, now: float, width: int) -> list[Text]:
         title.append(Text(f"no public price for {', '.join(map(clean, state.without_price))}", "dim"))
     elif spent.some_cost_unknown:
         title.append(Text("a part of the cost was not reported", "dim"))
-    if last := state.last_run(now):
-        seconds, spent = last
-        title.append(Text(f"{'last' if state.ended_at else 'this'} run {duration(seconds)} {cost(spent)}", "dim"))
     by_status = {status: state.count(status) for status in MARKS}
     running = [item for item in state.items.values() if item.status == "running"]
     width = max(width - 2, 1)
     line = [bar({status: by_status[status] for status in ENDED}, len(state.items), min(width, READABLE))]
     lines = [*flow(title, width), *flow(counts(by_status, running, now), width)]
-    if state.no_more and not state.ended_at:  # Afterwards, it stands with what to do next.
+    if state.no_more and running:  # Afterwards, it stands with what to do next.
         lines += [Text(part, "yellow") for part in first_lines(no_more(state), min(width, READABLE), 3)]
     return [*(line if width < ENDLESS - 2 else []), *lines]
 

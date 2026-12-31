@@ -24,11 +24,13 @@ A `note:` before the run points out what is probably a mistake, such as a model 
 
 A run starts no more items when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering).
 
-The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. With `--only`, just the items it names count.
+**[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing.
+
+The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. With `--only`, just the items it names count. An item that another command has doesn't count.
 
 ## `minicomb watch RECORD [ITEM | --graph]`
 
-Follows a run from another terminal until it ends, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows that one and shows what its agent does. With `--graph`, it draws [the stages of the pipeline](#a-run-as-a-graph). Ctrl-C stops the watching, not the run. The exit code is that of the run or the item, or 2 if there is no such record or item.
+Follows a run from another terminal until no command works on it any more, with the same [page](#the-page-of-a-run) as `run`. With an item, it follows that one and shows what its agent does. With `--graph`, it draws [the stages of the pipeline](#a-run-as-a-graph). Ctrl-C stops the watching, not the run. The exit code is that of the run or the item, or 2 if there is no such record or item.
 
 ## `minicomb show RECORD [ITEM [ATTEMPT] | --graph] [--json]`
 
@@ -78,7 +80,7 @@ field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 - **A running item** says who works on it, in which step and attempt, and what the last checks found. `draft#2` is the second call of the step `draft`. The last line is what happens just now: what the agent writes, the tool it used, or the error being retried. The first sandbox can take a minute to start, because its image is built.
 - **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends.
 - **An item that was rejected or failed** says why. `honest 2/5` is a criterion of a [rubric](pipelines.md#rubrics) and its points, and the judge's reason follows. When the run has ended, there is more room for this.
-- **The totals** at the bottom count all runs of the record, and `this run` only the last. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
+- **The totals** at the bottom are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
 - **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known.
 
 With too many items for the screen, those that are quiet or being retried come first. When the run ends, every item has its row, and below the totals are the commands that you may want next.
@@ -206,7 +208,7 @@ Get its files:
 
 | Command | What it prints |
 | --- | --- |
-| `show RECORD` | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `phase` is `live`, `ended`, or `died` if its process did. `counts` has the number of items by status, `resume` is the command that goes on with the run, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
+| `show RECORD` | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, `resume` is the command that goes on with the run, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
 | `show RECORD ITEM` | [An item](../src/minicomb/engine/events.py), with its `history` of [rows](../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent. `folders` has the paths, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
 | `show RECORD ITEM ATTEMPT` | A row, with what each agent `did` in its `replies`, the `results` of the checks, and the paths that are `kept`. |
 

@@ -184,7 +184,7 @@ async def test_the_folders_that_a_call_fetched_are_deleted_when_it_ends(world):
 async def test_an_event_that_did_not_fit_on_the_disk_spoils_no_other(world):
     @step
     async def pipeline(ws):
-        events = world.out / "events.jsonl"
+        events = world.out / "items/item/events.jsonl"
         before = resource.getrlimit(resource.RLIMIT_FSIZE)
         resource.setrlimit(resource.RLIMIT_FSIZE, (events.stat().st_size + 40, before[1]))
         try:
@@ -369,7 +369,7 @@ async def test_a_damaged_file_of_the_record_is_named(world):
         raise RuntimeError("a bug")
 
     await world.run_one(pipeline)
-    events = world.out / "events.jsonl"
+    events = world.out / "items/item/events.jsonl"
     events.write_bytes(events.read_bytes()[4:])
     with pytest.raises(MinicombError, match=r"events.jsonl.* line 1, is damaged"):
         await world.run_one(pipeline)
@@ -479,10 +479,8 @@ async def test_a_rejected_item_has_the_files_of_its_pipeline_also_when_the_run_w
 
     assert (await world.run_one(pipeline)).files == {"page.md": "Herons wade."}
 
-    events = world.out / "events.jsonl"  # As if it was killed before it wrote the last ones.
-    events.write_text(
-        "".join(line for line in events.open() if '"item_ended"' not in line and '"run_ended"' not in line)
-    )
+    events = world.out / "items/item/events.jsonl"  # As if it was killed before it wrote the last ones.
+    events.write_text("".join(line for line in events.open() if '"item_ended"' not in line))
     item = await world.run_one(pipeline)
 
     assert (item.reason, item.files) == ("no photo of a heron", {"page.md": "Herons wade."})

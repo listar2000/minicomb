@@ -5,11 +5,11 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 ## How a run works
 
 1. `cli/commands.py` reads the command and the settings, imports the pipeline, and calls `run_pipeline`.
-2. `engine/runner.py` runs several items at once. For each, `engine/item.py` makes a [history](history.md), whose first commit is the item's folder, and calls the pipeline. It catches what the pipeline raises and gives the item its status.
+2. `engine/runner.py` notes in each item that this command is going to run it, and then runs several at once. For each, `engine/item.py` makes a [history](history.md), whose first commit is the item's folder, and calls the pipeline. It catches what the pipeline raises and gives the item its status.
 3. A step works on a line of its own, from the commit where it starts. Each change makes a commit on that line. At the end, what the step may write lands on the line of its caller.
 4. A loop opens a view of a commit, which is a folder in a sandbox where the harness's program runs for a reply. After that, what the agent may write becomes the next commit. The checks look at that commit, and the loop sends the problems back.
 5. When a call finishes, it is saved to the record with the commits before and after it. On a rerun, the saved call is used instead, if the history still has them. At the end, the files that the item delivers come to the record.
-6. Everything that happens is an event. The record stores events. The run state is folded from them, and the page of the run draws the run state.
+6. Everything that happens to an item is an event. The record stores the events of each item in its folder. Whoever writes there holds the lock on them, so several commands can work in one record. The run state is folded from them, and the page of the run draws the run state.
 
 ## The folders
 

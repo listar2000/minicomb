@@ -288,8 +288,12 @@ class _Item:
             "input": self._input,
         }
         at = time.time()
-        await in_thread(self._item.end, ended, at)
-        self._run.publish("item_ended", self._item.id, at=at, **ended)
+
+        async def write() -> None:
+            await in_thread(self._item.end, ended, at)
+            self._run.publish("item_ended", self._item.id, at=at, **ended)
+
+        await to_the_end(write())  # Both or none, also when the run stops now.
 
 
 def _version(files: Workspace | Version | None) -> Version:

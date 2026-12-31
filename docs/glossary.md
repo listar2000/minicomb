@@ -23,7 +23,7 @@ One [input](#input) on its way through a [pipeline](#pipeline), with a [workspac
 
 ## Run
 
-What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). With the same [record](#record), the command resumes the run.
+What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). With the same [record](#record), the command resumes the run. All that a run has of its own, such as its cost, is added up from its items.
 
 **Proposed:** only a list of the items that one command started.
 
@@ -100,7 +100,7 @@ The [plug-in](#plug-in) that sends an LLM's requests to a [provider](#provider) 
 
 ## Event
 
-Something that happened in a [run](#run), as one line in the [record](#record).
+Something that happened in an [item](#item), as one line in its folder in the [record](#record).
 
 ## Evidence
 

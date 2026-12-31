@@ -1,0 +1,1 @@
+After a run was killed or stopped just when an item ended or started again, `item.json` and `output/` could say that the item was done while `show` said that it waits. The next run puts that right, also for items that it does not run.

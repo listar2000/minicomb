@@ -8,6 +8,7 @@ import pytest
 from minicomb import Agent, check, step
 from minicomb.engine.events import Event, Place, RunState, fold
 from minicomb.errors import TransientError
+from tests.support.world import queued
 
 
 def event(
@@ -23,8 +24,7 @@ def event(
 
 
 def started(*ids: str) -> list[Event]:
-    run = event("run_started", pipeline="pipe", items=list(ids), only=[])
-    return [run, *(event("item_started", id) for id in ids)]
+    return [*queued(*ids), *(event("item_started", id) for id in ids)]
 
 
 def test_problems_last_until_their_step_ends_or_their_item_starts_again():
@@ -105,8 +105,8 @@ async def test_a_real_loop_says_who_works_also_while_a_reply_is_retried(world):
 
     def look(event: Event) -> None:
         state.apply(event)
-        item = state.items["item"]
-        if event.kind != "run_ended" and item.attempt:
+        item = state.items.get("item")
+        if item and item.attempt:
             now = (item.agent, item.checking, item.retry)
             seen.extend([now] if seen[-1:] != [now] else [])
 
@@ -122,26 +122,26 @@ def test_an_item_that_was_cut_off_knows_where_it_was():
             event("step_started", "a", "pipe"),
             event("step_started", "a", "pipe/draft"),
             event("attempt_started", "a", "pipe/draft", attempt=2, attempts=3, agent="writer"),
-            event("run_stopping"),
+            event("item_stopping", "a"),
+            event("item_stopping", "b"),
             event("step_ended", "a", "pipe/draft", outcome="failed"),
             event("step_ended", "a", "pipe", outcome="failed"),
             event("item_ended", "b", status="done", reason=None),
-            Event("run_ended", 60),
+            Event("item_stopped", 60, "a", data={"how": "stopped"}),
         ]
     )
     assert state.items["a"].cut_off == Place("pipe/draft", "writer", 2, 3), "before its steps ended"
     assert state.items["b"].cut_off is None, "it ended nevertheless"
     assert state.items["a"].seconds(999) == 50
 
-    state.apply(event("run_started", pipeline="pipe", items=["a"], only=[]))
+    [again] = queued("a")
+    state.apply(again)
     assert state.items["a"].cut_off is None
 
-    for each in (event("item_started", "a"), event("step_started", "a", "pipe"), event("run_ended")):
+    died = event("item_stopped", "a", how="died")
+    for each in (event("item_started", "a"), event("step_started", "a", "pipe"), died):
         state.apply(each)
     assert state.items["a"].cut_off == Place("pipe"), "that run died, and the one before stopped somewhere else"
-
-    died = fold([*started("a", "b"), event("run_started", pipeline="pipe", items=["a"], only=["a"])])
-    assert died.count("running") == 0, "no process works on b any more"
 
 
 INNER = event("step_started", "a", "pipe/one")
@@ -173,24 +173,37 @@ def test_an_item_is_where_a_reply_started_last_or_else_a_loop_checks_or_a_step(e
 def test_an_item_that_runs_again_still_says_what_its_last_checks_found_and_that_it_lost_a_machine():
     found = {"name": "is_long", "passed": True, "problems": []}
     checked = event("checks_ended", "a", "pipe", passed=True, problems=[], results=[found])
-    again = event("run_started", pipeline="pipe", items=["a"], only=[])
-    item = fold([*started("a"), checked, event("machine_lost", "a", error="gone"), again]).items["a"]
+    item = fold([*started("a"), checked, event("machine_lost", "a", error="gone"), *queued("a")]).items["a"]
     assert item.checks == (found,), "a loop that is reused checks nothing"
     assert item.machines_lost == 1
 
 
-def test_an_item_that_starts_again_after_a_lost_machine_ran_twice():
-    lost = [replace(event(kind, "a", error="gone"), at=at) for kind, at in [("machine_lost", 4), ("item_started", 5)]]
-    end = replace(event("item_ended", "a", status="done", reason=None), at=9)
-    item = fold([*(replace(each, at=1) for each in started("a")), *lost, end]).items["a"]
-    assert (item.ran(99), item.seconds(99)) == (((1, 5), (5, 9)), 8)
+@pytest.mark.parametrize(
+    ("times", "ran"),
+    [
+        ((1, 4, 5, 9), ((1, 5), (5, 9))),
+        ((100, 101, 50, 51), ((100, 100), (50, 51))),  # The clock was set back.
+    ],
+)
+def test_an_item_that_starts_again_after_a_lost_machine_ran_twice(times, ran):
+    start, *later = times
+    kinds = [
+        ("machine_lost", {"error": "gone"}),
+        ("item_started", {}),
+        ("item_ended", {"status": "done", "reason": None}),
+    ]
+    then = [replace(event(kind, "a", **data), at=at) for (kind, data), at in zip(kinds, later, strict=True)]
+    state = fold([*(replace(each, at=start) for each in started("a")), *then])
+    assert state.items["a"].ran(99) == ran
+    assert state.items["a"].seconds(99) == state.seconds(99) == sum(end - start for start, end in ran)
 
 
 def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():
     failed = event("save_failed", "a", error="refused")
     save = {"save": "s", "settings": "", "use": "some", "options": {}, "until": 1.0, "seconds": 1.0}
     assert fold([*started("a"), failed]).items["a"].unsaved == "refused"
-    assert fold([*started("a"), failed, event("run_ended")]).items["a"].unsaved == "refused", "after Ctrl-C"
+    stopped = event("item_stopped", "a", how="stopped")
+    assert fold([*started("a"), failed, stopped]).items["a"].unsaved == "refused"
     assert not fold([*started("a"), failed, event("machine_saved", "a", **save)]).items["a"].unsaved
     assert not fold([*started("a"), failed, event("item_started", "a")]).items["a"].unsaved
 
@@ -208,19 +221,21 @@ def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():
         assert (state.cost_usd, state.some_cost_unknown) == (1.0, True)
 
 
-def test_the_time_adds_up_over_all_runs_also_one_that_died():
-    run = {"pipeline": "pipe", "items": ["a"], "only": []}
-    state = fold([Event("run_started", 10, data=run), Event("run_ended", 15), Event("run_started", 100, data=run)])
-    state.apply(Event("item_started", 102, "a"))
-    state.apply(Event("run_started", 200, data=run))
-    assert state.seconds(204) == 5 + 2 + 4
-    assert state.items["a"].seconds(204) == 0, "it had just begun when its run died"
+def test_the_time_of_a_run_counts_while_any_of_its_items_ran():
+    def at(kind: Any, when: float, item: str, **data: Any) -> Event:
+        return Event(kind, when, item, data=data)
 
-    state.apply(Event("item_started", 201, "a"))
-    state.apply(Event("item_ended", 204, "a", data={"status": "rejected", "reason": "too shy"}))
-    state.apply(Event("run_ended", 206))
-    assert (state.seconds(999), state.items["a"].seconds(999)) == (5 + 2 + 6, 3)
-
-    state.apply(Event("run_started", 300, data=run))
-    state.apply(Event("item_started", 300, "a"))
-    assert state.items["a"].seconds(304) == 3 + 4, "like the cost, it counts all runs"
+    state = fold(
+        [
+            *queued("a", "b", at=5),
+            at("item_started", 10, "a"),
+            at("item_started", 12, "b"),
+            at("item_stopped", 15, "a", how="stopped"),
+            at("item_ended", 18, "b", status="rejected", reason="too shy"),
+            *queued("a", at=100),
+            at("item_started", 102, "a"),
+        ]
+    )
+    assert state.seconds(104) == 8 + 2
+    assert (state.items["a"].seconds(104), state.items["b"].seconds(104)) == (5 + 2, 6)
+    assert state.started_at == 10

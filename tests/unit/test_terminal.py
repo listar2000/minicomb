@@ -18,6 +18,7 @@ from minicomb.cli.run_page import final_page, live_page
 from minicomb.cli.text import last_said
 from minicomb.engine.events import Event, ItemState, RunState
 from minicomb.engine.shortfall import Shortfall
+from tests.support.world import queued
 
 
 def console(width: int = 100, *, terminal: bool = False) -> Console:
@@ -29,7 +30,7 @@ def running(id: str, **fields: Any) -> ItemState:
 
 
 def run_of(*items: ItemState) -> RunState:
-    return RunState("pipe", {item.id: item for item in items}, started_at=1)
+    return RunState({item.id: item for item in items})
 
 
 def plain(lines: list[Text]) -> list[str]:
@@ -154,7 +155,8 @@ def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_d
     with _draw(
         screen, note=lambda: "Ctrl-C stops the run. The same command goes on with it.", watch="minicomb watch june"
     ) as show:
-        show(Event("run_started", 0, data={"pipeline": "pipe", "items": names, "only": []}))
+        for each in queued(*names, at=0):
+            show(each)
         show(Event("item_started", 1, names[0]))
         show(Event("item_ended", 2, names[1], data={"status": "failed", "reason": "KeyError"}))
 
@@ -204,7 +206,8 @@ def test_a_problem_from_a_rubric_can_be_taken_apart_again(found):
 
 def test_errors_that_go_to_a_file_get_there_while_the_display_draws(capsys):
     with _draw(console(terminal=True)) as show:
-        show(Event("run_started", 0, data={"pipeline": "pipe", "items": ["a"], "only": []}))
+        for each in queued("a", at=0):
+            show(each)
         print("a warning", file=sys.stderr)
     assert capsys.readouterr().err == "a warning\n"
 
@@ -213,7 +216,8 @@ def test_an_output_that_cannot_hold_every_character_gets_the_others(monkeypatch)
     file = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(file, encoding="cp1252"))
     with display() as show:
-        show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["蒼鷺", "a"], "only": []}))
+        for each in queued("蒼鷺", "a", at=100):
+            show(each)
         show(Event("item_started", 101, "蒼鷺"))
         show(Event("item_ended", 102, "a", data={"status": "failed", "reason": "KeyError"}))
     sys.stdout.flush()
@@ -224,9 +228,10 @@ def test_an_output_that_cannot_hold_every_character_gets_the_others(monkeypatch)
 def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
     monkeypatch.setenv("FORCE_COLOR", "1")
     with display() as show:
-        show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
+        for each in queued("a", at=100):
+            show(each)
         show(Event("item_started", 101, "a"))
-    assert capsys.readouterr().out == "   0:01  a  running\n"
+    assert capsys.readouterr().out == "   0:00  a  running\n"
 
 
 def test_what_a_service_tells_is_shown_in_a_terminal_and_in_a_log(capsys):
@@ -234,7 +239,8 @@ def test_what_a_service_tells_is_shown_in_a_terminal_and_in_a_log(capsys):
     assert any("2 of 4 trials ended" in line for line in page)
 
     with display() as show:
-        show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
+        for each in queued("a", at=100):
+            show(each)
         show(Event("item_started", 100, "a"))
         show(Event("service_started", 100, "a", "pipe", {"agent": "solver", "model": "some/model"}))
         show(Event("service_told", 102, "a", "pipe", {"text": "0 of 2 trials ended"}))
@@ -260,7 +266,8 @@ def test_a_log_says_when_an_item_goes_quiet_and_again_when_that_is_twice_as_long
     monkeypatch.setattr("minicomb.cli.display._LOOK_S", 0.001)
     assert says(100)
     with display() as show:
-        show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
+        for each in queued("a", at=100):
+            show(each)
         show(Event("item_started", 100, "a"))
         show(Event("step_started", 100, "a", "pipe"))
         show(Event("tool", 100, "a", "pipe", {"text": "bash: make"}))
@@ -282,9 +289,8 @@ def test_where_there_is_no_terminal_following_an_item_tells_each_tool_and_who_us
             Event("tool", 103, item, "pipe", {"text": f"bash: ls {item}\npwd"}, reply=number),
         ]
 
-    run = Event("run_started", 100, data={"pipeline": "pipe", "items": ["a", "b"], "only": []})
     judge, critic = reply("a", 2, "judge"), reply("a", 3, "critic")
-    with display([run, Event("item_started", 101, "a")], item="a") as show:
+    with display([*queued("a", "b", at=100), Event("item_started", 100, "a")], item="a") as show:
         for event in (*reply("a", 1, "writer"), *reply("b", 1, "writer"), judge[0], critic[0], judge[1], critic[1]):
             show(event)
     lines = [line for line in capsys.readouterr().out.splitlines() if "→" in line]

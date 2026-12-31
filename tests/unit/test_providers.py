@@ -125,7 +125,7 @@ def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, pro
 
     assert f"PROXY_KEY is in {home}/.env" in providers()[1]
     assert used("machine") == "sk-of-the-machine"
-    recorded = json.loads(Path("machine/run.json").read_text())["settings"]
+    recorded = json.loads(Path("machine/items/item/item.json").read_text())["settings"]
     assert recorded["providers"]["proxy"]["url"] == service
     Path(".env").write_text("PROXY_KEY=sk-of-the-folder")
     assert "PROXY_KEY is in .env" in providers()[1]

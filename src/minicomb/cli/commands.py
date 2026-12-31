@@ -29,6 +29,7 @@ from minicomb.cli.output import (
     describe_plan,
     describe_resumed,
     describe_run,
+    last_command,
     numbered,
     print_all,
     print_bug,
@@ -160,11 +161,11 @@ def _run(
     repeated += ["--at-once", str(at_once)] if at_once else []
     repeated += [part for change in changes for part in ("--set", change)]
     command = Command(os.getcwd(), tuple(repeated))
-    events = _read(Record(out))[1] if out else []
+    events = Record(out).events() if out else []
     if out and not items:
         before = fold(events)
         if before.pipeline == pipeline.name and before.items.keys() - {"item"}:  # A run without ITEMS has only that.
-            begun = Record(out).command
+            begun = last_command(Record(out), before)
             with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
             go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
             raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
@@ -174,8 +175,9 @@ def _run(
             doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
         print_all(*describe_plan(pipeline.name, plan.items, settings))
         if out and events:
-            start = {"pipeline": pipeline.name, "items": plan.items, "changed": plan.changed, **chosen}
-            state = fold([*events, Event("run_started", time.time(), data=start)])
+            queued = {"by": "", "pipeline": pipeline.name, **chosen}
+            planned = [Event("item_queued", time.time(), id, data=queued) for id in plan.items]
+            state = fold([*events, *planned, Event("items_chosen", time.time(), data=vars(plan))])
             print_all(Text(), *describe_resumed(Record(out), state, command))
         if doubtful or plan.items:
             print_all(Text())
@@ -186,7 +188,7 @@ def _run(
             print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0
     assert out
-    if to_run := items_to_run(items, out, **chosen):
+    if to_run := items_to_run(pipeline, items, out, **chosen):
         doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, to_run)
     for doubt in doubtful:
         print_note(doubt)
@@ -199,9 +201,14 @@ def _run(
             return "The run is stopping its sandboxes. The record keeps what is finished."
         return "Ctrl-C stops the run. The record keeps what is finished."
 
-    with suppress(_Stopped), display(events, note=note, watch=_watching(record)) as show:
-        _follow(run, show, stopping)
-    return _finish(record)
+    try:
+        with display(events, note=note, watch=_watching(record)) as show:
+            state = _follow(run, show, stopping)
+    except _Stopped:
+        return _finish(record)
+    # Not from the record, where other commands may have run some of its items again.
+    print_all(*describe_run(record, "ended", state))
+    return _exit_code(state)
 
 
 def _id(typed: str) -> str:
@@ -221,28 +228,30 @@ class _Stopped(Exception):
     """A run was stopped before its end, and its record is closed."""
 
 
-def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None], stopping: threading.Event) -> None:
-    """Call `run` and give its events to `show`, and set `stopping` once it is told to stop. Raise `_Stopped` when it
-    was stopped before its end. If it had not started, that is `KeyboardInterrupt`, and if nobody reads the output any
-    more, `BrokenPipeError`.
+def _follow(
+    run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None], stopping: threading.Event
+) -> RunState:
+    """Call `run`, give its events to `show`, and return what it returns. Set `stopping` once it is told to stop. Raise
+    `_Stopped` when it was stopped before its end. If it had not started, that is `KeyboardInterrupt`, and if nobody
+    reads the output any more, `BrokenPipeError`.
 
     Ctrl-C, `kill`, a closed terminal, and a closed pipe such as `| head` stop it. It is cancelled only once, however
     many signals come, because a second time would cut short the stopping of its sandboxes. Only when a pipeline blocks
     the event loop for a second does the next signal interrupt it where it is.
     """
     task: asyncio.Task[None] | None = None
-    started = ended = False
+    started = False
+    state: RunState | None = None
     asked_at: float | None = None
     unread = False
     still_busy = threading.Timer(2, _say, ["The run has ended, but code in a thread is still running. Ctrl-C ends it."])
     still_busy.daemon = True
 
     async def wait() -> None:
-        nonlocal task, ended
+        nonlocal task, state
         task = asyncio.current_task()
         try:
-            await run(on_event=on_event)
-            ended = True
+            state = await run(on_event=on_event)
         finally:
             still_busy.start()  # `asyncio.run` waits for every thread, and nothing can stop one.
 
@@ -287,12 +296,14 @@ def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], Non
     except (asyncio.CancelledError, KeyboardInterrupt):
         if unread:
             raise BrokenPipeError from None
-        if not ended:
+        if not state:
             raise (_Stopped if started else KeyboardInterrupt) from None
     finally:
         still_busy.cancel()
         for number, handler in before.items():
             signal.signal(number, handler)
+    assert state
+    return state
 
 
 def _until_stopped[T](work: Coroutine[Any, Any, T]) -> T:
@@ -356,31 +367,29 @@ def _watch(record: Path, item: str | None, graph: bool) -> int:
 
     The exit code is that of the run. With an ITEM, it is 0 if that is done and 1 if not.
     """
-    opened = _open("watch", record, item, graph=graph)
-    phase, events = _read(opened)
+    opened, item = _open("watch", record, item, graph=graph), item and _id(item)
+    reader = opened.follow(item)
+    events = reader.look()
+    state = fold(events)
     if item:
-        item = _id(item)
-        opened.item(item)  # Raises an error for an unknown one.
+        opened.item(item, state)  # Raises an error for an unknown one.
 
-    def goes_on() -> bool:
-        ended = item and fold(events).items[item].ended_at is not None
-        return phase == "live" and not ended
-
-    if goes_on():
+    if reader.goes_on(state):
         note = "Ctrl-C stops only the watching. The run goes on."
         try:
             with display(events[:-1], item=item, graph=graph, note=lambda: note, watch=_watching(opened)) as show:
-                seen = max(len(events) - 1, 0)  # The last one makes it draw what there is.
+                show(events[-1])  # It makes it draw what there is.
+                new: list[Event] = []
                 while True:
                     started = time.monotonic()
-                    for event in events[seen:]:
+                    for event in new:
                         show(event)
-                    seen = len(events)
-                    if not goes_on():
+                        state.apply(event)
+                    if not reader.goes_on(state):
                         break
-                    # Reading a long record takes a while, so rest longer after one.
+                    # Looking at many items takes a while, so rest longer after that.
                     time.sleep(max(0.2, 4 * (time.monotonic() - started)))
-                    phase, events = _read(opened)
+                    new = reader.look()
         except KeyboardInterrupt:
             again = _watching(opened, item) + (" --graph" if graph else "")
             _say(f"The run goes on. To follow it again: {again}")
@@ -416,11 +425,9 @@ def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_j
 
     The exit code is 0, or 2 if there is no such record, item or attempt.
     """
-    opened = _open("show", record, item, attempt, graph=graph)
-    phase, events = _read(opened)
-    state = fold(events)
+    opened, item = _open("show", record, item, attempt, graph=graph), item and _id(item)
+    phase, events, state = _read(opened, item)
     if item:
-        item = _id(item)
         opened.item(item, state)  # Raises an error for an unknown one.
     history = Parts(item, events) if item else None
     if as_json:
@@ -459,7 +466,7 @@ def _fetch(record: Path, item: str, version: str, to: Path) -> int:
     The exit code is 0, or 2 if there is no such version or its files are gone.
     """
     opened, id = _open("fetch", record, item), _id(item)
-    if begun := opened.command:  # The key of the sandbox provider is where the run found it.
+    if begun := opened.command(id):  # The key of the sandbox provider is where the run found it.
         load_keys((Path(begun.folder) / _settings_file(begun)).parent)
     load_keys(Path())
 
@@ -509,27 +516,28 @@ def _add_provider(name: str, **given: str | None) -> int:
     return 0
 
 
-def _read(record: Record) -> tuple[Phase, list[Event]]:
-    """How the run stands, and its events. One that died gets the end that it could not write, so that its clock stands
-    still and none of its items seems to be running."""
-    live = record.live  # Asked first. Otherwise a run that ends now could end unseen.
-    events = record.events()
-    if live:
-        return "live", events
-    if events and events[-1].kind == "run_ended":
-        return "ended", events
-    return "died", [*events, Event("run_ended", at=events[-1].at)] if events else []
+def _read(record: Record, item: str | None = None) -> tuple[Phase, list[Event], RunState]:
+    """How a run or an item stands, its events, and the state after them."""
+    reader = record.follow(item)
+    events = reader.look()
+    state = fold(events)
+    if reader.goes_on(state):
+        return "live", events, state
+    return "died" if any(each.died for each in state.items.values()) else "ended", events, state
 
 
 def _finish(record: Record, item: str | None = None, *, graph: bool = False) -> int:
     """Show how a run or an item went, and return its exit code."""
-    phase, events = _read(record)
-    state = fold(events)
+    phase, events, state = _read(record, item)
     if item:
         print_all(*describe_item(record, phase, state, Parts(item, events)))
     else:
         print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
-    ids = [item] if item else asked_for(state)
+    return _exit_code(state)
+
+
+def _exit_code(state: RunState) -> int:
+    ids = asked_for(state)
     return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
 
 

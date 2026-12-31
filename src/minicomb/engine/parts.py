@@ -149,7 +149,6 @@ class Parts:
         """The replies that go on."""
         self._checking: set[_Key] = set()
         """The calls whose checks run."""
-        self._last_at = 0.0
         for event in events:
             self.apply(event)
 
@@ -170,15 +169,9 @@ class Parts:
         return [Part(0, self._run, step, at) for step, at in self._steps.items() if "/" in step]
 
     def apply(self, event: Event) -> None:
-        if event.item == self.id:
-            self._read(event)
-        elif event.kind == "run_ended":
-            self._stop(event.at)
-        elif event.kind == "run_started":
-            self._stop(self._last_at)  # The run before it may have died, and then it has no end.
-        self._last_at = event.at
-
-    def _read(self, event: Event) -> None:
+        """Update the parts, unless the event is about another item."""
+        if event.item != self.id:
+            return
         step, data = event.step or "", event.data
         here = step, event.call or event.reply
         part, reply = self._open.get(here), self._replies.get((step, event.reply))
@@ -195,6 +188,8 @@ class Parts:
                 self._ended = False
             case "item_ended":
                 self._ended = True
+            case "item_stopped":
+                self._stop(event.at)
             case "step_started":
                 self._steps.pop(step.rpartition("/")[0], None)
                 self._steps[step] = event.at
@@ -282,7 +277,7 @@ class Parts:
         )
 
     def _stop(self, at: float) -> None:
-        """The run ends. What an item did when it was cut off did not fail, although each step says so."""
+        """The item was cut off. What it did then did not fail, although each step says so."""
         if self._ended:
             return
         for part in self._parts:
