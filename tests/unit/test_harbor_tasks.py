@@ -202,7 +202,7 @@ async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world
         return strict(now) or (now.is_last and now.trials.passes <= 2)
 
     until = milder
-    second = await world.run_one(pipeline, files, again=["rejected"])
+    second = await world.run_one(pipeline, files, rejected=True)
     assert second.value == 2, second.reason
     assert len(world.trial_runs) == 6
 
