@@ -145,6 +145,7 @@ async def test_a_loop_goes_on_with_the_new_evidence_of_its_checks(world):
 
 
 @pytest.mark.long
+@pytest.mark.timeout(120)  # It starts many machines, which took 17 to 27 seconds on GitHub.
 async def test_a_session_that_gets_further_each_time_is_not_given_up(world):
     @step
     async def pipeline(ws):
