@@ -28,7 +28,7 @@ worth_building = Rubric(
 )
 
 
-@step(writes=MADE)
+@step(input="./", writes=MADE)
 async def find_task(ws) -> dict:
     seed = await ws.json("seed.json")
     if not seed.get("question") or not seed.get("links"):

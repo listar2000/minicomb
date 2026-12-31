@@ -20,7 +20,7 @@ solver = Agent("solver")
 prompt = prompts(HERE / "prompts")
 
 
-@step(writes=["tasks/", "report.json"])
+@step(input="./", writes=["tasks/", "report.json"])
 async def build_app(ws, requests: int = 10, max_failed: float = 0.1, trials: int = 2, at_once: int = 5) -> dict:
     await draw_day_and_names(ws)
     await write_requests(ws, requests)

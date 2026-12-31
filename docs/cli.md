@@ -2,26 +2,64 @@
 
 For anyone running a pipeline. `--help` after a command shows what it takes. This page says what the commands do beyond that, and how to read what they show.
 
-## `minicomb run PIPELINE [ITEMS] --out RECORD`
+## `minicomb run PIPELINE [PATH...] --out RECORD`
 
-Starts a run: a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace. `RECORD` is a new folder, or an empty one.
+Starts a run. `PIPELINE` is `file.py:name` or `package.module:name`. `RECORD` is a new folder, or an empty one. The items come from [an input file](#the-input-file), or from [what you type](#short-ways-to-start).
 
 | Option | What it does |
 | --- | --- |
+| `-p PROMPT` | An item with this prompt. It can be repeated. |
+| `-i FILE` | Take the items from this [input file](#the-input-file). |
 | `--settings FILE` | Use this settings file. |
 | `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
-| `--dry` | Check that [the settings can work](settings.md#what-is-checked-before-a-run-starts), print them and the items, and start nothing. |
+| `--dry` | Check the items and [the settings](settings.md#what-is-checked-before-a-run-starts), print the input file with the keys in it replaced, and start nothing. The settings and notes go to the standard error output, so `--dry > inputs.json` saves the input file. |
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.
 
-**The record gets a copy of every item** before the first one starts. From then on you can change or delete your folders. The record grows by their size, and a run for which the disk is too small doesn't start. In the copy, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
+**The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. In the copy and in prompts, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
 
 **Ctrl-C is safe.** It stops the sandboxes and keeps the record, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
 
 A run starts no more items when three in a row [fail for the same reason](providers/README.md#when-a-provider-stops-answering).
 
 The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. An item that another command has taken doesn't count.
+
+### The input file
+
+It lists the items of a run, and all of them have the same shape. This is one of four, and the others have only a `prompt`, only a `file` or only a `folder` each. A prompt may also come with a file:
+
+```json
+{"items": [
+  {"prompt": "Only the parser", "folder": "repos/csvq"},
+  {"prompt": "Only the printer", "folder": "repos/regexp-tree", "output": "printer"}
+]}
+```
+
+| Field | What it is | If you leave it out |
+| --- | --- | --- |
+| `prompt` | Text, written here | The item has no prompt |
+| `file` | A path to one file | No file |
+| `folder` | A path to one folder | No folder |
+| `output` | A name for the item's output, for whoever takes it out of the record | The ID of the item |
+
+A path starts at the folder of the input file, or is absolute. An entry has a file or a folder, not both. `{}` is an item without input. Two equal entries are two items. What each entry needs is up to [the pipeline](pipelines.md#inputs).
+
+Minicomb checks all entries before anything starts, and names every wrong one. If their shapes differ, it names the first that does. It never turns one kind into another, such as a file into a folder that holds it.
+
+### Short ways to start
+
+| You type, after `minicomb run pipeline.py:draw` | The input file it becomes |
+| --- | --- |
+| `-p "a cat" -p "a fox"` | `{"items": [{"prompt": "a cat"}, {"prompt": "a fox"}]}` |
+| `a.pdf b.pdf` | `{"items": [{"file": "/home/me/a.pdf"}, {"file": "/home/me/b.pdf"}]}` |
+| `repos/*/` | `{"items": [{"folder": "/home/me/repos/csvq"}, {"folder": "/home/me/repos/regexp-tree"}]}` |
+| `-p "Only the parser" repos/csvq` | `{"items": [{"prompt": "Only the parser", "folder": "/home/me/repos/csvq"}]}` |
+| nothing | `{"items": [{}]}` |
+
+Each path is one item, so `repos/` is one item, and `repos/*/` is one for each folder in it. One prompt with one path is one item. For several items with a prompt and a path each, write an input file.
+
+A prompt that begins like an option, such as `--dry`, goes into an input file too. A path that begins with a dash comes last, after two dashes: `minicomb run pipeline.py:draw --out runs/june -- -plan.md`.
 
 ## `minicomb resume RECORD [ITEM]`
 
@@ -236,7 +274,7 @@ editor   claude-haiku-5.5   0:28
 | Command | What it prints |
 | --- | --- |
 | `show RECORD` | [A run](../src/minicomb/engine/events.py) with its `items` and [`stages`](../src/minicomb/engine/stages.py). `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
-| `show RECORD ITEM` | [An item](../src/minicomb/engine/events.py), with its `history` of [rows](../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent. `folders` has the paths, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
+| `show RECORD ITEM` | [An item](../src/minicomb/engine/events.py), with its `history` of [rows](../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent. `input` is what it started from, with the paths that you gave. `folders` has the paths in the record, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
 | `show RECORD ITEM ATTEMPT` | A row, with what each agent `did` in its `replies`, the `results` of the checks, and the paths that are `kept`. |
 
 A cost comes with `some_cost_unknown`, which says that it may be higher, and `some_cost_estimated`. `seconds` counts all runs of the record. A [problem](../src/minicomb/engine/shortfall.py) says `why`, and for a rubric also the `criterion` and its `points`. This prints each rejected item with the criteria that lack points:

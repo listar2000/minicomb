@@ -35,7 +35,7 @@ FITS = {
 ask = prompts(HERE / "prompts")
 
 
-@step(writes=["task/", "report.json"])
+@step(input="./", writes=["task/", "report.json"])
 async def office_work(
     ws: Workspace, grader: dict[str, str], rounds=10, votes=3, repairs=3, tries=3, oracle_tries=5, facts=1 / 3
 ) -> dict[str, object]:

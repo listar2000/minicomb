@@ -5,26 +5,37 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import itertools
 import json
 import math
 import re
 import shlex
 import shutil
 import sys
-from collections import deque
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections import defaultdict, deque
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from minicomb.engine.call import Run, unwrapped
 from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
+from minicomb.engine.inputs import Entry
 from minicomb.engine.item import run_item, stop_left_machines
 from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.preflight import check_settings
-from minicomb.engine.record import Command, Record, RecordWriter, asked_for, check_unused, make_item, new_items
+from minicomb.engine.record import (
+    Command,
+    Record,
+    RecordWriter,
+    asked_for,
+    check_unused,
+    make_item,
+    new_items,
+    write_input_file,
+)
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.step import Step
+from minicomb.engine.step import Step, needs_of
 from minicomb.errors import SettingsError, instead, nearest
 from minicomb.folders import files_and_links
 from minicomb.settings import DEFAULT, Settings
@@ -62,12 +73,21 @@ class How:
     """What someone typed to start it. The record keeps it, so that the command line can go on with the item."""
 
 
-async def check_run(pipeline: Step, items: Path | None, settings: Settings, out: Path | None = None) -> list[str]:
-    """The IDs of the items that `run_pipeline` would run. Start nothing, and raise `SettingsError` for what it would.
-    `out` may be None if nobody has chosen it yet."""
-    folders = _item_folders(items, out)
-    await check_settings(_plugins_for(pipeline, settings))
-    return [*folders]
+async def check_run(pipeline: Step, items: Sequence[Entry], settings: Settings, out: Path | None = None) -> Plugins:
+    """Start nothing, and raise `SettingsError` for what `run_pipeline` would. `out` may be None if nobody has chosen it
+    yet."""
+    if out:
+        check_unused(out)
+    plugins = _plugins_for(pipeline, settings)
+    secrets = secrets_of([plugins])
+    for entry in items:
+        _check_input(pipeline, entry, secrets)
+        if out and entry.folder and out.resolve().is_relative_to(entry.folder.resolve()):
+            told = f"{out} is in {entry.folder}, and gets a copy of it; choose another --out"
+            raise SettingsError(secrets.clean(told))
+    await in_thread(check_names, items, secrets)
+    await check_settings(plugins)
+    return plugins
 
 
 def items_to_resume(
@@ -137,38 +157,38 @@ the pipeline has a bug, and each further item would cost time and money only to 
 
 async def run_pipeline(
     pipeline: Step,
-    items: Path | None,
+    items: Sequence[Entry],
     out: Path,
     settings: Settings,
     *,
     on_event: Callable[[Event], None] | None = None,
     command: Command | None = None,
 ) -> RunState:
-    """Start a run: make an item for each folder in `items`, with a copy of that folder, in a new record in `out`. Then
-    do for each what `resume` does.
+    """Start a run: make each of the `items`, with a copy of its file or folder, in a new record in `out`. Then do for
+    each what `resume` does.
 
-    `items` None gives one item named `item` with an empty workspace. The folders in `items` are never changed, and not
-    needed any more once the first item has started. `command` is what someone typed to start this.
+    What the `items` name is never changed, and not needed any more once the first item has started. `command` is what
+    someone typed to start this.
 
-    Raise `SettingsError` before anything starts when `out` is not empty, when `items` has no folders, when the name of
-    a file in one holds a key, when the disk is too small for the copies, when the settings' `pipeline` table does not
-    fit the pipeline's arguments, when the key of a provider or a variable in a `pass_env` is not set, when a provider
-    or the service of a sandbox cannot be made, or when the settings cannot work together.
+    Raise `SettingsError` before anything starts when `out` is not empty, when an item is not what the pipeline needs,
+    when the name of a file or the ID of an item holds a key, when the disk is too small for the copies, when the
+    settings' `pipeline` table does not fit the pipeline's arguments, when the key of a provider or a variable in a
+    `pass_env` is not set, when a provider or the service of a sandbox cannot be made, or when the settings cannot work
+    together.
     """
-    folders = _item_folders(items, out)
-    plugins = _plugins_for(pipeline, settings)
-    await check_settings(plugins)
+    plugins = await check_run(pipeline, items, settings, out)
+    entries = dict(zip(_ids_for(items), items, strict=True))
     how = How(pipeline, settings, command)
-    secrets = _secrets_of([plugins])
+    secrets = secrets_of([plugins])
     asked = asked_for(pipeline.name, settings, command, secrets)
     queued = []
     with new_items(out) as new:
-        await in_thread(_check_copies, folders, new, secrets)
-        for id, folder in folders.items():  # One at a time, so that a cancellation comes through after each.
-            given = {"folder": secrets.clean(str(folder))} if folder else {}
-            queued.append(await in_thread(make_item, new / id, folder, {**asked, "input": given}, secrets))
+        await in_thread(_check_space, items, new)
+        for id, entry in entries.items():  # One at a time, so that a cancellation comes through after each.
+            queued.append(await in_thread(make_item, new / id, entry, asked, secrets))
+        await in_thread(write_input_file, new, entries, secrets)
     # Not read from the record, where another command may have run an item by now.
-    return await _go_on(out, fold(queued), Plan([*folders]), dict.fromkeys(folders, how), [plugins], on_event=on_event)
+    return await _go_on(out, fold(queued), Plan([*entries]), dict.fromkeys(entries, how), [plugins], on_event=on_event)
 
 
 async def resume(
@@ -191,8 +211,8 @@ async def resume(
     another one has chosen since then. The state that this returns is without those items.
 
     Raise `SettingsError` before anything starts when `redo` names something unknown, when other commands have all the
-    items that are left, when the items have different keys, and as `run_pipeline` for the settings. On cancellation,
-    save the history of each item, stop every sandbox, and tell each service to stop.
+    items that are left, when the items have different keys, and as `run_pipeline` for the settings and for what the
+    pipeline needs. On cancellation, save the history of each item, stop every sandbox, and tell each service to stop.
     """
     state, plan = await in_thread(_plan, out, item, rejected, redo)
     plan = replace(plan, items=[id for id in plan.items if id in hows])
@@ -200,6 +220,9 @@ async def resume(
     plugins = [_plugins_for(how.pipeline, how.settings) for how in different]
     whose = [[id for id in plan.items if hows[id] is how] for how in different]
     _check_same_keys(out, zip(plugins, whose, strict=True))
+    secrets = secrets_of(plugins)
+    for id in plan.items:  # The pipeline may have changed.
+        _check_input(hows[id].pipeline, await in_thread(Record(out).entry, id), secrets, f"{id}: ")
     for each in plugins:
         await check_settings(each)
     return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
@@ -232,7 +255,7 @@ async def _go_on(
     redo: Collection[str] = (),
 ) -> RunState:
     """Run the items of the `plan`. `plugins` are those of each different one of their `hows`."""
-    secrets = _secrets_of(plugins)
+    secrets = secrets_of(plugins)
     record = RecordWriter(out, secrets, state)
     made = {
         id(how): _Way(
@@ -376,7 +399,7 @@ def _plugins_for(pipeline: Step, settings: Settings) -> Plugins:
     return plugins
 
 
-def _secrets_of(plugins: Iterable[Plugins]) -> Secrets:
+def secrets_of(plugins: Iterable[Plugins]) -> Secrets:
     """The keys of all their settings."""
     keys = [key_of(provider) for each in plugins for provider in each.settings.providers.values()]
     return Secrets(key for key in (*keys, *(key for each in plugins for key in each.passed.values())) if key)
@@ -387,7 +410,7 @@ def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> N
     so an item would get those of another one."""
     alike: dict[tuple[str, ...], list[str]] = {}
     for plugins, ids in items:
-        alike.setdefault(tuple(sorted(_secrets_of([plugins]).forms)), []).extend(ids)
+        alike.setdefault(tuple(sorted(secrets_of([plugins]).forms)), []).extend(ids)
     if len(alike) > 1:
         few = min(alike.values(), key=len)
         raise SettingsError(
@@ -396,57 +419,68 @@ def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> N
         )
 
 
-def _check_copies(folders: Mapping[str, Path | None], to: Path, secrets: Secrets) -> None:
-    """Raise `SettingsError` when the name of a file in one of these folders holds a key, because the history of an item
-    refuses such a file, and when the disk of `to` is too small for a copy of all of them."""
+def _check_input(pipeline: Step, entry: Entry, secrets: Secrets, of: str = "") -> None:
+    if unmet := [*needs_of(pipeline).unmet(entry)]:
+        raise SettingsError(of + secrets.clean(unmet[0]))
+
+
+def _ids_for(items: Iterable[Entry]) -> Iterator[str]:
+    """For each item the name of its folder, or of its file without the ending. A second one of a name gets a number."""
+    taken: set[str] = set()
+    numbers = defaultdict[str, Iterator[int]](lambda: itertools.count(2))
+    for entry in items:
+        # A name that starts with a dot is unfinished work in a record.
+        name = (entry.path.stem if entry.file else entry.path.name).lstrip(".") if entry.path else ""
+        id = name = name or "item"
+        while id.casefold() in taken:
+            id = f"{name}-{next(numbers[name.casefold()])}"
+        taken.add(id.casefold())
+        yield id
+
+
+def check_names(items: Sequence[Entry], secrets: Secrets) -> None:
+    """Raise `SettingsError` when the name of a file of these items holds a key, because the history of an item refuses
+    such a file, when the ID or the output of an item would, or when an output is called like another item."""
+    for path in filter(None, (entry.path for entry in items)):
+        for name in ("", *files_and_links(path)):
+            if secrets.are_in_name(name or path.name):
+                raise SettingsError(f"{secrets.clean(str(path / name))} cannot be kept, because its name holds a key")
+    outputs: set[str] = set()
+    for id, entry in zip(_ids_for(items), items, strict=True):  # With the numbers that they got.
+        if secrets.are_in_name(id):
+            raise SettingsError(f"no item can be called {secrets.clean(id)}, because it holds a key; rename its input")
+        if secrets.are_in_name(output := entry.output or id):
+            raise SettingsError(f'no output can have the name "{secrets.clean(output)}", because it holds a key')
+        if output.casefold() in outputs:
+            raise SettingsError(f'two items have the output "{output}"; without one, an item\'s output has its ID')
+        outputs.add(output.casefold())
+
+
+def _check_space(items: Iterable[Entry], to: Path) -> None:
+    """Raise `SettingsError` when the disk of `to` is too small for a copy of all inputs of these items."""
     size = 0
-    for folder in filter(None, folders.values()):
-        for name in files_and_links(folder):
-            if secrets.are_in_name(name):
-                raise SettingsError(f"{secrets.clean(f'{folder}/{name}')} cannot be kept, because its name holds a key")
-            size += (folder / name).lstat().st_size
+    for path in filter(None, (entry.path for entry in items)):
+        size += path.stat().st_size + sum((path / name).lstat().st_size for name in files_and_links(path))
     if (missing := size - shutil.disk_usage(to).free) > 0:
         raise SettingsError(
-            f"the record gets a copy of every item, and its disk has {math.ceil(missing / 1e6)} MB too little for that"
+            f"the record gets a copy of every input, and its disk has {math.ceil(missing / 1e6)} MB too little for that"
         )
 
 
 def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
+    if "prompt" in given:
+        raise SettingsError("[pipeline]: a prompt belongs to an item; give it with -p or in the input file")
     signature = inspect.signature(pipeline)
     others = [*signature.parameters.values()][1:]
     if not any(other.kind is other.VAR_KEYWORD for other in others):
-        names = [other.name for other in others]
+        names = [other.name for other in others if other.name != "prompt"]
         if unknown := [name for name in given if name not in names]:  # Python's error does not say what would work.
             told = f'[pipeline]: {pipeline.name} takes no "{unknown[0]}"; {instead(unknown[0], names)}'
             raise SettingsError(f"{told} (another pipeline can have its own file: --settings FILE)")
     try:
-        signature.bind(None, **given)
+        signature.bind(None, **given, **({} if needs_of(pipeline).prompt == "refused" else {"prompt": ""}))
     except TypeError as error:
         raise SettingsError(f"[pipeline] does not fit {pipeline.name}: {error}") from error
-
-
-def _item_folders(items: Path | None, out: Path | None) -> dict[str, Path | None]:
-    """The folder that each item starts from, by its ID. Raise `SettingsError` when there are none, or when a new record
-    cannot go to `out`."""
-    if items and out and out.resolve().is_relative_to(items.resolve()):
-        raise SettingsError(f"{out} is in {items}, where every folder is an item; choose another --out")
-    if out:
-        check_unused(out)
-    if items is None:
-        return {"item": None}
-    if not items.exists():
-        beside = [path for path in items.parent.glob("*") if path.is_dir()]
-        raise SettingsError(f"{items}: there is no such folder{nearest(items, beside)}")
-    if not items.is_dir():
-        raise SettingsError(f"{items} is not a folder of items")
-    folders = sorted(path for path in items.iterdir() if path.is_dir() and not path.name.startswith("."))
-    if not folders:
-        raise SettingsError(
-            f"{items} has no folders, and each item is one. If it is an item itself, put it into a folder of its own, "
-            "and give that one"
-        )
-    # Absolute, because a step may change the current folder while other items run.
-    return {folder.name: folder.absolute() for folder in folders}
 
 
 def _import_file(path: Path) -> Any:

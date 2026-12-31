@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from functools import partial, update_wrapper
 from typing import Any, overload
 
 from minicomb.engine.call import current_call
 from minicomb.engine.codec import source_of
+from minicomb.engine.inputs import Needs
 from minicomb.engine.line import missing
 from minicomb.errors import FileProblem, Reject
 from minicomb.patterns import Patterns, checked
@@ -28,8 +30,10 @@ class Step:
 
     name: str
     writes: Patterns
+    input: str | None
+    """Where the file or folder of an item goes when this step is the pipeline. With None, that is `input/`."""
 
-    def __init__(self, function: StepFunction, *, writes: Patterns) -> None:
+    def __init__(self, function: StepFunction, *, writes: Patterns, input: str | None = None) -> None:
         name = getattr(function, "__name__", None)
         # A later run would not notice that the arguments in a `partial` changed.
         if name is None or isinstance(function, partial) or not inspect.iscoroutinefunction(function):
@@ -40,6 +44,7 @@ class Step:
         update_wrapper(self, function)
         self.name = name
         self.writes = writes
+        self.input = input
         self._function = function
         self._source = source_of(function)
 
@@ -95,11 +100,21 @@ class Step:
         return dict(others)
 
 
+def needs_of(pipeline: Step) -> Needs:
+    """What a pipeline needs of each item."""
+    arguments = [*inspect.signature(pipeline._function).parameters.values()][1:]
+    defaults = {each.name: each.default for each in arguments}
+    if "prompt" not in defaults:
+        return Needs(pipeline.name, "refused", pipeline.input)
+    is_needed = defaults["prompt"] is inspect.Parameter.empty
+    return Needs(pipeline.name, "needed" if is_needed else "optional", pipeline.input)
+
+
 @overload
 def step(function: StepFunction, /) -> Step: ...
 @overload
-def step(*, writes: str | Sequence[str] | None = None) -> Callable[[StepFunction], Step]: ...
-def step(function=None, /, *, writes=None):
+def step(*, writes: str | Sequence[str] | None = None, input: str | None = None) -> Callable[[StepFunction], Step]: ...
+def step(function=None, /, *, writes=None, input=None):
     """Turn an async function into a `Step`. `writes` are patterns for what the step delivers. Without them, that is
     everything, and with `writes=()` nothing, which suits a step that only judges. Each plain name in them
     has to exist at the end, or the item is rejected.
@@ -111,6 +126,10 @@ def step(function=None, /, *, writes=None):
 
     Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was
     there before, which raises an error.
+
+    `input` counts only for a pipeline. It says where the item's own file or folder is in the workspace. Each item then
+    needs a folder if the name ends with a slash, as in `repo/`, and a file otherwise. `./` puts what is in the folder
+    at the top of the workspace. Without `input`, an item may have either or neither, and it is in `input/`.
 
     Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no
     `agent.work`, no `verify`, no service and no other step. Otherwise it runs again, and reuses those calls. So put an
@@ -124,6 +143,16 @@ def step(function=None, /, *, writes=None):
     """
 
     def make(function: StepFunction, /) -> Step:
-        return Step(function, writes=checked(writes))
+        return Step(function, writes=checked(writes), input=_checked_place(input))
 
     return make(function) if function else make
+
+
+def _checked_place(name: str | None) -> str | None:
+    if name is None or name in (".", "./"):
+        return name and "./"
+    with suppress(ValueError):
+        if "*" not in name and not name.startswith("!"):
+            return "".join(checked(name) or ())
+    # Without the name, which may hold a key. While the pipeline is imported, nobody knows the keys yet.
+    raise ValueError('`input=` has to name one file or one folder of the workspace, such as "text.md" or "repo/"')

@@ -8,7 +8,7 @@ import io
 import sys
 import time
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -46,12 +46,12 @@ type Phase = Literal["live", "ended", "died"]
 """How a run stands. One that died did not write its end."""
 
 
-def print_all(*parts: RenderableType) -> None:
+def print_all(*parts: RenderableType, stderr: bool = False) -> None:
     """Print lines. The terminal wraps one that is too long, so it can still be copied."""
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="replace")  # Not every encoding has our marks, or what an agent writes.
     for part in parts:
-        _console().print(part, soft_wrap=True)
+        _console(stderr=stderr).print(part, soft_wrap=True)
 
 
 def print_json(value: Any) -> None:
@@ -102,7 +102,7 @@ def width_here() -> int:
     return _console().width if sys.stdout.isatty() else ENDLESS
 
 
-def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Text]:
+def describe_plan(name: str, items: int, settings: Settings) -> list[Text]:
     """What a run would do, with its settings as `--set` names them."""
     tables: dict[str, list[str]] = {}
     if settings.pipeline:
@@ -120,13 +120,12 @@ def describe_plan(name: str, ids: Sequence[str], settings: Settings) -> list[Tex
 
     width = min(_console().width, READABLE)
     room = width - max(map(len, tables)) - 3
-    first = [Text(clean(id)) for id in ids[:20]] + ([Text(f"and {len(ids) - 20} more")] if ids[20:] else [])
     pairs = [
         (Text(key, "cyan"), Text("\n").join(flow([Text(pair) for pair in given], room)))
         for key, given in tables.items()
     ]
-    title = Text.assemble((name, "bold"), (f"   {many(len(ids), 'item')}", "dim"))
-    return [title, Text(), *flow(first, width), *([Text()] if first else []), *in_columns(*pairs, width=width)]
+    title = Text.assemble((name, "bold"), (f"   {many(items, 'item')}", "dim"))
+    return [title, Text(), *in_columns(*pairs, width=width)]
 
 
 def _values(table: Any) -> list[str]:

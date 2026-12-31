@@ -39,7 +39,8 @@ def _left_behind(state: RunState) -> dict[str, dict[str, str]]:
 
 
 def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
-    more = {"seconds": item.seconds(now), "folders": record.folders(item.id)}
+    given = record.entry(item.id).as_json()
+    more = {"input": given, "seconds": item.seconds(now), "folders": record.folders(item.id)}
     return _plain(item) | _plain(more) | {"returned": item.ended.get("value")}
 
 

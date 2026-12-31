@@ -32,7 +32,7 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 
 ```sh
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:make_task items/ --out runs/first
+minicomb run pipeline.py:make_task items/*/ --out runs/first
 minicomb show runs/first
 ```
 

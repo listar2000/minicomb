@@ -183,10 +183,10 @@ def test_watching_an_item_tells_only_of_it_and_ends_with_it(capsys):
     write(
         "watched",
         """
-    if await ws.exists('sleeps'):
+    if await ws.exists('input/sleeps'):
         await asyncio.sleep(60)
     await tick(ws)
-    if await ws.exists('shy'):
+    if await ws.exists('input/shy'):
         raise Reject('too shy')
 
 @step
@@ -197,7 +197,7 @@ async def tick(ws):
     for file in ("heron/brave", "newt/shy", "owl/sleeps"):
         Path("items", file).parent.mkdir(parents=True)
         Path("items", file).touch()
-    run = start("watched", "items")
+    run = start("watched", "items/heron", "items/newt", "items/owl")
     try:
         assert main(["watch", "june", "newt"]) == 1, "it was rejected"
         told = capsys.readouterr().out
@@ -218,12 +218,13 @@ def test_a_step_may_change_the_current_folder(capsys):
 
 
 def test_resume_says_first_what_it_goes_on_with(capsys):
-    does = "    await sing(ws, await look(ws))\n    if not await ws.exists('good'):\n        raise Reject('too shy')\n"
+    does = "    await sing(ws, await look(ws))\n    if not await ws.exists('input/good'):\n"
+    does += "        raise Reject('too shy')\n"
     write("improves", f"{does}\n@step\nasync def look(ws): return 1\n\n@step\nasync def sing(ws, seen): pass\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
     Path("items/heron/good").touch()
-    main(["run", "improves.py:pipe", "items", "--out", "june"])
+    main(["run", "improves.py:pipe", "items/heron", "items/newt", "--out", "june"])
     assert "goes on" not in capsys.readouterr().out
 
     def said(*options: str) -> str:
@@ -239,21 +240,18 @@ def test_resume_says_first_what_it_goes_on_with(capsys):
     assert "newt" not in told
 
 
-def test_dry_finds_a_record_that_a_run_could_not_use(capsys):
+def test_a_folder_with_an_input_file_of_its_own_is_no_new_record(capsys):
     write("sings", "    pass\n")
-    Path("notes").mkdir()
-    Path("notes/a.md").touch()
-    assert main(["run", "sings.py:pipe", "--out", "notes", "--dry"]) == 2
+    own = Path("notes/input.json")
+    own.parent.mkdir()
+    own.write_text('{"items": [{}]}')
+    run = ["run", "sings.py:pipe", "-i", str(own), "--out", "notes"]
+    assert main([*run, "--dry"]) == 2
     assert "notes is not empty and holds no record" in capsys.readouterr().err
-
-
-def test_only_visible_folders_are_items():
-    write("counts", "    pass\n")
-    for name in ("heron", "owl", ".git"):
-        Path("items", name).mkdir(parents=True)
-    Path("items/README.md").touch()
-    assert main(["run", "counts.py:pipe", "items", "--out", "june"]) == 0
-    assert list(open_record(Path("june")).state().items) == ["heron", "owl"]
+    Path("notes/.items").mkdir()  # As a start leaves it that is killed.
+    assert main(run) == 2
+    assert "another command is starting a run in it, or was killed" in capsys.readouterr().err
+    assert own.read_text() == '{"items": [{}]}'
 
 
 def test_resume_reads_the_pipeline_and_the_settings_where_the_run_was_started(capsys, monkeypatch, tmp_path):
@@ -299,7 +297,7 @@ def test_a_moved_run_uses_the_code_and_the_settings_of_one_folder(capsys, monkey
     monkeypatch.chdir(tmp_path / "project")
     for id in "ab":
         Path("items", id).mkdir(parents=True)
-    assert main(["run", "moved_away.py:pipe", "items", "--out", "june"]) == 1
+    assert main(["run", "moved_away.py:pipe", "items/a", "items/b", "--out", "june"]) == 1
     project = (tmp_path / "project").rename(tmp_path / "moved")
     sys.modules.pop("moved_away")
     monkeypatch.chdir(project)
@@ -372,22 +370,26 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
     write("birds", "    pass\n")
     for id in ("Heron", "owl"):
         Path("items", id).mkdir(parents=True)
-    run = ["run", "birds.py:pipe", "items/", "--out", "runs/june"]
+    run = ["run", "birds.py:pipe", "items/Heron/", "items/owl/", "--out", "runs/june"]
     assert main(run) == 0
     assert main(["resume", "runs/june", "items/Heron/"]) == 0, "as the shell completes it"
     assert main(["show", "runs/june", "Heron/"]) == 0
-    run = ["run", "birds.py:pipe", "items/", "--dry"]
+    run = ["run", "birds.py:pipe", "items/Heron/", "items/owl/", "--dry"]
     capsys.readouterr()
 
     for command, advice in (
         (["run"], "Missing argument 'PIPELINE'.\n\n  minicomb run --help"),
         (["run", "birds.py:pipe"], "--out runs/june"),
+        (["run", "birds.py:pipe", "-i", "a.json", "-i", "b.json", "--dry"], "put all items into one"),
+        (["run", "birds.py:pipe", "-i", "a.json/", "--dry"], "a name with a slash at its end"),
+        (["run", "birds.py:pipe", "-p", "--dry", "--out", "runs/july"], "its prompt is missing"),
+        (["run", "birds.py:pipe", "-p", "--set=run.attempts=1", "--out", "runs/july"], "its prompt is missing"),
+        (["run", "birds.py:pipe", "-p", "--help", "--out", "runs/july"], "its prompt is missing"),
         ([*run, "--set", "run.attempts"], "--set run.attempts=5"),
         (["resume", "runs/june", "olw"], 'did you mean "owl"?'),
         (["resume", "runs/june/items/owl"], "\n  minicomb resume runs/june owl\n"),
-        (["run", "birds.py", "items/", "--dry"], "such as birds.py:pipe; there is pipe"),
-        (["run", "bird.py:pipe", "items/", "--dry"], 'did you mean "birds.py"?'),
-        (["run", "birds.py:pipe", "items/owl", "--dry"], "put it into a folder of its own"),
+        (["run", "birds.py", "--dry"], "such as birds.py:pipe; there is pipe"),
+        (["run", "bird.py:pipe", "--dry"], 'did you mean "birds.py"?'),
         (["show", "runs/june", "heron"], 'did you mean "Heron"?'),
         (["show", "runs/jun"], 'did you mean "runs/june"?'),
         (["watch", "runs"], "there is runs/june"),
@@ -456,7 +458,7 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
     options = '[service.harbor.options]\nenvironment = { type = "modal", kwargs = { idle_s = 60 } }\n'
     Path("minicomb.toml").write_text(f"{options}[sandbox.default]\ncpus = 4\n")
     assert main(["run", "names.py:pipe", "--dry"]) == 0
-    said = capsys.readouterr().out
+    said = capsys.readouterr().err
     assert re.search(r'options.environment.type = "modal"\s+options.environment.kwargs.idle_s = 60', said)
     assert re.search(r'image = "python:3.12" +cpus = 4 +memory_mb = 4096', said), "what the run uses, set or not"
 
@@ -466,22 +468,21 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
     agents = 'writer, judge = Agent("writer"), LLM("judge")\n'
     Path("misses.py").write_text(f"{imports}{agents}\n@step\nasync def pipe(ws):\n    pass\n")
 
-    def told(settings: str | None) -> tuple[list[str], bool]:
+    def told(settings: str | None) -> list[str]:
         if settings is not None:
             Path("minicomb.toml").write_text(settings)
         assert main(["run", "misses.py:pipe", "--dry"]) == 0
-        out, err = capsys.readouterr()
-        return err.splitlines(), "Ready to run." in out
+        return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
 
     lacks = "note: misses.py uses {}, which the settings do not have"
-    assert told(None) == ([lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"], False)
+    assert told(None) == [lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"]
     writer, judge = '[agent.writer]\nmodel = "bird:a/b"\n', '[llm.judge]\nmodel = "bird:a/b"\n'
     provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
-    assert told(writer + judge + provider) == ([], True)
-    assert told(writer + 'sandbox = "big"\n' + judge + provider) == ([lacks.format("[sandbox.big]")], False)
+    assert told(writer + judge + provider) == []
+    assert told(writer + 'sandbox = "big"\n' + judge + provider) == [lacks.format("[sandbox.big]")]
     default = writer.replace("writer", "default")
     misspelt = 'note: the settings have agent "writter", but misses.py has "writer"'
-    assert told(writer.replace("writer", "writter") + default + judge + provider) == ([misspelt], False)
+    assert told(writer.replace("writer", "writter") + default + judge + provider) == [misspelt]
 
 
 def test_a_service_that_does_not_answer_holds_up_only_a_run_that_has_something_to_do(capsys):
@@ -530,11 +531,11 @@ def test_an_error_without_a_text_is_named():
 
 
 def test_items_that_were_running_when_a_run_died_are_not_shown_as_running_by_the_next(capsys):
-    write("dies_early", "    if await ws.exists('sleeps'):\n        await asyncio.sleep(60)\n")
+    write("dies_early", "    if await ws.exists('input/sleeps'):\n        await asyncio.sleep(60)\n")
     for id in ("heron", "newt"):
         Path("items", id).mkdir(parents=True)
     Path("items/newt/sleeps").touch()
-    run = start("dies_early", "items", "--at-once", "2")
+    run = start("dies_early", "items/heron", "items/newt", "--at-once", "2")
     wait_for(lambda: all(item.kept.steps for item in open_record(Path("june")).state().items.values()))
     run.kill()
     run.communicate()
@@ -552,7 +553,7 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     write("rejects", f"    raise Reject({reason!r})\n")
     id = "-a-rather-long-name-for-an-item-that-nobody-will-want-to-type"
     Path("items", id).mkdir(parents=True)
-    assert main(["run", "rejects.py:pipe", "items", "--out", "june"]) == 1
+    assert main(["run", "rejects.py:pipe", f"items/{id}", "--out", "june"]) == 1
     shown = capsys.readouterr().out
     assert f"\nOne item:  minicomb show june -- {id}\n" in shown
 

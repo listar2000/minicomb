@@ -217,7 +217,11 @@ if not (await verify(ws, checks)).passed:
 from minicomb import step
 
 @step
-@step(*, writes: str | Sequence[str] | None = None)
+@step(
+    *,
+    writes: str | Sequence[str] | None = None,
+    input: str | None = None,
+)
 ```
 
 Turn an async function into a [`Step`](pipelines.md#class-step). `writes` are patterns for what the step delivers. Without them, that is everything, and with `writes=()` nothing, which suits a step that only judges. Each plain name in them has to exist at the end, or the item is rejected.
@@ -225,6 +229,8 @@ Turn an async function into a [`Step`](pipelines.md#class-step). `writes` are pa
 Its first argument is the workspace. It can take more, and return a value. Both have to be made of JSON values, tuples, versions, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. A workspace is none of these, so give it `fork.version`, whose `fork()` is a workspace again. The class of an object that it returns, or a function, has to stand at the top of a module.
 
 Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was there before, which raises an error.
+
+`input` counts only for a pipeline. It says where the item's own file or folder is in the workspace. Each item then needs a folder if the name ends with a slash, as in `repo/`, and a file otherwise. `./` puts what is in the folder at the top of the workspace. Without `input`, an item may have either or neither, and it is in `input/`.
 
 Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no [`agent.work`](pipelines.md#agentwork), no [`verify`](pipelines.md#verify), no service and no other step. Otherwise it runs again, and reuses those calls. So put an expensive question or session in a step of its own. [docs/record.md](../record.md) has the rules.
 
@@ -840,6 +846,7 @@ Raise [`MinicombError`](pipelines.md#class-minicomberror) outside a run, [`Works
 
 - `step.name: str`
 - `step.writes: Patterns`
+- `step.input: str | None`: Where the file or folder of an item goes when this step is the pipeline. With None, that is `input/`.
 
 ## class TransientError
 

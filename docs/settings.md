@@ -85,7 +85,7 @@ What is closer to the run counts more. Minicomb looks in this order and takes th
 - **The environment has only keys,** and the file of the machine only providers. So the settings file and the command say everything about a run, on every machine. `MINICOMB_HOME` names another folder than `~/.minicomb`.
 - **A `[provider.<name>]` table counts as a whole.** One in `minicomb.toml` takes nothing from one with the same name on the machine, so an address never gets the key of another.
 
-`minicomb run --dry` prints the result, and `minicomb providers` where each key is.
+`minicomb run --dry` shows the result, and `minicomb providers` where each key is.
 
 ## What is checked before a run starts
 
@@ -98,7 +98,7 @@ Settings that cannot work are refused before anything starts, by `run` and by `r
 - **A service:** its options lack one that it needs or have one that it does not know, a key that it needs is not in `pass_env`, or the service itself refuses them.
 - **An agent that a service runs:** the pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or Docker Compose does not work.
 
-What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-items---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
+What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-path---out-record). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
 
 ## Solvers
 

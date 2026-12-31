@@ -28,7 +28,7 @@ author, judge, solver = LLM("author"), LLM("judge"), Agent("solver")
 ask = prompts(HERE / "prompts")
 
 
-@step(writes=["task/", "record.json"])
+@step(input="./", writes=["task/", "record.json"])
 async def make_task(ws, tries=4) -> dict:
     # Stages 2 to 5 of the recipe. Like the recipe, they drop what is not good enough and repair nothing.
     await request(ws)

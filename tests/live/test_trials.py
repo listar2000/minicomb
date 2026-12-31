@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from minicomb import Agent, step
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.harbor import Trials, solve
@@ -52,7 +53,7 @@ def on_modal(tmp_path):
         settings = Settings(
             agents=agents, services={"harbor": harbor}, providers={GATEWAY.provider.name: GATEWAY.provider}
         )
-        await run_pipeline(pipeline, None, out, settings)
+        await run_pipeline(pipeline, [Entry()], out, settings)
         [item] = open_record(out).state().items.values()
         assert item.status == "done", item.reason
         return ran[0]
@@ -107,14 +108,14 @@ def test_an_interrupted_solve_runs_only_the_trials_that_are_missing(tmp_path, ho
 from minicomb import step
 from minicomb.harbor import solve
 
-@step
+@step(input="./")
 async def pipeline(ws):
     return (await solve(ws, None, times=3)).passes
 """
     options = 'environment = { type = "docker" }\nn_concurrent_trials = 1\n'
     write_files(tmp_path, {"tasks.py": pipeline, "minicomb.toml": f"[service.harbor.options]\n{options}"})
     write_files(tmp_path / "items" / "hello", TASK)
-    command = [Path(sys.executable).with_name("minicomb"), "run", "tasks.py:pipeline", "items", "--out", "june"]
+    command = [Path(sys.executable).with_name("minicomb"), "run", "tasks.py:pipeline", "items/hello", "--out", "june"]
 
     def ended() -> dict[str, str]:
         """When each trial that has a reward started."""

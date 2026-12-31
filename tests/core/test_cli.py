@@ -1,6 +1,7 @@
 """The command line, from the arguments to the exit code, in a project folder that each test writes."""
 
 import itertools
+import json
 import os
 import re
 import shutil
@@ -87,9 +88,10 @@ def pipeline(source: str) -> str:
     return f"{name}.py:pipe"
 
 
-def items(*ids: str) -> None:
-    """Make items whose `name.txt` holds their ID."""
+def items(*ids: str) -> list[str]:
+    """Make folders whose `name.txt` holds their name, and return what one types to give each as an item."""
     write_files(Path("items"), {f"{id}/name.txt": id for id in ids})
+    return [f"items/{id}" for id in ids]
 
 
 def calls() -> list[str]:
@@ -130,16 +132,16 @@ def wait_for_calls(run: subprocess.Popen[str], made: list[str]) -> None:
 
 
 def test_run_does_each_item_with_the_pipelines_arguments_and_keeps_the_output():
-    items("a", "b")
+    given = items("a", "b")
     pipe = pipeline("""
 @step(writes="page.md")
 async def pipe(ws, tone="plain", times=1):
-    await ws.write("page.md", f"{tone} {await ws.read('name.txt')}." * times)
+    await ws.write("page.md", f"{tone} {await ws.read('input/name.txt')}." * times)
     return {"times": times}
 """)
 
     code = minicomb(
-        "run", pipe, "items", "--out", "runs/june", "--set", "pipeline.tone=dry", "--set", "pipeline.times=2"
+        "run", pipe, *given, "--out", "runs/june", "--set", "pipeline.tone=dry", "--set", "pipeline.times=2"
     )
 
     assert code == 0
@@ -158,21 +160,58 @@ async def pipe(ws):
     assert open_record(Path("runs/alone")).item("item").ended["value"] == []
 
 
+def test_what_was_typed_becomes_an_input_file_that_the_record_keeps_with_the_inputs(capsys):
+    Path("trips").mkdir()
+    Path("trips/lisbon.txt").write_text("Castle")
+    pipe = pipeline("""
+@step(input="stops.txt")
+async def pipe(ws, prompt):
+    return f"{prompt}: {await ws.read('stops.txt')}, {await ws.files()}"
+""")
+    typed = ["-p", f"Two days, {KEY}", "trips/lisbon.txt"]
+    capsys.readouterr()
+    assert minicomb("run", pipe, *typed, "--dry") == 0
+    planned = json.loads(capsys.readouterr().out)
+    assert planned == {"items": [{"prompt": "Two days, [secret]", "file": str(Path("trips/lisbon.txt").absolute())}]}
+    Path(f"trips/{KEY}.txt").touch()
+    for given, told in (
+        ([f"{KEY}.txt"], "there is no file or folder [secret].txt"),
+        ([f"trips/{KEY}.txt"], "cannot be kept"),
+        (["-i", f"{KEY}.json", "-i", "inputs.json"], "more than once"),
+    ):
+        assert minicomb("run", pipe, "-p", "Two days", *given, "--dry") == 2
+        said = capsys.readouterr()
+        assert told in said.err
+        assert KEY not in said.out + said.err
+
+    def returned(record: str) -> list[object]:
+        return [item.ended["value"] for item in open_record(Path(record)).state().items.values()]
+
+    assert minicomb("run", pipe, *typed, "--out", "june") == 0
+    assert returned("june") == ["Two days, [secret]: Castle, ['stops.txt']"]
+    assert not [name for name, text in read_files(Path("june")).items() if KEY in text]
+    shutil.rmtree("trips")
+    assert minicomb("run", pipe, "-i", "june/input.json", "--out", "july") == 0
+    assert returned("july") == returned("june")
+
+
 def test_a_mistake_gives_exit_code_2_and_is_named_before_anything_starts(capsys):
-    items("a")
+    given = items("a")
     pipe = pipeline("""
 @step
 async def pipe(ws, tone="plain"):
     note("started")
 """)
     file = pipe.partition(":")[0]
-    run = ("run", pipe, "items", "--out", "june")
+    run = ("run", pipe, *given, "--out", "june")
 
     for arguments, named in (
-        (("run", "nowhere.py:pipe", "items", "--out", "june"), "nowhere.py"),
-        (("run", f"{file}:no_such_step", "items", "--out", "june"), "no_such_step"),
-        (("run", f"{file}:asyncio", "items", "--out", "june"), "asyncio"),
+        (("run", "nowhere.py:pipe", *given, "--out", "june"), "nowhere.py"),
+        (("run", f"{file}:no_such_step", *given, "--out", "june"), "no_such_step"),
+        (("run", f"{file}:asyncio", *given, "--out", "june"), "asyncio"),
         (("run", pipe, "no-items", "--out", "june"), "no-items"),
+        ((*run, "-p", "Rain"), "takes no prompt"),
+        ((*run, "--set", "pipeline.prompt=Rain"), "belongs to an item"),
         ((*run, "--settings", "nowhere.toml"), "nowhere.toml"),
         ((*run, "--set", "run.at_onse=2"), "at_onse"),
         ((*run, "--set", "pipeline.tonne=dry"), "tonne"),
@@ -205,18 +244,18 @@ async def pipe(ws, tone="plain"):
 
 
 def test_resume_goes_on_with_what_is_left_and_rejected_items_run_again_only_when_asked():
-    items("good", "bad", "broken")
+    given = items("good", "bad", "broken")
     pipe = pipeline("""
 @step
 async def pipe(ws):
-    name = await ws.read("name.txt")
+    name = await ws.read("input/name.txt")
     note(name)
     if name == "bad" and not Path("fixed").exists():
         raise Reject("the topic is taken")
     if name == "broken" and not Path("fixed").exists():
         raise KeyError("habitat")
 """)
-    command = ("run", pipe, "items", "--out", "june")
+    command = ("run", pipe, *given, "--out", "june")
 
     assert minicomb(*command) == 1
     assert calls() == ["bad", "broken", "good"]
@@ -234,21 +273,21 @@ async def pipe(ws):
 
 
 def test_resume_finishes_a_killed_run_from_the_record_alone_also_one_item_of_it():
-    items("a", "b", "c")
+    given = items("a", "b", "c")
     pipe = pipeline("""
 @step
 async def look(ws):
-    note("looked-at-" + await ws.read("name.txt"))
+    note("looked-at-" + await ws.read("input/name.txt"))
 
 @step(writes="page.md")
 async def pipe(ws, tone):
     await look(ws)
     while not Path("go-on").exists():
         await asyncio.sleep(0.02)
-    await ws.write("page.md", f"{tone} {await ws.read('name.txt')}")
+    await ws.write("page.md", f"{tone} {await ws.read('input/name.txt')}")
 """)
     looked = ["looked-at-a", "looked-at-b", "looked-at-c"]
-    run = start("run", pipe, "items", "--out", "june", "--set", "pipeline.tone=dry")
+    run = start("run", pipe, *given, "--out", "june", "--set", "pipeline.tone=dry")
     try:
         wait_for_calls(run, looked)
         while not all(item.kept.calls for item in open_record(Path("june")).state().items.values()):
@@ -297,17 +336,17 @@ async def pipe(ws):
 
 
 def test_dry_checks_everything_and_starts_nothing(world, monkeypatch, capsys):
-    items("otter", "kestrel")
+    given = items("otter", "kestrel")
     pipe = pipeline("""
 @step
 async def pipe(ws):
     note("started")
 """)
-    command = ("run", pipe, "items", "--dry", "--out", "june")
+    command = ("run", pipe, *given, "--dry", "--out", "june")
 
-    assert minicomb("run", pipe, "items", "--dry") == 0
+    assert minicomb("run", pipe, *given, "--dry") == 0
     assert minicomb(*command, "--at-once", "7") == 0
-    ready = capsys.readouterr().out
+    ready = "".join(capsys.readouterr())
     for part in ("pipe", "otter", "kestrel"):
         assert part in ready
     assert re.search(r"at_once\W+7\b", ready)
@@ -325,7 +364,7 @@ async def pipe(ws):
 
 
 def test_without_a_terminal_run_prints_a_plain_line_for_each_change(world, capsys):
-    items("otter")
+    given = items("otter")
     pipe = pipeline("""
 @step
 async def draft(ws):
@@ -345,7 +384,7 @@ async def pipe(ws):
 
     world.agent("writer", writer)
 
-    assert minicomb("run", pipe, "items", "--out", "june") == 0
+    assert minicomb("run", pipe, *given, "--out", "june") == 0
 
     output = capsys.readouterr().out
     assert "\x1b" not in output, "no colours and no moving of the cursor"
@@ -371,8 +410,8 @@ async def pipe(ws):
 
 
 def test_watch_follows_a_run_from_another_terminal_until_it_ends():
-    items("otter")
-    run = start("run", pipeline(WAITING), "items", "--out", "june")
+    given = items("otter")
+    run = start("run", pipeline(WAITING), *given, "--out", "june")
     try:
         wait_for_start(run)
         watch = start("watch", "june")
@@ -399,9 +438,9 @@ def test_watch_waits_for_an_item_that_is_in_line(monkeypatch):
         Path("go-on").touch()  # Not before `watch` has looked and found that there is more to come.
         time.sleep(seconds)
 
-    items("a", "b", "c")
+    given = items("a", "b", "c")
     monkeypatch.setattr("minicomb.cli.commands.time", SimpleNamespace(sleep=rest, monotonic=time.monotonic))
-    run = start("run", pipeline(WAITING), "items", "--out", "june", "--at-once", "1")
+    run = start("run", pipeline(WAITING), *given, "--out", "june", "--at-once", "1")
     try:
         wait_for_start(run)
         assert minicomb("watch", "june", "c") == 0
@@ -412,13 +451,13 @@ def test_watch_waits_for_an_item_that_is_in_line(monkeypatch):
 
 def test_a_command_tells_how_its_own_items_ended_whatever_others_do_with_them_later(capsys, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", str(ROOT))
-    items("a", "b")
+    given = items("a", "b")
     pipe = pipeline("""
 import sys
 
 @step
 async def pipe(ws):
-    if await ws.read("name.txt") == "b":
+    if await ws.read("input/name.txt") == "b":
         Path("fixed").touch()
         entry = "from minicomb.cli import entry; entry()"
         again = ["resume", "june", "a"]
@@ -427,7 +466,7 @@ async def pipe(ws):
     elif not Path("fixed").exists():
         raise KeyError("habitat")
 """)
-    assert minicomb("run", pipe, "items", "--out", "june", "--at-once", "1") == 1
+    assert minicomb("run", pipe, *given, "--out", "june", "--at-once", "1") == 1
     assert "\nFailed  1\n" in capsys.readouterr().out
     assert calls() == ["exit-0"]
     assert minicomb("show", "june") == 0, "the record has the last word on the item itself"
@@ -439,13 +478,13 @@ def test_the_page_of_an_item_after_a_command_has_nothing_of_a_later_one(capsys, 
         assert start("resume", "june", "a").wait(timeout=10) == 1
         return state
 
-    items("a")
+    given = items("a")
     fails = pipeline("""
 @step
 async def pipe(ws):
     raise KeyError("habitat")
 """)
-    assert minicomb("run", fails, "items", "--out", "june") == 1
+    assert minicomb("run", fails, *given, "--out", "june") == 1
     follow = commands._follow
     monkeypatch.setattr(commands, "_follow", and_another_command)
     capsys.readouterr()
@@ -456,9 +495,9 @@ async def pipe(ws):
 
 
 def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
-    items("a")
+    given = items("a")
     pipe = pipeline(WAITING)
-    run = start("run", pipe, "items", "--out", "june")
+    run = start("run", pipe, *given, "--out", "june")
     try:
         wait_for_start(run)
         run.send_signal(signal.SIGINT)
@@ -476,11 +515,11 @@ def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
 
 
 def test_show_tells_how_the_run_and_each_item_went(capsys):
-    items("heron", "otter")
+    given = items("heron", "otter")
     pipe = pipeline("""
 @check
 def about_a_bird(ws):
-    if ws.read("name.txt") != "heron":
+    if ws.read("input/name.txt") != "heron":
         yield "page.md is not about a bird"
 
 @step
@@ -493,7 +532,7 @@ async def pipe(ws):
     (await verify(ws, [about_a_bird])).require()
     return {"words": 271}
 """)
-    assert minicomb("run", pipe, "items", "--out", "june") == 1
+    assert minicomb("run", pipe, *given, "--out", "june") == 1
     capsys.readouterr()
 
     def shown(*arguments: str) -> str:

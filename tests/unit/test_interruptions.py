@@ -19,6 +19,7 @@ import pytest
 from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
 from minicomb.engine.call import current_call
 from minicomb.engine.context import save_reply, saved_call
+from minicomb.engine.inputs import Entry
 from minicomb.engine.kept import Kept
 from minicomb.engine.record import Record, is_record, open_record
 from minicomb.engine.runner import How, resume, run_pipeline
@@ -196,7 +197,7 @@ def paid_pipeline_in(world):
         await work()
         await ws.write("page.md", await ws.read("all.txt"))
 
-    @step
+    @step(input="./")
     async def pipeline(ws):
         said, _ = await asyncio.gather(talk(ws.at("talk")), contradicted(ws.at("doubt")))
         await asyncio.gather(*(draft(ws.at(bird)) for bird in BIRDS))
@@ -289,7 +290,7 @@ def go_on(world, how, after_s, saves):
         if not saves:
             world.may_save.clear()
         pipeline = paid_pipeline_in(world)
-        start = run_pipeline(pipeline, world.items, world.out, world.settings)
+        start = run_pipeline(pipeline, [Entry(folder=world.items / "item")], world.out, world.settings)
         if is_record(world.out):
             start.close()
             start = resume(world.out, {"item": How(pipeline, world.settings)})
@@ -354,7 +355,7 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world, hi
 
     first = new_world("whole")
     began = time.monotonic()
-    asyncio.run(run_pipeline(paid_pipeline_in(first), first.items, first.out, first.settings))
+    asyncio.run(run_pipeline(paid_pipeline_in(first), [Entry(folder=first.items / "item")], first.out, first.settings))
     whole_s = time.monotonic() - began
     whole = first.outcomes()["item"]
     assert whole.status == "done", whole.reason

@@ -26,7 +26,7 @@ def answer(ws, number):
     return reader.work(ws, ask, sees=["text.md", "question.md"], writes=f"answers/{number}.txt")
 
 
-@step(writes=["question.md", "answers/"])
+@step(writes=["question.md", "answers/"], input="text.md")
 async def quiz(ws):
     ask = "Write a question about text.md whose answer is a number, in question.md."
     await author.work(ws, ask, writes="question.md")
@@ -36,7 +36,7 @@ async def quiz(ws):
 
 ## Workspaces
 
-`ws` is the item's folder. [Its calls](api/README.md#writing-a-pipeline), such as `read`, `write`, `files` and `copy`, do what they say. The files may be on another machine, so you await each call that reads or changes them, as in `await ws.read("notes.md")`, but not `ws.at`, `ws.fork` or `ws.version`.
+`ws` is the folder that an item works in, with [its input](#inputs) in it. [Its calls](api/README.md#writing-a-pipeline), such as `read`, `write`, `files` and `copy`, do what they say. The files may be on another machine, so you await each call that reads or changes them, as in `await ws.read("notes.md")`, but not `ws.at`, `ws.fork` or `ws.version`.
 
 A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
 
@@ -45,6 +45,32 @@ A name stands for a file, or for a folder with everything in it. [Patterns](api/
 For `copy`, a string names something in the workspace or in a version, and a `Path` something on your computer. A `Path` means the same for `reading`, services and `open_sandbox`, which also take a workspace or a version. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. [`ws.copy`](api/pipelines.md#wscopy) says what each kind costs.
 
 Python code that needs real files, such as a library that draws, gets a copy of them on your computer with [`ws.fetch`](api/pipelines.md#wsfetch).
+
+## Inputs
+
+An item starts from [a prompt, a file or a folder](cli.md#the-input-file), or from a prompt with one of the two.
+
+**The prompt is an argument** of the pipeline, called `prompt`. The text around it belongs to the pipeline, and the item brings only its own part:
+
+```python
+@step(writes="image.png")
+async def draw(ws, prompt):
+    ask = f"Draw this as image.png, 1024 x 1024 pixels, without any text in it.\n\n{prompt}"
+    await painter.work(ws, ask, writes="image.png", until=[looks_right])
+```
+
+With `draw(ws, prompt)`, each item needs a prompt, and with `draw(ws, prompt=None)`, it may have one. With `draw(ws)`, none may have one.
+
+**A file or a folder is in `input/`,** or where `input=` says. A name with a slash at the end takes only folders, and any other only files:
+
+| In the pipeline | With the file `briefs/contracts.pdf` | With the folder `repos/csvq` |
+| --- | --- | --- |
+| `@step` | `input/contracts.pdf` | `input/README.md`, … |
+| `@step(input="repo/")` | An error before the run starts | `repo/README.md`, … |
+| `@step(input="brief.pdf")` | `brief.pdf`, whatever its name was | An error before the run starts |
+| `@step(input="./")` | An error before the run starts | `README.md`, … |
+
+This counts only for the step that you run. When another step calls it, `input=` does nothing. Without `writes`, the input is part of the [output](record.md) too.
 
 ## What a call sees and writes
 

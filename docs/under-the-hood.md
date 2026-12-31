@@ -5,7 +5,7 @@ For anyone who writes a pipeline and wants it to run well. In less than ten minu
 This small pipeline is the example on the whole page:
 
 ```python
-@step(writes="report/")
+@step(writes="report/", input="./")
 async def report(ws):
     await ws.run("python3 clean.py raw.csv clean.csv", writes="clean.csv")
     await gather(chapter(ws, "prices"), chapter(ws, "weather"))

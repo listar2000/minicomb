@@ -102,7 +102,7 @@ async def test_the_first_pipeline_of_the_guide_works(world, monkeypatch):
     spec.loader.exec_module(example)
 
     def author(reply):
-        reply.write("question.md", reply.read("topic.md"))
+        reply.write("question.md", reply.read("text.md").splitlines()[0])
 
     def reader(reply):
         assert sorted(read_files(reply.folder)) == ["question.md", "text.md"], "neither finds the other's answer"
@@ -112,10 +112,10 @@ async def test_the_first_pipeline_of_the_guide_works(world, monkeypatch):
 
     world.agent("author", author)
     world.agent("reader", reader)
-    text = {"text.md": "There are 12 herons and 13 owls."}
+    text = "There are 12 herons and 13 owls."
     items = await world.run(
         example.quiz,
-        {"clear": {**text, "topic.md": "How many herons?"}, "vague": {**text, "topic.md": "How many?"}},
+        {"clear": {"text.md": f"How many herons?\n{text}"}, "vague": {"text.md": f"How many?\n{text}"}},
     )
 
     clear, vague = items["clear"], items["vague"]

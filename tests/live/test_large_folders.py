@@ -15,6 +15,7 @@ from statistics import median
 import pytest
 
 from minicomb import Step, step
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.plugins.sandboxes.sail import SailProvider
@@ -28,7 +29,7 @@ MACHINE = SandboxSettings(use="sail", image="python:3.12-slim", cpus=8, memory_m
 
 async def run(pipeline: Step, folder: Path) -> None:
     try:
-        await run_pipeline(pipeline, None, folder, Settings(sandboxes={"default": MACHINE}))
+        await run_pipeline(pipeline, [Entry()], folder, Settings(sandboxes={"default": MACHINE}))
         outcome = json.loads((folder / "items/item/item.json").read_text())
         assert outcome["status"] == "done", outcome["reason"]
     finally:  # Otherwise Sail would keep these gigabytes for a month, and pytest for a while.
