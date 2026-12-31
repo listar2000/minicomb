@@ -21,9 +21,9 @@ class Step:
     """An async function over a workspace. Calling it runs it within the current run.
 
     The function works on a private copy of the workspace. When it has returned, what it changed and `writes` covers
-    lands on the workspace, and the rest ends with the step. If anything raises, the workspace stays as it was. Each
-    plain name in `writes` has to exist then, or the item is rejected. Calls still running inside the step when it ends
-    are cancelled.
+    lands on the workspace, and other files that it made end with the step. If anything raises, the workspace stays as
+    it was. Each plain name in `writes` has to exist then, or the item is rejected. Calls still running inside the step
+    when it ends are cancelled.
     """
 
     name: str
@@ -48,7 +48,7 @@ class Step:
         """Run the step and return what the function returns.
 
         Raise `MinicombError` outside a run, `WorkspaceBusy` when a call that runs may write the same files, and
-        `TypeError` for an argument or a value of a type that minicomb cannot save. docs/pipelines.md lists what it can.
+        `TypeError` for an argument or a value of a type that minicomb cannot save. `step` lists what it can.
         """
         # Nothing may be awaited before `make`, so that calls of one `gather` start from the same files.
         given = self._arguments(ws, *args, **kwargs)
@@ -101,11 +101,13 @@ def step(function: StepFunction, /) -> Step: ...
 def step(*, writes: str | Sequence[str] | None = None) -> Callable[[StepFunction], Step]: ...
 def step(function=None, /, *, writes=None):
     """Turn an async function into a `Step`. `writes` are patterns for what the step delivers. Without them, that is
-    everything, and with `writes=()` nothing, which suits a step that only judges.
+    everything, and with `writes=()` nothing, which suits a step that only judges. Each plain name in them
+    has to exist at the end, or the item is rejected.
 
     Its first argument is the workspace. It can take more, and return a value. Both have to be made of JSON values,
-    tuples, versions, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them.
-    The class of an object that it returns, or a function, has to stand at the top of a module.
+    tuples, versions, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. A
+    workspace is none of these, so give it `fork.version`, whose `fork()` is a workspace again. The class of an object
+    that it returns, or a function, has to stand at the top of a module.
 
     Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was
     there before, which raises an error.

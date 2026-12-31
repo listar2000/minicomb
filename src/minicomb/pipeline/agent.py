@@ -194,21 +194,24 @@ class Agent:
 
         `sees` are patterns for the only files that the agent finds, besides those that it may write and the evidence of
         the checks. `writes` are patterns for what is kept of its work, and each plain name in them has to exist after a
-        reply, or that is a problem. Another file that it changes is put back, and one that it adds is not kept. Without
-        `sees`, it finds everything, and without `writes`, everything is kept. With `sees`, it needs `writes` too, and
-        each plain name in `sees` has to exist when it starts.
+        reply, or that is a problem. A pattern with `*` may match nothing, so write `notes/**` for a folder that may
+        stay empty. Another file that it changes is put back, and one that it adds is not kept. It is told so, and also
+        what is kept, so the prompt only has to say what to make. Without `sees`, it finds everything, and without
+        `writes`, everything is kept. With `sees`, it needs `writes` too, and each plain name in `sees` has to exist
+        when it starts.
 
         `until` is a list of checks and rubrics. They run in order after each reply, and those in a tuple at the same
         time. The first with a problem ends the list, so put the cheap ones first. `reading` are folders to read beside
         the workspace, by name: a `Path` on this computer, a version or a workspace. Each has to hold
         a file. The agent finds it at `/reading/<name>`, and is told so.
 
-        When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
-        problems and the last attempt's files. A reply that takes longer than `reply_timeout_s` is stopped, and the
-        checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as
-        they are then. `patience` ends the loop early after that many attempts in a row with the same problems. In a run
-        that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks
-        run before the first reply, which is skipped if they pass and otherwise carries their problems.
+        When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the problems,
+        and the last attempt's files as its `version`. A reply that takes longer than `reply_timeout_s` is stopped, and
+        the checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as
+        they are then. Without `attempts`, there are as many as `run.attempts` in the settings says, which is 3 if
+        nobody sets it. `patience` ends the loop early after that many attempts in a row with the same problems. In a
+        run that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the
+        checks run before the first reply, which is skipped if they pass and otherwise carries their problems.
 
         ```python
         work = await writer.work(

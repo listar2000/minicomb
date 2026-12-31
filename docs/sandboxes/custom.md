@@ -30,7 +30,7 @@ class Machine(ShellSandbox):
     async def stop(self): ...
 ```
 
-`run` runs a script in `bash`, and [`ShellSandbox`](../../src/minicomb/shell.py) makes the rest from it: commands, uploads and downloads. The built-in `sail` and `modal` work like this. If your platform has a better way, write `exec`, `upload` and `download` yourself, as `docker` does. The docstrings of `SandboxProvider` and `Sandbox` in [`protocols.py`](../../src/minicomb/protocols.py) are the specification.
+`run` runs a script in `bash`, and [`ShellSandbox`](../../src/minicomb/shell.py) makes the rest from it: commands, uploads and downloads. The built-in `sail` and `modal` work like this. If your platform has a better way, write `exec`, `upload` and `download` yourself, as `docker` does. The reference of [`SandboxProvider`](../api/plugins.md#class-sandboxprovider), [`SandboxSpec`](../api/plugins.md#class-sandboxspec) and [`Sandbox`](../api/plugins.md#class-sandbox) has every rule.
 
 ```toml
 [sandbox.default]
@@ -45,13 +45,11 @@ Start with both `False`. Then each agent and each command has a sandbox of its o
 
 ## What takes the most care
 
-- **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox may end with it, so the simplest way is to start the sandbox again with its files.
-- **Processes in the background.** `run` returns when the command itself has ended, even if a server that it started still holds the output open.
-- **A sandbox that has ended.** Every method but `stop` then raises `SandboxEnded`. A platform may report this as an ordinary exit code, such as 137, so look.
-- **Copying, if you write it yourself.** Remove files that the source lacks, and keep modes and links. An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. For tar files, `unpack` in [`archive.py`](../../src/minicomb/archive.py) sees to that.
-- **Running `spec.setup` once.** It is a script that prepares the image. Keep its result for the next sandbox with the same image and script, because hundreds may start at once.
-- **A closed network with a few open hosts.** Agents have to reach their models, so `spec.reachable` names the hosts that stay open when `spec.network` is off. Raise `SettingsError` if your platform cannot do that.
-- **Leaving nothing behind.** The platform has to end a sandbox after `spec.lifetime_s`, even if minicomb has died.
+- **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox [may end with it](../api/plugins.md#sandboxexec), so the simplest way is to start the sandbox again with its files.
+- **A sandbox that has ended.** A platform may report this as an ordinary exit code. [Look, and raise `SandboxEnded`](../api/plugins.md#class-sandbox).
+- **Copying, if you write it yourself.** An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. For tar files, `unpack` in [`archive.py`](../../src/minicomb/archive.py) sees to that.
+- **Many at once.** Hundreds of sandboxes may start together, so run [`setup`](../api/plugins.md#class-sandboxspec) once for each combination of image and script, and keep what comes of it.
+- **A closed network with a few open hosts.** Agents have to reach their models, also when `network` is off.
 
 ## Test it
 

@@ -109,11 +109,11 @@ await ws.copy(
 
 Make `to` equal a file or a folder. What was there is replaced and not merged.
 
-A `str` source is a name in this workspace, or in `of`, which is a version, a fork or another workspace of the same item. No content is read or sent, so this is quick for a large folder too. Only if a service made the version `of`, such as `trials.logs`, are its files on this computer, and are taken as from a `Path`.
+A `str` source is a name in this workspace, or in `of`, which is a version, a fork or another workspace of the same item. No content is read or sent, so this is quick for a large folder too. The files of a version that a service made, such as `trials.logs`, are on this computer, and are read as with a `Path`.
 
 A `Path` source is a file or folder on this computer. If it is relative, it starts where minicomb was started, and not at the pipeline's file. Each call reads all of it and keeps the contents on this computer. As with [`write`](pipelines.md#wswrite), they go to the item's machine with the next agent or command.
 
-Without `to`, a `Path` gets its last part as its name, and a `str` from `of` keeps its whole name. So `copy(".", of=before)` replaces the whole workspace. A `str` without `of` needs `to`.
+Without `to`, a `Path` gets its last part as its name, and a `str` from `of` keeps its whole name. So `copy(".", of=before)` replaces the whole workspace, and files made since `before` are gone. A `str` without `of` needs `to`, and a `Path` takes no `of`: anything else raises `TypeError`.
 
 Raise [`FileProblem`](pipelines.md#class-fileproblem) when the source is missing. A link is copied as a link.
 
@@ -146,9 +146,9 @@ await ws.run(
 
 Run `command` in bash, in a private copy of the folder as it is now, which is `/workspace`.
 
-It finds the files that `sees` or `writes` covers, or all. Only what `writes` covers comes back into the workspace. A nonzero exit is a result and no error, and so is 124 after `timeout_s`.
+With `sees`, it finds only the files that `sees` or `writes` covers. Only what `writes` covers comes back into the workspace, so without it, nothing does. [`Ran`](pipelines.md#class-ran) lists what became of the files. A nonzero exit is a result and no error, and so is 124 after `timeout_s`.
 
-It has the programs of the image in the settings, and nothing that an agent installed or started for itself. It has to make a new folder itself.
+It has the programs of the image in the settings, and nothing that an agent installed or started for itself. If it writes into a new folder, it has to make that itself.
 
 It runs on the item's machine, and only the contents that are not there yet travel. With Docker, it runs in a new container, which first gets a copy of all files that it finds. When the machine or the connection fails, it runs again from the start, with the files as they were, so what it does outside the sandbox may happen twice.
 
@@ -220,9 +220,9 @@ from minicomb import step
 @step(*, writes: str | Sequence[str] | None = None)
 ```
 
-Turn an async function into a [`Step`](pipelines.md#class-step). `writes` are patterns for what the step delivers. Without them, that is everything, and with `writes=()` nothing, which suits a step that only judges.
+Turn an async function into a [`Step`](pipelines.md#class-step). `writes` are patterns for what the step delivers. Without them, that is everything, and with `writes=()` nothing, which suits a step that only judges. Each plain name in them has to exist at the end, or the item is rejected.
 
-Its first argument is the workspace. It can take more, and return a value. Both have to be made of JSON values, tuples, versions, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. The class of an object that it returns, or a function, has to stand at the top of a module.
+Its first argument is the workspace. It can take more, and return a value. Both have to be made of JSON values, tuples, versions, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. A workspace is none of these, so give it `fork.version`, whose `fork()` is a workspace again. The class of an object that it returns, or a function, has to stand at the top of a module.
 
 Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was there before, which raises an error.
 
@@ -267,11 +267,11 @@ Have the agent work on the files of `ws` until the checks pass. This is the loop
 
 Each attempt is one reply in the same session, followed by the checks. The problems they find are the next message, or a file that it names if they are very long.
 
-`sees` are patterns for the only files that the agent finds, besides those that it may write and the evidence of the checks. `writes` are patterns for what is kept of its work, and each plain name in them has to exist after a reply, or that is a problem. Another file that it changes is put back, and one that it adds is not kept. Without `sees`, it finds everything, and without `writes`, everything is kept. With `sees`, it needs `writes` too, and each plain name in `sees` has to exist when it starts.
+`sees` are patterns for the only files that the agent finds, besides those that it may write and the evidence of the checks. `writes` are patterns for what is kept of its work, and each plain name in them has to exist after a reply, or that is a problem. A pattern with `*` may match nothing, so write `notes/**` for a folder that may stay empty. Another file that it changes is put back, and one that it adds is not kept. It is told so, and also what is kept, so the prompt only has to say what to make. Without `sees`, it finds everything, and without `writes`, everything is kept. With `sees`, it needs `writes` too, and each plain name in `sees` has to exist when it starts.
 
 `until` is a list of checks and rubrics. They run in order after each reply, and those in a tuple at the same time. The first with a problem ends the list, so put the cheap ones first. `reading` are folders to read beside the workspace, by name: a `Path` on this computer, a version or a workspace. Each has to hold a file. The agent finds it at `/reading/<name>`, and is told so.
 
-When the last attempt still has problems, `ws` stays as it was and the call raises [`Reject`](pipelines.md#class-reject), with the problems and the last attempt's files. A reply that takes longer than `reply_timeout_s` is stopped, and the checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as they are then. `patience` ends the loop early after that many attempts in a row with the same problems. In a run that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks run before the first reply, which is skipped if they pass and otherwise carries their problems.
+When the last attempt still has problems, `ws` stays as it was and the call raises [`Reject`](pipelines.md#class-reject), with the problems, and the last attempt's files as its `version`. A reply that takes longer than `reply_timeout_s` is stopped, and the checks run on what is there. When a service breaks a reply off, the message is sent again, with the files as they are then. Without `attempts`, there are as many as `run.attempts` in the settings says, which is 3 if nobody sets it. `patience` ends the loop early after that many attempts in a row with the same problems. In a run that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks run before the first reply, which is skipped if they pass and otherwise carries their problems.
 
 ```python
 work = await writer.work(
@@ -385,7 +385,7 @@ await verify(
 
 Run checks once, outside a loop, and report. It raises nothing for a problem; see [`Report.require`](pipelines.md#reportrequire).
 
-If a check raises an error or [`Reject`](pipelines.md#class-reject), so does this, and `ws` stays as it was, without any evidence.
+If a check raises an error or [`Reject`](pipelines.md#class-reject), but not [`FileProblem`](pipelines.md#class-fileproblem), so does this, and `ws` stays as it was, without any evidence.
 
 ```python
 (await verify(ws, [answers_agree])).require()
@@ -542,10 +542,10 @@ from minicomb import Job
 
 One call of a service, for the class that does the work.
 
-- `job.folder`: A copy of the files on this computer, for this try alone. No link in it leads out.
+- `job.folder`: A copy of the files on this computer, for this try alone. No link in it leads out: one that does is an error, because it would send a file of this computer.
 - `job.out`: A folder that stays in the record, with every known key replaced. It is empty, except as `Service.resumes` says.
 - `job.kept: Version`: The files of `out`, to return: the pipeline can read them, copy them or give them to an agent.
-- `job.reusable`: Set it to False when the result says too little, and a later run makes the call again. In a check, that changes nothing: its verdict is saved with the loop or the [`verify`](pipelines.md#verify) around it.
+- `job.reusable`: Set it to False when the result says too little, and a later run makes the call again. In a check, that changes nothing: its verdict is saved with the loop or the [`verify`](pipelines.md#verify) around it. If a check cannot judge such a result, let it raise [`TransientError`](pipelines.md#class-transienterror).
 
 ### job.model
 
@@ -561,7 +561,7 @@ What an agent's table says, and the address and key of its model, for a program 
 job.spent(agent: AgentSettings, *usages: Usage | None) -> None
 ```
 
-Add to the cost of the run what an agent spent since one [`model`](pipelines.md#jobmodel). None means that nobody knows.
+Add to the cost of the run what an agent spent since one [`model`](pipelines.md#jobmodel). None means that nobody knows, and so does a [`model`](pipelines.md#jobmodel) without a `spent`.
 
 ### job.tell
 
@@ -597,7 +597,7 @@ from minicomb import MinicombError
 MinicombError(text: str, /)
 ```
 
-The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`.
+The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`, unless it is a [`Reject`](pipelines.md#class-reject).
 
 ## open_sandbox
 
@@ -668,7 +668,7 @@ Reject(
 
 Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
 
-`problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. It is None when a check or your own code gave the item up. This one keeps the draft:
+`problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. It is None when a check gave the item up, or your own code without a `version`. This one keeps the draft:
 
 ```python
 try:
@@ -738,16 +738,18 @@ await service(
 
 Work that a pipeline has done outside its sandboxes, on a copy of some files. Write a subclass, make one object of it beside the pipeline, `render = Render()`, and call that: `await render(ws.at("site"), width=800)`.
 
-`Service[RenderOptions]` says what `options` in the table `[service.<name>]` has to be: a dataclass, which minicomb checks before a run starts, or `dict[str, Any]` for a program that checks them itself.
+`Service[RenderOptions]` says what `options` in the table `[service.<name>]` has to be: a dataclass, which minicomb checks before a run starts, or `dict[str, Any]` for a program that checks them itself. A field can be a `str`, `bool`, `int` or `float`, a `list` of them, a `dict` from `str` to them, `Any`, or one of these `| None`.
+
+A service cannot change the workspace. It returns files, and the pipeline decides what to copy, or which agent gets them as `reading`. Its code runs on this computer, as the pipeline's own does. Each run has an object of its own, so no two runs share what [`run`](pipelines.md#servicerun) keeps in `self`.
 
 Send a copy of `files`, and return what [`run`](pipelines.md#servicerun) returns. A finished call is reused like any other.
 
 Nothing reaches the workspace, and the call goes on when the machine of the item is lost.
 
 - `Service.name: str`: What its table in the settings and its folder in the record are called.
-- `Service.keys: Sequence[str]`: The environment variables that it always needs. The settings still have to name them in `pass_env`.
+- `Service.keys: Sequence[str]`: The environment variables that it always needs. The settings still have to name them in `pass_env`, so that a person decides which keys go where. A key never belongs in `options`, because the record shows those.
 - `Service.resumes: bool`: Whether [`run`](pipelines.md#servicerun) goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call wrote, such as finished parts or the ID of a job elsewhere. If the service got other keys since then, it is empty, as it always is without this, and [`run`](pipelines.md#servicerun) starts anew.
-- `Service.options: O`: What the settings say. It is there from [`check`](pipelines.md#servicecheck) on, and not yet when the pipeline's file is imported.
+- `Service.options: O`: What the settings say. It is there from [`check`](pipelines.md#servicecheck) on, and not yet when the pipeline's file is imported, so the class can have no `__init__`.
 - `Service.env: Mapping[str, str]`: The variables that `pass_env` names, with their values. They are there as long as `options`.
 
 ### Service.check
@@ -756,7 +758,7 @@ Nothing reaches the workspace, and the call goes on when the machine of the item
 def check(self) -> None: ...
 ```
 
-Raise [`SettingsError`](pipelines.md#class-settingserror) for `options` and `env` that cannot work. It is called before a run starts.
+Raise [`SettingsError`](pipelines.md#class-settingserror) for `options` and `env` that cannot work. It is called before a run starts. Most services need none.
 
 ### Service.check_agent
 
@@ -772,7 +774,7 @@ Raise [`SettingsError`](pipelines.md#class-settingserror) for an agent that this
 async def run(self, job: Job, *args: Any, **kwargs: Any) -> Any: ...
 ```
 
-Do the work, with any arguments and any result that a saved call can have. A version can be an argument only if a service made it, because any other is on the machine of the item, which may be lost by then.
+Do the work, with any arguments and any result that a saved call can have. A version can be an argument only if a service made it, because any other is on the machine of the item, which may be lost by then. What a service made for another item has to be copied into the workspace first, with [`ws.copy`](pipelines.md#wscopy).
 
 Raise [`TransientError`](pipelines.md#class-transienterror) for what may pass, and minicomb calls it again with a new copy.
 
@@ -830,11 +832,11 @@ await step(ws: Workspace, *args: Any, **kwargs: Any)
 
 An async function over a workspace. Calling it runs it within the current run.
 
-The function works on a private copy of the workspace. When it has returned, what it changed and `writes` covers lands on the workspace, and the rest ends with the step. If anything raises, the workspace stays as it was. Each plain name in `writes` has to exist then, or the item is rejected. Calls still running inside the step when it ends are cancelled.
+The function works on a private copy of the workspace. When it has returned, what it changed and `writes` covers lands on the workspace, and other files that it made end with the step. If anything raises, the workspace stays as it was. Each plain name in `writes` has to exist then, or the item is rejected. Calls still running inside the step when it ends are cancelled.
 
 Run the step and return what the function returns.
 
-Raise [`MinicombError`](pipelines.md#class-minicomberror) outside a run, [`WorkspaceBusy`](pipelines.md#class-workspacebusy) when a call that runs may write the same files, and `TypeError` for an argument or a value of a type that minicomb cannot save. [docs/pipelines.md](../pipelines.md) lists what it can.
+Raise [`MinicombError`](pipelines.md#class-minicomberror) outside a run, [`WorkspaceBusy`](pipelines.md#class-workspacebusy) when a call that runs may write the same files, and `TypeError` for an argument or a value of a type that minicomb cannot save. [`step`](pipelines.md#step) lists what it can.
 
 - `step.name: str`
 - `step.writes: Patterns`

@@ -182,7 +182,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 | Guide | What it covers |
 | --- | --- |
 | [Under the hood](docs/under-the-hood.md) | What happens while a pipeline runs: where the files are, what an agent remembers, what survives a crash. And what that means for how you write one. |
-| [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and the rules of each call. |
+| [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and how they work together. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
 | [API reference](docs/api/README.md) | Every call: what it takes, what it costs and when it raises an error. |
 | [Services](docs/services.md) | Work outside the sandboxes that you connect yourself, such as a renderer. |

@@ -48,7 +48,8 @@ class Job:
 
     def __init__(self, folder: Path, out: Path, service: str, agent: Agent | None) -> None:
         self.folder = folder
-        """A copy of the files on this computer, for this try alone. No link in it leads out."""
+        """A copy of the files on this computer, for this try alone. No link in it leads out: one that does is an error,
+        because it would send a file of this computer."""
         self.out = out
         """A folder that stays in the record, with every known key replaced. It is empty, except as `Service.resumes`
         says."""
@@ -56,7 +57,8 @@ class Job:
         """The files of `out`, to return: the pipeline can read them, copy them or give them to an agent."""
         self.reusable = True
         """Set it to False when the result says too little, and a later run makes the call again. In a check, that
-        changes nothing: its verdict is saved with the loop or the `verify` around it."""
+        changes nothing: its verdict is saved with the loop or the `verify` around it. If a check cannot judge such a
+        result, let it raise `TransientError`."""
         self._service = service
         self._agent = agent
         self._owed: list[AgentSettings] = []
@@ -74,7 +76,8 @@ class Job:
         return settings, plugin("provider", settings.provider)
 
     def spent(self, agent: AgentSettings, *usages: Usage | None) -> None:
-        """Add to the cost of the run what an agent spent since one `model`. None means that nobody knows."""
+        """Add to the cost of the run what an agent spent since one `model`. None means that nobody knows, and so
+        does a `model` without a `spent`."""
         del self._owed[-1:]
         for usage in usages:
             emit_usage(agent, usage or Usage())
@@ -107,20 +110,27 @@ class Service[O](ABC):
     of it beside the pipeline, `render = Render()`, and call that: `await render(ws.at("site"), width=800)`.
 
     `Service[RenderOptions]` says what `options` in the table `[service.<name>]` has to be: a dataclass, which minicomb
-    checks before a run starts, or `dict[str, Any]` for a program that checks them itself.
+    checks before a run starts, or `dict[str, Any]` for a program that checks them itself. A field can be a
+    `str`, `bool`, `int` or `float`, a `list` of them, a `dict` from `str` to them, `Any`, or one of these `| None`.
+
+    A service cannot change the workspace. It returns files, and the pipeline decides what to copy, or which agent gets
+    them as `reading`. Its code runs on this computer, as the pipeline's own does. Each run has an object of its own, so
+    no two runs share what `run` keeps in `self`.
     """
 
     name: ClassVar[str]
     """What its table in the settings and its folder in the record are called."""
     keys: ClassVar[Sequence[str]] = ()
-    """The environment variables that it always needs. The settings still have to name them in `pass_env`."""
+    """The environment variables that it always needs. The settings still have to name them in `pass_env`, so
+    that a person decides which keys go where. A key never belongs in `options`, because the record shows those."""
     resumes: ClassVar[bool] = False
     """Whether `run` goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call
     wrote, such as finished parts or the ID of a job elsewhere. If the service got other keys since then, it is empty,
     as it always is without this, and `run` starts anew."""
 
     options: O
-    """What the settings say. It is there from `check` on, and not yet when the pipeline's file is imported."""
+    """What the settings say. It is there from `check` on, and not yet when the pipeline's file is imported, so
+    the class can have no `__init__`."""
     env: Mapping[str, str]
     """The variables that `pass_env` names, with their values. They are there as long as `options`."""
 
@@ -150,7 +160,8 @@ class Service[O](ABC):
         services[self.name] = self
 
     def check(self) -> None:  # noqa: B027 - Most services need none.
-        """Raise `SettingsError` for `options` and `env` that cannot work. It is called before a run starts."""
+        """Raise `SettingsError` for `options` and `env` that cannot work. It is called before a run starts. Most
+        services need none."""
 
     async def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
         """Raise `SettingsError` for an agent that this service cannot run. It is called before a run starts, for each
@@ -160,7 +171,8 @@ class Service[O](ABC):
     @abstractmethod
     async def run(self, job: Job, *args: Any, **kwargs: Any) -> Any:
         """Do the work, with any arguments and any result that a saved call can have. A version can be an argument only
-        if a service made it, because any other is on the machine of the item, which may be lost by then.
+        if a service made it, because any other is on the machine of the item, which may be lost by then. What a
+        service made for another item has to be copied into the workspace first, with `ws.copy`.
 
         Raise `TransientError` for what may pass, and minicomb calls it again with a new copy.
 

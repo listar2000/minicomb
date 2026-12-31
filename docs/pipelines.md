@@ -1,6 +1,6 @@
 # Writing a pipeline
 
-For anyone writing a pipeline. This page has the calls and their rules, and the docstrings give every argument. [Under the hood](under-the-hood.md) says in less than ten minutes what happens while a pipeline runs, and which way of writing one makes good use of it.
+For anyone writing a pipeline. This page says which call to use for what, and how they work together. The [API reference](api/README.md) has the rules of each, and so has `minicomb api ws.copy` in a terminal. [Under the hood](under-the-hood.md) says in less than ten minutes what happens while a pipeline runs, and which way of writing one makes good use of it.
 
 A pipeline is an async function over a folder. Agents edit files in the folder, and checks read them. You say which agent does what, what it `sees` and what it `writes`. Minicomb takes care of the rest.
 
@@ -36,50 +36,28 @@ async def quiz(ws):
 
 ## Workspaces
 
-`ws` is the item's folder. `read`, `write`, `json`, `files`, `exists`, `copy` and `remove` do what they say. The files may be on another machine, so you await each call, as in `await ws.read("notes.md")`. Only `ws.at`, `ws.fork` and `ws.version` need no `await`.
+`ws` is the item's folder. [Its calls](api/README.md#writing-a-pipeline), such as `read`, `write`, `files` and `copy`, do what they say. The files may be on another machine, so you await each call that reads or changes them, as in `await ws.read("notes.md")`, but not `ws.at`, `ws.fork` or `ws.version`.
 
 A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
 
-A name stands for a file, or for a folder with everything in it. In a pattern, `*` stays within one part of the path, `**` crosses parts, and `!` leaves something out. So `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. With a slash at its end, a pattern with `*` takes only folders and what is in them: `*/` finds `notes/a.md`, but not a loose `a.md` or a link beside the folders.
+A name stands for a file, or for a folder with everything in it. [Patterns](api/pipelines.md#class-workspace) with `*` and `!` do more: `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. `ws.at("task")` is the same files, seen from a subfolder.
 
-`ws.at("task")` is the same files, seen from a subfolder. For an agent, that folder is then all of `/workspace`.
+For `copy`, a string names something in the workspace or in a version, and a `Path` something on your computer. A `Path` means the same for `reading`, services and `open_sandbox`, which also take a workspace or a version. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. [`ws.copy`](api/pipelines.md#wscopy) says what each kind costs.
 
-Python code that needs real files gets a copy of them on your computer, which is there until the step ends. Never call `os.chdir`, because all items of a run share the current folder:
-
-```python
-folder = await ws.fetch("data/")
-draw_chart(folder / "data/prices.csv", folder / "chart.svg")
-await ws.copy(folder / "chart.svg", "images/chart.svg")
-```
-
-For `copy`, a string names something in the workspace or in a version, and a `Path` something on your computer. A `Path` means the same for `reading`, services and `open_sandbox`, which also take a workspace or a version. Here, `HERE = Path(__file__).parent` is the folder of your pipeline. Without it, `"template"` would be a name in the workspace:
-
-| Call | Where the files come from | What moves |
-| --- | --- | --- |
-| `ws.copy("draft.md", "old.md")` | This workspace | Nothing, however large they are |
-| `ws.copy("task", of=before)` | [A version or a fork](#versions-and-forks) | Nothing |
-| `ws.copy(HERE / "template", "task")` | Your computer | They are read at each call, and go to the item's machine with the next agent or command |
-| `ws.copy("trial-1", of=trials.logs)` | Your computer, because [a service](#services) made them | The same |
-| `ws.fetch("data/")` | This workspace | What is not on your computer yet comes there |
-
-With Docker, all of this is on your computer.
+Python code that needs real files, such as a library that draws, gets a copy of them on your computer with [`ws.fetch`](api/pipelines.md#wsfetch).
 
 ## What a call sees and writes
 
-- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, so an agent with `sees` needs `writes` too, and what its checks may write as evidence.
-- **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. The agent hears of both, so you need no check for it. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
+- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, and what its checks may write as evidence.
+- **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. You need no check for it. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
 
-Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does.
-
-A plain name in `sees` has to exist when an agent starts, and one in `writes` when an agent or a step has finished. A pattern with `*` may match nothing, so write `notes/**` for a folder that may stay empty. Only a [rubric](#rubrics) needs a file for each entry of its `sees`.
+Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does. An agent with `sees` [needs `writes` too](api/pipelines.md#agentwork).
 
 ## Steps
 
-What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. With `writes=()`, it keeps no files, which suits a step that only judges.
+What a step `writes` reaches the workspace when it returns, all of it at once. If it raises, nothing does. Other files that it or its agents make are scratch, and end with it. What the pipeline's own step `writes` is the item's [output](record.md).
 
-Other files that the step or its agents make are scratch, and end with it. Your own code may not change a file outside `writes` that was there before. Without `writes`, all files reach the workspace. What the pipeline's own step `writes` is the item's [output](record.md).
-
-A step can take more arguments than the workspace, and return a value. Both must be made of JSON values, tuples, [versions](#versions-and-forks), paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them. Define a class or a function that a step returns at the top of a module, where minicomb can find it again. `minicomb show` shows what the pipeline returned.
+A step can take more arguments than the workspace, and return a value, [if minicomb can save them](api/pipelines.md#step). `minicomb show` shows what the pipeline returned.
 
 A review whose criteria you still change should be a step of its own. In the author's `until`, new criteria would make all of its work [again](record.md#resuming). So put the review behind the loop, and give the author what it finds:
 
@@ -112,18 +90,11 @@ await writer.work(
 )
 ```
 
-The agent works until it stops, then the checks run. That is an attempt. If they find problems, the problems are the agent's next message, in the same session. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time. Your prompt only has to say what to make, because minicomb adds which files are kept.
+The agent works until it stops, then the checks run. That is an attempt. If they find problems, the problems are the agent's next message, in the same session. The list runs in order and stops at the first entry with a problem, so put cheap checks first. Checks in a tuple run at the same time.
 
-If the last attempt still has problems, the call raises `Reject`, and the workspace stays as it was. The rejection has the agent's last version, so a pipeline can keep part of it:
+If the last attempt still has problems, the call raises `Reject`, and the workspace stays as it was. A pipeline can catch [the rejection](api/pipelines.md#class-reject), and keep part of the agent's last version.
 
-```python
-try:
-    await writer.work(ws, prompt, writes=["draft.md", "notes/"], until=[links_work, quality])
-except Reject as rejection:
-    await ws.copy("notes", of=rejection.version)
-```
-
-`check_first=True` skips the agent if the files already pass. `patience=2` gives up after two attempts in a row with the same problems. `reading={"corpus": Path("corpus")}` puts a folder of your computer beside the workspace, at `/reading/corpus`, and tells the agent.
+[`agent.work`](api/pipelines.md#agentwork) can also skip an agent whose files already pass, give up early, and show the agent a folder of your computer.
 
 ## Working at the same time
 
@@ -146,7 +117,7 @@ await gather(translate(ws, "German"), translate(ws, "French"))
 
 Two calls of one step write the same files, so they need a fork each too, or a subfolder each, as in `build(ws.at("apps/1"))`.
 
-A call that starts while others still work may find other files of theirs when a run goes on, and then it is made again. A fork prevents that, and so does saying what the call and its checks see, as in `@check(sees="answers/")`. With `sees`, a check that asks for another file that is there raises an error.
+A call that starts while others still work may find other files of theirs when a run goes on, and then it is made again. A fork prevents that, and so does saying what the call and its checks see, as in `@check(sees="answers/")`.
 
 ## Versions and forks
 
@@ -173,68 +144,39 @@ seconds = [await measure(fork) for fork in forks]  # One after the other, so tha
 await ws.copy("app", of=forks[seconds.index(min(seconds))])
 ```
 
-A version has `fork()` too, for example to go on from `rejection.version`. Steps take and return versions, and not workspaces, so give a step `fork.version`.
+A version has `fork()` too, for example to go on from `rejection.version`.
 
 ## Checks
 
 A check yields one sentence for each problem. Write it for the agent that has to fix it: name the file, and say what was found and what is needed. Yielding nothing means the files pass. With `def`, a check needs no `await`, and may compute for a long time. With `async def`, you await each call as in a step.
 
-A check can have more arguments, and `has_images.bind(minimum=3)` sets one. `valid.at("task")` gives a check a subfolder and puts `task: ` before its problems. `json_matches("outline.json", schema)` checks a JSON Schema.
+A check works on a copy of its own, so it can build and change things without harm. What its `writes` covers is kept, whether it passes or not. That is its evidence: the agent and the next entries of the list find it in the workspace. A long log belongs there, as [this check](api/pipelines.md#check) does it.
 
-A check works on a copy of its own, so it can build and change things without harm. What its `writes` covers is kept, whether it passes or not. That is its evidence: the agent and the next entries of the list find it in the workspace. A long log belongs there:
-
-```python
-@check(writes="logs/")
-def builds(ws):
-    ran = ws.run("make -C site", timeout_s=300)
-    ws.write("logs/make.log", ran.stdout + ran.stderr)
-    if ran.exit_code:
-        yield "make failed in site/; read logs/make.log"
-```
+[`has_images.bind(minimum=3)`](api/pipelines.md#checkbind) sets an argument of a check, [`valid.at("task")`](api/pipelines.md#checkat) gives it a subfolder, and [`json_matches`](api/pipelines.md#json_matches) checks a JSON Schema.
 
 An error in a check means that the check is broken, so the item fails, and the agent hears nothing. `Reject` rejects the item at once.
 
 ## Running commands
 
-`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed or started for itself. If it writes to a new folder, it has to make that itself. When its machine or the connection fails, it runs again from the start, with the files as they were. So what it does outside the sandbox may happen twice.
+`await ws.run("python3 make_data.py", writes="data/")` runs a command in the folder, and keeps only what `writes` names. It has the programs of the image in your [settings](settings.md), and nothing that an agent installed. It may run twice when its machine fails, so [read what that means](api/pipelines.md#wsrun) before it changes something outside the sandbox.
 
-To prove that something works where nobody has touched anything, open a new sandbox, here from the Dockerfile in `site/`:
-
-```python
-async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
-    result = await sandbox.exec("make -C /site", timeout_s=300)
-```
-
-A Dockerfile that does not build raises `FileProblem` with the end of the log. If the connection breaks during `exec`, a check runs again, and in a step the item fails.
+To prove that something works where nobody has touched anything, open a new sandbox with [`open_sandbox`](api/pipelines.md#open_sandbox), for example from a Dockerfile in the workspace.
 
 ## Rubrics
 
-```python
-quality = Rubric(
-    judge,
-    {"clear": "A newcomer can follow page.md.", "complete": "page.md covers every topic in outline.json."},
-    points=5,
-    minimum_each=3,
-    minimum_total=7,
-    sees=["page.md", "outline.json"],
-)
-```
-
-A rubric is a check that a model decides: an `LLM` for a few text files, or an `Agent` that can explore and run something. Without a minimum, each criterion needs all its points, and without `points`, that is one.
+A [rubric](api/pipelines.md#class-rubric) is a check that a model decides: an `LLM` for a few text files, or an `Agent` that can explore and run something. It has named criteria, and says how many points each needs. The judge must quote the files, and minicomb confirms that each quote is there.
 
 The judge finds only the files that `sees` names, so leave out what it should not know, such as the solution when it has to say whether a task is clear.
 
-The judge must quote the files, and minicomb confirms that each quote is there. When a rubric fails, each criterion below full points becomes a problem, with the judge's reason and its quotes.
-
 A careful judge finds some small fault in almost everything, so with one point, a criterion such as "nothing in page.md is wrong" hardly ever gets it. Give it two or three, and say in the criterion what each number means, as in "1: only small slips. 2: nothing is wrong."
 
-`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its `results`, which also have the judge's `scores` and `reasons`. After a loop, `work.report` is the last report.
+`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its [`results`](api/pipelines.md#class-report), which also have the judge's scores and reasons. After a loop, `work.report` is the last report.
 
 ## Sessions
 
-`agent.session(ws)` and `llm.session()` open a session that you drive with `await session.say(...)`. An agent's session takes `sees` and `writes` too, and the workspace has its files after each reply. `llm.ask(...)` is for one question. Pass `schema=` to get JSON back.
+[`agent.session(ws)`](api/pipelines.md#agentsession) and [`llm.session()`](api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. [`llm.ask(...)`](api/pipelines.md#llmask) is for one question. Pass `schema=` to get JSON back.
 
-A step with a session in it runs again from the top when it was interrupted. With Modal and Sail, an agent then [goes on in its session](record.md#sessions-that-go-on), and does not repeat a reply that a save has, as long as your code sends the same messages. So don't put a time or a random number in them.
+A step with a session in it runs again from the top when it was interrupted. With Modal and Sail, an agent then [goes on in its session](record.md#sessions-that-go-on), and does not repeat a reply that a save has, as long as your code sends the same messages.
 
 ## Services
 
@@ -242,20 +184,9 @@ A service does work outside the item's sandboxes, on a copy of one folder, such 
 
 ## Harbor tasks
 
-`minicomb.harbor` has checks for tasks, as in `until=[valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]`. `valid` only reads the files, so put it first. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks.
+`minicomb.harbor` has [checks for tasks](api/harbor.md), as in `until=[valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]`. `valid` only reads the files, so put it first. The others run a trial each. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks.
 
-`trials = await solve(ws.at("task"), solver, times=4)` has a model try the task four times, and `trials.pass_rate` is the share of trials that passed. [Settings](settings.md#solvers) says how to describe a solver. A trial with no reward says nothing about the task and does not count. `replacements` allows more in its place.
-
-A task reads only those of your environment variables that you [name for Harbor](harbor.md#keys). But when trials run in `docker`, a `docker-compose.yaml` can mount a folder of your machine, so look at it first or use `modal`.
-
-An agent that improves the task should see how the trials went. `trials.logs` is a version, which you can pass as `reading`:
-
-```python
-ask = "Make task/ harder. Start with /reading/trials/summary.md, and look at what the solver did."
-await writer.work(ws, ask, writes="task/", until=checks, reading={"trials": trials.logs})
-```
-
-`summary.md` says how each trial ended. Beside it is all that Harbor wrote, and the files that the solver made if you [ask for them](harbor.md#options).
+`trials = await solve(ws.at("task"), solver, times=4)` has a model try the task four times, and `trials.pass_rate` is the share of trials that passed. [Settings](settings.md#solvers) says how to describe a solver, and [`solve`](api/harbor.md#solve) how to give an agent the trials to read. Before you run tasks that you don't trust, read [what a task can reach](harbor.md#keys).
 
 ## Prompts, task files and checks
 

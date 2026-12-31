@@ -139,7 +139,8 @@ class Sandbox(Protocol):
         ...
 
     async def upload(self, source: Path, target: str) -> None:
-        """Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks."""
+        """Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks. File
+        modes and links are kept."""
         ...
 
     async def download(self, source: str, target: Path) -> None:

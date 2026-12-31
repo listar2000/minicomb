@@ -14,7 +14,7 @@ A [service](services.md), such as [`harbor`](harbor.md), is something else: work
 
 ## Use your own
 
-A plug-in is a class with the attributes and methods of its protocol in [`protocols.py`](../src/minicomb/protocols.py), whose docstrings are the specification. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.
+A plug-in is a class with the attributes and methods of its protocol, which [the reference](api/plugins.md) describes. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.
 
 | Kind | Where you name it | What minicomb calls it with |
 | --- | --- | --- |

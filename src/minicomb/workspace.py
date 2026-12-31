@@ -258,15 +258,16 @@ class Workspace:
         """Make `to` equal a file or a folder. What was there is replaced and not merged.
 
         A `str` source is a name in this workspace, or in `of`, which is a version, a fork or another workspace of the
-        same item. No content is read or sent, so this is quick for a large folder too. Only if a service made the
-        version `of`, such as `trials.logs`, are its files on this computer, and are taken as from a `Path`.
+        same item. No content is read or sent, so this is quick for a large folder too. The files of
+        a version that a service made, such as `trials.logs`, are on this computer, and are read as with a `Path`.
 
         A `Path` source is a file or folder on this computer. If it is relative, it starts where minicomb was started,
         and not at the pipeline's file. Each call reads all of it and keeps the contents on this computer. As with
         `write`, they go to the item's machine with the next agent or command.
 
         Without `to`, a `Path` gets its last part as its name, and a `str` from `of` keeps its whole name. So
-        `copy(".", of=before)` replaces the whole workspace. A `str` without `of` needs `to`.
+        `copy(".", of=before)` replaces the whole workspace, and files made since `before` are gone. A `str`
+        without `of` needs `to`, and a `Path` takes no `of`: anything else raises `TypeError`.
 
         Raise `FileProblem` when the source is missing. A link is copied as a link.
 
@@ -303,11 +304,12 @@ class Workspace:
     ) -> Ran:
         """Run `command` in bash, in a private copy of the folder as it is now, which is `/workspace`.
 
-        It finds the files that `sees` or `writes` covers, or all. Only what `writes` covers comes back into the
-        workspace. A nonzero exit is a result and no error, and so is 124 after `timeout_s`.
+        With `sees`, it finds only the files that `sees` or `writes` covers. Only what `writes` covers comes back into
+        the workspace, so without it, nothing does. `Ran` lists what became of the files. A nonzero exit is a result and
+        no error, and so is 124 after `timeout_s`.
 
-        It has the programs of the image in the settings, and nothing that an agent installed or started for itself. It
-        has to make a new folder itself.
+        It has the programs of the image in the settings, and nothing that an agent installed or started for itself. If
+        it writes into a new folder, it has to make that itself.
 
         It runs on the item's machine, and only the contents that are not there yet travel. With Docker, it runs in a
         new container, which first gets a copy of all files that it finds. When the machine or the connection fails, it

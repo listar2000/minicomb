@@ -56,7 +56,8 @@ class Trials:
 
     trials: Sequence[Trial]
     logs: Version
-    """`summary.md`, and each trial's `folder`, named `trial-1`, `trial-2` and so on. Pass it as `reading`."""
+    """`summary.md`, which says how each trial ended, and each trial's `folder`, named `trial-1`, `trial-2` and so on.
+    Pass it as `reading`."""
 
     @property
     def valid(self) -> int:
@@ -156,7 +157,8 @@ class Harbor(Service[dict[str, Any]]):
 
 
 solve = Harbor()
-"""Have a solver try a Harbor task, and get its `Trials`.
+"""Have a solver try a Harbor task, and get its `Trials`. A trial without a reward is invalid, and does not count. With
+the defaults, one is enough to raise an error.
 
 ```python
 trials = await solve(ws.at("task"), Agent("solver"), times=4)

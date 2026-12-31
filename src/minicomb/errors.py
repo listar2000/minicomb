@@ -12,16 +12,16 @@ if TYPE_CHECKING:
 
 
 class MinicombError(Exception):
-    """The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`."""
+    """The base of every error minicomb raises. One that escapes a pipeline makes the item `failed`, unless it is a
+    `Reject`."""
 
 
 class Reject(MinicombError):
     """Give this item up: its content is not good enough. One that escapes a pipeline makes the item `rejected`.
 
     `problems` are the problems still open, if checks found any. A text is one problem. `version` has the files of the
-    last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work.
-    It is None when a check or your own code gave the item up. This one keeps
-    the draft:
+    last attempt when a loop ran out of attempts, so a pipeline can catch the rejection and keep some of the work. It
+    is None when a check gave the item up, or your own code without a `version`. This one keeps the draft:
 
     ```python
     try:
