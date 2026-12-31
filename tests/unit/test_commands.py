@@ -49,7 +49,7 @@ def start(name: str, *options: str) -> subprocess.Popen[str]:
 
 
 def wait_for(condition) -> None:
-    limit = time.monotonic() + 10
+    limit = time.monotonic() + 25  # Loading Harbor for the first time took over 10 s in CI.
     while not condition():
         assert time.monotonic() < limit, "it took too long"
         time.sleep(0.01)
