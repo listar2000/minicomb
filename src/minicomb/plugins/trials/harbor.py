@@ -268,11 +268,20 @@ class HarborRunner:
         ]
         if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
             raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
-        trials = await _with_build_logs(trials, variables)
-        if solver and _read_result(out)["stats"]["n_retries"]:
-            # Harbor deletes a trial that it repeats, so nobody knows what that one spent.
-            return [replace(trial, usage=None) for trial in trials]
-        return trials
+        return await _with_build_logs(trials, variables)
+
+    def spent(self, out: Path, trials: Sequence[Trial]) -> Sequence[Usage | None]:
+        """What Harbor says that the solver spent in `out`. A None stands for what it doesn't know. Harbor deletes a
+        trial that it repeats, and only the total still has what that one cost."""
+        each = [trial.usage for trial in trials]
+        unknown = [usage for usage in each if usage is None or usage.cost_usd is None]
+        try:
+            total = _usage([_read_result(out)["stats"]])
+        except TransientError:
+            return each
+        if total.cost_usd is None:
+            return [total] if len(unknown) == len(each) else each
+        return [total, None] if unknown else [total]
 
 
 async def _check_compose() -> None:
@@ -499,21 +508,14 @@ def _read_result(folder: Path) -> dict[str, Any]:
         raise TransientError(f"Harbor did not finish writing a result: {error}") from error
 
 
-def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
-    """What an agent used in all its steps. A number that Harbor does not know for one of them is unknown."""
-
-    def total(numbers: Sequence[Any]) -> Any:
-        return None if None in numbers else sum(numbers)
-
-    input_tokens = total([step.get("n_input_tokens") for step in steps])
-    output_tokens = total([step.get("n_output_tokens") for step in steps])
-    if input_tokens is None or output_tokens is None:
-        return None
+def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage:
+    """What Harbor says that an agent used in all its steps. It does not know every number for each agent."""
+    costs: list[Any] = [step.get("cost_usd") for step in steps]
     return Usage(
-        input_tokens,
-        output_tokens,
-        cost_usd=total([_cost(step) for step in steps]),
-        is_estimate=True,  # Harbor looks up what the company that made the model asks.
+        sum(step.get("n_input_tokens") or 0 for step in steps),
+        sum(step.get("n_output_tokens") or 0 for step in steps),
+        cost_usd=sum(costs) if costs and None not in costs else None,
+        is_estimate=True,  # Mostly from a list of prices.
         cache_read_tokens=sum(step.get("n_cache_tokens") or 0 for step in steps),
         is_sum=True,
     )
@@ -539,22 +541,15 @@ def _judges_in(file: Path) -> Sequence[tuple[str, Usage]]:
 
 def _judge_usage(spent: Any) -> Usage:
     def number(name: str) -> Any:
-        told = spent.get(name) if isinstance(spent, dict) else 0
-        return told if type(told) in (int, float) and 0 <= told < 1e12 else 0
+        told: Any = spent.get(name) if isinstance(spent, dict) else None
+        return told if type(told) in (int, float) and 0 <= told < 1e12 else None
 
     return Usage(
-        number("input_tokens"),
-        number("output_tokens"),
-        cost_usd=number("cost_usd") or None,  # It says 0 for a model without a price.
-        is_estimate=True,  # Mostly it looks up what the company that made the model asks.
-        cache_read_tokens=number("cache_read_input_tokens"),
-        cache_write_tokens=number("cache_creation_input_tokens"),
+        number("input_tokens") or 0,
+        number("output_tokens") or 0,
+        cost_usd=number("cost_usd"),
+        is_estimate=True,  # Mostly from a list of prices.
+        cache_read_tokens=number("cache_read_input_tokens") or 0,
+        cache_write_tokens=number("cache_creation_input_tokens") or 0,
         is_sum=True,
     )
-
-
-def _cost(step: Mapping[str, Any]) -> float | None:
-    # Some agents, such as mini-swe-agent, report 0 when they do not know the model's price.
-    used_tokens = step["n_input_tokens"] or step["n_output_tokens"]
-    cost = step.get("cost_usd")
-    return None if cost == 0 and used_tokens else cost

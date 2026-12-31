@@ -67,7 +67,7 @@ A service that costs money says how much in one line, and minicomb adds that to 
 job.spent(Usage(cost_usd=0.02))
 ```
 
-`Usage` comes from `minicomb.protocols`. Set `is_estimate=True` if the number is not what you are charged, and the run shows it with a `≈`. For what an agent or another model spent, say `of` which one. If you know only the tokens, minicomb [estimates the cost](../setup/providers/README.md#what-it-costs). [`job.spent`](../api/pipelines.md#jobspent) has every rule.
+`Usage` comes from `minicomb.protocols`. Set `is_estimate=True` if the number is not what you are charged, and the run shows it with a `≈`. For what an agent or another model spent, say `of` which one. If you leave out `cost_usd`, the cost is unknown. [`job.spent`](../api/pipelines.md#jobspent) has every rule.
 
 ## A service that runs an agent
 

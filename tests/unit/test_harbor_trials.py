@@ -36,9 +36,9 @@ def accept():
     (folder / "job.log").touch()
     (folder / "config.json").touch()
 
-def write_trials(result, retries=0, only=None):
+def write_trials(result, only=None, **total):
     accept()
-    stats = {"n_retries": retries, "n_completed_trials": job["n_samples"]}
+    stats = {"n_completed_trials": job["n_samples"], **total}
     (folder / "result.json").write_text(json.dumps({"stats": stats}))
     for n in range(only or job["n_samples"]):
         trial = folder / f"task__{n}"
@@ -381,18 +381,18 @@ def test_a_place_that_harbor_cannot_use_is_known_before_a_trial(tmp_path, monkey
     [
         (SPENT, None, told(500, 90, 0.5)),
         (spent(500, 90, None), None, told(500, 90, None)),
-        (spent(500, 90, 0), None, told(500, 90, None)),
-        (spent(0, 0, 0), None, told(0, 0, 0)),
-        (spent(None, None, None), None, None),
+        (spent(500, 90, 0), None, told(500, 90, 0)),
+        (spent(None, None, 0.5), None, told(0, 0, 0.5)),
+        (spent(None, None, None), None, told(0, 0, None)),
         (None, [spent(500, 90, 0.5, cached=400), spent(20, 10, 0.25)], told(520, 100, 0.75, cached=400)),
         (None, [SPENT, spent(20, 10, None)], told(520, 100, None)),
-        (None, [SPENT, spent(None, None, None)], None),
+        (None, [SPENT, spent(None, None, None)], told(500, 90, None)),
     ],
     ids=[
         "all",
         "no cost",
-        "a price that the solver does not know",
-        "no tokens",
+        "a cost of zero",
+        "only a cost",
         "nothing",
         "steps",
         "steps, one without a cost",
@@ -421,8 +421,11 @@ for trial in folder.glob("task__*"):
     [broken, _] = await run(f"{script}    file.write_text({details[:-1]!r})")
     [linked, _] = await run(f"{script}    file.symlink_to({str(tmp_path / 'own.json')!r})")
 
-    gpt = "openai/gpt", Usage(900, 30, 0.5, is_estimate=True, cache_read_tokens=800, is_sum=True)
-    others = [(model, Usage(tokens, is_estimate=True, is_sum=True)) for model, tokens in (("jev", 9), ("", 0))]
+    gpt = "openai/gpt", Usage(900, 30, 0.5, is_estimate=True, is_sum=True, cache_read_tokens=800)
+    others = [
+        ("jev", Usage(9, cost_usd=0.0, is_estimate=True, is_sum=True)),
+        ("", Usage(is_estimate=True, is_sum=True)),
+    ]
     assert trial.judged == (gpt, gpt, *others)
     assert broken.judged == linked.judged == (), "nothing from outside the trial"
 
@@ -448,11 +451,26 @@ while not Path({str(heard)!r}).exists() and time.time() < give_up:
     assert told in ([1], [1, 2]), "both trials can end just before Harbor does"
 
 
-async def test_what_repeated_trials_spent_is_unknown(run):
-    # Harbor deletes a trial before it repeats it.
-    trials = await run(result({"reward": 1}).removesuffix(")") + ", retries=1)")
+@pytest.mark.parametrize(
+    ("cost", "total", "counted"),
+    [
+        (0.5, 1.75, [(1700, 1.75)]),
+        (None, 1.75, [(1700, 1.75), None]),
+        (0.5, None, [(500, 0.5)] * 2),
+        (None, None, [(1700, None)]),
+    ],
+)
+async def test_the_total_of_harbor_counts_and_not_what_is_left_of_it(run, tmp_path, cost, total, counted):
+    # Harbor deletes a trial before it repeats it, and only the total of the job still has its cost.
+    script = (
+        result({"reward": 1}, agent=spent(500, 90, cost)).removesuffix(")")
+        + f", n_input_tokens=1700, cost_usd={total})"
+    )
+    trials = await run(script)
 
-    assert [(trial.reward, trial.usage) for trial in trials] == [(1, None)] * 2
+    told = HarborRunner().spent(tmp_path / "out/0", trials)
+    assert [usage and (usage.input_tokens, usage.cost_usd) for usage in told] == counted
+    assert [trial.usage and trial.usage.cost_usd for trial in trials] == [cost, cost], "each has its own"
 
 
 @pytest.mark.parametrize(

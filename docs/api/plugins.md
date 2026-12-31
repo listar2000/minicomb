@@ -488,7 +488,7 @@ What a reply, a completion or a trial spent.
 
 - `usage.input_tokens: int`
 - `usage.output_tokens: int`
-- `usage.cost_usd: float | None`: None when nobody says what it cost, also when only a part of the cost is known. Minicomb then works it out from the tokens and public prices, if there is one for the model.
+- `usage.cost_usd: float | None`: None when nobody says what it cost, also when only a part of the cost is known. For an agent, LLM or decider that it runs itself, minicomb then works it out from the tokens and the public price, if there is one.
 - `usage.is_estimate: bool`: Whether `cost_usd` may differ from what the service asks, because it comes from someone else's list of prices.
 - `usage.cache_read_tokens: int`: How many of the `input_tokens` the service still knew from an earlier request. They cost much less.
 - `usage.cache_write_tokens: int`: How many of the `input_tokens` it stored for a later request. For some models they cost more.

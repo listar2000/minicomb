@@ -78,10 +78,10 @@ class Job:
 
     def spent(self, *usages: Usage | None, of: AgentSettings | str = "") -> None:
         """Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. Minicomb adds it to the cost of the
-        run as it is. None means that nobody knows.
+        run as it is. Without a `cost_usd`, or with None, the cost is unknown, and minicomb does not estimate it.
 
-        `of` is the agent that spent it since one `model`, or the ID of another model. If the service knows only the
-        tokens, minicomb estimates what they cost with that model. A `model` without a `spent` has an unknown cost."""
+        `of` is the agent that spent it since one `model`, or the ID of another model. A `model` without a `spent` has
+        an unknown cost."""
         if not isinstance(of, str):
             del self._owed[-1:]
         for usage in usages:

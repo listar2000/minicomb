@@ -465,6 +465,9 @@ class FakeTrialRunner:
         forget()  # An interrupted start may have left some. This one repeats them.
         return await asyncio.gather(*(self._trial(task, solver, endpoint, out) for _ in range(times)))
 
+    def spent(self, out: Path, trials: Sequence[Trial]) -> Sequence[Usage | None]:
+        return [trial.usage for trial in trials]
+
     async def _trial(self, task: Path, solver: AgentSettings | None, endpoint: Endpoint | None, out: Path) -> Trial:
         number = len(self._world.trial_runs) + 1
         folder = out / f"fake-{number}"

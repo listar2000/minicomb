@@ -1,0 +1,1 @@
+The cost of a [service](/docs/write/services.md#what-it-costs) is only what the service says, and that of a solver or a judge in Harbor [what Harbor says](/docs/write/harbor.md#cost). Without a number from them, the cost is unknown, and minicomb no longer estimates it from the tokens.
