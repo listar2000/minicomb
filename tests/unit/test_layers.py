@@ -392,15 +392,15 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
     right, _ = await work(None)
     steps = Counter[int]()
 
-    async def every_fourth(first: int) -> None:
-        for step in itertools.count(first, 4):
+    async def every_eighth(first: int) -> None:
+        for step in itertools.count(first, 8):
             seen, had_it = await work(step)
             assert seen == right, f"step {step} of the operations {had_it}"
             if not had_it:
                 return
             steps.update(had_it)
 
-    await asyncio.gather(*map(every_fourth, (1, 3) if at_steps == "odd" else (2, 4)))
+    await asyncio.gather(*map(every_eighth, range(1 if at_steps == "odd" else 2, 9, 2)))
     assert all(steps[number] >= 2 for number in operations), f"this tests too little: {steps}"
     await history.close()
 
