@@ -87,7 +87,7 @@ Behind Vercel AI Gateway and OpenRouter, several companies may run the same mode
 
 For this, each request of an agent or an LLM says in a header to which session it belongs. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
 
-Most models cache by themselves. Claude models cache only what a request marks. Pi marks it with the built-in providers, and Claude Code always does. An LLM does not, because most of its sessions are a single question, and marking costs more. If yours are long, turn it on in the LLM's `options`: `{ caching = "auto" }` with Vercel AI Gateway, and `{ cache_control = { type = "ephemeral" } }` with OpenRouter.
+Most models cache by themselves. Claude models cache only what a request marks. Pi marks it with the built-in providers, and Claude Code always does. An LLM does not, because most of its sessions are a single question, and marking costs more. If yours are long, turn it on in the LLM's `options`, in the way of [Vercel AI Gateway](vercel.md#a-cache-for-claude-models) or [OpenRouter](openrouter.md#a-cache-for-claude-models).
 
 ## When a provider stops answering
 
