@@ -30,10 +30,10 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). From this folder:
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
 
 ```sh
-uv tool install "minicomb[sail] @ git+https://github.com/listar2000/minicomb"
+uv tool install "../..[sail]"
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
 minicomb run pipeline.py:mine_thread -i inputs.json
 minicomb show
@@ -49,7 +49,7 @@ Ours. The threads are from [Server Fault](https://serverfault.com).
 ## Good to know
 
 - **A rebuilt problem is not a task yet.** It still needs an instruction and tests, as in [Terminal tasks](../terminal-tasks/README.md).
-- **Run the scripts only on a machine that you can throw away.** An agent wrote them, and they change it as root.
+- **Run the scripts only on a machine that you can throw away.** An agent wrote them. They run as root, and even `check.sh` can change the machine little by little.
 - **The decider can be wrong.** [We compared it](NOTES.md#the-decider-beside-an-llm) with an LLM on 100 threads. It dropped one of the ten that the LLM would keep.
 - **Do not collect posts from the site itself.** Its rules forbid that. We use [a public dump](NOTES.md#where-the-threads-come-from).
 - **What comes out is under [CC BY-SA](LICENSE-threads.md),** like the threads, and has to name their authors. Each `thread.md` does.
