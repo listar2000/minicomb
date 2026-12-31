@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from minicomb.cli import main
-from tests.live.needs import MODAL_KEYS, SERVICES, Service, needs
+from tests.live.needs import MODAL_KEYS, OPENROUTER, SERVICES, Service, needs
 from tests.support.world import last_run, write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900), needs(*MODAL_KEYS)]
@@ -63,7 +63,8 @@ model = "{service.provider.name}:{service.model}"
     assert state.items[bonn].ended["value"]["attempts"] >= 2
     assert state.tokens > 0
     assert state.cost_usd > 0, "Pi knows the prices"
-    assert state.spent.some_cost_estimated != service.says_cost, "the editor is no agent, so only the service can tell"
+    # The editor is no agent, so only the service can tell what it cost. At OpenRouter, Pi's price is an estimate.
+    assert state.spent.some_cost_estimated == (not service.says_cost or service is OPENROUTER)
 
     assert main(["resume"]) == 0
     assert last_run().state().tokens == state.tokens, "nothing is done again"

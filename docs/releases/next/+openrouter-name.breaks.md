@@ -1,1 +1,1 @@
-The provider name `openrouter` belongs to the built-in provider. A `[provider.openrouter]` table that has a `url` is refused. Its key is in `OPENROUTER_API_KEY`, unless the table has a `key_env`.
+`openrouter` is the name of a built-in provider. So a `[provider.openrouter]` table with a `url` needs `use = "proxy"`, or [no `url`](/docs/providers/openrouter.md#if-you-had-it-as-a-proxy) to use the built-in one.

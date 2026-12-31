@@ -46,13 +46,16 @@ export default function (pi: ExtensionAPI) {
     const has_price = (context: ExtensionContext) =>
         context.model !== undefined && context.modelRegistry.find(context.model.provider, context.model.id) !== undefined;
 
+    // OpenRouter chooses a company for each request, and they ask different prices. Pi's list has one for each model.
+    const is_estimate = MODEL_PROVIDER === "openrouter";
+
     pi.on("tool_execution_start", tell);
     pi.on("message_end", ({ type, message }, context) => {
         if (message.role !== "assistant") return;
-        tell({ type, message, has_price: has_price(context), may_pass: may_pass(message) });
+        tell({ type, message, has_price: has_price(context), is_estimate, may_pass: may_pass(message) });
     });
     pi.on("session_compact", ({ type, compactionEntry }, context) => {
-        tell({ type, usage: compactionEntry.usage, has_price: has_price(context) });
+        tell({ type, usage: compactionEntry.usage, has_price: has_price(context), is_estimate });
     });
     pi.on("session_compact_failed", ({ type, errorMessage }) => {
         const message = { stopReason: "error", errorMessage } as AssistantMessage;

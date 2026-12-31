@@ -117,15 +117,15 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
             match event:
                 case {"type": "tool_execution_start", "toolName": tool, "args": {**given}}:
                     yield ReplyEvent("tool", f"{tool}: {given.get('command') or given.get('path')}")
-                case {"type": "message_end", "message": reply, "has_price": has_price, "may_pass": may_pass}:
+                case {"type": "message_end", "message": reply, "may_pass": may_pass}:
                     if reply["usage"]["totalTokens"] or reply["stopReason"] not in ("error", "aborted"):
-                        yield ReplyEvent("usage", usage=_usage(reply["usage"], has_price))
+                        yield ReplyEvent("usage", usage=_usage(reply["usage"], event))
                     text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
                     failure = CUT if reply["stopReason"] == "length" else reply.get("errorMessage")
                     if text:
                         yield ReplyEvent("text", text)
-                case {"type": "session_compact", "usage": spent, "has_price": has_price}:
-                    yield ReplyEvent("usage", usage=_usage(spent, has_price))
+                case {"type": "session_compact", "usage": spent}:
+                    yield ReplyEvent("usage", usage=_usage(spent, event))
                 case {"type": "session_compact_failed", "errorMessage": failure, "may_pass": may_pass}:
                     pass
                 case {"type": "agent_settled"}:  # Only now, because Pi may find a way out of a failure.
@@ -135,12 +135,13 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
                         yield ReplyEvent("failed", failure, may_pass=may_pass)
 
 
-def _usage(spent: Mapping[str, Any], has_price: bool) -> Usage:
-    """What Pi says about one request. It shows 0 as the cost when it has no price."""
+def _usage(spent: Mapping[str, Any], event: Mapping[str, Any]) -> Usage:
+    """What Pi says about one request, in the `event` of our extension. It shows 0 as the cost when it has no price."""
     return Usage(
         input_tokens=spent["input"] + spent["cacheRead"] + spent["cacheWrite"],
         output_tokens=spent["output"],
-        cost_usd=spent["cost"]["total"] or None if has_price else None,
+        cost_usd=spent["cost"]["total"] or None if event["has_price"] else None,
+        is_estimate=event["is_estimate"],
         cache_read_tokens=spent["cacheRead"],
         cache_write_tokens=spent["cacheWrite"],
     )

@@ -32,7 +32,7 @@ An LLM and the harness `pi` use OpenAI's chat completions, and `claude-code` use
 
 ### GPT models
 
-From GPT-5.4 on, [OpenAI's own chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. An agent needs tools, so with `pi` it cannot use these models at an address that passes this limit on, such as OpenAI's. CLIProxyAPI translates the requests, and `pi` works there with GPT-6.3 and a `defaultThinkingLevel`. So do the providers [`vercel`](vercel.md) and [`openrouter`](openrouter.md). An LLM uses no tools, so the limit does not concern it.
+From GPT-5.4 on, [OpenAI's own chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. An agent needs tools, so with `pi` it cannot use these models at an address that passes this limit on, such as OpenAI's. CLIProxyAPI translates the requests, and `pi` works there with GPT-6.3 and a `defaultThinkingLevel`. So does the provider [`vercel`](vercel.md). We have not tried it with [`openrouter`](openrouter.md). An LLM uses no tools, so the limit does not concern it.
 
 ## Cost
 
