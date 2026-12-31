@@ -12,7 +12,7 @@ from minicomb.protocols import Sandbox
 
 One running sandbox. Commands in it run as root, whatever user the image names. Its folders are given as absolute paths.
 
-Every method but `stop` raises [`SandboxEnded`](plugins.md#class-sandboxended) when the sandbox has ended, for example after its `lifetime_s`, also when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a plug-in has to look.
+Every method but [`stop`](plugins.md#sandboxstop) raises [`SandboxEnded`](plugins.md#class-sandboxended) when the sandbox has ended, for example after its `lifetime_s`, also when it ends during the call. A platform may then report an ordinary exit code, such as 137, so a plug-in has to look.
 
 - `Sandbox.id: str`: The name that the platform has for it.
 
@@ -205,8 +205,22 @@ A harness only describes its program: how to install it, how to run it for one r
 All sessions of a run use the same object, so it must not remember anything about one of them.
 
 - `Harness.install: str`: A bash script that installs the program in the image. It runs as root, with a network and `curl`, and ends at the first command that fails. It has to install a fixed version, because its result is kept.
-- `Harness.run: str`: A bash script for one reply. It gets the message as its standard input, and starts in [`WORKSPACE`](plugins.md#class-workspace). It has these variables: - `MODEL`, the ID of the model - `MODEL_PROVIDER`, the service that has the model: `vercel` or `bedrock`, which a program may know by itself, or nothing for any other, which has only an address - `MODEL_REGION`, the region of `bedrock`, or nothing - `MODEL_URL`, the address of the service - `MODEL_KEY`, its key, or nothing when it has none - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings - [`MEMORY`](plugins.md#class-memory), a folder that is empty before the first reply and stays until the end of the session They are not exported, so the program and the agent's commands see only what the script passes on. The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. The last reply may have broken off at any point, so the program has to cope with what that left in the folder, such as half a line. To stop a reply, minicomb interrupts the program as Ctrl-C does. The program has ten seconds to save what it did. Then everything that the reply started is killed.
-- `Harness.session: str | None`: Which file in `$MEMORY` tells how the agent worked: what it thought, each tool call and what came back. The path may contain `*`. Each line of the file is a JSON object, in the program's own form. None when there is no such file. Minicomb saves it after each reply, also after one that was stopped, and replaces the keys in it. It finds only a whole key, so the file should not repeat a text in another form.
+- `Harness.run: str`: A bash script for one reply. It gets the message as its standard input, and starts in [`WORKSPACE`](plugins.md#workspace). It has these variables:
+
+  - `MODEL`, the ID of the model
+  - `MODEL_PROVIDER`, the service that has the model: `vercel` or `bedrock`, which a program may know by itself, or nothing for any other, which has only an address
+  - `MODEL_REGION`, the region of `bedrock`, or nothing
+  - `MODEL_URL`, the address of the service
+  - `MODEL_KEY`, its key, or nothing when it has none
+  - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
+  - [`MEMORY`](plugins.md#memory), a folder that is empty before the first reply and stays until the end of the session
+
+  They are not exported, so the program and the agent's commands see only what the script passes on.
+
+  The session has to go on where the last reply ended, so whatever that takes belongs in `$MEMORY`. The last reply may have broken off at any point, so the program has to cope with what that left in the folder, such as half a line. To stop a reply, minicomb interrupts the program as Ctrl-C does. The program has ten seconds to save what it did. Then everything that the reply started is killed.
+- `Harness.session: str | None`: Which file in `$MEMORY` tells how the agent worked: what it thought, each tool call and what came back. The path may contain `*`. Each line of the file is a JSON object, in the program's own form. None when there is no such file.
+
+  Minicomb saves it after each reply, also after one that was stopped, and replaces the keys in it. It finds only a whole key, so the file should not repeat a text in another form.
 
 ### Harness.read
 
@@ -218,7 +232,7 @@ Turn what `run` prints into events, usually as an async generator. `output` give
 
 When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the program printed as standard error.
 
-## class MEMORY
+## MEMORY
 
 ```python
 from minicomb.protocols import MEMORY
@@ -226,7 +240,7 @@ from minicomb.protocols import MEMORY
 
 Where an agent's sandbox holds what the harness has to know in the next reply of the session.
 
-It is a `'/memory'`.
+It is `'/memory'`.
 
 ## class Message
 
@@ -241,7 +255,7 @@ One message of a session.
 - `message.role: Literal['system', 'user', 'assistant']`
 - `message.text: str`
 
-## class READING
+## READING
 
 ```python
 from minicomb.protocols import READING
@@ -249,7 +263,7 @@ from minicomb.protocols import READING
 
 Where an agent's sandbox holds the folders passed as `reading`, one folder for each name.
 
-It is a `'/reading'`.
+It is `'/reading'`.
 
 ## class ReplyEvent
 
@@ -337,7 +351,7 @@ There is no such save of a sandbox any more.
 from minicomb.shell import ShellSandbox
 ```
 
-`exec`, `upload` and `download` of a [`Sandbox`](plugins.md#class-sandbox), for a class that has `run`.
+[`exec`](plugins.md#shellsandboxexec), [`upload`](plugins.md#shellsandboxupload) and [`download`](plugins.md#shellsandboxdownload) of a [`Sandbox`](plugins.md#class-sandbox), for a class that has [`run`](plugins.md#shellsandboxrun).
 
 ### ShellSandbox.run
 
@@ -374,7 +388,7 @@ async def exec(
 ) -> ExecResult: ...
 ```
 
-As [`Sandbox.exec`](plugins.md#sandboxexec), with `run`.
+As [`Sandbox.exec`](plugins.md#sandboxexec), with [`run`](plugins.md#shellsandboxrun).
 
 ### ShellSandbox.upload
 
@@ -382,7 +396,7 @@ As [`Sandbox.exec`](plugins.md#sandboxexec), with `run`.
 async def upload(self, source: Path, target: str) -> None: ...
 ```
 
-As [`Sandbox.upload`](plugins.md#sandboxupload), with `run` and `tar`.
+As [`Sandbox.upload`](plugins.md#sandboxupload), with [`run`](plugins.md#shellsandboxrun) and `tar`.
 
 ### ShellSandbox.download
 
@@ -390,7 +404,7 @@ As [`Sandbox.upload`](plugins.md#sandboxupload), with `run` and `tar`.
 async def download(self, source: str, target: Path) -> None: ...
 ```
 
-As [`Sandbox.download`](plugins.md#sandboxdownload), with `run` and `tar`.
+As [`Sandbox.download`](plugins.md#sandboxdownload), with [`run`](plugins.md#shellsandboxrun) and `tar`.
 
 ## class Usage
 
@@ -418,7 +432,7 @@ What a reply, a completion or a trial spent.
 - `usage.cache_write_tokens: int`: How many of the `input_tokens` it stored for a later request. For some models they cost more.
 - `usage.is_sum: bool`: Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one.
 
-## class WORKSPACE
+## WORKSPACE
 
 ```python
 from minicomb.protocols import WORKSPACE
@@ -426,4 +440,4 @@ from minicomb.protocols import WORKSPACE
 
 Where an agent's sandbox holds the workspace. It is the agent's working folder.
 
-It is a `'/workspace'`.
+It is `'/workspace'`.

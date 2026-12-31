@@ -118,9 +118,9 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`ExecResult(exit_code, stdout, stderr)`](plugins.md#class-execresult) | How a command ended. |
 | [`Harness`](plugins.md#class-harness) | A program that lets a model work inside a sandbox, such as Claude Code. |
 | [`Harness.read(output)`](plugins.md#harnessread) | Turn what `run` prints into events, usually as an async generator. |
-| [`MEMORY`](plugins.md#class-memory) | Where an agent's sandbox holds what the harness has to know in the next reply of the session. |
+| [`MEMORY`](plugins.md#memory) | Where an agent's sandbox holds what the harness has to know in the next reply of the session. |
 | [`Message(role, text)`](plugins.md#class-message) | One message of a session. |
-| [`READING`](plugins.md#class-reading) | Where an agent's sandbox holds the folders passed as `reading`, one folder for each name. |
+| [`READING`](plugins.md#reading) | Where an agent's sandbox holds the folders passed as `reading`, one folder for each name. |
 | [`ReplyEvent(kind, ...)`](plugins.md#class-replyevent) | What happened in an agent's reply. |
 | [`SandboxEnded(text)`](plugins.md#class-sandboxended) | A sandbox has ended. |
 | [`SandboxSpec(...)`](plugins.md#class-sandboxspec) | The sandbox to create. |
@@ -131,4 +131,4 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`ShellSandbox.upload(source, target)`](plugins.md#shellsandboxupload) | As `Sandbox.upload`, with `run` and `tar`. |
 | [`ShellSandbox.download(source, target)`](plugins.md#shellsandboxdownload) | As `Sandbox.download`, with `run` and `tar`. |
 | [`Usage(...)`](plugins.md#class-usage) | What a reply, a completion or a trial spent. |
-| [`WORKSPACE`](plugins.md#class-workspace) | Where an agent's sandbox holds the workspace. |
+| [`WORKSPACE`](plugins.md#workspace) | Where an agent's sandbox holds the workspace. |

@@ -26,7 +26,7 @@ A `str` names something in the workspace or in a version, and a `Path` something
 
 What agents and commands make is on the item's machine. The item's input, and what the pipeline's own code puts into the workspace, is on this computer. A content travels only when the other side needs it. The names and hashes of all files are always here. With Docker, everything is on this computer.
 
-Await every call, except `at`, `fork` and `version`. In a check made with `def`, await none.
+Await every call, except [`at`](pipelines.md#wsat), [`fork`](pipelines.md#wsfork) and [`version`](pipelines.md#wsversion). In a check made with `def`, await none.
 
 ### ws.read
 
@@ -42,7 +42,7 @@ The file as UTF-8 text. Its content comes to this computer if it is not here yet
 await ws.read_bytes(name: str) -> bytes
 ```
 
-The content of the file, which comes here as with `read`. Raise [`FileProblem`](pipelines.md#class-fileproblem) when it is missing.
+The content of the file, which comes here as with [`read`](pipelines.md#wsread). Raise [`FileProblem`](pipelines.md#class-fileproblem) when it is missing.
 
 ### ws.json
 
@@ -50,7 +50,7 @@ The content of the file, which comes here as with `read`. Raise [`FileProblem`](
 await ws.json(name: str) -> Any
 ```
 
-The file as JSON. It comes here as with `read`. Raise [`FileProblem`](pipelines.md#class-fileproblem) when it is missing or does not parse.
+The file as JSON. It comes here as with [`read`](pipelines.md#wsread). Raise [`FileProblem`](pipelines.md#class-fileproblem) when it is missing or does not parse.
 
 ### ws.write
 
@@ -66,7 +66,7 @@ Write a file, making its folders. What it had before is replaced. The content is
 await ws.write_json(name: str, value: Any) -> None
 ```
 
-Write a value as `json` reads it, with `write`. Raise `ValueError` for not-a-number and infinity, which JSON lacks.
+Write a value as [`json`](pipelines.md#wsjson) reads it, with [`write`](pipelines.md#wswrite). Raise `ValueError` for not-a-number and infinity, which JSON lacks.
 
 ### ws.files
 
@@ -94,7 +94,7 @@ Whether there is any such file. A folder with no files in it does not count. No 
 await ws.hashes(*patterns: str) -> dict[str, str]
 ```
 
-The SHA-256 of each file `files` lists. A link has `link `, and then that of where it leads. The hashes are known already, so no file is read.
+The SHA-256 of each file [`files`](pipelines.md#wsfiles) lists. A link has `link `, and then that of where it leads. The hashes are known already, so no file is read.
 
 ### ws.copy
 
@@ -111,7 +111,7 @@ Make `to` equal a file or a folder. What was there is replaced and not merged.
 
 A `str` source is a name in this workspace, or in `of`, which is a version, a fork or another workspace of the same item. No content is read or sent, so this is quick for a large folder too. Only if a service made the version `of`, such as `trials.logs`, are its files on this computer, and are taken as from a `Path`.
 
-A `Path` source is a file or folder on this computer. If it is relative, it starts where minicomb was started, and not at the pipeline's file. Each call reads all of it and keeps the contents on this computer. As with `write`, they go to the item's machine with the next agent or command.
+A `Path` source is a file or folder on this computer. If it is relative, it starts where minicomb was started, and not at the pipeline's file. Each call reads all of it and keeps the contents on this computer. As with [`write`](pipelines.md#wswrite), they go to the item's machine with the next agent or command.
 
 Without `to`, a `Path` gets its last part as its name, and a `str` from `of` keeps its whole name. So `copy(".", of=before)` replaces the whole workspace. A `str` without `of` needs `to`.
 
@@ -298,7 +298,7 @@ agent.session(
 
 Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its edits. So it does after a reply that `reply_timeout_s` stopped, because the agent remembers making them. If you cancel `say` yourself, or if it raises, the edits of that reply are lost.
 
-`sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With `writes=()`, nothing is kept.
+`sees`, `writes` and `reading` are those of [`work`](pipelines.md#agentwork), but a name in `writes` need not exist after a reply. With `writes=()`, nothing is kept.
 
 When a step with a session in it was interrupted, it runs again from its top. [docs/record.md](../record.md) says when the agent can go on in its session then. Your code has to send the same messages, so put no time and no random number in them.
 
@@ -359,7 +359,7 @@ The function takes a workspace and yields one string for each problem. It may re
 
 A [`FileProblem`](pipelines.md#class-fileproblem) it raises is one more problem, and after a [`TransientError`](pipelines.md#class-transienterror) the whole check runs again. Any other error is the check's own fault, so the item fails instead of sending the error to the agent.
 
-A problem names a file as the check does. So to check a subfolder, use `at` on the check and not on its workspace: then each problem begins with the folder, and the agent looks in the right one.
+A problem names a file as the check does. So to check a subfolder, use [`at`](pipelines.md#checkat) on the check and not on its workspace: then each problem begins with the folder, and the agent looks in the right one.
 
 A check works on a private copy. `writes` are patterns for files that it leaves as evidence: those it changed, added or removed are changed in the workspace too, whether or not it passed, so the agent and later checks see them. `sees` are patterns for the only files that the copy has besides those. A saved loop or [`verify`](pipelines.md#verify) is reused when nothing changed that its checks see, so say it for a check in a loop that runs beside others. With `sees`, a check that asks for another file that is there raises an error.
 
@@ -415,11 +415,13 @@ The judge gives each criterion 0 to `points` points, says why, and quotes files 
 
 The judge answers with one JSON object, its verdict:
 
+```python
 {"<criterion>": {"quotes": [{"file": "page.md", "text": "..."}], "why": "...", "points": 2}, ...}
+```
 
 A quote has to appear in the file it names, ignoring all white space, and a criterion with points needs one. A verdict that breaks these rules goes back to the judge up to three times. After that, a wrong quote is ignored if its criterion has a right one, and anything else raises [`MinicombError`](pipelines.md#class-minicomberror): a judge that cannot be trusted is not a problem with the files.
 
-Each judgement uses a new session. An agent finds the files in its working folder, and none of its changes is kept. An LLM gets the files in its message, so they must be text and at most 256 KiB in all. Otherwise the item fails, and the reason names the file that does not fit. `sees` are patterns for the only files that the judge gets, and one that covers nothing is a problem.
+Each judgement uses a new session. An agent finds the files in its working folder, and none of its changes is kept. An LLM gets the files in its message, so they must be text and at most 256 KiB in all. Otherwise the item fails, and the reason names the file that does not fit. [`sees`](pipelines.md#rubricsees) are patterns for the only files that the judge gets, and one that covers nothing is a problem.
 
 ```python
 quality = Rubric(
@@ -557,7 +559,7 @@ What an agent's table says, and the address and key of its model, for a program 
 job.spent(agent: AgentSettings, *usages: Usage | None) -> None
 ```
 
-Add to the cost of the run what an agent spent since one `model`. None means that nobody knows.
+Add to the cost of the run what an agent spent since one [`model`](pipelines.md#jobmodel). None means that nobody knows.
 
 ### job.tell
 
@@ -706,7 +708,7 @@ All problems that the checks found, in order.
 report.as_json() -> dict[str, Any]
 ```
 
-The report as a JSON value: `passed`, and `results` with each check's fields. A result has `out_of` and `reasons` only if a judge gave points, and `note` only if it is not empty.
+The report as a JSON value: [`passed`](pipelines.md#reportpassed), and `results` with each check's fields. A result has `out_of` and `reasons` only if a judge gave points, and `note` only if it is not empty.
 
 ### report.require
 
@@ -726,14 +728,14 @@ Work that a pipeline has done outside its sandboxes, on a copy of some files. Wr
 
 `Service[RenderOptions]` says what `options` in the table `[service.<name>]` has to be: a dataclass, which minicomb checks before a run starts, or `dict[str, Any]` for a program that checks them itself.
 
-Send a copy of `files`, and return what `run` returns. A finished call is reused like any other.
+Send a copy of `files`, and return what [`run`](pipelines.md#servicerun) returns. A finished call is reused like any other.
 
 Nothing reaches the workspace, and the call goes on when the machine of the item is lost.
 
 - `Service.name: str`: What its table in the settings and its folder in the record are called.
 - `Service.keys: Sequence[str]`: The environment variables that it always needs. The settings still have to name them in `pass_env`.
-- `Service.resumes: bool`: Whether `run` goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call wrote, such as finished parts or the ID of a job elsewhere. Otherwise it is always empty, and `run` starts anew.
-- `Service.options: O`: What the settings say. It is there from [`check`](pipelines.md#check) on, and not yet when the pipeline's file is imported.
+- `Service.resumes: bool`: Whether [`run`](pipelines.md#servicerun) goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call wrote, such as finished parts or the ID of a job elsewhere. Otherwise it is always empty, and [`run`](pipelines.md#servicerun) starts anew.
+- `Service.options: O`: What the settings say. It is there from [`check`](pipelines.md#servicecheck) on, and not yet when the pipeline's file is imported.
 - `Service.env: Mapping[str, str]`: The variables that `pass_env` names, with their values. They are there as long as `options`.
 
 ### Service.check
@@ -802,7 +804,7 @@ SettingsError(text: str, /)
 
 The settings, the pipeline reference or the command line is wrong. Raised before any item starts.
 
-Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not exist, a `build` that does not build, and what `[docs/settings.md](../settings.md)` lists.
+Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not exist, a `build` that does not build, and what [docs/settings.md](../settings.md) lists.
 
 ## class Step
 

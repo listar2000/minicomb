@@ -5,6 +5,7 @@ Exit with 1 if a file has changed, so that a commit and CI stop at a page that w
 
 import re
 import sys
+import textwrap
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from minicomb.cli.api_page import LINK, Entry, blocks, reference
 
 FOLDER = Path(__file__).parents[1] / "docs/api"
 FILES = {"Writing a pipeline": "pipelines.md", "Harbor tasks": "harbor.md", "Writing a plug-in": "plugins.md"}
+QUOTES = "'\""
 MADE = "<!-- scripts/api_pages.py makes this page from the docstrings in src/minicomb. Change them, not the page. -->"
 
 
@@ -47,11 +49,9 @@ def main() -> int:
 
 def _title(entry: Entry) -> str:
     """The heading. `class` and `@` keep `Step` and `step` apart, whose links would be the same."""
-    return (
-        f"class {entry.name}"
-        if entry.module and entry.name[0].isupper()
-        else entry.short.partition("(")[0] or entry.name
-    )
+    if entry.module and entry.name[0].isupper() and (entry.call or entry.parts):
+        return f"class {entry.name}"
+    return entry.short.partition("(")[0] or entry.name
 
 
 def _anchor(title: str) -> str:
@@ -83,7 +83,7 @@ def _page(section: str, entries: Iterable[Entry], links: Mapping[str, str]) -> s
         parts += [f"## {_title(entry)}", _code(f"from {entry.module} import {entry.name}\n\n{entry.call}".strip())]
         parts += _text(entry, links)
         if entry.kind and not entry.call and not entry.parts:
-            parts.append(f"It is a `{entry.kind}`.")
+            parts.append(f"It is {'' if entry.kind[0] in QUOTES else 'a '}`{entry.kind}`.")
         values = [part for part in entry.parts if not part.short]
         parts += ["\n".join(_value(part, links) for part in values)] if values else []
         for part in entry.parts:
@@ -93,9 +93,9 @@ def _page(section: str, entries: Iterable[Entry], links: Mapping[str, str]) -> s
 
 
 def _value(part: Entry, links: Mapping[str, str]) -> str:
-    kind = f": {part.kind}" if part.kind else ""
-    text = " ".join(" ".join(each) for each in blocks(part.text) if not isinstance(each, str))
-    return f"- `{part.name}{kind}`" + (f": {_linked(text, part, links)}" if text else "")
+    first, *more = _text(part, links) or [""]
+    line = f"- `{part.name}{f': {part.kind}' if part.kind else ''}`" + (f": {first}" if first else "")
+    return "\n\n".join([line, *(textwrap.indent(block, "  ") for block in more)])
 
 
 def _text(entry: Entry, links: Mapping[str, str]) -> list[str]:
@@ -106,13 +106,16 @@ def _text(entry: Entry, links: Mapping[str, str]) -> list[str]:
 
 
 def _linked(line: str, entry: Entry, links: Mapping[str, str]) -> str:
-    """With links to the guides and to other calls that it names in full."""
-    line = LINK.sub(r"[docs/\1](../\1)", line)
-    return re.sub(
-        r"`([\w.]+)`",
-        lambda name: f"[{name[0]}]({links[name[1]]})" if name[1] in links and name[1] not in entry.names else name[0],
-        line,
-    )
+    """With links to the guides and to the other calls that it names."""
+    line = re.sub(rf"`?{LINK.pattern}`?", r"[docs/\1](../\1)", line)
+
+    def link(name: re.Match[str]) -> str:
+        # In the text of a method, `check` is the one beside it before it is the public name.
+        beside = f"{entry.owner or entry.name}.{name[1]}"
+        place = links.get(beside) or links.get(name[1])
+        return f"[{name[0]}]({place})" if place and place != links.get(entry.name) else name[0]
+
+    return re.sub(r"`([\w.]+)`", link, line)
 
 
 def _code(text: str) -> str:

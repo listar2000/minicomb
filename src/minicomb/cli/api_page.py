@@ -70,13 +70,16 @@ LINK = re.compile(r"\bdocs/([\w/.-]+\.md)\b")
 
 
 def blocks(text: str) -> Iterator[str | list[str]]:
-    """The parts of a docstring: an example as a text, and a paragraph or a list as its items, each in one line."""
+    """The parts of a docstring: code as a text, and a paragraph or a list as its items, each in one line."""
     for n, part in enumerate(re.split(r"^```python\n(.*?)^```$", text, flags=re.MULTILINE | re.DOTALL)):
         if n % 2:
             yield part
         elif part.strip():
-            for block in re.split(r"\n\s*\n", part.strip()):
-                yield [" ".join(each.split()) for each in re.split(r"\n(?=- )", block)]
+            for block in re.split(r"\n\s*\n", part.strip("\n")):
+                if block.startswith("    "):
+                    yield textwrap.dedent(block)
+                else:
+                    yield [" ".join(each.split()) for each in re.split(r"\n(?=- )", block)]
 
 
 def reference() -> dict[str, list[Entry]]:
