@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import posixpath
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from string import Template
 
 from minicomb import Check, Workspace
@@ -67,10 +68,20 @@ async def pack(
 
     Each key of `files` names a place in the task. Copy its file or folder unchanged from the workspace (a string)
     or this computer (a `Path`), without filling in placeholders. A missing source raises `FileProblem`.
+
+    Raise `ValueError` before changing anything if `task` is the workspace itself or a source in `files` is
+    `task` or inside it. Keep those sources outside the task so you can pack it again.
     """
-    before = ws.version
-    await ws.copy(template, task)
+    task = posixpath.normpath(task)
+    if task == ".":
+        raise ValueError('pack would replace the whole workspace. Give the task a subfolder such as "task"')
+    files = files or {}
+    for source in files.values():
+        if isinstance(source, str) and PurePosixPath(posixpath.normpath(source)).is_relative_to(task):
+            raise ValueError(f"pack would remove {source!r}. Keep it outside the task folder {task!r}")
+
     out = ws.at(task)
+    await ws.copy(template, task)
     values = fill or {}
     unused = set(values)
     if await out.exists("instruction.md"):
@@ -90,8 +101,8 @@ async def pack(
         await out.write("task.toml", text)
     _check_unused(f"{template}/instruction.md and {template}/task.toml", unused)
 
-    for name, source in (files or {}).items():
-        await out.copy(source, name, of=before if isinstance(source, str) else None)
+    for name, source in files.items():
+        await out.copy(source, name, of=ws if isinstance(source, str) else None)
 
 
 def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | tuple[Check, ...]]:

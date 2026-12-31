@@ -54,6 +54,20 @@ async def test_pack_fills_only_the_template_and_keeps_the_values_intact(world, t
     await world.in_step(use, {"task/old": "old", "finished": "$name"})
 
 
+@pytest.mark.parametrize(("task", "files"), [(".", {}), ("task", {"solution": "task/draft"})])
+async def test_pack_refuses_to_replace_the_workspace_or_a_source(world, tmp_path, task, files):
+    template = tmp_path / "template"
+    write_files(template, {"instruction.md": "Write a greeting."})
+
+    async def use(ws):
+        before = await ws.hashes()
+        with pytest.raises(ValueError, match="folder"):
+            await pack(ws, template, task, files=files)
+        assert await ws.hashes() == before
+
+    await world.in_step(use, {"task/draft": "echo hello"})
+
+
 @pytest.mark.parametrize(
     ("text", "fill", "problem"),
     [('name = "$name"', {"extra": 1, "name": "one"}, "extra"), ('name = "$name"', {}, "name"), ("name =", {}, ".+")],
