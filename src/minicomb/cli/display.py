@@ -72,7 +72,7 @@ def _draw(
         with lock:
             now = time.time()
             room = height - 2  # Above it is an empty line, and below it the cursor.
-            if history and history.id not in state.items:  # Another command has taken it.
+            if history and history.id not in state.items:  # Not queued yet, or another command has taken it.
                 lines = []
             elif history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
@@ -91,10 +91,11 @@ def _draw(
     def show(event: Event) -> None:
         with lock:
             state.apply(event)
-            if earlier and event.kind == "items_chosen":
-                console.print(*goes_on(state), sep="\n", soft_wrap=True)
+            lines = goes_on(state) if earlier and event.kind == "items_chosen" else []
             for reader in filter(None, (history, stages)):
                 reader.apply(event)
+        if lines:  # Without the lock, because `Live` has its own while it waits for this one.
+            console.print(*lines, sep="\n", soft_wrap=True)
         live.start()
 
     try:

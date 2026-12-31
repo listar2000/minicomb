@@ -280,15 +280,22 @@ def _work(
     run: Callable[..., Awaitable[RunState]], record: Record, item: str | None = None, earlier: Sequence[Event] = ()
 ) -> int:
     """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that."""
+    history = Parts(item, earlier) if item else None
+
+    def tell(event: Event) -> None:
+        if history:
+            history.apply(event)
+        show(event)
+
     try:
         with display(earlier, name=path_here(record.path), item=item) as show:
-            state = _follow(run, show)
+            state = _follow(run, tell)
     except _Stopped:
         _finish(record, item)
         return 1
     # Not from the record, where other commands may have run some of its items again.
-    if item:
-        print_all(*describe_item(record, state, Parts(item, record.events(item))))
+    if history:
+        print_all(*describe_item(record, state, history))
     else:
         print_all(*describe_run(record, "ended", state))
     return _exit_code(state)

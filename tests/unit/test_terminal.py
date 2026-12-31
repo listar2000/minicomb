@@ -5,6 +5,7 @@ import dataclasses
 import io
 import re
 import sys
+import threading
 import time
 import unicodedata
 from typing import Any
@@ -187,6 +188,33 @@ def test_very_many_items_are_summed_up_in_place_of_a_row_for_each():
 def test_a_problem_from_a_rubric_can_be_taken_apart_again(found):
     asks = found.asks.replace('"', "'")  # A double quote would end it early.
     assert Shortfall.read(str(found)) == dataclasses.replace(found, asks=asks)
+
+
+def test_an_item_that_was_not_queued_yet_is_shown_once_it_is():
+    screen = console(terminal=True)
+    with _draw(screen, item="heron") as show:
+        for each in queued("a", "heron", at=0):
+            show(each)
+    assert "heron" in screen.file.getvalue()
+
+
+def test_a_page_that_is_drawn_while_the_run_goes_on_does_not_block_it(monkeypatch):
+    def slowly(state):
+        time.sleep(0.3)  # `Live` draws in that time.
+        return [Text("It goes on.")]
+
+    def follow():
+        with _draw(screen, queued("a", at=0)) as show:
+            show(Event("item_started", 1, "a"))
+            show(Event("items_chosen", 2, data={"items": ["a"]}))
+
+    screen = console(terminal=True)
+    monkeypatch.setattr("minicomb.cli.display.goes_on", slowly)
+    following = threading.Thread(target=follow, daemon=True)
+    following.start()
+    following.join(10)
+    assert not following.is_alive()
+    assert "It goes on." in screen.file.getvalue()
 
 
 def test_errors_that_go_to_a_file_get_there_while_the_display_draws(capsys):

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from minicomb import TransientError
-from minicomb.cli import main
+from minicomb.cli import commands, main
 from minicomb.engine.record import open_record
 from tests.support.world import KEY, KEY_ENV, read_files, write_files
 
@@ -431,6 +431,28 @@ async def pipe(ws):
     assert "\nFailed  1\n" in capsys.readouterr().out
     assert calls() == ["exit-0"]
     assert minicomb("show", "june") == 0, "the record has the last word on the item itself"
+
+
+def test_the_page_of_an_item_after_a_command_has_nothing_of_a_later_one(capsys, monkeypatch):
+    def and_another_command(run, show):
+        state = follow(run, show)
+        assert start("resume", "june", "a").wait(timeout=10) == 1
+        return state
+
+    items("a")
+    fails = pipeline("""
+@step
+async def pipe(ws):
+    raise KeyError("habitat")
+""")
+    assert minicomb("run", fails, "items", "--out", "june") == 1
+    follow = commands._follow
+    monkeypatch.setattr(commands, "_follow", and_another_command)
+    capsys.readouterr()
+    assert minicomb("resume", "june", "a") == 1
+    assert capsys.readouterr().out.count("started again") == 1
+    assert minicomb("show", "june", "a") == 0
+    assert capsys.readouterr().out.count("started again") == 2
 
 
 def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
