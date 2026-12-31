@@ -38,7 +38,10 @@ of the instruction. The task's own solution knows the tests. A test can be wrong
 
 CAUSES = {
     "work": "The solver could have known what was asked, but got it wrong or did not finish.",
-    "task": "The instruction, the environment or the tests are at fault. Even right work would fail.",
+    "task": (
+        "The instruction, the environment or the tests are at fault. "
+        "Work that is right on a fair reading of the instruction would fail too."
+    ),
 }
 
 
