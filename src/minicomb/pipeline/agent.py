@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
+from uuid import uuid4
 
 from jsonschema.validators import validator_for
 
@@ -520,6 +521,7 @@ class _OpenLLM:
 
     def __init__(self, name: str) -> None:
         self.name = name
+        self._id = uuid4().hex
         self._messages: tuple[Message, ...] = ()
 
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
@@ -529,7 +531,7 @@ class _OpenLLM:
         with _shown(mine, message if self._messages else "") as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
-                CompletionRequest(mine.model, messages, schema=schema, options=mine.options),
+                CompletionRequest(mine.model, messages, schema=schema, options=mine.options, session=self._id),
                 on_text=lambda text: shown.add(ReplyEvent("text", text)),
             )
             shown.add(ReplyEvent("usage", usage=ended.usage))

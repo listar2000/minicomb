@@ -27,6 +27,12 @@ options = { provider = { require_parameters = true } }
 
 This one refuses a request that nobody can answer in full. Without it, OpenRouter leaves out what a model does not know, such as the JSON schema that the judge of a [rubric](../pipelines.md#rubrics) needs. For agents, set such rules in your account at OpenRouter.
 
+A session [stays with one company](README.md#one-company-for-each-session), unless your rules have an `order`.
+
+### A cache for Claude models
+
+An LLM with a Claude model reads [nothing from a cache](README.md#one-company-for-each-session) unless its `options` have `cache_control = { type = "ephemeral" }`, as [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching) says. It pays off from the second message of a session on, because the first one costs more.
+
 ## Cost
 
 The cost of an LLM is what OpenRouter took from your account for each request. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.

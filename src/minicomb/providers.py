@@ -48,7 +48,8 @@ _SERVICES = {
         has_others=False,
     ),
 }
-"""To add one, a line here is enough. If the program of a harness knows the service too, its `run` can say so."""
+"""To add one, a line here is enough. If the program of a harness knows the service too, its `run` can say so. If
+several companies run its models, look whether a session stays with one of them, as docs/dev/testing.md says."""
 
 BUILT_IN = tuple(_SERVICES)
 """The aliases that every machine has."""

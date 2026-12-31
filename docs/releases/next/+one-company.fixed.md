@@ -1,0 +1,1 @@
+Each request of an LLM says to which session it belongs, and so does each request of Pi to Vercel AI Gateway. Then the service [keeps the session with one company](/docs/providers/README.md#one-company-for-each-session), which has it in its cache. On OpenRouter, the second message to an LLM mostly went to another company.

@@ -90,6 +90,13 @@ export default function (pi: ExtensionAPI) {
         if (isToolCallEventType("bash", event)) event.input.timeout ??= COMMAND_S;
     });
 
+    // Each request says to which session it belongs. A service with several companies or accounts behind it can then
+    // keep a session on one of them, whose cache has it, and spread the sessions, which often begin in the same way.
+    // Pi itself says it only to OpenRouter.
+    pi.on("before_provider_headers", ({ headers }, context) => {
+        if (MODEL_PROVIDER !== "amazon-bedrock") headers["x-session-id"] ??= context.sessionManager.getSessionId();
+    });
+
     if (MODEL_PROVIDER !== "minicomb") return;
     // Only an address, so Pi has to be told what is there.
     pi.registerProvider("minicomb", {
@@ -109,10 +116,6 @@ export default function (pi: ExtensionAPI) {
                 contextWindow: Number.MAX_SAFE_INTEGER,
                 maxTokens: 1,
                 samplingParams: { max_tokens: undefined, max_completion_tokens: undefined }, // So `maxTokens` is not sent.
-                // Each request says in a header to which session it belongs. A proxy with several accounts can then keep a
-                // session on one of them, whose cache has it, and spread the sessions, which often begin in the same way.
-                // This is the format with one header, and without the `_` in a name that some services refuse.
-                compat: { sendSessionAffinityHeaders: true, sessionAffinityFormat: "openrouter" },
             },
         ],
     });

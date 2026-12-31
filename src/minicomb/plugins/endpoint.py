@@ -120,9 +120,14 @@ class OpenAIEndpoint:
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         client = httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=httpx.Timeout(STALL_S, connect=30))
-        url = f"{self.url}/chat/completions"
+        sending = client.stream(
+            "POST",
+            f"{self.url}/chat/completions",
+            json=_body(request),
+            headers={"x-session-id": request.session} if request.session else {},
+        )
         try:
-            async with asyncio.timeout(ANSWER_S), client, client.stream("POST", url, json=_body(request)) as response:
+            async with asyncio.timeout(ANSWER_S), client, sending as response:
                 if response.is_error or "text/event-stream" not in response.headers.get("Content-Type", ""):
                     raise self._refusal(response, await response.aread())
                 return await self._read(response, on_text)
