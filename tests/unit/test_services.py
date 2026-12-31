@@ -359,8 +359,11 @@ def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tm
     assert "0123456789" not in (item / "events.jsonl").read_text()
 
 
-@pytest.mark.parametrize("is_clean", [True, False])
-async def test_a_result_that_was_returned_before_a_cancellation_is_kept_if_it_is_clean(world, monkeypatch, is_clean):
+@pytest.mark.parametrize(("is_clean", "twice"), [(True, False), (False, False), (False, True)])
+async def test_a_result_that_was_returned_before_a_cancellation_is_kept_if_it_is_clean(
+    world, monkeypatch, is_clean, twice
+):
+    """The second cancellation takes the place of the first one, which had said that cleaning failed."""
     asked, went_on, cleaning, may_end = [], [], threading.Event(), threading.Event()
     clean_files = Secrets.clean_files
 
@@ -379,6 +382,8 @@ async def test_a_result_that_was_returned_before_a_cancellation_is_kept_if_it_is
             asked.append(1)
             if not is_clean and len(asked) == 1:
                 at_end(cancel)  # So that it comes when cleaning has failed already.
+                if twice and (task := asyncio.current_task()):
+                    asyncio.get_running_loop().call_soon(task.cancel)  # And this one while it cleans.
             return len(asked)
 
     async def cancel():
