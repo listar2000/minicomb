@@ -141,7 +141,7 @@ async def test_harden_revises_an_easy_task_then_an_unfair_one(world):
 
     world.agent("solver")
     world.agent("judge", judge)
-    world.trials([1, None, 1, 1, 0, 1, 0])
+    world.trials([1, None, 1, 1, 0, None, 0, 1])
 
     async def revise(ws, reminder, now):
         if now.number == 1:
@@ -191,8 +191,8 @@ async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world
     assert len(world.trial_runs) == 6
 
 
-@pytest.mark.parametrize("keep_first", [True, False])
-async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_first):
+@pytest.mark.parametrize("keep_previous", [True, False])
+async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_previous):
     world.agent("solver")
     world.trials([1, 1, 1, 0, 0, 0])
 
@@ -210,13 +210,10 @@ async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_fir
             trial.folder.name: {"cause": "work", "why": "Wrong sum."} for trial in now.trials.trials if not trial.passed
         }
 
-    def first(now):
-        return now.before.before
-
     async def use(ws):
-        if keep_first:
-            end = await harden(ws, variant, None, judge=judge, otherwise=first)
-            assert end.number == 1 and await end.task.read("choice") == "Variant 1"
+        if keep_previous:
+            end = await harden(ws, variant, None, judge=judge, otherwise=lambda now: now.before)
+            assert end.number == 2 and await end.task.read("choice") == "Variant 2"
         else:
             with pytest.raises(Reject) as caught:
                 await harden(ws, variant, None, judge=judge)
@@ -226,7 +223,7 @@ async def test_only_a_tried_variant_can_come_back_from_the_judge(world, keep_fir
 
     files = {"choice": "Variant 1", "task/instruction.md": "Original"}
     item = await world.in_step(use, files)
-    assert item.files == ({**files, "task/instruction.md": "Variant 1"} if keep_first else files)
+    assert item.files == ({**files, "task/instruction.md": "Variant 2"} if keep_previous else files)
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):

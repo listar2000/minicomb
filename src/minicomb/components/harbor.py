@@ -145,19 +145,20 @@ def what_was_wrong(now: Round) -> str:
     faults = [f"- {name}: {reason['why']}" for name, reason in (now.why or {}).items() if reason["cause"] == "task"]
     if faults:
         return """\
-Work that is right on a fair reading of the instruction could fail these tests. Repair each fault where it lies,
-in the instruction, the environment or the tests. Keep the work as hard as it is.
+In these trials, work that is right on a fair reading of the instruction would fail. Repair each fault where it
+lies, in the instruction, the environment or the tests. Check that a different correct solution would pass too.
+Keep the work as hard as it is.
 
 """ + "\n".join(faults)
     if now.trials.passes:
         return f"""\
 {now.trials.passes} of {now.trials.valid} valid trials passed. That is too easy. Read the successful trials.
-What let the solver through? Remove that shortcut or add a real case that the same approach would miss.
-Make the work itself harder. Keep the instruction clear about every requirement, and put neither the solution
-nor any of these reasons into it."""
+What let the solver through? Take away the shortcut. If a simple approach really does solve the task, find a
+case that matters and that this approach would miss. Make the work itself harder. Keep every requirement clear.
+Keep the solution and any reasons given here out of the instruction."""
     return """\
-No trial passed. Look for where the solver got stuck. Make the work easier by taking out a difficulty or
-giving the solver a better starting point. Keep the instruction as clear as it is."""
+No trial passed. Find where the solver got stuck. Make that part easier, for example by giving the solver
+a better starting point. Keep the instruction as clear as it is."""
 
 
 async def harden(
@@ -191,7 +192,7 @@ async def harden(
         raise ValueError("Set `times` to at least 1 to run a trial")
     if until is hard_but_fair:
         if judge is None:
-            raise ValueError("Give `hard_but_fair` a judge or supply your own `until`")
+            raise ValueError("Set `judge` for `hard_but_fair` or supply your own `until`")
         if times < 2:
             raise ValueError("Set `times` to at least 2 for `hard_but_fair` to see both a pass and a failure")
     if rounds > 1 and revise is None and (judge is None or isinstance(judge, Agent)):
@@ -213,7 +214,7 @@ async def harden(
             break
         if now.is_last:
             if otherwise is None:
-                raise Reject(f"No task passed in {rounds} rounds", problems=remind(now), version=now.task)
+                raise Reject(f"The task needs revision after round {rounds}", problems=remind(now), version=now.task)
             now = otherwise(now)
             break
         if revise is not None:

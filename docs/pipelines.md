@@ -295,7 +295,7 @@ Budget for `times` trials per round, the judge and a revision between rounds. On
 | `solver` | Give an agent or an async function `solver(ws)` that returns `Trials`. It can choose a variant and leave it in the task. |
 | `judge` | Give an agent for `explain`, or an async function `judge(ws, now)` that returns the same kind of answer. It can also revise the task, even when all trials passed. |
 | `revise` | Prepare the next round as above, or pass `None` if the judge revises or there is only one round. |
-| `until` | Replace `hard_but_fair` with a function of the current `Round`, such as `lambda now: now.trials.passes <= 1`. Then you can leave out the judge. |
+| `until` | Replace `hard_but_fair` with a function of the current `Round`, such as `lambda now: now.trials.passes <= 1`. With your own rule you can leave out the judge, or allow more passes when `now.is_last`. |
 | `remind` | Replace `what_was_wrong(now)` with your own message for the author. |
-| `otherwise` | Choose a round from the last one, as in `lambda now: now` to keep the last. Without it, `harden` raises `Reject` if no round passes. |
+| `otherwise` | If no round passes, `harden` raises `Reject`. Give a function that returns the round to keep, such as `lambda now: now` for the last. |
 | `times`, `rounds`, `task` | An agent tries `"task"` four times per round, with up to four replacements, for at most three rounds. |
