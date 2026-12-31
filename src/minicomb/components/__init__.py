@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import posixpath
+import re
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
@@ -11,7 +13,7 @@ from string import Template
 
 from minicomb import Workspace
 
-__all__ = ["pack", "prompts"]
+__all__ = ["name_task", "pack", "prompts"]
 
 
 def prompts(folder: Path) -> Callable[..., str]:
@@ -108,3 +110,16 @@ async def pack(
 
     for name, source in files.items():
         await out.copy(source, name, of=ws if isinstance(source, str) else None)
+
+
+async def name_task(ws: Workspace, title: str, *, task: str = "task") -> str:
+    """Return a folder name for the finished task in `task`.
+
+    Start with `"task"` and the words of the lowercased title (ASCII letters and digits), joined by hyphens.
+    Keep the first 50 characters and drop any trailing hyphen. To tell tasks with the same title apart,
+    append a hyphen and the first eight hex digits of a hash of the file names and contents in `task`.
+    """
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    prefix = "-".join(["task", *words])[:50].rstrip("-")
+    files = json.dumps(await ws.at(task).hashes(), sort_keys=True)
+    return f"{prefix}-{hashlib.sha256(files.encode()).hexdigest()[:8]}"

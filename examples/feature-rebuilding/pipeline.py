@@ -1,8 +1,5 @@
 """Take a working feature out of a codebase, and make building it again a task with hidden tests."""
 
-import hashlib
-import json
-import re
 from asyncio import gather
 from collections import Counter
 from pathlib import Path
@@ -28,7 +25,7 @@ from checks import (
 )
 
 from minicomb import Agent, Reject, Version, json_matches, step
-from minicomb.components import prompts
+from minicomb.components import name_task, prompts
 from minicomb.harbor import Trials, solve
 
 designer, tester, reviewer, cleaner = Agent("designer"), Agent("tester"), Agent("reviewer"), Agent("cleaner")
@@ -58,15 +55,8 @@ async def rebuild_feature(ws) -> dict:
         raise Reject(f"outcome: {measured['passed']} of {measured['trials']} trials passed, and it has to be mixed")
     if unsettled := await look_at_failures(ws, logs):
         raise Reject(f"failures: the statement does not settle what a test asks for: {unsettled[0]}")
-    await ws.copy("task", await folder_name(ws, measured["feature"]))
+    await ws.copy("task", await name_task(ws, measured["feature"]))
     return {key: measured[key] for key in ("feature", "passed", "trials", "reference_lines", "tests")}
-
-
-async def folder_name(ws, title: str) -> str:
-    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
-    words = re.findall(r"[a-z0-9]+", title.lower())
-    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
-    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 FETCH = """\

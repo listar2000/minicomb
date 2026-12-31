@@ -4,8 +4,6 @@ The stages, prompts and numbers are those of the data generator behind Chroma's 
 where we differ.
 """
 
-import hashlib
-import json
 import random
 from asyncio import gather
 
@@ -27,6 +25,7 @@ from tool.filings import ranked
 from tool.try_draft import states
 
 from minicomb import LLM, Agent, Reject, json_matches, step, verify
+from minicomb.components import name_task
 from minicomb.components.harbor import proven
 from minicomb.harbor import solve
 
@@ -65,8 +64,7 @@ async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     rewards = [await tried.logs.json(name) for name in await tried.logs.files("*/verifier/reward.json")]
     measured = {name: round(sum(each[name] for each in rewards) / len(rewards), 2) for name in rewards[0]}
     # A solver may see the name of its task, so this one says nothing about the companies.
-    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
-    await ws.copy("task", f"task-filings-{hashlib.sha256(files.encode()).hexdigest()[:8]}")
+    await ws.copy("task", await name_task(ws, "filings"))
     await ws.write_json("research.json", found | {"attempts": attempts, "solver": measured})
     return {
         "companies": tickers,

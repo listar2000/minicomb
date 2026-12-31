@@ -1,8 +1,6 @@
 """Turn a real document and an occupation into a piece of office work, as a Harbor task that a rubric grades."""
 
-import hashlib
 import json
-import re
 from asyncio import gather
 from pathlib import Path
 
@@ -22,7 +20,7 @@ from checks import (
 from judges import DEFECTS, defects, no_gaps, purpose, quality
 
 from minicomb import LLM, Agent, Reject, SettingsError, Workspace, json_matches, step, verify
-from minicomb.components import pack, prompts
+from minicomb.components import name_task, pack, prompts
 from minicomb.components.harbor import proven
 from minicomb.harbor import solve
 
@@ -68,17 +66,10 @@ async def office_work(
     solved = await try_out(ws, tries=tries, oracle_tries=oracle_tries)
 
     await ws.remove("task-*/")  # The input may have brought some, and they would be delivered too.
-    await ws.copy("task", await folder_name(ws, item["occupation"]["title"]))
+    await ws.copy("task", await name_task(ws, item["occupation"]["title"]))
     report = {"filter": filtered, "attacks": attacks, **solved}
     await ws.write_json("report.json", report)
     return {"deliverables": (await ws.json(RUBRIC))["deliverables"], "pass_rate": solved["pass_rate"]}
-
-
-async def folder_name(ws: Workspace, title: str) -> str:
-    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
-    words = re.findall(r"[a-z0-9]+", title.lower())
-    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
-    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 async def lay_out(ws: Workspace, seed: str, grader: dict[str, str]) -> None:

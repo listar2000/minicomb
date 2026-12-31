@@ -1,17 +1,14 @@
 """Turn the description of a business app into a working copy of it, and into tasks for somebody who operates it."""
 
 import asyncio
-import hashlib
-import json
 import random
-import re
 from datetime import date
 from pathlib import Path
 
 from checks import fits_the_database, loads, packaged, scripts_run, serves_its_interface, verifier_runs
 
 from minicomb import Agent, Reject, json_matches, step
-from minicomb.components import prompts
+from minicomb.components import name_task, prompts
 from minicomb.components.harbor import proven
 from minicomb.harbor import solve
 
@@ -135,7 +132,7 @@ async def make_task(ws, name: str, request: dict, trials: int) -> dict:
         attempts=1,
         check_first=True,
     )
-    folder, settings = await folder_name(ws, name), await ws.read("task/task.toml")
+    folder, settings = await name_task(ws, name), await ws.read("task/task.toml")
     await ws.write("task/task.toml", settings.replace(f"business-apps/{name}", f"business-apps/{folder}"))
     tried = await solve(ws.at("task"), solver, times=trials, allow_fewer=True)
     return {
@@ -144,13 +141,6 @@ async def make_task(ws, name: str, request: dict, trials: int) -> dict:
         "solver_passed": tried.passes,
         "solver_trials": tried.valid,
     }
-
-
-async def folder_name(ws, title: str) -> str:
-    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
-    words = re.findall(r"[a-z0-9]+", title.lower())
-    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
-    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 def answer_wanted(report: dict | None) -> list[str]:
