@@ -1,6 +1,6 @@
 # The history of an item
 
-How the files of an item work underneath. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or `engine/layers.py`.
+How the files of an item work underneath. Read it before you touch `workspace.py`, `engine/files/line.py`, `engine/files/home.py` or `engine/files/layers.py`.
 
 An item is one folder with a history. Every call works in a private view of that folder, and what it did becomes a commit. Nothing that failed ever reaches the folder, so nothing has to be cleaned up.
 

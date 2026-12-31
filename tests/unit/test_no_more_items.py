@@ -7,7 +7,7 @@ import pytest
 from minicomb import LLM, MinicombError, step
 from minicomb.cli import main
 from minicomb.cli.display import display
-from minicomb.engine.record import ItemWriter, Record
+from minicomb.engine.record.record import ItemWriter, Record
 
 ITEMS = {name: {} for name in ("adder", "bee", "crab", "dove", "eel")}
 USED_UP = "HTTP 429, come back in {}:00:00: the plan is used up"

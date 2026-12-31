@@ -6,7 +6,7 @@ import re
 from rich.console import Console
 
 from minicomb.cli.run_page import live_page
-from minicomb.engine.events import ItemState, RunState
+from minicomb.engine.record.events import ItemState, RunState
 
 START = 1_000_000.0
 

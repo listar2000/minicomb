@@ -15,13 +15,13 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
-from minicomb.engine.history import View, ViewSpec
-from minicomb.engine.home import History
-from minicomb.engine.inputs import Entry
-from minicomb.engine.plugins import setup_of
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.files.history import View, ViewSpec
+from minicomb.engine.files.home import History
+from minicomb.engine.files.trees import new_id
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.run.plugins import setup_of
+from minicomb.engine.run.runner import run_pipeline
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.trees import new_id
 from minicomb.errors import MinicombError, TransientError
 from minicomb.pipeline.harness import HarnessSession, TimeIsUp
 from minicomb.plugins.endpoint import OpenAIEndpoint

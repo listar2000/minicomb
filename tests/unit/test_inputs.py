@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from minicomb import SettingsError, step
-from minicomb.engine.inputs import Entry, Needs, input_file, read_entries
-from minicomb.engine.record import Record
-from minicomb.engine.runner import How, resume
+from minicomb.engine.record.inputs import Entry, Needs, input_file, read_entries
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.runner import How, resume
 from tests.support.world import KEY, write_files
 
 ANY = Needs("draw", "optional")

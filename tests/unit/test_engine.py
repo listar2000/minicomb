@@ -18,10 +18,10 @@ from types import SimpleNamespace
 import pytest
 
 from minicomb import Agent, Reject, TransientError, check, step, verify
-from minicomb.engine.context import emit, plugin, retrying
-from minicomb.engine.inputs import Entry
-from minicomb.engine.record import ItemWriter, Record, new_run, write_input_file
-from minicomb.engine.runner import How, resume, run_pipeline
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.record import ItemWriter, Record, new_run, write_input_file
+from minicomb.engine.run.context import emit, plugin, retrying
+from minicomb.engine.run.runner import How, resume, run_pipeline
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
@@ -486,7 +486,7 @@ async def test_a_folder_with_the_records_in_it_is_an_input_without_their_runs(wo
 def test_starts_at_the_same_time_share_no_name_and_only_a_killed_one_is_cleaned_up(tmp_path, monkeypatch):
     names = iter(["calm-red-owl", "calm-red-newt", "calm-red-owl", "calm-red-newt", "big-red-owl", "big-red-newt"])
     start = ".minicomb-start-"
-    monkeypatch.setattr("minicomb.engine.names.draw", lambda: next(names))
+    monkeypatch.setattr("minicomb.engine.record.names.draw", lambda: next(names))
     runs = tmp_path / "runs"
     write_files(
         runs,
@@ -531,7 +531,7 @@ async def test_a_full_disk_is_no_reason_to_delete_the_history(world, monkeypatch
     async def pipeline(ws):
         pass
 
-    monkeypatch.setattr("minicomb.engine.item.History", is_full)
+    monkeypatch.setattr("minicomb.engine.run.item.History", is_full)
     item = await world.run_one(pipeline)
     assert "No space left on device" in item.reason
     assert "damaged" not in item.reason

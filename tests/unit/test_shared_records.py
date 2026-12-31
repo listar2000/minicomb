@@ -9,14 +9,14 @@ from dataclasses import replace
 
 import pytest
 
-from minicomb import engine, step
+from minicomb import step
 from minicomb.cli import main
 from minicomb.cli.commands import _read
 from minicomb.cli.output import describe_pause
-from minicomb.engine import runner
-from minicomb.engine.events import Event, RunState, fold
-from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_run
-from minicomb.engine.runner import How, resume
+from minicomb.engine.record.events import Event, RunState, fold
+from minicomb.engine.record.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_run
+from minicomb.engine.run import pause, runner
+from minicomb.engine.run.runner import How, resume
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import SettingsError, TransientError
 from tests.support.fakes import FakeSandboxProvider
@@ -232,7 +232,7 @@ async def test_a_pause_while_resume_still_reads_the_settings_is_not_undone(world
     for id, kind, data in [("b", "item_queued", queued("b")[0].data), ("b", "item_stopped", {"how": "paused"})]:
         add_event(world.out, kind, id, **data)
     seen = Record(world.out).state()
-    assert (await engine.pause.pause(world.out, "b")).items["b"].status == "paused"
+    assert (await pause.pause(world.out, "b")).items["b"].status == "paused"
     await world.run(pipeline, items, redo=["pipeline"], seen=seen)
     assert {id: item.status for id, item in world.state.items.items()} == {"a": "done", "b": "paused"}
     assert (world.state.plan.items, world.state.plan.in_use) == (["a", "b"], []), "it is not all done, nor another's"
@@ -244,7 +244,7 @@ def test_what_a_killed_command_left_is_paused_and_its_machines_stop(world, monke
             await asyncio.Event().wait()
 
     monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
-    monkeypatch.setattr(engine.pause, "LIMIT_S", 1)
+    monkeypatch.setattr(pause, "LIMIT_S", 1)
     asyncio.run(world.run_one(pipeline))
     asyncio.run(killed_before_its_end(world))
     machine = {"use": "tests.support.fakes:FakeSandboxProvider", "options": {}}
@@ -316,7 +316,7 @@ async def test_a_pause_tells_what_the_command_that_ran_the_item_did(world, meanw
         meanwhile(other)
         other.close()
 
-    paused = await engine.pause.pause(world.out, "item", on_wait)
+    paused = await pause.pause(world.out, "item", on_wait)
     lines, notes = describe_pause(Record(world.out), paused)
     assert [line.plain for line in lines] == told
     assert len(notes) == 1 and note in notes[0]
@@ -336,7 +336,7 @@ async def test_whoever_stops_waiting_for_a_pause_still_learns_what_became_of_the
     add_event(world.out, "machine_runs", id="left", use="tests.support.fakes:FakeSandboxProvider", options={})
     monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
     other = runs(world, "other")
-    pausing = asyncio.create_task(engine.pause.pause(world.out))
+    pausing = asyncio.create_task(pause.pause(world.out))
     await stopping.wait()
     for _ in range(2):  # Ctrl-C, and once more.
         pausing.cancel()
@@ -360,8 +360,8 @@ async def test_a_pause_that_takes_too_long_says_so_and_still_happens(world, monk
             await may_end.wait()
 
     run = await world.start(pipeline, {"item": {}}, until=begun)
-    monkeypatch.setattr(engine.pause, "LIMIT_S", 1.5)
-    paused = await engine.pause.pause(world.out)
+    monkeypatch.setattr(pause, "LIMIT_S", 1.5)
+    paused = await pause.pause(world.out)
     assert (paused.late, paused.items) == (["item"], {})
     assert "not paused yet: item;" in describe_pause(Record(world.out), paused)[1][0]
 
@@ -393,7 +393,7 @@ async def test_an_item_whose_old_machine_is_stopping_is_paused_and_can_go_on_els
     monkeypatch.setattr(FakeSandboxProvider, "stop", stop)
     first = asyncio.create_task(world.run(pipeline, None, redo=["pipeline"]))
     await asyncio.gather(begun.wait(), stopping.wait())
-    paused = await engine.pause.pause(world.out, "item", lambda count: may_stop.set())
+    paused = await pause.pause(world.out, "item", lambda count: may_stop.set())
     assert (paused.items["item"].status, paused.items["item"].kept.machines, paused.late) == ("paused", {}, [])
 
     reader = Record(world.out).follow("item")
@@ -628,7 +628,7 @@ async def test_a_redo_that_is_killed_before_it_starts_keeps_what_was_asked_for(w
     how = How(pipeline, world.settings, Command("/somewhere", "guide.py:pipeline", changes=("pipeline.amount=1",)))
     with monkeypatch.context() as patch, pytest.raises(asyncio.CancelledError):
         if queued:
-            patch.setattr("minicomb.engine.record.shutil.rmtree", killed)
+            patch.setattr("minicomb.engine.record.record.shutil.rmtree", killed)
         else:
             patch.setattr(ItemWriter, "write", killed)
         await resume(world.out, {"a": how}, redo=["pipeline"])

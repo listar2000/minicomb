@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import TransientError, check, open_sandbox, step, verify
-from minicomb.engine.record import Record
+from minicomb.engine.record.record import Record
 from minicomb.settings import SandboxSettings
 from tests.support.fakes import FakeSandbox
 from tests.support.world import World, write_files

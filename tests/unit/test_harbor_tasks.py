@@ -10,8 +10,8 @@ import pytest
 
 from minicomb import Agent, MinicombError, Reject, SettingsError, TransientError, harbor, step, verify
 from minicomb.components.harbor import explain_failures, harden, proven
-from minicomb.engine.parts import Parts
-from minicomb.engine.record import Record
+from minicomb.engine.record.parts import Parts
+from minicomb.engine.record.record import Record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
 from tests.support.fakes import FakeTrialRunner

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from math import inf
 from typing import Any, Literal
 
-from minicomb.engine.events import Event, Spent, spent_in
+from minicomb.engine.record.events import Event, Spent, spent_in
 
 
 @dataclass

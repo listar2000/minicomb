@@ -12,9 +12,9 @@ from typing import Any, Protocol, overload, runtime_checkable
 
 from jsonschema.validators import validator_for
 
-from minicomb.engine.codec import source_of
-from minicomb.engine.context import emit, emit_commit, inside_check, is_in_check, retrying, saved_call
-from minicomb.engine.line import branch, end, land, missing
+from minicomb.engine.files.line import branch, end, land, missing
+from minicomb.engine.run.codec import source_of
+from minicomb.engine.run.context import emit, emit_commit, inside_check, is_in_check, retrying, saved_call
 from minicomb.errors import FileProblem, MinicombError, Reject, WorkspaceBusy
 from minicomb.patterns import Patterns, below, checked, names_in
 from minicomb.waiting import in_own_thread

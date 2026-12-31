@@ -6,8 +6,8 @@ import os
 import pytest
 
 from minicomb import Agent, MinicombError, Reject, check, step
-from minicomb.engine.export import export
-from minicomb.engine.record import Record
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.export import export
 from tests.support.world import read_files
 
 

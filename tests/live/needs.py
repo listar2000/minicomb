@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.engine.names import when_started
-from minicomb.engine.record import Record
+from minicomb.engine.record.names import when_started
+from minicomb.engine.record.record import Record
 from minicomb.protocols import SandboxProvider
 from minicomb.providers import ProviderSettings
 

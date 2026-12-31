@@ -1,6 +1,6 @@
 """Write pipelines in which AI agents do the work and your checks decide what is good enough."""
 
-from minicomb.engine.step import Step, step
+from minicomb.engine.run.step import Step, step
 from minicomb.errors import FileProblem, MinicombError, Reject, SettingsError, TransientError, WorkspaceBusy
 from minicomb.pipeline.agent import LLM, Agent, Session, Work
 from minicomb.pipeline.checks import Check, CheckResult, Report, check, json_matches, verify

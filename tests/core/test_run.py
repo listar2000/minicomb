@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, Rubric, SettingsError, check, step, verify
-from minicomb.engine.inputs import Entry
-from minicomb.engine.names import find
-from minicomb.engine.record import Record
-from minicomb.engine.runner import How, resume
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.names import find
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.runner import How, resume
 from tests.support.world import KEY, KEY_ENV, read_files, score
 
 

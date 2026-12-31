@@ -7,8 +7,8 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
-from minicomb.engine.inputs import Entry
-from minicomb.engine.runner import check_run
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.run.runner import check_run
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import ReplyEvent

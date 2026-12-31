@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, check, step
-from minicomb.engine.events import Event, Place, RunState, fold
+from minicomb.engine.record.events import Event, Place, RunState, fold
 from minicomb.errors import TransientError
 from tests.support.world import queued
 

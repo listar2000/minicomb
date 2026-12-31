@@ -23,8 +23,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from minicomb.engine.files.trees import CommitId, File, Tree, new_id
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.trees import CommitId, File, Tree, new_id
 from minicomb.folders import files_and_links, link_to, pieces_of
 
 _KEPT_TREES = 4

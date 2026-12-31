@@ -8,11 +8,11 @@ import pytest
 
 import minicomb.harbor  # noqa: F401
 from minicomb import SettingsError, TransientError, step
-from minicomb.engine.inputs import Entry
-from minicomb.engine.names import find
-from minicomb.engine.plugins import Plugins
-from minicomb.engine.preflight import check_agent
-from minicomb.engine.runner import How, check_run, resume, run_pipeline
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.names import find
+from minicomb.engine.run.plugins import Plugins
+from minicomb.engine.run.preflight import check_agent
+from minicomb.engine.run.runner import How, check_run, resume, run_pipeline
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.providers import ProviderSettings

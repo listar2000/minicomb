@@ -14,8 +14,8 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 
-from minicomb.engine.events import ItemState, Spent, Status
-from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.record.events import ItemState, Spent, Status
+from minicomb.engine.record.shortfall import Shortfall
 from minicomb.settings import SOURCE
 
 REPOSITORY = f"https://github.com/listar2000/minicomb/blob/{SOURCE}"

@@ -12,7 +12,7 @@ import pytest
 
 from tests.support.world import write_files
 
-EXAMPLE = Path(__file__).parents[2] / "examples/business-apps"
+EXAMPLE = Path(__file__).parents[3] / "examples/business-apps"
 SCHEMA = """
 CREATE TABLE claims (id INTEGER PRIMARY KEY, status TEXT NOT NULL);
 CREATE TABLE notes (id INTEGER PRIMARY KEY);

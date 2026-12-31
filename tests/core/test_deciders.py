@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from minicomb import Choice, Decider, MinicombError, Score, YesNo, step
-from minicomb.engine.parts import Parts
-from minicomb.engine.record import Record
+from minicomb.engine.record.parts import Parts
+from minicomb.engine.record.record import Record
 from tests.support.world import KEY
 
 QUESTIONS = {

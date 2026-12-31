@@ -35,9 +35,9 @@ from minicomb.cli.text import (
     those_that_stop,
     without_setting_up,
 )
-from minicomb.engine.events import ItemState
-from minicomb.engine.parts import ItemVersion, Part, Reply
-from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.record.events import ItemState
+from minicomb.engine.record.parts import ItemVersion, Part, Reply
+from minicomb.engine.record.shortfall import Shortfall
 from minicomb.protocols import WORKSPACE
 
 type Facts = Sequence[tuple[str, str | Text]]

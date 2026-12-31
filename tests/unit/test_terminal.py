@@ -17,8 +17,8 @@ from rich.text import Text
 from minicomb.cli.display import _draw, display
 from minicomb.cli.run_page import final_page, live_page
 from minicomb.cli.text import last_said
-from minicomb.engine.events import Event, ItemState, RunState
-from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.record.events import Event, ItemState, RunState
+from minicomb.engine.record.shortfall import Shortfall
 from tests.support.world import queued
 
 

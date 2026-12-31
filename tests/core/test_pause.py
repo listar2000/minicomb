@@ -6,9 +6,9 @@ import time
 import pytest
 
 from minicomb import Agent, step
-from minicomb.engine import runner
-from minicomb.engine.pause import pause
-from minicomb.engine.record import Record
+from minicomb.engine.record.record import Record
+from minicomb.engine.run import runner
+from minicomb.engine.run.pause import pause
 
 
 @pytest.fixture(autouse=True)

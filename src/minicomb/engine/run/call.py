@@ -19,10 +19,7 @@ from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
-from minicomb.engine.codec import decode, decode_rejection, encode, encode_rejection, versions_in
-from minicomb.engine.events import Event, EventKind
-from minicomb.engine.kept import SavedCall, SavedReply
-from minicomb.engine.line import (
+from minicomb.engine.files.line import (
     branch,
     check_own,
     claiming,
@@ -34,9 +31,12 @@ from minicomb.engine.line import (
     land_commits,
     version_at,
 )
-from minicomb.engine.plugins import Plugins
-from minicomb.engine.record import ItemWriter, KeptSession, OwnPath, RecordWriter
-from minicomb.engine.trees import CommitId, Committed
+from minicomb.engine.files.trees import CommitId, Committed
+from minicomb.engine.record.events import Event, EventKind
+from minicomb.engine.record.kept import SavedCall, SavedReply
+from minicomb.engine.record.record import ItemWriter, KeptSession, OwnPath, RecordWriter
+from minicomb.engine.run.codec import decode, decode_rejection, encode, encode_rejection, versions_in
+from minicomb.engine.run.plugins import Plugins
 from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns

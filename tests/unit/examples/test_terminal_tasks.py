@@ -13,7 +13,7 @@ import pytest
 from minicomb import Report
 from minicomb.pipeline.checks import CheckResult
 
-EXAMPLE = Path(__file__).parents[2] / "examples" / "terminal-tasks"
+EXAMPLE = Path(__file__).parents[3] / "examples" / "terminal-tasks"
 TESTS = "\n".join(f"def test_{number}():\n    assert True\n" for number in range(5))
 
 

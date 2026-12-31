@@ -13,7 +13,7 @@ import pytest
 
 from minicomb import Agent, MinicombError, TransientError, step
 from minicomb.cli.api_page import reference
-from minicomb.engine.runner import load_pipeline
+from minicomb.engine.run.runner import load_pipeline
 from minicomb.protocols import Completion, CompletionRequest, Message, Usage
 from minicomb.settings import AgentSettings, RunSettings, SandboxSettings, load_plugin, load_settings
 from tests.support.world import score

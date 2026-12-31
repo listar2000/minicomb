@@ -33,12 +33,12 @@ from minicomb.cli.text import (
     typed,
     whole,
 )
-from minicomb.engine.events import ItemState, RunState
-from minicomb.engine.names import to_paste, when_started
-from minicomb.engine.parts import Part, Parts
-from minicomb.engine.pause import Pause
-from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
-from minicomb.engine.stages import Stages
+from minicomb.engine.record.events import ItemState, RunState
+from minicomb.engine.record.names import to_paste, when_started
+from minicomb.engine.record.parts import Part, Parts
+from minicomb.engine.record.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
+from minicomb.engine.record.stages import Stages
+from minicomb.engine.run.pause import Pause
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.settings import SandboxSettings, Settings
 

@@ -16,14 +16,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from minicomb.engine.call import Run, unwrapped
-from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
-from minicomb.engine.inputs import Entry
-from minicomb.engine.item import run_item, stop_left_machines
-from minicomb.engine.names import RUNS, STARTING, to_paste
-from minicomb.engine.plugins import Plugins, key_of
-from minicomb.engine.preflight import check_settings
-from minicomb.engine.record import (
+from minicomb.engine.record.events import Event, ItemState, Plan, RunState, fold
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.names import RUNS, STARTING, to_paste
+from minicomb.engine.record.record import (
     Command,
     Record,
     RecordWriter,
@@ -33,8 +29,12 @@ from minicomb.engine.record import (
     places_in,
     write_input_file,
 )
+from minicomb.engine.run.call import Run, unwrapped
+from minicomb.engine.run.item import run_item, stop_left_machines
+from minicomb.engine.run.plugins import Plugins, key_of
+from minicomb.engine.run.preflight import check_settings
+from minicomb.engine.run.step import Step, needs_of
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.step import Step, needs_of
 from minicomb.errors import SettingsError, instead, nearest
 from minicomb.folders import files_and_links
 from minicomb.settings import DEFAULT, Settings
@@ -242,8 +242,8 @@ async def resume(
 
     Raise `SettingsError` before anything starts when `redo` names something unknown, when other commands have all the
     items that are left, when the items have different keys, and as `run_pipeline` for the settings and for what the
-    pipeline needs. Cancellation pauses each item that runs, as `engine/pause.py` does with one: it saves its history,
-    stops its sandboxes, and tells each of its services to stop.
+    pipeline needs. Cancellation pauses each item that runs, as `engine/run/pause.py` does with one: it saves its
+    history, stops its sandboxes, and tells each of its services to stop.
     """
     state, plan = await in_thread(_plan, out, item, rejected, redo)
     # Those that did not have to run when `hows` were made from `seen` are of another command.

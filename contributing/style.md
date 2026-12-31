@@ -7,7 +7,7 @@ How we write code in minicomb. Most of these rules are there to keep it small.
 - **No special case for one pipeline.** Code in `src/` never mentions or assumes a particular pipeline or model.
 - **Build what is needed now,** in a way that can be extended later. Do not optimise early, and do not build the extension yet.
 - **One way to do each thing.** Before you add a second way, remove the first.
-- **Replace, don't wrap.** When something is wrong, change it, and put no layer around it. Any release may break things, so there are no compatibility paths, aliases or deprecated names. If older records cannot be read any more, raise `FORMAT` in `engine/record.py`. The [release notes](writing.md#release-notes) say what changed.
+- **Replace, don't wrap.** When something is wrong, change it, and put no layer around it. Any release may break things, so there are no compatibility paths, aliases or deprecated names. If older records cannot be read any more, raise `FORMAT` in `engine/record/record.py`. The [release notes](writing.md#release-notes) say what changed.
 - **Delete what a change makes unused,** in that same change: code, tests, docs and settings.
 
 ## Build only what is ours

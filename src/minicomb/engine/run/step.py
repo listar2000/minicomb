@@ -8,10 +8,10 @@ from contextlib import suppress
 from functools import partial, update_wrapper
 from typing import Any, overload
 
-from minicomb.engine.call import current_call
-from minicomb.engine.codec import source_of
-from minicomb.engine.inputs import Needs
-from minicomb.engine.line import missing
+from minicomb.engine.files.line import missing
+from minicomb.engine.record.inputs import Needs
+from minicomb.engine.run.call import current_call
+from minicomb.engine.run.codec import source_of
 from minicomb.errors import FileProblem, Reject
 from minicomb.patterns import Patterns, checked
 from minicomb.workspace import Workspace, all_awaited, awaited

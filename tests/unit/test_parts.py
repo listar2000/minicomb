@@ -14,9 +14,9 @@ from rich.text import Text
 from minicomb import LLM, Agent, CheckResult, Reject, Rubric, TransientError, check, step, verify
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
-from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.parts import Part, Parts
-from minicomb.engine.record import Record
+from minicomb.engine.record.events import Event, ItemState, fold
+from minicomb.engine.record.parts import Part, Parts
+from minicomb.engine.record.record import Record
 from minicomb.harbor import solve
 from tests.support.world import World, queued, score
 

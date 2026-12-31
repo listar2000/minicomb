@@ -21,13 +21,13 @@ import pytest
 import pytest_asyncio
 
 import minicomb
-from minicomb.engine import layers
-from minicomb.engine.history import Bring, ViewSpec, Write
-from minicomb.engine.home import History
-from minicomb.engine.record import Record
+from minicomb.engine.files import layers
+from minicomb.engine.files.history import Bring, ViewSpec, Write
+from minicomb.engine.files.home import History
+from minicomb.engine.files.store import name_of
+from minicomb.engine.files.trees import new_id
+from minicomb.engine.record.record import Record
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.store import name_of
-from minicomb.engine.trees import new_id
 from minicomb.errors import MinicombError, SandboxEnded, TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import fakes, this_machine
@@ -260,7 +260,7 @@ async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
     place = Path(history.views.machine.place)
-    with open(f"{place}.helper/minicomb/engine/on_machine.py", "a") as helper:
+    with open(f"{place}.helper/minicomb/engine/files/on_machine.py", "a") as helper:
         helper.write("\nadd = MC.add\nMC.add = lambda *commit: (add(*commit), time.sleep(1))\n")
     first = await change(history, at, Write("a", b"1"))
     second = await change(history, first, Write("a", b"2"))
@@ -278,7 +278,7 @@ async def test_no_save_has_a_commit_without_the_one_before_it(view):
 async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, monkeypatch, ends):
     """F6. The connection breaks, and the machine goes on with what it was asked."""
     history, sandbox = view.history, (await view.history.views.running()).sandbox
-    with open(f"{sandbox.place}.helper/minicomb/engine/on_machine.py", "a") as helper:
+    with open(f"{sandbox.place}.helper/minicomb/engine/files/on_machine.py", "a") as helper:
         helper.write("\nkeep = MC.keep\nMC.keep = lambda *file: (time.sleep(1), keep(*file))\n")
     execute, first = sandbox.exec, []
 
@@ -357,7 +357,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
     first = await history.begin(tmp_path / "given", new_id())
     place = Path((await history.views.running()).sandbox.place)
     (place / "kill").mkdir()
-    with open(f"{place}.helper/minicomb/engine/on_machine.py", "a") as helper:
+    with open(f"{place}.helper/minicomb/engine/files/on_machine.py", "a") as helper:
         helper.write(KILLED_AT)
 
     async def work(step: int | None) -> tuple[list[Any], list[int]]:

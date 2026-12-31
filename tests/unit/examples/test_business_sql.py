@@ -10,7 +10,7 @@ import pytest
 
 from tests.support.world import write_files
 
-EXAMPLE = Path(__file__).parents[2] / "examples/business-sql"
+EXAMPLE = Path(__file__).parents[3] / "examples/business-sql"
 REQUEST = "Which branches took in the most money, best first?"
 DATABASE = """\
 -- Core Tables

@@ -16,8 +16,8 @@ from itertools import count
 import pytest
 
 from minicomb import LLM, Agent, Reject, Version, check, step, verify
-from minicomb.engine.line import digest
-from minicomb.engine.record import Record
+from minicomb.engine.files.line import digest
+from minicomb.engine.record.record import Record
 from minicomb.errors import WorkspaceBusy
 from minicomb.harbor import solve
 from tests.support.fakes import FakeHarness  # noqa: F401  (a test names it in the settings)
@@ -364,7 +364,7 @@ async def test_equal_calls_keep_their_own_results(world, monkeypatch, case):
         drawn.append(found)
         raise ValueError("a bug that nobody repairs, so the item runs every time")
 
-    monkeypatch.setattr("minicomb.engine.call.digest", slow_digest)
+    monkeypatch.setattr("minicomb.engine.run.call.digest", slow_digest)
     await world.run_one(pipeline)
     await world.run_one(pipeline)
 

@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from minicomb.engine.context import decider_settings, emit, emit_usage, plugin, remember, secrets
+from minicomb.engine.run.context import decider_settings, emit, emit_usage, plugin, remember, secrets
 from minicomb.errors import MinicombError
 from minicomb.protocols import Answer, Choice, DecisionRequest, Message, Question, Score, YesNo
 from minicomb.workspace import awaited

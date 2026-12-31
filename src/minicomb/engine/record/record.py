@@ -24,12 +24,12 @@ from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
 from uuid import uuid4
 
-from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.home import aside
-from minicomb.engine.inputs import STARTED_AT, Entry, input_file, is_name
-from minicomb.engine.kept import Kept
-from minicomb.engine.names import INPUT_FILE, RUNS, STARTING, new_names, to_paste
-from minicomb.engine.parts import ItemVersion, Parts
+from minicomb.engine.files.home import aside
+from minicomb.engine.record.events import Event, ItemState, RunState, fold
+from minicomb.engine.record.inputs import STARTED_AT, Entry, input_file, is_name
+from minicomb.engine.record.kept import Kept
+from minicomb.engine.record.names import INPUT_FILE, RUNS, STARTING, new_names, to_paste
+from minicomb.engine.record.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead
 from minicomb.folders import copy_folder
@@ -152,7 +152,7 @@ class Record:
         return Parts(id, self.events(id)).versions
 
     def history(self, id: str) -> Path:
-        """The folder of an item's history, for `engine/home.py`."""
+        """The folder of an item's history, for `engine/files/home.py`."""
         return self.folder(id) / _HISTORY
 
 

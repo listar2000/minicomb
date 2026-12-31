@@ -61,8 +61,8 @@ Each reply, command or step that changes files makes a new [version](../glossary
 ```python
 from pathlib import Path
 
-from minicomb.engine.export import export
-from minicomb.engine.record import Record
+from minicomb.engine.run.export import export
+from minicomb.engine.record.record import Record
 
 record = Record(Path("records/runs/brave-silver-otter"))
 for version in record.versions("happy-winter-horse"):

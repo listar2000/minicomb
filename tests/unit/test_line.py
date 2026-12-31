@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from minicomb.engine import line
-from minicomb.engine.trees import new_id
+from minicomb.engine.files import line
+from minicomb.engine.files.trees import new_id
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
 from minicomb.workspace import kept_version

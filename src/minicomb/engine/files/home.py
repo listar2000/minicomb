@@ -18,13 +18,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
-from minicomb.engine import trees
-from minicomb.engine.delivery import delivery
-from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
-from minicomb.engine.layers import Layers
+from minicomb.engine.files import trees
+from minicomb.engine.files.delivery import delivery
+from minicomb.engine.files.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
+from minicomb.engine.files.layers import Layers
+from minicomb.engine.files.store import Store, copy_file
+from minicomb.engine.files.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.store import Store, copy_file
-from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns, covers

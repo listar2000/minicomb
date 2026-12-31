@@ -20,7 +20,7 @@ import minicomb.protocols
 from minicomb.cli import commands, main
 from minicomb.cli.output import print_all
 from minicomb.cli.text import in_shell_lines
-from minicomb.engine.names import find
+from minicomb.engine.record.names import find
 from minicomb.errors import SettingsError, told_by
 from tests.support.world import add_event, last_run, name_of, write_files
 

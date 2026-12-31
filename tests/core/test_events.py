@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from minicomb.engine.events import Event, fold
+from minicomb.engine.record.events import Event, fold
 from tests.support.world import queued
 
 

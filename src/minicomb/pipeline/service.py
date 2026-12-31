@@ -16,8 +16,8 @@ from pathlib import Path
 from types import get_original_bases
 from typing import Any, ClassVar, Protocol, Self, get_args, get_origin
 
-from minicomb.engine.codec import decode, encode, sources_of, versions_in
-from minicomb.engine.context import (
+from minicomb.engine.run.codec import decode, encode, sources_of, versions_in
+from minicomb.engine.run.context import (
     agent_settings,
     emit,
     emit_usage,
@@ -32,7 +32,7 @@ from minicomb.engine.context import (
     started,
     uses_service,
 )
-from minicomb.engine.plugins import services
+from minicomb.engine.run.plugins import services
 from minicomb.engine.secrets import is_trace_of, trace_of
 from minicomb.errors import FileProblem, SettingsError, TransientError
 from minicomb.pipeline.agent import Agent

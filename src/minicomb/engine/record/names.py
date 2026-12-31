@@ -14,7 +14,7 @@ from pathlib import Path
 
 import coolname
 
-from minicomb.engine.inputs import STARTED_AT
+from minicomb.engine.record.inputs import STARTED_AT
 from minicomb.errors import SettingsError, closest
 
 RECORDS = Path("records")

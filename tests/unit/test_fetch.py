@@ -12,9 +12,9 @@ import pytest
 
 from minicomb import Agent, MinicombError, step
 from minicomb.cli import main
-from minicomb.engine.fetch import fetch
-from minicomb.engine.layers import Layers
-from minicomb.engine.record import Record
+from minicomb.engine.files.layers import Layers
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.fetch import fetch
 from minicomb.errors import SaveGone
 from tests.support import fakes
 from tests.support.world import add_event, read_files

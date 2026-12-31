@@ -9,8 +9,8 @@ import json
 import pytest
 
 from minicomb import LLM, Agent, Rubric, check, step, verify
-from minicomb.engine.line import digest
-from minicomb.engine.record import Record
+from minicomb.engine.files.line import digest
+from minicomb.engine.record.record import Record
 from minicomb.errors import TransientError
 from minicomb.pipeline import agent
 from tests.support.world import KEY_ENV, score
