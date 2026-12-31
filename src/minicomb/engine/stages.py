@@ -5,14 +5,14 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import combinations
 from math import inf
 from statistics import median
 from typing import NamedTuple
 
-from minicomb.engine.events import Event, ItemState, Spent, Status
+from minicomb.engine.events import Event, ItemState, Spent, Status, covered
 from minicomb.engine.parts import Part, Parts
 
 type Name = tuple[str, str]
@@ -76,15 +76,12 @@ class Stages:
             self.apply(event)
 
     def apply(self, event: Event) -> None:
-        if event.kind == "run_started":
-            self._histories |= {id: Parts(id) for id in event.data["items"] if id not in self._histories}
-        for id in [event.item] if event.item else self._histories:
-            if id in self._histories:
-                self._histories[id].apply(event)
+        if event.item:
+            self._histories.setdefault(event.item, Parts(event.item)).apply(event)
 
     def read(self, items: Mapping[str, ItemState]) -> dict[Name, Stage]:
         """The stages to which any of the `items` has come, each after those from which they come to it."""
-        ways = self._ways()
+        ways = self._ways(items)
         stages = {name: Stage(*name) for name in _in_order(ways.values())}
         for id, way in ways.items():
             for part in way:
@@ -102,17 +99,18 @@ class Stages:
             _place(stages, behind, items[id], way)
         return stages
 
-    def _ways(self) -> dict[str, list[Part]]:
-        """The parts of each item, and a step that has just begun, unless an item before this one did more in it. That
-        is still to come then, and the step itself is no stage. Neither is one whose own code broke in an earlier run of
-        the item."""
+    def _ways(self, items: Collection[str]) -> dict[str, list[Part]]:
+        """The parts of each of these items, and a step that has just begun, unless an item before this one did more in
+        it. That is still to come then, and the step itself is no stage. Neither is one whose own code broke in an
+        earlier run of the item."""
+        histories = {id: history for id, history in self._histories.items() if id in items}
         ways = {
             id: [part for part in parts if part.number or part.outcome == "done" or part.run == parts[-1].run]
-            for id, history in self._histories.items()
+            for id, history in histories.items()
             for parts in [history.parts]
         }
         within = {f"{_name(part)[0]}{'/' if part.number else ''}" for way in ways.values() for part in way}
-        for id, history in self._histories.items():
+        for id, history in histories.items():
             for part in history.begun:
                 if not any(step.startswith(f"{_name(part)[0]}/") for step in within):
                     ways[id].append(part)
@@ -228,9 +226,4 @@ def _place(
 
 def _seconds(parts: Sequence[Part], now: float) -> float:
     """How long any of them ran, because some can run at once."""
-    total = until = 0.0
-    for part in parts:
-        ended = part.ended_at or now
-        total += max(ended - max(until, part.started_at), 0)
-        until = max(until, ended)
-    return total
+    return covered((part.started_at, part.ended_at or now) for part in parts)

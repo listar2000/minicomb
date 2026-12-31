@@ -38,7 +38,7 @@ from typing import Any
 import pytest
 
 from minicomb import step
-from minicomb.engine.events import RunState
+from minicomb.engine.events import Event, RunState
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.step import Step
 from minicomb.protocols import CompletionRequest
@@ -83,8 +83,14 @@ class Outcome:
 
 def add_event(out: Path, kind: str, **data: object) -> None:
     """As a run writes it for the item `item`."""
-    with (out / "events.jsonl").open("a") as events:
+    with (out / "items/item/events.jsonl").open("a") as events:
         events.write(json.dumps({"kind": kind, "at": time.time(), "item": "item", "data": data}) + "\n")
+
+
+def queued(*ids: str, at: float = 0, pipeline: str = "pipe", **data: Any) -> list[Event]:
+    """What a command writes before it runs these items."""
+    data = {"by": "", "pipeline": pipeline, "only": [], "again": [], "redo": [], **data}
+    return [Event("item_queued", at, id, data=data) for id in ids]
 
 
 class World:
@@ -242,6 +248,8 @@ class World:
         outcomes = {}
         for path in sorted(self.out.glob("items/*/item.json")):
             told = json.loads(path.read_text())
+            if "status" not in told:  # It has not ended yet.
+                continue
             fields = {name: told[name] for name in ("status", "reason", "problems", "value")}
             item = path.parent
             files = item / ("output" if told["status"] == "done" else "workspace")

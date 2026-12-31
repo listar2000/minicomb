@@ -18,7 +18,7 @@ from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import item_page, part_page
-from minicomb.cli.run_page import asked_for, final_page, goes_on, no_more
+from minicomb.cli.run_page import asked_for, final_page, goes_on, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
     MARKS,
@@ -172,6 +172,7 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
         lines += [Text(line, "yellow") for line in wrap(why, min(width, READABLE) if height else width)]
     elif phase == "ended" and left:
         lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
+    lines += left_alone(state)
     if phase != "live" and (machines := state.machines):
         lines += map(Text, wrap(_left_behind(machines), min(width, READABLE) if height else width))
     if returned:
@@ -194,16 +195,14 @@ def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
 
 
 def _started(state: RunState, at: float) -> str:
-    """When the last run started, and which models have worked."""
+    """When the run started, and which models have worked."""
     who = {clean(model): f" ({', '.join(map(clean, agents))})" for model, agents in state.models.items()}
     models = [f"{model}{agents if len(who) > 1 else ''}" for model, agents in who.items()]
-    if state.last_run(at):
-        return f"Resumed {when(at)}{'. All runs together used ' if models else ''}{', '.join(models)}"
     return f"Started {when(at)}{' with ' if models else ''}{', '.join(models)}"
 
 
 def count_left(state: RunState) -> int:
-    """How many items still wait that the last run was for."""
+    """How many items still wait that the last command was for."""
     return sum(state.items[id].status == "waiting" for id in asked_for(state))
 
 
@@ -234,7 +233,7 @@ def describe_resumed(record: Record, state: RunState, command: Command) -> list[
 
 
 def _run_again(record: Record, state: RunState, command: Command | None = None) -> list[tuple[str, str]]:
-    """The commands for items that ended and that a run leaves as they are, for `command` or else for the last run."""
+    """The commands for items that ended and that a run leaves as they are, for `command` or else for the last one."""
     ids = {status: [id for id in asked_for(state) if state.items[id].status == status] for status in MARKS}
     offers = []
     if ids["rejected"]:
@@ -243,18 +242,22 @@ def _run_again(record: Record, state: RunState, command: Command | None = None) 
     if changed := [id for id in ids["done"] if id in state.plan.changed]:
         options = ["--redo", state.pipeline, *(option for id in changed for option in only_option(id))]
         does = "Run again what has changed since it was done"
-        offers.append((does, _again(record, *options, command=command)))
+        offers.append((does, _again(record, command or last_command(record, state), *options)))
     return offers
+
+
+def last_command(record: Record, state: RunState) -> Command | None:
+    return record.command(state.last.id) if state.last else None
 
 
 def to_resume(record: Record, state: RunState, *options: str, command: Command | None = None) -> str:
     """The command that goes on with a run, and starts only what the last one was for."""
-    return _again(record, *(option for id in state.only for option in only_option(id)), *options, command=command)
+    only = [option for id in state.only for option in only_option(id)]
+    return _again(record, command or last_command(record, state), *only, *options)
 
 
-def _again(record: Record, *options: str, command: Command | None = None) -> str:
-    """The command that goes on with a run, as `command` or else the last one began it."""
-    command = command or record.command
+def _again(record: Record, command: Command | None, *options: str) -> str:
+    """The `command` that goes on with a run, with more `options`."""
     if command is None:
         return shlex.join(["minicomb", "run", "...", *options])
     if Path(command.folder) == Path.cwd():
@@ -293,7 +296,7 @@ def describe_item(record: Record, phase: Phase, state: RunState, history: Parts)
         offers.append(("Get the files of a version", to_fetch(record, history, history.versions[-1].id)))
     if phase != "live" and item.status in ("rejected", "failed", "waiting"):
         options = ["--again", "rejected"] if item.status == "rejected" else []
-        offers.append(("Try it again", _again(record, *options, *only_option(id))))
+        offers.append(("Try it again", _again(record, record.command(id), *options, *only_option(id))))
     below += [Text(), *offered(offers, width)] if offers else []
 
     page = item_page(item, parts, now, width, versions=history.versions)

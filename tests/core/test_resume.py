@@ -85,7 +85,7 @@ async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     killed = subprocess.run(command, env=environment, timeout=20)
     assert killed.returncode == 7, "the process died while the writer worked"
     assert not open_record(world.out).live
-    with (world.out / "events.jsonl").open("a") as events:
+    with (world.out / "items/item/events.jsonl").open("a") as events:
         events.write('{"kind": "te')  # A crash can also cut the last line short.
 
     world.agent("scout", scout)

@@ -17,8 +17,10 @@ def drawn(state: RunState, *, now: float = START + 60, width: int = 100) -> str:
     return console.file.getvalue()
 
 
-def run_of(*items: ItemState, ended_at: float | None = None) -> RunState:
-    return RunState("field_guide", {item.id: item for item in items}, started_at=START, ended_at=ended_at)
+def run_of(*items: ItemState) -> RunState:
+    for item in items:
+        item.pipeline = "field_guide"
+    return RunState({item.id: item for item in items})
 
 
 def shows_count(text: str, count: int, status: str) -> bool:
@@ -41,7 +43,7 @@ def test_the_run_shows_its_counts_time_tokens_and_cost():
     assert "921" in text
     assert "3.41" in text
 
-    ended = run_of(ItemState("a", "done", started_at=START, ended_at=START + 845), ended_at=START + 845)
+    ended = run_of(ItemState("a", "done", started_at=START, ended_at=START + 845))
     assert "14:05" in drawn(ended, now=START + 9 * 24 * 3600), "the time stops when the run ends"
 
 

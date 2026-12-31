@@ -167,7 +167,7 @@ async def test_cancelling_a_run_stops_every_sandbox_and_ends_the_record(world):
     assert world.open_sandboxes == 0
     record = open_record(world.out)
     assert not record.live
-    assert record.state().ended_at is not None
+    assert record.events()[-1].data == {"how": "stopped"}
 
 
 async def test_the_settings_give_a_pipeline_its_arguments(world):
@@ -330,7 +330,7 @@ async def test_a_record_tells_how_an_item_went(world):
         open_record(world.items)
 
 
-async def test_a_record_in_use_is_live_and_cannot_be_used_twice(world):
+async def test_two_commands_work_in_one_record_and_never_on_the_same_item(world):
     working, go_on = asyncio.Event(), asyncio.Event()
 
     @step
@@ -338,20 +338,26 @@ async def test_a_record_in_use_is_live_and_cannot_be_used_twice(world):
         await Agent("writer").work(ws, "Write.")
 
     async def writer(reply):
-        working.set()
-        await go_on.wait()
+        if not working.is_set():
+            working.set()
+            await go_on.wait()
 
     world.agent("writer", writer)
-    run = await world.start(pipeline, {"item": {}}, until=working)
+    world.limits["at_once"] = 1
+    run = await world.start(pipeline, {"a": {}, "b": {}, "c": {}}, until=working)
 
     assert open_record(world.out).live
-    with pytest.raises(SettingsError):
-        await run_pipeline(pipeline, world.items, world.out, world.settings)
+    second = await run_pipeline(pipeline, world.items, world.out, world.settings)
+    assert second.items["c"].status == "done", "it waited for the first command"
+    assert "a" not in second.items
+    with pytest.raises(SettingsError, match="in use"):
+        await run_pipeline(pipeline, world.items, world.out, world.settings, only=["a"])
     go_on.set()
 
-    assert (await run)["item"].status == "done"
+    assert {id: item.status for id, item in (await run).items()} == {"a": "done", "b": "done", "c": "done"}
+    assert "c" not in world.state.items
     assert not open_record(world.out).live
-    assert len(world.replies("writer")) == 1
+    assert len(world.replies("writer")) == 3
 
 
 async def test_a_run_that_makes_no_sense_is_refused_before_anything_starts(world):

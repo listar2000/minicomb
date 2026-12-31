@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from minicomb.engine.kept import Kept, Machine
@@ -11,7 +11,8 @@ from minicomb.engine.kept import Kept, Machine
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "run_started",  # pipeline: str, only, again and redo: list[str], as given, and items and changed: see `Plan`
+    "item_queued",  # by: str, an ID of the command that is going to run it, pipeline: str, and only, again and redo:
+    # list[str], as given
     "item_started",  # it comes again when the item starts again after `machine_lost`
     "machine_runs",  # id: str, of a sandbox, use: str and options, of its provider
     "machine_stopped",  # id: str
@@ -48,9 +49,13 @@ type EventKind = Literal[
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
     "item_ended",  # status: Status, reason: str | None, problems: list[str], value, as `readable` gives it, and input:
     # str | None, a hash of the folder that it started from
+    "item_stopping",  # it is cancelled from here on, so what follows says how its steps end and not where it was
+    "item_stopped",  # how: "stopped", or "died" if its process did; then it is as old as what happened last. It ends a
+    # start that has no `item_ended`
+    # What a command tells only to its own screen. No record has these, and they name no item in `Event.item`:
+    "items_chosen",  # the fields of `Plan`
+    "item_left",  # id: str, of an item that was chosen, and that another command has taken since then
     "no_more_items",  # error: str, why several items in a row failed, so no more start
-    "run_stopping",  # the items are cancelled from here on, so what follows says how they end and not where they were
-    "run_ended",
 ]
 """The outcome of a reply or a stopped call is "done", "rejected", "failed", or "stopped" when it was cancelled. The
 error says what was wrong, or is None."""
@@ -83,7 +88,7 @@ type _Reply = tuple[str | None, str | None, int | None]
 
 @dataclass(frozen=True)
 class Plan:
-    """What a run does with the items that it was asked for."""
+    """What a command does with the items that it was asked for."""
 
     items: list[str] = field(default_factory=list)
     """The IDs of those that it runs."""
@@ -91,11 +96,15 @@ class Plan:
     """Those that ended before and stay as they are, although their folder has changed since then."""
     replaced: list[str] = field(default_factory=list)
     """Those of `items` that were done, so their output is gone until they are done again."""
+    in_use: list[str] = field(default_factory=list)
+    """Those that it would run if another command did not have them, or had not taken them since then."""
+    only: list[str] | None = None
+    """What `--only` named, or None if nobody has planned anything."""
 
 
 @dataclass(frozen=True)
 class Place:
-    """Where an item is, or was when its run stopped."""
+    """Where an item is, or was when it was stopped."""
 
     step: str = ""
     agent: str = ""
@@ -191,7 +200,21 @@ class ItemState(Spent):
     place: Place = Place()
     """Where it is."""
     cut_off: Place | None = None
-    """For an item that waits because its run stopped before it had ended."""
+    """For an item that waits because it was stopped before it had ended."""
+    died: bool = False
+    """Whether it was cut off because its process died."""
+    pipeline: str = ""
+    queued_at: float = 0
+    queued_by: str = ""
+    """The command that is going to run it, or did so last."""
+    only: tuple[str, ...] = ()
+    """The items that `--only` named in that command, or none."""
+    models: dict[str, list[str]] = field(default_factory=dict)
+    """The agents, LLMs and solvers that worked with each model, over all runs."""
+    without_price: list[str] = field(default_factory=list)
+    """The models for which there is no public price, although it was needed. What they cost is not counted."""
+    _stopping: Place | None = field(default=None, repr=False)
+    """Where it was when it began to stop."""
     _replies: dict[_Reply, str] = field(default_factory=dict, repr=False)
     _texts: dict[_Reply, str] = field(default_factory=dict, repr=False)
     _retries: dict[_Reply, tuple[str, int]] = field(default_factory=dict, repr=False)
@@ -210,6 +233,9 @@ class ItemState(Spent):
         call = event.step, event.call
         reply = *call, event.reply
         self.kept.apply(event.kind, event.step, data)
+        if model := data.get("model"):
+            agents = self.models.setdefault(model, [])
+            agents += [data["agent"]] if data["agent"] not in agents else []
         match event.kind:
             case "item_started":
                 self.ran_before = self.ran(event.at)  # With the time until its machine was lost.
@@ -271,7 +297,12 @@ class ItemState(Spent):
             case "retry_ended":
                 self._retries.pop(reply, None)
             case "usage":
-                self.add(spent_in(data))
+                spent = spent_in(data)
+                self.add(spent)
+                if model and spent.tokens and spent.some_cost_unknown and model not in self.without_price:
+                    self.without_price.append(model)
+            case "item_stopping":
+                self._stopping = self.place
             case "item_ended":
                 self.status = data["status"]
                 self.reason = data["reason"]
@@ -300,6 +331,26 @@ class ItemState(Spent):
         """Whose reply it was in which something happened."""
         return self._replies.get((event.step, event.call, event.reply), self.agent)
 
+    def _waiting(self, at: float) -> ItemState:
+        """The same item, waiting to run again: with what it spent, and what its last checks found."""
+        waiting = ItemState(
+            self.id,
+            ran_before=self.ran(at),
+            checks=self.checks,
+            attempts_used=self.attempts_used,
+            machines_lost=self.machines_lost,
+            unsaved=self.unsaved,
+            kept=self.kept,
+            pipeline=self.pipeline,
+            queued_at=self.queued_at,
+            queued_by=self.queued_by,
+            only=self.only,
+            models=self.models,
+            without_price=self.without_price,
+        )
+        waiting.add(self)
+        return waiting
+
     def _forget(self, *of: str | None) -> None:
         """Forget what goes on in a step, or in a call of a step, or with nothing named, in all of them."""
         for each in (self._replies, self._texts, self._retries, self._told, self._loops, self._checks, self._attempts):
@@ -310,7 +361,7 @@ class ItemState(Spent):
         return (*self.ran_before, *([(self.started_at, self.ended_at or now)] if self.started_at else []))
 
     def seconds(self, now: float) -> float:
-        """How long it has run, over all runs of the record, like its cost."""
+        """How long it has run in all, like its cost."""
         return sum(end - start for start, end in self.ran(now))
 
 
@@ -326,105 +377,93 @@ def _drop(entries: dict[Any, Any], start: tuple[str | None, ...]) -> None:
         del entries[key]
 
 
+def covered(times: Iterable[tuple[float, float]]) -> float:
+    """How many seconds lie in any of these times, which may overlap. Each has its start and its end."""
+    total = until = 0.0
+    for start, end in sorted(times):
+        total += max(end - max(until, start), 0)
+        until = max(until, end)
+    return total
+
+
 @dataclass
 class RunState:
-    pipeline: str = ""
+    """The items of a run. All else that it says of the run is added up from them."""
+
     items: dict[str, ItemState] = field(default_factory=dict)
-    only: tuple[str, ...] = ()
-    """The items that `--only` named in the last run, or none. If there are any, the exit code counts just these."""
     plan: Plan = field(default_factory=Plan)
-    """That of the last run."""
-    started_at: float | None = None
-    ended_at: float | None = None
+    """That of the command to which this state belongs. Like `no_more`, it is not in the record."""
     no_more: str | None = None
-    """Why the last items failed, if no more items of the last run started after that."""
-    models: dict[str, list[str]] = field(default_factory=dict)
-    """The agents, LLMs and solvers that worked with each model, over all runs."""
-    without_price: list[str] = field(default_factory=list)
-    """The models for which there is no public price, although it was needed. What they cost is not counted."""
-    _earlier_s: float = 0
-    _last_run: Spent = field(default_factory=Spent)
-    _last_at: float = field(default=0, repr=False, compare=False)
-    """How long the earlier runs took, what the last one cost, and when something last happened, because a run that died
-    has no end."""
-    _stopped_at: dict[str, Place] = field(default_factory=dict, repr=False)
-    """Where the items were that ran when the run began to stop."""
-
-    def seconds(self, now: float) -> float:
-        """How long the pipeline has run, over all runs of the record."""
-        return self._earlier_s + (self.ended_at or now) - (self.started_at or now)
-
-    def last_run(self, now: float) -> tuple[float, Spent] | None:
-        """How many seconds the last run took by itself, and what it spent. None if it is the only one."""
-        if not self._earlier_s:
-            return None
-        return self.seconds(now) - self._earlier_s, self._last_run
+    """Why the last items failed, if no more items started after that."""
 
     def apply(self, event: Event) -> None:
-        """Update the state. An event kind it does not know changes nothing, so old readers survive new events.
-
-        An item that is still running when a run ends was cut off, so it is `waiting` again. The same goes for one that
-        an earlier run left behind when it died.
-        """
+        """Update the state. An event kind it does not know changes nothing, so old readers survive new events."""
         match event.kind:
-            case "run_started":
-                self._earlier_s = self.seconds(self._last_at)
-                self._last_run = Spent()
-                self.pipeline = event.data["pipeline"]
-                self.only = tuple(event.data["only"])
-                replaced = [id for id in event.data["items"] if id in self.items and self.items[id].status == "done"]
-                self.plan = Plan(event.data["items"], event.data.get("changed", []), replaced)
-                self.started_at = event.at
-                self.ended_at = None
-                self.no_more = None
-                self._stopped_at = {}
-                again, redo = event.data.get("again", ()), event.data.get("redo", ())
-                for item in filter(None, map(self.items.get, event.data["items"])):
-                    item.kept.restart(item.status == "rejected" and "rejected" in again, redo)
-                self._set_waiting([*self._running(), *event.data["items"]], self._last_at)
+            case "items_chosen":
+                self.plan = Plan(**event.data)
+                for id in self.plan.in_use:
+                    self.items.pop(id, None)
+            case "item_left":
+                self.items.pop(event.data["id"], None)
+                self.plan = replace(self.plan, in_use=[*self.plan.in_use, event.data["id"]])
             case "no_more_items":
                 self.no_more = event.data["error"]
-            case "run_stopping":
-                self._stopped_at = {id: self.items[id].place for id in self._running()}
-            case "run_ended":
-                self.ended_at = event.at
-                places = {id: self._stopped_at.get(id, self.items[id].place) for id in self._running()}
-                self._set_waiting(places, event.at)
-                for id, place in places.items():
-                    self.items[id].cut_off = place
-            case _ if event.item in self.items:
-                self.items[event.item]._apply(event)
-                if model := event.data.get("model"):
-                    agents = self.models.setdefault(model, [])
-                    agents += [event.data["agent"]] if event.data["agent"] not in agents else []
-                if event.kind == "usage":
-                    spent = spent_in(event.data)
-                    self._last_run.add(spent)
-                    if model and spent.tokens and spent.some_cost_unknown and model not in self.without_price:
-                        self.without_price.append(model)
-        self._last_at = event.at
+            case _ if event.item:
+                item = self.items.setdefault(event.item, ItemState(event.item))
+                if event.kind == "item_queued":
+                    given = event.data
+                    item.kept.restart(item.status == "rejected" and "rejected" in given["again"], given["redo"])
+                    item = self.items[item.id] = item._waiting(event.at)
+                    item.pipeline, item.only = given["pipeline"], tuple(given["only"])
+                    item.queued_at, item.queued_by = event.at, given["by"]
+                elif event.kind == "item_stopped" and item.status == "running":
+                    waiting = self.items[item.id] = item._waiting(event.at)
+                    waiting.cut_off, waiting.died = item._stopping or item.place, event.data["how"] == "died"
+                else:
+                    item._apply(event)
+
+    @property
+    def last(self) -> ItemState | None:
+        """The item that a command queued last."""
+        return max(self.items.values(), key=lambda item: item.queued_at, default=None)
+
+    @property
+    def pipeline(self) -> str:
+        return self.last.pipeline if self.last else ""
+
+    @property
+    def only(self) -> tuple[str, ...]:
+        """The items that `--only` named in the last command, or none. If there are any, the exit code counts just
+        these."""
+        return tuple(self.plan.only) if self.plan.only is not None else self.last.only if self.last else ()
+
+    @property
+    def started_at(self) -> float | None:
+        """When its first item began."""
+        return min((start for item in self.items.values() for start, _ in item.ran(0)), default=None)
+
+    def seconds(self, now: float) -> float:
+        """How long any of its items ran."""
+        return covered(time for item in self.items.values() for time in item.ran(now))
+
+    @property
+    def models(self) -> dict[str, list[str]]:
+        """The agents, LLMs and solvers that worked with each model."""
+        models: dict[str, dict[str, None]] = {}
+        for item in self.items.values():
+            for model, agents in item.models.items():
+                models.setdefault(model, {}).update(dict.fromkeys(agents))
+        return {model: [*agents] for model, agents in models.items()}
+
+    @property
+    def without_price(self) -> list[str]:
+        """The models for which there is no public price, although it was needed. What they cost is not counted."""
+        return [*dict.fromkeys(model for item in self.items.values() for model in item.without_price)]
 
     @property
     def machines(self) -> dict[str, dict[str, Machine]]:
         """The sandboxes of each item that nobody has stopped."""
         return {id: item.kept.machines for id, item in self.items.items() if item.kept.machines}
-
-    def _running(self) -> list[str]:
-        return [id for id, item in self.items.items() if item.status == "running"]
-
-    def _set_waiting(self, ids: Iterable[str], at: float) -> None:
-        for id in ids:
-            old = self.items.get(id, ItemState(id))
-            self.items[id] = ItemState(
-                id,
-                ran_before=old.ran(at),
-                checks=old.checks,
-                attempts_used=old.attempts_used,
-                machines_lost=old.machines_lost,
-                unsaved=old.unsaved,
-                kept=old.kept,
-            )
-            self.items[id].add(old)
 
     def count(self, status: Status) -> int:
         return sum(item.status == status for item in self.items.values())
@@ -454,8 +493,7 @@ def total(parts: Iterable[Spent]) -> Spent:
 
 
 def fold(events: Iterable[Event]) -> RunState:
-    """The state after `events`. When a record holds several runs of one command, the last `run_started` resets
-    every item it names to `waiting`. What it used stays, because it was spent, and what its last checks found."""
+    """The state after `events`. Those of one item have to be in their order."""
     state = RunState()
     for event in events:
         state.apply(event)

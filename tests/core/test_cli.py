@@ -228,6 +228,7 @@ async def pipe(ws):
     assert minicomb(*command) == 1
     assert calls() == ["a", "b", "c"]
     assert minicomb(*command, "--only", "a") == 0, "only the items it names count"
+    assert minicomb(*command, "--only", "a", "--redo", "pipe") == 0
     assert minicomb("watch", "june") == 0, "it ends as the run did"
 
 

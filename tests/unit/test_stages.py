@@ -16,7 +16,7 @@ from minicomb.cli.graph_page import graph_page
 from minicomb.engine.events import Event, RunState, Status, fold
 from minicomb.engine.record import open_record
 from minicomb.engine.stages import Name, Stage, Stages
-from tests.support.world import World
+from tests.support.world import World, queued
 
 
 @check
@@ -33,7 +33,7 @@ def read(world: World) -> tuple[RunState, dict[Name, Stage]]:
 
 def draw(world: World, width: int = 100, height: int | None = None) -> str:
     state, stages = read(world)
-    lines = [line.plain for line in graph_page(state, stages, state.ended_at or 0, width, height)]
+    lines = [line.plain for line in graph_page(state, stages, 0, width, height)]
     assert max(map(len, lines)) <= width
     assert height is None or len(lines) <= height
     return "\n".join(lines)
@@ -283,7 +283,7 @@ def test_a_card_says_what_is_known_about_its_stage():
         return Event(kind, at, item, "book" if item else None, data, reply=reply)
 
     items = ["heron", "lynx", "newt"]
-    events = [event("run_started", 0, pipeline="book", only=[], items=items)]
+    events = queued(*items, pipeline="book")
     for n, item in enumerate(items):
         events += [event("item_started", 0, item), event("step_started", 0, item)]
         events.append(event("reply_started", 0, item, "painter", n, model="m"))
@@ -319,8 +319,8 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
     assert (stage["step"], stage["agent"], stage["items"]["item-1"]) == ("", "agent5", "done")
     assert stage["back"] == [{"step": "", "agent": "agent2", "times": 2}]
 
-    lines = (world.out / "events.jsonl").read_text().splitlines(keepends=True)
-    (world.out / "events.jsonl").write_text("".join(lines[:9]))  # As if the process had died.
+    for path in world.out.glob("items/*/events.jsonl"):  # As if the process had died.
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[:9]))
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + 1000)
     assert main(["show", out, "--json"]) == 0
@@ -332,9 +332,9 @@ async def test_the_graph_is_drawn_while_the_run_goes_on(world):
     *events, ends = open_record(world.out).events()
     screen = Console(file=io.StringIO(), width=100, height=40, force_terminal=True, legacy_windows=False)
     with _draw(screen, events[:9], graph=True, watch="minicomb watch june") as show:
-        for event in events[9:-1]:
+        for event in events[9:]:
             show(event)
     drawn = re.sub(r"\x1b\[[^a-zA-Z]*[a-zA-Z]", "", screen.file.getvalue())
     assert "agent5" in drawn and "▸ 1 running" in drawn
     assert "To follow one item: minicomb watch june item-0" in drawn
-    assert ends.kind == "run_ended"
+    assert ends.kind == "item_ended"
