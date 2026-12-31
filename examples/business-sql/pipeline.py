@@ -16,13 +16,20 @@ from checks import (
 from grade import run
 
 from minicomb import LLM, Agent, Reject, Rubric, step, verify
-from minicomb.harbor import noop_fails, oracle_passes, solution_fails, solve, valid
+from minicomb.components import pack, prompts
+from minicomb.components.harbor import proven
+from minicomb.harbor import solve
 
 HERE = Path(__file__).parent
 JUDGES = tomllib.loads((HERE / "judges.toml").read_text())
 SCHEMAS = json.loads((HERE / "schemas.json").read_text())
 
+SUBJECT = ("industry_sector", "topic")
+SQL = ("sql_complexity", "sql_concept", "sql_task_type")
+STYLE = ("instruction_style", "linguistic_register", "politeness_level")
+
 author, judge, solver = LLM("author"), LLM("judge"), Agent("solver")
+prompt = prompts(HERE / "prompts")
 
 
 @step(writes=["task/", "record.json"])
@@ -38,10 +45,8 @@ async def make_task(ws, tries=4) -> dict:
     # From here on it is ours: a task whose tests run the query. These drafts may be corrected.
     await until(deliverable, ws, deliverable_fits)
     await until(second_copy, ws, second_copy_tells_right_from_wrong)
-    await pack(ws)
-    wrong = solution_fails("wrong.sh", task="task")
-    gates = [valid.at("task"), (oracle_passes.at("task"), noop_fails.at("task"), wrong)]
-    (await verify(ws, gates)).require()
+    await build_task(ws)
+    (await verify(ws, proven("task", wrong="wrong"))).require()
     trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
 
     asked = await ws.read("request.txt")
@@ -57,19 +62,32 @@ async def make_task(ws, tries=4) -> dict:
     return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
 
 
+async def concepts(ws, *more) -> dict[str, str]:
+    blueprint = await ws.json("blueprint.json")
+    return {name: blueprint[name] for name in ("data_quality_concept", "knowledge_concept", *more)}
+
+
 @step(writes="request.txt")
 async def request(ws):
-    await ws.write("request.txt", (await author.ask(await prompt(ws, "request"))).strip())
+    ask = prompt("request", **await concepts(ws, *STYLE, *SUBJECT, *SQL, "sql_task_concept"))
+    await ws.write("request.txt", (await author.ask(ask)).strip())
 
 
 @step(writes="database.sql")
 async def database(ws):
-    await ws.write("database.sql", code(await author.ask(await prompt(ws, "database", "request.txt"))))
+    ask = prompt("database", request=await ws.read("request.txt"), **await concepts(ws, *SUBJECT))
+    await ws.write("database.sql", code(await author.ask(ask)))
 
 
 @step(writes="query.sql")
 async def query(ws):
-    await ws.write("query.sql", code(await author.ask(await prompt(ws, "query", "request.txt", "database.sql"))))
+    ask = prompt(
+        "query",
+        request=await ws.read("request.txt"),
+        database=await ws.read("database.sql"),
+        **await concepts(ws, *SQL),
+    )
+    await ws.write("query.sql", code(await author.ask(ask)))
 
 
 def judges(blueprint) -> tuple[Rubric, ...]:
@@ -102,50 +120,64 @@ async def until(draft, ws, check, drafts=3):
 
 @step(writes="deliverable.json")
 async def deliverable(ws, problems):
-    columns, rows = run(await ws.read("database.sql"), await ws.read("query.sql"))
-    result = "\n".join(map(str, [columns, *rows]))
-    ask = await prompt(ws, "deliverable", "request.txt", "database.sql", "query.sql", result=result)
+    first, right = await ws.read("database.sql"), await ws.read("query.sql")
+    columns, rows = run(first, right)
+    ask = prompt(
+        "deliverable",
+        request=await ws.read("request.txt"),
+        database=first,
+        query=right,
+        result="\n".join(map(str, [columns, *rows])),
+        **await concepts(ws),
+    )
     ask += await correction(ws, "deliverable.json", problems)
     await ws.write_json("deliverable.json", await author.ask(ask, schema=SCHEMAS["deliverable"]))
 
 
 @step(writes="second_copy.json")
 async def second_copy(ws, problems):
-    ask = await prompt(ws, "second_copy", "request.txt", "database.sql", "query.sql", "deliverable.json")
+    ask = prompt(
+        "second_copy",
+        request=await ws.read("request.txt"),
+        database=await ws.read("database.sql"),
+        query=await ws.read("query.sql"),
+        deliverable=await ws.read("deliverable.json"),
+        **await concepts(ws),
+    )
     ask += await correction(ws, "second_copy.json", problems)
     await ws.write_json("second_copy.json", await author.ask(ask, schema=SCHEMAS["second_copy"]))
 
 
-@step(writes=["task/", "wrong.sh"])
-async def pack(ws):
+@step(writes=["task/", "wrong/"])
+async def build_task(ws):
     told, second = await ws.json("deliverable.json"), await ws.json("second_copy.json")
-    first, right = await ws.read("database.sql"), await ws.read("query.sql")
-    await ws.copy(HERE / "task")
+    first = await ws.read("database.sql")
     settled = "".join(f"\n- {each}" for each in told["settled"])
-    instruction = (await ws.read("task/instruction.md")).format(
-        request=await ws.read("request.txt"),
-        columns="\n".join(f"{n}. `{each['name']}`: {each['holds']}" for n, each in enumerate(told["columns"], 1)),
-        order=told["order"].strip() or "The rows can come in any order.",
-        settled=f"\nTo settle what the request leaves open:\n{settled}\n" if settled else "",
+    columns = "\n".join(f"{n}. `{each['name']}`: {each['holds']}" for n, each in enumerate(told["columns"], 1))
+    await pack(
+        ws,
+        HERE / "task",
+        "task",
+        fill={
+            "request": await ws.read("request.txt"),
+            "columns": columns,
+            "order": told["order"].strip() or "The rows can come in any order.",
+            "settled": f"\nTo settle what the request leaves open:\n{settled}\n" if settled else "",
+        },
+        files={
+            "solution/query.sql": "query.sql",
+            "tests/reference.sql": "query.sql",
+            "tests/grade.py": HERE / "grade.py",
+        },
     )
-    await ws.write("task/instruction.md", instruction)
     await ws.write("task/environment/database.sql", by_name(first))
-    await ws.write("task/tests/first.sql", by_name(first))
+    await ws.copy("task/environment/database.sql", "task/tests/first.sql")
     await ws.write("task/tests/second.sql", by_name(second_script(first, second)))
-    await ws.write("task/tests/reference.sql", right)
-    await ws.copy(HERE / "grade.py", "task/tests/grade.py")
     if in_order(told):
         test = await ws.read("task/tests/test.sh")
         await ws.write("task/tests/test.sh", test.replace("grade.py", "grade.py --in-order"))
-    answer = "#!/bin/sh\ncat > /app/query.sql <<'END_OF_QUERY'\n{}\nEND_OF_QUERY\n"
-    await ws.write("task/solution/solve.sh", answer.format(right))
-    await ws.write("wrong.sh", answer.format(second["wrong_queries"][0]["query"]))
-
-
-async def prompt(ws, name, *files, **more) -> str:
-    """`prompts/<name>.md` with the blueprint, and with files of the workspace under their names without the ending."""
-    texts = {Path(file).stem: await ws.read(file) for file in files}
-    return (HERE / f"prompts/{name}.md").read_text().format(**await ws.json("blueprint.json"), **texts, **more)
+    await ws.copy("task/solution/solve.sh", "wrong/solve.sh")
+    await ws.write("wrong/query.sql", second["wrong_queries"][0]["query"])
 
 
 async def correction(ws, name, problems) -> str:

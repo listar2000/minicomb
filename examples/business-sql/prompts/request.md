@@ -4,9 +4,9 @@ Write a single-sentence, natural-language request to a data assistant or agent t
 
 ## Style Requirements
 
-* **Instruction Style:** Use a {instruction_style} style.
-* **Linguistic Register:** Use a {linguistic_register} register.
-* **Politeness Level:** Apply {politeness_level} politeness.
+* **Instruction Style:** Use a $instruction_style style.
+* **Linguistic Register:** Use a $linguistic_register register.
+* **Politeness Level:** Apply $politeness_level politeness.
 
 ## Content Constraints
 
@@ -18,11 +18,11 @@ Write a single-sentence, natural-language request to a data assistant or agent t
 
 ## Grounding Requirements
 
-* The request must pertain to the {industry_sector} sector and {topic} topic.
-* The request must implicitly require SQL at the {sql_complexity} level involving {sql_concept}.
-* The request must require a {sql_task_type} task, specifically "{sql_task_concept}".
-* The problem must implicitly require handling "{data_quality_concept}".
-* The problem must implicitly require "{knowledge_concept}".
+* The request must pertain to the $industry_sector sector and $topic topic.
+* The request must implicitly require SQL at the $sql_complexity level involving $sql_concept.
+* The request must require a $sql_task_type task, specifically "$sql_task_concept".
+* The problem must implicitly require handling "$data_quality_concept".
+* The problem must implicitly require "$knowledge_concept".
 * Leave these last two unsaid. The analyst will meet the first in the data and should think of the second, so ask for something that comes out wrong without them, and do not mention either.
 * Use at most 45 words, still in one sentence, as someone would who has little time.
 
