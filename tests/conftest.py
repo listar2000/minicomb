@@ -1,3 +1,4 @@
+import itertools
 import os
 from pathlib import Path
 
@@ -28,12 +29,15 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         config.hook.pytest_deselected(items=[item for at, item in enumerate(items) if at not in ours])
         items[:] = [items[at] for at in ours]
     if workers := int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", 0)):
-        # Each worker of xdist begins with an equal share of the list, one after the other. So a long test is at the
-        # beginning of a share, or the others would wait for it at the end.
+        # Each worker of xdist begins with an equal share of the list, one after the other. So the long tests are at the
+        # beginning of the shares, or the others would wait for them at the end.
         long, short = [[item for item in items if is_short(item) == each] for each in (False, True)]
-        size = -(-len(short) // workers)
-        shares = [(*long[at::workers], *short[at * size : (at + 1) * size]) for at in range(workers)]
-        items[:] = [item for share in shares for item in share]
+        count, short = len(items), iter(short)
+        items.clear()
+        for at in range(workers):
+            end = len(items) + (count - len(items)) // (workers - at)  # As xdist does it.
+            items += long[at::workers]
+            items += itertools.islice(short, max(0, end - len(items)))
 
 
 def is_short(item: pytest.Item) -> bool:

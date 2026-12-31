@@ -403,7 +403,9 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
             steps.update(had_it)
 
     await asyncio.gather(*map(every_eighth, range(1 if at_steps == "odd" else 2, 9, 2)))
-    assert all(steps[number] >= 2 for number in operations), f"this tests too little: {steps}"
+    assert all(steps[number] >= (3 if at_steps == "odd" else 2) for number in operations), (
+        f"this tests too little: {steps}"
+    )
     await history.close()
 
 

@@ -77,10 +77,10 @@ jobs:
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Unit tests
-        run: |
-          mkdir -p tests/unit
-          # Pytest exits with 5 when there are no tests.
-          uv run pytest -n auto tests/unit || [ $? -eq 5 ]
+        run: uv run pytest -n auto tests/unit
+      - name: There are core tests
+        # The parts below have tests of both suites, so they would not notice that one has none.
+        run: uv run pytest --collect-only -q tests/core > /dev/null
       - name: Package
         run: |
           uv build
