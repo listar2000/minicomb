@@ -348,6 +348,8 @@ class KeptFolder:
     """The files of a folder of this computer that nobody changes any more."""
 
     path: Path
+    by_service: bool = False
+    """Whether a service made it, and the pipeline did not name it itself."""
 
     async def names(self, folder: str, patterns: Patterns) -> Sequence[str]:
         return await asyncio.to_thread(self._names, folder, patterns)
@@ -392,9 +394,9 @@ class KeptFolder:
 
 
 def kept_version(folder: Path) -> Version:
-    """A version of a folder that nobody changes any more, such as one in the record. It stays where it is, and cannot
-    be forked."""
-    return Version(KeptFolder(folder))
+    """A version of a folder that a service made and nobody changes any more. It stays where it is, and cannot be
+    forked."""
+    return Version(KeptFolder(folder, by_service=True))
 
 
 # For a check that runs in a thread

@@ -376,7 +376,7 @@ class Writes(Service[dict]):
 
     async def run(self, job: Job, text: str, more: Version | None = None) -> list[Version | None]:
         MADE.append(text)
-        (job.out / "page.md").write_text(text)
+        (job.out / "page.md").write_text("".join(page.read_text() for page in job.folder.glob("page.md")) + text)
         return [job.kept, more]
 
 
@@ -392,13 +392,16 @@ async def test_a_call_with_what_a_service_made_for_another_item_is_refused_befor
             return
         with pytest.raises(TypeError, match="made for another item"):
             await writes(ws, "Herons.", found[0])
-        await ws.copy("page.md", of=found[0])
-        await writes(ws, "Herons.")
+        with pytest.raises(TypeError, match="made for another item"):
+            await writes(found[0], "Herons.")
+        folder = world.out / "items/a/services/writes/call-1"
+        await ws.copy("page.md", of=(await writes(folder, "Herons."))[0])
+        await ws.copy("page.md", "copy.md", of=found[0])
 
     world.limits["at_once"] = 1
     ran = await world.run(pipeline, {"a": {}, "b": {}})
     assert [item.status for item in ran.values()] == ["done", "done"], ran["b"].reason
-    assert (ran["b"].files, MADE) == ({"page.md": "Otters."}, ["Otters.", "Herons."])
+    assert (ran["b"].files, MADE) == ({"copy.md": "Otters.", "page.md": "Otters.Herons."}, ["Otters.", "Herons."])
 
 
 async def test_a_service_never_writes_where_a_saved_call_expects_its_files(world):

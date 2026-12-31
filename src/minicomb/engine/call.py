@@ -326,9 +326,10 @@ class Call:
         """A hash of all that the result depends on, except for the settings, and one for `scope`."""
         given, contents = dict(arguments), {}
         for version in versions_in(given):
-            if isinstance(version.source, KeptFolder) and self.item.is_of_another(version.source.path):
+            source = version.source
+            if isinstance(source, KeptFolder) and source.by_service and self.item.is_of_another(source.path):
                 told = "was made for another item; copy what you need of it into the workspace first, with `ws.copy`"
-                raise TypeError(f"{version.source.path} {told}")
+                raise TypeError(f"{source.path} {told}")
             contents[id(version)] = await digest(version, None)
         seen = {patterns: await digest(mine, patterns) for patterns in dict.fromkeys(sees)} if mine else {}
         encoded, own = (encode(some, lambda version: contents[id(version)]) for some in (given, dict(self.given)))
