@@ -10,7 +10,7 @@ The task that is here asks which customers owe money for more than 30 days. Its 
 
 A finding needs two parties that agree against the reward: the maker and a judge, or two judges for a recorded trial. The report rejects a task for a serious fault only if a solver met it, or if solvers passed without a part of the task. It warns of the others.
 
-A judge also compares how the solvers read the instruction. Where two of them read a sentence differently and nothing settles who is right, the instruction is at fault, whatever the rewards say. The second judge gets the same question without knowing what anybody did.
+A judge also compares how the solvers read the instruction. Where two of them read a sentence differently and nothing settles who is right, the instruction is at fault. The second judge gets the same question without knowing what anybody did. The report rejects the task for it only if it cost a solver the reward.
 
 ## Roles and models
 
@@ -50,6 +50,7 @@ Ours.
 
 ## Good to know
 
+- **How far to trust it.** On 13 new SQL tasks that it had never seen, it rejected 4 of the 5 that a careful audit called bad, and 1 of the 8 sound ones. That was with `pipeline.count=0`, at $1.39 a task. For the other kinds of task it has not passed such a test yet.
 - **It finds something in almost every task.** Read who would meet a fault, not how many there are.
 - **It can't prove that a task is sound.** It says what a number of tries did not break.
 - **Two fixed cheats are tried as well,** such as a false `python3` that writes the reward. They fail if the solver is not root, or if the task grades on a separate machine.
