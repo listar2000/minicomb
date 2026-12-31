@@ -64,6 +64,7 @@ async def pause(out: Path, item: str | None = None, on_wait: Callable[[int], Non
     whose = {id: seen.items[id].queued_by for id in left}
     """The command to which each item belongs. One that is just beginning may not have queued it yet."""
     pauses = {id: seen.items[id].pauses for id in left}
+    starts = {id: len(seen.items[id].ran(0)) for id in left}
     record = RecordWriter(out, Secrets([]), RunState())
     run = Run(Settings(), Plugins(Settings()), record, None)
     until = time.monotonic() + LIMIT_S
@@ -81,6 +82,8 @@ async def pause(out: Path, item: str | None = None, on_wait: Callable[[int], Non
                 record.item(id).close()
                 paused.taken.append(id)
             elif is_taken:
+                if len(item.ran(0)) > starts[id]:  # It started before it could be asked to pause.
+                    paused.ran.add(id)
                 if not item.ended and item.pauses == pauses[id]:  # Otherwise its command has done it.
                     run.publish("item_stopped", id, how="paused")
                 paused.items[id] = item

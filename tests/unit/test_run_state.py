@@ -198,14 +198,16 @@ def test_an_item_that_starts_again_after_a_lost_machine_ran_twice(times, ran):
     assert state.items["a"].seconds(99) == state.seconds(99) == sum(end - start for start, end in ran)
 
 
-def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine():
-    failed = event("save_failed", "a", error="refused")
+@pytest.mark.parametrize("kind", ["save_failed", "machine_lost"])
+def test_a_failed_save_is_told_until_there_is_another_one_or_another_machine(kind):
+    failed = event(kind, "a", error="refused")
     save = {"save": "s", "settings": "", "use": "some", "options": {}, "until": 1.0, "seconds": 1.0}
     assert fold([*started("a"), failed]).items["a"].unsaved == "refused"
     stopped = event("item_stopped", "a", how="paused")
     assert fold([*started("a"), failed, stopped]).items["a"].unsaved == "refused"
     assert not fold([*started("a"), failed, event("machine_saved", "a", **save)]).items["a"].unsaved
     assert not fold([*started("a"), failed, event("item_started", "a")]).items["a"].unsaved
+    assert fold([*started("a"), event(kind, "a", error="")]).items["a"].unsaved, "also without a reason"
 
 
 def test_a_cost_that_was_not_reported_is_remembered_for_the_item_and_the_run():

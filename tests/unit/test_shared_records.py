@@ -251,6 +251,8 @@ def test_what_a_killed_command_left_is_paused_and_its_machines_stop(world, monke
     assert main(["pause", "--records", str(world.records)]) == 0
     state = Record(world.out).state()
     assert (state.items["item"].status, state.machines) == ("paused", {})
+    assert main(["show", "--all", "--records", str(world.records)]) == 0
+    assert "‖ 1 paused" in capsys.readouterr().out
 
     add_event(world.out, "machine_runs", id="stuck", **machine)
     capsys.readouterr()
@@ -262,11 +264,14 @@ def test_what_a_killed_command_left_is_paused_and_its_machines_stop(world, monke
     assert f"`minicomb pause item --records {world.records}` stops them" in note
 
 
-def runs(world, id):
-    """Another command that has just started an item."""
+def runs(world, id, *, begun=True):
+    """Another command that has just started an item, or is about to."""
     other = RecordWriter(world.out, Secrets([]), RunState())
     assert other.item(id).take()
-    for each in (*queued(id, at=time.time(), by=other.id), Event("item_started", time.time(), id)):
+    for each in (
+        *queued(id, at=time.time(), by=other.id),
+        *([Event("item_started", time.time(), id)] if begun else []),
+    ):
         other.add(each)
     return other
 
@@ -280,6 +285,10 @@ def die(other):
     """Before the last save. Its lock is gone with it."""
 
 
+def start_and_die(other):
+    other.add(Event("item_started", time.time(), "item"))
+
+
 def end_and_leave_it_to_the_next(other):
     other.add(Event("item_stopped", time.time(), "item", data={"how": "paused"}))
     [again] = queued("item", at=time.time(), by="the next one")
@@ -291,12 +300,13 @@ def end_and_leave_it_to_the_next(other):
     [
         (end, "done", ["item ended before that: done."], "the last save of item failed"),
         (die, "paused", ["item is paused."], "the command that ran item died before the pause was complete"),
+        (start_and_die, "paused", ["item is paused."], "the command that ran item died before the pause was complete"),
         (end_and_leave_it_to_the_next, "waiting", [], "another command has gone on with item"),
     ],
 )
 async def test_a_pause_tells_what_the_command_that_ran_the_item_did(world, meanwhile, status, told, note):
     await world.run_one(pipeline)
-    other = runs(world, "item")
+    other = runs(world, "item", begun=meanwhile is not start_and_die)
 
     def on_wait(count):
         meanwhile(other)
@@ -307,7 +317,7 @@ async def test_a_pause_tells_what_the_command_that_ran_the_item_did(world, meanw
     assert [line.plain for line in lines] == told
     assert len(notes) == 1 and note in notes[0]
     item = Record(world.out).item("item")
-    assert (item.status, item.died) == (status, meanwhile is die), "and `show` still says that it died"
+    assert (item.status, item.died) == (status, meanwhile in (die, start_and_die)), "and `show` still says that it died"
 
 
 async def test_whoever_stops_waiting_for_a_pause_still_learns_what_became_of_the_items(world, monkeypatch):

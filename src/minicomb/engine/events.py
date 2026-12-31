@@ -187,7 +187,7 @@ class ItemState(Spent):
     machines_lost: int = 0
     """How often it started again because its machine had ended, over all runs."""
     unsaved: str = ""
-    """Why the last save of its machine failed."""
+    """Why the last save of its machine failed, or why the machine was lost before it."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     agent: str = ""
@@ -251,10 +251,9 @@ class ItemState(Spent):
                 self.unsaved = ""
             case "machine_saved":
                 self.unsaved = ""
-            case "save_failed":
-                self.unsaved = data["error"]
-            case "machine_lost":
-                self.machines_lost += 1
+            case "save_failed" | "machine_lost":  # What came after the last save is gone with the machine too.
+                self.unsaved = data["error"] or "it gave no reason"
+                self.machines_lost += event.kind == "machine_lost"
             case "step_started":
                 self.steps.append(event.step or "")
                 self._attempts[event.step, None] = 0, 0
