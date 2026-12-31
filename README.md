@@ -184,6 +184,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 | [Under the hood](docs/under-the-hood.md) | What happens while a pipeline runs: where the files are, what an agent remembers, what survives a crash. And what that means for how you write one. |
 | [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and the rules of each call. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
+| [API reference](docs/api/README.md) | Every call: what it takes, what it costs and when it raises an error. |
 | [Services](docs/services.md) | Work outside the sandboxes that you connect yourself, such as a renderer. |
 | [Glossary](docs/glossary.md) | The one name we use for each concept. |
 

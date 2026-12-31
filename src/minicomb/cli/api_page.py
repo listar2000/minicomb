@@ -26,7 +26,7 @@ SECTIONS: Mapping[str, Sequence[str]] = {
 }
 """Where the public names are: all that a module lists in `__all__`, or the ones named here."""
 
-_FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "Sandbox", "SandboxProvider")
+_FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "Sandbox", "SandboxProvider", "solve")
 """What a reader needs first. The rest of a section follows by name."""
 _MADE_BY_MINICOMB = {"Workspace", "Version", "Session", "Work", "Step", "Check", "Report", "Job", "Trial", "Trials"}
 """What a pipeline only gets, so nobody has to know how to make one."""
@@ -57,6 +57,26 @@ class Entry:
     def summary(self) -> str:
         """Its first sentence."""
         return re.split(r"(?<=\.)\s", " ".join(self.text.split()), maxsplit=1)[0]
+
+    @property
+    def names(self) -> list[str]:
+        """What it can be called, from its full name to only the last part."""
+        last = self.name.rpartition(".")[2]
+        return [self.name, *([f"{self.owner}.{last}"] if self.owner else []), last]
+
+
+LINK = re.compile(r"\bdocs/([\w/.-]+\.md)\b")
+"""How a docstring names a guide."""
+
+
+def blocks(text: str) -> Iterator[str | list[str]]:
+    """The parts of a docstring: an example as a text, and a paragraph or a list as its items, each in one line."""
+    for n, part in enumerate(re.split(r"^```python\n(.*?)^```$", text, flags=re.MULTILINE | re.DOTALL)):
+        if n % 2:
+            yield part
+        elif part.strip():
+            for block in re.split(r"\n\s*\n", part.strip()):
+                yield [" ".join(each.split()) for each in re.split(r"\n(?=- )", block)]
 
 
 def reference() -> dict[str, list[Entry]]:
@@ -242,19 +262,12 @@ def look_up(asked: str) -> list[Entry]:
         entries, asked = chosen, rest
     everything = [each for entry in entries for each in (entry, *entry.parts)]
 
-    def names(entry: Entry) -> Iterator[str]:
-        yield entry.name
-        last = entry.name.rpartition(".")[2]
-        if entry.owner:
-            yield f"{entry.owner}.{last}"
-        yield last
-
     for same in (str, str.lower):
         # A call before a value, because `run` is more often one than the script of a harness.
-        for wanted in (lambda entry: [*names(entry)][:-1] or [entry.name], names):
+        for wanted in (lambda entry: entry.names[:-1], lambda entry: entry.names):
             if found := [each for each in everything if same(asked) in map(same, wanted(each))]:
                 return found
-    known = dict.fromkeys(name for entry in everything for name in names(entry))
+    known = dict.fromkeys(name for entry in everything for name in entry.names)
     raise SettingsError(f"minicomb has no public name {asked}; {instead(asked, known)}")
 
 
@@ -307,19 +320,14 @@ def _begin(text: str) -> str:
 
 
 def _told(text: str, width: int) -> list[Text]:
-    """A docstring on the screen: its paragraphs wrapped, its code as it stands, and links that work from anywhere."""
-    text = re.sub(r"\bdocs/[\w/.-]+\.md\b", lambda page: f"{REPOSITORY}/{page[0]}", text)
+    """A docstring on the screen, with links that work from anywhere."""
+    text = LINK.sub(lambda page: f"{REPOSITORY}/{page[0]}", text)
     lines: list[str] = []
-    for n, part in enumerate(re.split(r"^```\w*\n(.*?)^```$", text, flags=re.MULTILINE | re.DOTALL)):
-        if n % 2:
-            lines += [*(f"  {line}" for line in part.splitlines()), ""]
-            continue
-        for block in re.split(r"\n\s*\n", part.strip()) if part.strip() else ():
-            if block.startswith("    "):
-                lines += block.splitlines()
-            else:
-                for each in re.split(r"\n(?=- )", block):
-                    first, *more = paragraphs(" ".join(each.split()), width)
-                    lines += [first, *(f"  {line}" if each.startswith("- ") else line for line in more)]
-            lines.append("")
-    return [Text(line) for line in "\n".join(lines).strip("\n").splitlines()]
+    for block in blocks(text):
+        if isinstance(block, str):
+            lines += [f"  {line}" for line in block.splitlines()]
+        for each in () if isinstance(block, str) else block:
+            first, *more = paragraphs(each, width)
+            lines += [first, *(f"  {line}" if each.startswith("- ") else line for line in more)]
+        lines.append("")
+    return [Text(line) for line in lines[:-1]]
