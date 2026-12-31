@@ -1,0 +1,1 @@
+What the subagents of Claude Code cost, and summing up its sessions, is what Vercel AI Gateway or OpenRouter charged for it, and [no estimate](/docs/providers/README.md#what-it-costs). A reply with subagents can end up to half a minute later for that.

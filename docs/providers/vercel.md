@@ -31,4 +31,4 @@ This pays off from the second message of a session on. The first one costs a qua
 
 ## Cost
 
-The gateway says with each answer what it cost, and minicomb shows that. Some requests of an agent have only [an estimate](../harnesses/README.md#cost).
+The gateway says with each answer what it cost, and minicomb shows that. Some requests of Pi have only [an estimate](../harnesses/README.md#cost).

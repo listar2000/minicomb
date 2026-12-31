@@ -7,9 +7,11 @@ import json
 import shlex
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 
 from minicomb.engine.line import OpenView
+from minicomb.engine.prices import charged
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, ReplyEvent, Sandbox
@@ -51,6 +53,7 @@ class HarnessSession:
         self._view = view
         self._name = agent.harness
         self._secrets = secrets
+        self._costs_url, self._key = provider.costs_url, endpoint.key
         self._variables = {
             "MODEL": agent.model,
             "MODEL_PROVIDER": provider.service,
@@ -85,13 +88,14 @@ class HarnessSession:
                 if task in done:
                     task.result()
             ended = await running  # After the limit, the program still saves what it did.
+            end = await reading  # This may still ask what the reply cost.
         finally:
             running.cancel()
             reading.cancel()
             await asyncio.gather(running, reading, return_exceptions=True)
-        if len(done) < 2 or ended.exit_code == TIMED_OUT:
+        if running not in done or ended.exit_code == TIMED_OUT:
             raise TimeIsUp
-        return self._reply(ended.exit_code, ended.stderr, reading.result())
+        return self._reply(ended.exit_code, ended.stderr, end)
 
     async def entries(self) -> list[Mapping[str, Any]]:
         """Everything in the session so far, as the program keeps it."""
@@ -117,6 +121,9 @@ exit  # With that, a program that a signal ended has the exit code that bash giv
         async for event in self._harness.read(output.lines()):
             if event.kind in ("done", "failed"):
                 end = event
+            elif event.usage.answers and self._costs_url:
+                cost_usd = await charged(event.usage.answers, self._costs_url, self._key)
+                on_event(replace(event, usage=replace(event.usage, cost_usd=cost_usd)))
             else:
                 on_event(event)
         return end

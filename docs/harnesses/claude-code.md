@@ -33,6 +33,6 @@ Check their names, because Claude Code ignores one that it does not know. The re
 
 ## Limits
 
-- What subagents spent is known only when a reply ends, and its cost is [an estimate](../providers/README.md#what-it-costs).
+- What subagents spent is known only when a reply ends, up to half a minute later. Unless the provider is Vercel AI Gateway or OpenRouter, its cost is [an estimate](../providers/README.md#what-it-costs).
 - The key is a variable in the sandbox, and a command that the agent runs sees it too.
 - Claude Code may send a failed request up to three more times before the reply fails. The page of the run does not show that.
