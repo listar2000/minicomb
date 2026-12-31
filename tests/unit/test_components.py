@@ -40,7 +40,7 @@ def test_a_bad_placeholder_or_value_names_the_prompt(tmp_path, text, values, pro
 async def test_pack_fills_only_the_template_and_keeps_the_values_intact(world, tmp_path):
     template = tmp_path / "template"
     write_files(template, {"instruction.md": "$request", "task.toml": 'name = "tasks/$name"\n'})
-    value = 'Say "$name" 👋\nwith {braces} and a \\'
+    value = 'Say "$name" 👋\x7f\nwith {braces} and a \\'
 
     async def use(ws):
         await pack(ws, template, "task", fill={"request": value, "name": value})

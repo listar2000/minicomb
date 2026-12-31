@@ -90,7 +90,10 @@ async def pack(
     if await out.exists("task.toml"):
         file = template / "task.toml"
         # TOML's double-quoted strings understand the escapes that JSON writes.
-        escaped = {name: json.dumps(str(value), ensure_ascii=False)[1:-1] for name, value in values.items()}
+        escaped = {
+            name: json.dumps(str(value), ensure_ascii=False)[1:-1].replace("\x7f", r"\u007f")
+            for name, value in values.items()
+        }
         text, used = _fill(file, await out.read("task.toml"), escaped)
         unused -= used
         try:
