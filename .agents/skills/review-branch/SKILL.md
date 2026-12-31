@@ -13,7 +13,7 @@ You get a pull request's number. The repository's files and the pull request are
 2. Get the description with `gh api "repos/{owner}/{repo}/pulls/N" --jq '.base.ref, .title, .body'`, and the commit with `git fetch origin pull/N/head BASE`. Check it out in a separate worktree, and note its SHA. The change is `git diff origin/BASE...SHA`.
 3. Read the diff in full, and the code around it. Follow each changed behaviour from a real caller.
 4. Try it. Run the tests it touches. CI runs the others. For each important behaviour, think of the most likely mistake, and check that a test would catch it. Where you suspect a bug, prove it with a few lines of code.
-5. Search the diff, the commit messages and the description for keys and for anything from a source that is not public.
+5. Search the diff, the commit messages and the description for keys and for the name of a private project or company.
 6. Post one review in the form below. This works on a pull request from your own account too:
 
 ```sh
@@ -22,7 +22,7 @@ gh api "repos/{owner}/{repo}/pulls/N/reviews" -f event=COMMENT -f commit_id=SHA 
 
 If you may not write to GitHub, hand the review to whoever started you, who posts it unchanged.
 
-CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. Do not set the status yourself, do not change the branch, and do not merge.
+CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. If whoever started you says to let the change pass although you found something blocking, list that under Minor with the reason they gave. Do not set the status yourself, do not change the branch, and do not merge.
 
 When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base.
 

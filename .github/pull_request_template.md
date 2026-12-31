@@ -31,8 +31,4 @@ Real run: which item ran and how it ended, or why none was needed, if an example
 ## Left out or unsure
 
 <!-- What a reviewer should look at twice, what the specification left open, and what you noticed but did not fix.
-Write "Nothing" if there is nothing.
-
-If the maintainer approved a change to an existing core test or fake, add this line, with their name:
-Core suite change approved by: <name>
--->
+Write "Nothing" if there is nothing. -->

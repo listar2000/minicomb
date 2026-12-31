@@ -7,7 +7,7 @@ Minicomb stays useful by staying small. Most of the rules below are there for th
 ## Keep it small
 
 - **No special case for one pipeline.** Code in `src/` never mentions or assumes a particular pipeline or model.
-- **No option without a use today.** A new parameter, setting, class or hook needs a caller in the same pull request. "Someone may want it" is not a caller.
+- **No early optimisation.** Build what is needed now, in a way that can be extended later. Do not build the extension yet.
 - **One way to do each thing.** Before you add a second way, remove the first.
 - **Replace, don't wrap.** When something is wrong, change it. Do not put a layer around it. Any release may break things, so there are no compatibility paths, aliases or deprecated names. If older records cannot be read any more, raise `FORMAT` in `engine/record.py`. The [release notes](writing.md#release-notes) say what changed.
 - **Delete what a change makes unused,** in that same change: code, tests, docs and settings.
