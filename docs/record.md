@@ -17,7 +17,7 @@ runs/june/
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. You can move or rename the whole record, and resuming still finds the saved calls.
+Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. When no command works in it, you can copy, move or rename the whole record, and resuming still finds the saved calls.
 
 - **`item.json`** is there before the item starts, with what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name that the input file has for its output, or the ID. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
 - **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i runs/june/input.json --out RECORD` starts a new run from them, also when your files are gone.
@@ -64,7 +64,7 @@ The record always has the names, sizes and hashes of the files of each version. 
 
 These calls are saved when they finish: `agent.work`, `verify`, `solve`, a [service](services.md), a `ws.run` that ended with exit code 0, and any step that calls none of the first four and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again when the item goes on.
 
-A saved call is reused if the files that it made are still there, and if everything it depends on is the same. Among these files is what a `Path` in its result or its rejection led to, if that was in the item's folder and there when the call ended. A call depends on:
+A saved call is reused if the files that it made are still there, and if everything it depends on is the same. Among these files is what a `Path` in its result or its rejection led to, if that was in the item's folder and there when the call ended. A link counts as there even if what it leads to is gone. A call depends on:
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;

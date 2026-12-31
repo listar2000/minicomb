@@ -475,23 +475,28 @@ async def pipe(ws):
 def test_the_page_of_an_item_after_a_command_has_nothing_of_a_later_one(capsys, monkeypatch):
     def and_another_command(run, show):
         state = follow(run, show)
-        assert start("resume", "june", "a").wait(timeout=10) == 1
+        Path("fixed").touch()
+        assert start("resume", "june", "a").wait(timeout=10) == 0
         return state
 
     given = items("a")
     fails = pipeline("""
 @step
 async def pipe(ws):
-    raise KeyError("habitat")
+    if not Path("fixed").exists():
+        raise KeyError("habitat")
 """)
     assert minicomb("run", fails, *given, "--out", "june") == 1
     follow = commands._follow
     monkeypatch.setattr(commands, "_follow", and_another_command)
     capsys.readouterr()
     assert minicomb("resume", "june", "a") == 1
-    assert capsys.readouterr().out.count("started again") == 1
+    shown = capsys.readouterr().out
+    assert shown.count("started again") == 1
+    assert "another command has taken the item since then" in shown and "/output/" not in shown
     assert minicomb("show", "june", "a") == 0
-    assert capsys.readouterr().out.count("started again") == 2
+    shown = capsys.readouterr().out
+    assert shown.count("started again") == 2 and "/output/" in shown
 
 
 def test_ctrl_c_stops_a_run_that_can_then_be_resumed():

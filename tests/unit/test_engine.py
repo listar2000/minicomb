@@ -434,9 +434,9 @@ async def test_the_place_of_an_input_cannot_hold_a_key(world):
     async def pipeline(ws):
         pass
 
-    item = await world.run_one(pipeline, {"bird.md": "An owl"})
-    assert (item.status, item.files) == ("rejected", {})
-    assert item.reason.startswith("[secret]/bird.md cannot be kept")
+    with pytest.raises(SettingsError, match="the name in `input=` of pipeline holds a key"):
+        await world.run_one(pipeline, {"bird.md": "An owl"})
+    assert not world.out.exists()
 
 
 async def test_redo_makes_a_step_again_that_a_check_calls(world):

@@ -63,6 +63,7 @@ class Record:
     def command(self, id: str) -> Command | None:
         """What was typed to run an item, with what later commands changed for it, or None if that was not the command
         line."""
+        _refuse_old(self.path)
         told = _read_item(self.path, id)["command"]
         return told and Command(told["folder"], told["pipeline"], told["settings"], tuple(told["changes"]))
 
@@ -80,11 +81,12 @@ class Record:
     def commands(self, *, tidy: bool = False) -> set[str]:
         """The IDs of the commands that are running items here. `tidy` removes what killed ones left."""
         going = set()
-        for path in self.path.glob(f"{_RUNNING}*"):
+        for path in self.path.glob(_RUNNING + "[0-9a-f]" * 32):
             with suppress(FileNotFoundError), path.open("rb") as file:  # It goes when the command ends.
-                if not _lock(file, fcntl.LOCK_SH):
+                if not _lock(file, fcntl.LOCK_EX if tidy else fcntl.LOCK_SH):
                     going.add(path.name.removeprefix(_RUNNING))
-                elif tidy:
+                # Not one that a command has made again under this name, and nothing of someone else.
+                elif tidy and not _size(file) and os.path.samestat(path.stat(), os.fstat(file.fileno())):
                     path.unlink()
         return going
 
@@ -195,10 +197,13 @@ class Follower:
         return [*heapq.merge(*new, key=lambda event: event.at)]
 
     def goes_on(self, state: RunState) -> bool:
-        """Whether more is to come for the items in `state`, which has the events up to the last look: one runs, or
-        a command that is still going has it in line."""
-        items = state.items.values()
-        return any(not each.ended and (each.id in self.live or each.queued_by in self.commands) for each in items)
+        """Whether more is to come for `state`, which has the events up to the last look. A record goes on while a
+        command does, and an item while it runs or such a command has it in line."""
+        if not self._only:
+            return bool(self.live or self.commands)
+        # The command may have begun and queued it during the last look.
+        going = self.commands | self._record.commands()
+        return any(not each.ended and (self.live or each.queued_by in going) for each in state.items.values())
 
     def _look(self, id: str) -> list[Event]:
         if id not in self._places:
@@ -319,7 +324,7 @@ class ItemWriter:
             if item.ended and item.ended_at:
                 _write_json(self._folder / _ITEM, self._asked | self._outcome(item.ended, item.ended_at))
             else:
-                self.clear({})
+                self.clear()
         return True
 
     def write(self, event: Event) -> Event:
@@ -355,11 +360,16 @@ class ItemWriter:
             raise MinicombError(f"{entry.path} is gone, and the item starts from it")
         return entry
 
-    def clear(self, asked: Mapping[str, Any]) -> None:
-        """Delete what an earlier end of the item left, and write into `item.json` only what is asked for: what it said
-        before, with what `asked` changes."""
+    def ask(self, asked: Mapping[str, Any]) -> None:
+        """Change what is asked for. Until `clear`, only the command gets into `item.json`, where a later one looks for
+        it. The rest still tells how the old output was made."""
         self._asked |= asked
-        _write_json(self._folder / _ITEM, self._asked)  # First, so that a kill in between loses nothing asked for.
+        told = _read_item(self._record.path, self.id)
+        _write_json(self._folder / _ITEM, told | {"command": self._asked["command"]})
+
+    def clear(self) -> None:
+        """Delete what an earlier end of the item left, also in `item.json`."""
+        _write_json(self._folder / _ITEM, self._asked)
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             shutil.rmtree(self._folder / name, ignore_errors=True)
 

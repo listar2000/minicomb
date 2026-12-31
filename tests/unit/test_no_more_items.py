@@ -1,10 +1,13 @@
 """A run whose items fail one after the other for the same reason."""
 
+import time
+
 import pytest
 
 from minicomb import LLM, MinicombError, step
 from minicomb.cli import main
 from minicomb.cli.display import display
+from minicomb.engine.record import ItemWriter, open_record
 
 ITEMS = {name: {} for name in ("adder", "bee", "crab", "dove", "eel")}
 USED_UP = "HTTP 429, come back in {}:00:00: the plan is used up"
@@ -36,6 +39,28 @@ async def test_no_more_items_start_and_the_same_command_goes_on(world, capsys):
 
     assert {item.status for item in second.values()} == {"done"}
     assert world.state.no_more is None
+
+
+async def test_an_item_that_got_its_place_before_the_stop_does_not_start_after_it(world, monkeypatch):
+    ran, take = [], ItemWriter.take
+    world.limits["at_once"] = 2
+
+    @step
+    async def fail(ws):
+        ran.append(await ws.read("id"))
+        raise RuntimeError("a bug")
+
+    def slowly(self):  # So the item after them has its place, and not its lock, when the third one fails.
+        if self.id == "dove" and world.out.exists() and len(ran) >= 2:
+            while open_record(world.out).state().count("failed") < 3:
+                time.sleep(0.01)
+            time.sleep(0.05)
+        return take(self)
+
+    monkeypatch.setattr(ItemWriter, "take", slowly)
+    await world.run(fail, {name: {"id": name} for name in ITEMS})
+    assert sorted(ran) == ["adder", "bee", "crab"]
+    assert world.state.no_more
 
 
 @pytest.mark.parametrize("between", ["Yes.", MinicombError("HTTP 400: too long")])
