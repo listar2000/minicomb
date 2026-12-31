@@ -40,11 +40,11 @@ If all three fail, say in the pull request what can go wrong, and what it can re
 
 People read it in a terminal, and agents read it through a pipe. [Command line](../cli.md) shows the pages.
 
-- **First what was found,** in the words of whoever found it. Then who, when and how much.
-- **One shape.** A row has a mark, a name, a status, a time, a cost and then text, on every page, while a run goes on and after it.
+- **A page about many has numbers and names. A page about one has the text.** The page of a run says in a few words why an item stopped, that of the item says what each check found, and that of the attempt has all of it, with what was found first.
+- **Columns line up.** Rows go through `in_columns` in `cli/text.py`: names on the left, numbers on the right, and three spaces between.
 - **Say what is missing.** A text that is cut ends in `…`, and a list says how many it leaves out. Never cut an ID, a path or a command, and cut nothing on the page that is there to show all of it.
-- **Give the next command,** whole, on lines of its own, so that it works when pasted.
-- **Colours and marks only repeat a word** that is there too.
+- **Offer no other command,** except in one dim line from a page to the one with more about a part of it. An error names the command that would have worked.
+- **Colours and marks only repeat what the text says,** or what the order of the rows does.
 - **`show --json` has what the pages say.** A new fact goes into both.
 - **Look at it** before you ask for a review: in a real terminal, at 80 and at 200 columns, with one item and with a hundred, and through a pipe.
 

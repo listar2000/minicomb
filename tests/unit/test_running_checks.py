@@ -228,7 +228,7 @@ async def pipeline(ws):
 
     ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
 
-    assert "1 failed" in ran.stdout and not (tmp_path / "ended").exists(), ran
+    assert "Failed  1\n" in ran.stdout and not (tmp_path / "ended").exists(), ran
 
 
 async def test_a_check_that_takes_the_next_of_nothing_fails_the_item_with_its_own_line(world):

@@ -46,7 +46,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **A plug-in of minicomb says itself what it cannot work with,** in its method `check`. `engine/preflight.py` has only the rules about several plug-ins, so it stays small.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli/display.py` and the four pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
+- **`cli/display.py` and the three pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `copies.py` and `layers.py` know where the views are.** Everything else uses the [history](history.md) and its rules, and both pass the same tests. `item.py` chooses between them by what the sandbox provider can do, and never by its name.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for a service or another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.

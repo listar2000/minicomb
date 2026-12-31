@@ -73,37 +73,58 @@ The exit code is 0, or 2 for a mistake. Then nothing is written.
 `run`, `resume`, `watch` and `show` all show it. While the run goes on, the page keeps up with it:
 
 ```text
-  item      status      time     cost
-⠋ heron     running     4:10    $0.31   writer in draft, attempt 2/3     1 problem: clear 3/5
-    I'll rewrite the opening so that it names the habitat
-⠋ kestrel   running     2:37    $0.12   painter in photos, attempt 1/3
-    → Bash: ls images/
-↻ osprey    running     9:42    $0.88   writer in draft, attempt 1/3
-    retry 1: endpoint overloaded
+runs/june   field_guide
+5 of 12 done   14:05   $3.91
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────
 
-! wren      failed      0:22    $0.00   KeyError: 'habitat' (guide.py:31, in photos)
+  running   step     agent     attempt   time
+⠋ heron     draft    writer        2/3   4:10
+⠋ kestrel   photos   painter       1/3   2:37
+↻ osprey    draft    writer        1/3   9:42   retry 1: endpoint overloaded
 
-✗ otter     rejected   12:40    $0.88   writer left problems after attempt 3 of 3
-    honest 2/5   The page says that the otter sleeps in the water, but no photo shows tha…
+Stopped
+✗ otter   honest
+! wren    KeyError: 'habitat' (guide.py:31, in photos)
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────────────────────────
-field_guide   7 of 12 items ended   14:05   $3.41   1.0M tokens
 ✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
-- **A running item** says who works on it, in which step and attempt, and what the last checks found. `draft#2` is the second call of the step `draft`. The last line is what happens just now: what the agent writes, the tool it used, or the error being retried. The first sandbox can take a minute to start, because its image is built.
-- **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends.
-- **An item that was rejected or failed** says why. `honest 2/5` is a criterion of a [rubric](pipelines.md#rubrics) and its points, and the judge's reason follows. When the run has ended, there is more room for this.
-- **The totals** at the bottom are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
+- **A running item** has the step, the agent and the attempt that it is at. `draft#2` is the second call of the step `draft`. The first sandbox can take a minute to start, because its image is built. To see what the agent does, [watch the item](#minicomb-watch-record-item----graph).
+- **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends. With too many items for the screen, those that are quiet or being retried come first.
+- **An item that stopped** says why in a few words. `honest` is a criterion of a [rubric](pipelines.md#rubrics) that lacked points, or a check that found something.
+- **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
 - **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known.
 
-With too many items for the screen, those that are quiet or being retried come first. When the run ends, every item has its row, and below the totals are the commands that show more.
+When the run has ended, the items are grouped by how they did:
+
+```text
+runs/june   field_guide
+10 of 12 done   15:05   $5.11
+
+Rejected  1
+  otter     12:40   $0.88    honest
+
+Failed  1
+  wren       0:22   $0.004   KeyError: 'habitat' (guide.py:31, in photos)
+
+Done  10
+  badger    14:05   $0.41
+  fox        8:32   $0.33
+  …
+
+One item:  minicomb show runs/june otter
+```
+
+A group of more than 20 has no row for each item. Those that stopped are counted by reason, with their names, and those that are done have the median and the most of their time and cost.
 
 ## A run as a graph
 
 With `--graph`, `watch` and `show` draw the run by [stage](glossary.md#stage): where its items are, where they stop, and what takes the time and the money.
 
 ```text
+runs/june   field_guide
+5 of 12 done   14:04   $3.78
+
 ╭────────────────────╮   ╭────────────────────╮   ╭────────────────────╮   ╭────────────────────╮
 │ watcher            │   │ writer             │   │ critic             │   │ painter            │
 │ in look            │   │ in draft           │   │ in review          │   │ in photos          │
@@ -120,10 +141,6 @@ With `--graph`, `watch` and `show` draw the run by [stage](glossary.md#stage): w
                                     ▲                        │
                                     │                        │
                                     ╰────────────────────────╯
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────────────────────────────────────
-field_guide   7 of 12 items ended   14:04   $3.78   1.2M tokens
-✓ 5 done   ✗ 1 rejected   ! 1 failed   ▸ 3 running   · 2 waiting   ↻ 1 retrying
 ```
 
 - **A card is a stage:** who works in which step. The thick part of its bar is the items that have got there. An item that has gone on is `done` here, whatever became of it later.
@@ -136,87 +153,77 @@ A stage appears when the first item gets there. Stages that run at the same time
 ## The page of an item
 
 ```text
-✗ otter   rejected   12:40   $0.88   210.0k tokens
-  writer left problems after attempt 3 of 3
+✗ otter   rejected   12:40   $0.88
 
-      step            agent     attempt   time    cost
-✓     resize_photos                       0:12
-✓ 1   look            watcher             1:58   $0.11   Three photos, all by day
-✗ 2   draft           writer    1/3       3:20   $0.31   2 problems: clear 3/5, honest 2/5
-✗ 3   draft           writer    2/3       2:50   $0.22   1 problem: honest 2/5
-✗ 4   draft           writer    3/3       4:20   $0.24   1 problem: honest 2/5
+  run            runs/june
+  files          runs/june/items/otter/workspace/
+  last attempt   runs/june/items/otter/last-attempt/
 
-  version   step            made by        files
-  91be2f0                   the input      + notes.md, photos/1.jpg, photos/2.jpg, photos/3.jpg
-  5d0c7aa   resize_photos   a command      ~ photos/1.jpg, photos/2.jpg, photos/3.jpg
-  c81f3e2   look            watcher        + photos.json
-  0a77b3d   draft           writer 1/3     + page.md
-  e2f9c14   draft           writer 2/3     ~ page.md
-  b6d0852   draft           writer 3/3     ~ page.md
+resize_photos
+  ✓      code         0:12           ~ photos/1.jpg, photos/2.jpg and 1 more   5d0c7aa
 
-honest   2 of 5 points, and it needs 4
-  The page says that the otter sleeps in the water, but no photo shows that. Say it as a
-  guess, or leave it out.
-  asked for: "It says nothing that the photos do not show."
-  quotes: page.md: "At night it sleeps on its back in the river."
+look
+  ✓  1   watcher      1:58   $0.11   + photos.json                             c81f3e2
 
-cost           watcher $0.11   writer $0.70   editor $0.074
-files          runs/june/items/otter/workspace/
-last attempt   runs/june/items/otter/last-attempt/
-calls          runs/june/items/otter/calls/
+draft
+  ✗  2   writer 1/3   3:20   $0.31   + page.md                                 0a77b3d
+         clear 3 of 5   honest 2 of 5
+  ✗  3   writer 2/3   2:50   $0.22   ~ page.md                                 e2f9c14
+         honest 2 of 5
+  ✗  4   writer 3/3   4:20   $0.24   ~ page.md                                 b6d0852
+         honest 2 of 5
 
-See all that happened in row 4:
-  minicomb show runs/june otter 4
-Get the files of a version:
-  minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
+One attempt:  minicomb show runs/june otter 4
 ```
 
-The first table has a row for each attempt of a loop, over all runs of the record, with what its checks found. Outside a loop, a row is a reply, a `verify`, a `solve` or a [service](services.md). A step in which nothing of this happened has no number. Time and cost include the judges.
+Below the facts is what happened, over all runs of the record, in the order of its steps. `round 2` beside a step says that the item came back to it, and `started again` that another command went on with it.
 
-The second table has the [versions](glossary.md#version) of the item's files: who or what made each one, and what it added (`+`), changed (`~`) and deleted (`-`). A line such as `painter lands` says when the files of a call came on top of what others had finished beside it. A column `follows` appears if a version does not follow the one above it.
+A row with a number is an attempt of a loop, or outside a loop a reply, a `verify`, a `solve` or a [service](services.md). `writer 1/3` is the first of three attempts, and one that passed at once has no such number. A step in which nothing of this happened has a row without a number, `code`. Time and cost include the judges.
 
-Below that is what the last checks found, and where the [folders](record.md) of the item are. `put back` names files that a step changed although its `writes` does not cover them.
+At the end of a row is what it added (`+`), changed (`~`) and deleted (`-`), and the [version](glossary.md#version) that it made of the item's files. Below a row that did not pass is what its checks found.
+
+The facts on top name the [folders](record.md) of the item and what the pipeline returned. `put back` names files that a step changed although its `writes` does not cover them.
 
 ## The page of an attempt
 
-`show` with the number of a row shows what each agent did there, and how long after the start of its reply. Then come the checks and what they found:
+`show` with the number of a row begins with what its checks found, and then shows what each agent did, and how long after the start of its reply:
 
 ```text
-✗ otter   1 problem   row 4   draft   attempt 3 of 3   4:20   $0.24
+✗ otter   attempt 3 of 3 in draft   4:20   $0.24
 
-writer   anthropic/claude-haiku-5.5   3:50   $0.21   61.0k tokens   2 tool calls
-  0:04   → read: photos/3.jpg
-  1:12   → edit: page.md
-  3:41   I took out the claim about the winter, and I say now where each photo was taken.
-  files   ~ page.md
+  check       points   needs
+✓ has_title
+✗ honest      2 of 5       4
+✓ clear       4 of 5
 
-editor   anthropic/claude-haiku-5.5   0:28   $0.030   9.0k tokens
+honest  2 of 5
+  The page says that the otter sleeps in the water, but no photo shows that.
+  Say it as a guess, or leave it out.
 
-✓ has_title   ✗ quality
-quality gives 6 of 10 points. It needs at least 4 for each criterion.
+  quoted   page.md: "At night it sleeps on its back in the river."
+  scale    It says nothing that the photos do not show.
 
-honest   2 of 5 points, and it needs 4
-  The page says that the otter sleeps in the water, but no photo shows that. Say it as a
-  guess, or leave it out.
-  asked for: "It says nothing that the photos do not show."
-  quotes: page.md: "At night it sleeps on its back in the river."
-
-clear   4 of 5 points
+clear  4 of 5
   Short sentences, and each new word is explained.
 
-started    2026-12-22 10:05:49
-messages   runs/june/items/otter/calls/0003-writer.work/messages.json
-sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
+writer   claude-haiku-5.5   3:50
+  0:04   read   photos/3.jpg
+  1:12   edit   page.md
+  3:41   I took out the claim about the winter, and I say now where each photo was
+         taken.
 
-Get its files:
-  minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
+editor   claude-haiku-5.5   0:28
+
+  version    b6d0852   ~ page.md
+  messages   runs/june/items/otter/calls/0003-writer.work/messages.json
+  sessions   runs/june/items/otter/calls/0003-writer.work/sessions/
 ```
 
 `messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. `service` is the folder with what a service wrote, such as [Harbor](harbor.md#looking-into-trials) for a `solve`.
 
 ## As JSON
 
-`show --json` prints one object with all that the page says, and cuts no text. Its fields are those of minicomb's own classes, so they can change with any release. The docstrings there explain most of them:
+`show --json` prints one object with all that the page says and more, such as the tokens, and cuts no text. Its fields are those of minicomb's own classes, so they can change with any release. The docstrings there explain most of them:
 
 | Command | What it prints |
 | --- | --- |
@@ -235,9 +242,9 @@ minicomb show runs/june --json | jq -r '.items[] | select(.status == "rejected")
 `run`, `resume` and `watch` print one plain line for each change of an item, each retry, and each item that goes quiet. Each line begins with how long the run has taken. The whole page follows at the end.
 
 ```text
-   4:12  heron    running   writer in draft, attempt 2/3  1 problem: clear 3/5
+   4:12  heron    running   writer in draft, attempt 2/3  problems: clear
    9:20  heron    running   writer in draft, attempt 2/3  quiet for 5:04  → bash: npm test
-  12:50  otter    rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  1 problem: honest 2/5
+  12:50  otter    rejected  12:40  $0.88  7/12 ended  writer left problems after attempt 3 of 3  problems: honest
 ```
 
 With an item, `watch` and `resume` also print a line for each tool that an agent uses, and one for each new version of its files.

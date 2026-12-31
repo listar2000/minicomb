@@ -14,7 +14,7 @@ from typing import Any
 from dotenv import dotenv_values, load_dotenv, set_key
 from rich.text import Text
 
-from minicomb.cli.text import READABLE, in_columns, path_here, typed
+from minicomb.cli.text import READABLE, in_columns, path_here, typed, wrap
 from minicomb.errors import SettingsError
 from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
 from minicomb.settings import load_plugin, registered_providers
@@ -35,7 +35,9 @@ def describe_providers(width: int) -> list[Text]:
     use = 'To use one, write its name in front of a model in minicomb.toml, such as "vercel:company/model".'
     return [
         *in_columns(*rows, width=width),
-        *in_columns((), (use,), (), width=min(width, READABLE)),
+        Text(),
+        *map(Text, wrap(use, min(width, READABLE))),
+        Text(),
         Text("To add a provider, or to give one another key:"),
         typed("  minicomb providers add NAME --url URL"),
         typed("  minicomb providers add NAME"),

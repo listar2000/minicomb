@@ -1,0 +1,1 @@
+**The [pages of a run, an item and an attempt](/docs/cli.md#the-page-of-a-run) are shorter and line up.** That of a run groups the items by how they did, that of an item goes through its steps, and that of an attempt begins with what the checks found. None offers other commands any more, except how to look at one item or attempt.

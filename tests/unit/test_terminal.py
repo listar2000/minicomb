@@ -43,14 +43,14 @@ def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
     items = [running(f"running-{n}", text="A long line. " * 30, last_at=1 + n % 3 * 499) for n in range(30)]
     items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down. " * 9) for n in range(30)]
 
-    lines = live_page(run_of(*items), 1000, width, height)
+    lines = live_page(run_of(*items), "june", 1000, width, height)
 
     assert len(lines) <= height
     assert max(line.cell_len for line in lines) <= width
     shown = "\n".join(line.plain for line in lines)
-    for kind, others in (("running-", "more running"), ("failed-", "more rejected or failed")):
-        left_out = next((int(line.split()[1]) for line in shown.splitlines() if others in line), 0)
-        assert shown.count(kind) + left_out == 30
+    for kind, rows in zip(("running-", "failed-"), shown.split("Stopped"), strict=True):
+        left_out = re.search(r"… (\d+) more", rows)
+        assert rows.count(kind) + (int(left_out[1]) if left_out else 0) == 30
 
 
 def test_with_many_items_those_that_may_need_a_look_come_first():
@@ -61,26 +61,15 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     items.append(running("in-trials", told="2 of 5 trials ended", waits_outside=True, last_at=100))
     items += [ItemState(f"done-{n}", "done") for n in range(50)]
 
-    shown = plain(live_page(run_of(*items), 1000, 80, 24))
+    shown = plain(live_page(run_of(*items), "june", 1000, 80, 24))
 
     first = next(n for n, line in enumerate(shown) if "quieter" in line)
-    rows = [("quieter", "quiet for 10:00", "make world"), ("quiet", "quiet for 5:00", "→ bash: python tool")]
+    rows = [("quieter", "quiet for 10:00"), ("quiet", "quiet for 5:00")]
     for n, (id, *texts) in enumerate([*rows, ("retried", "retry 1", "endpoint overloaded")]):
         assert all(text in shown[first + n] for text in (id, *texts))
     assert "busy-0" in shown[first + 3]
     assert "1 retrying   ◷ 2 quiet" in shown[-1]
     assert not any("done-" in line for line in shown), "they are only counted"
-
-
-def test_items_that_ended_with_the_same_words_share_a_row():
-    items = [ItemState(f"item-{n}", "failed", reason="No key", cost_usd=0.5, ended_at=n) for n in range(40)]
-    items += [ItemState("other", "failed", reason="KeyError", ended_at=20), running("busy")]
-
-    for lines in (live_page(run_of(*items), 1000, 100, 24), final_page(run_of(*items), {}, 1000, 100, 24)):
-        shown = "\n".join(plain(lines))
-        assert shown.count("No key") == shown.count("KeyError") == 1
-        assert re.search(r"! 40 items +failed +\$20\.00", shown)
-        assert shown.count("item-") + sum(map(int, re.findall(r"… (\d+) more\n", shown))) == 40
 
 
 @pytest.mark.parametrize(
@@ -106,28 +95,12 @@ def test_nothing_an_agent_writes_can_change_the_terminal():
     ]
     screen = console(80)
 
-    screen.print(*live_page(run_of(*items), 0, 80, 40), sep="\n")
-    screen.print(*final_page(run_of(*items), {}, 0, 80, 40), sep="\n")
+    screen.print(*live_page(run_of(*items), "june", 0, 80, 40), sep="\n")
+    screen.print(*final_page(run_of(*items), "june", 0, 80), sep="\n")
 
     shown = screen.file.getvalue()
-    assert shown.count("[/b] [red]蒼鷺") >= 8
+    assert shown.count("[/b] [red]蒼鷺") == 5
     assert [c for c in shown if unicodedata.category(c)[0] == "C" and c != "\n"] == []
-
-
-def test_a_running_item_shows_who_works_what_was_found_last_and_what_is_done():
-    clear = str(Shortfall("clear", 2, 5, "A child can follow it.", "It names no habitat.", needs=4))
-    short = str(Shortfall("short", 4, 5, "It is short.", "One word is too many.", enough=True))
-    writing = running("a", agent="writer", text="I see.\n→ bash: ls\n", problems=(clear, short))
-    checking = running("b", checking=True, text="Done.")
-    starting = running("c", agent="writer")
-
-    _, *rows = plain(live_page(run_of(writing, checking, starting), 0, 100, 24))[:7]
-
-    assert rows[0].endswith("writer in draft, attempt 1/3   1 problem: clear 2/5"), "short has the points it needs"
-    assert rows[1] == "    → bash: ls"
-    assert rows[2].endswith("checks in draft, attempt 1/3")
-    assert rows[3] == "    the checks are running"
-    assert rows[5] == "    a sandbox starts"
 
 
 def test_a_cost_that_may_be_too_low_does_not_look_exact():
@@ -138,23 +111,21 @@ def test_a_cost_that_may_be_too_low_does_not_look_exact():
     estimated = running("e", started_at=1, cost_usd=0.5, some_cost_estimated=True)
 
     def costs(*items: ItemState) -> list[str]:
-        """One for each item, and the run's."""
-        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(live_page(run_of(*items), 66, 80, 24))))
+        """The run's, and one for each item."""
+        return re.findall(r"1:05 +(\$ \?|≈?\$\S+)", "\n".join(plain(final_page(run_of(*items), "june", 66, 80))))
 
-    assert costs(known, partly, unknown) == ["$0.25", "$0.050+", "$ ?", "$0.30+"]
+    assert costs(known, partly, unknown) == ["$0.30+", "$0.25", "$0.050+", "$ ?"]
     assert costs(unknown) == ["$ ?", "$ ?"]
     assert costs(small) == ["$0.004", "$0.004"], "what is cheap does not look free"
-    assert costs(known, estimated) == ["$0.25", "≈$0.50", "≈$0.75"]
+    assert costs(known, estimated) == ["≈$0.75", "$0.25", "≈$0.50"]
 
 
 @pytest.mark.parametrize("width", [44, 80])
-def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_does(width):
+def test_the_page_never_gets_wider_than_the_terminal(width):
     """A line that is too wide takes two, and then the page is higher than the screen."""
     screen = console(width, terminal=True)
     names = ["a" * 90 + "z", "b" * 90 + "z"]
-    with _draw(
-        screen, note=lambda: "Ctrl-C stops the run. To go on: minicomb resume june", watch="minicomb watch june"
-    ) as show:
+    with _draw(screen, name="june") as show:
         for each in queued(*names, at=0):
             show(each)
         show(Event("item_started", 1, names[0]))
@@ -163,7 +134,6 @@ def test_the_page_never_gets_wider_than_the_terminal_or_leaves_out_what_ctrl_c_d
     drawn = re.sub(r"\x1b\[[^a-zA-Z]*[a-zA-Z]", "", screen.file.getvalue()).splitlines()
     assert max(map(len, drawn)) <= width
     assert not any("z" in line for line in drawn), "the rest of an ID is not on a line of its own"
-    assert any(line.startswith("Ctrl-C stops the run.") for line in drawn)
 
 
 def test_a_run_that_ended_shows_the_whole_id_of_every_item():
@@ -171,24 +141,36 @@ def test_a_run_that_ended_shows_the_whole_id_of_every_item():
     items = [ItemState(id, "failed", reason=f"KeyError: {id[-3:]!r}") for id in ids]
     done = ItemState(f"{ids[1]}-and-back", "done")
 
-    shown = plain(final_page(run_of(*items, done), {done.id: None}, 0, 40, 40))
+    shown = plain(final_page(run_of(*items, done), "june", 0, 40))
 
     assert [id for id in (*ids, done.id) if any(id in line.split() for line in shown)] == [*ids, done.id]
 
 
-def test_a_run_that_ended_says_first_what_was_found():
+def test_the_page_of_a_run_says_in_a_few_words_why_an_item_stopped():
     problems = (
         str(Shortfall("true", 1, 5, "It says nothing false.", "The page says that a heron swims.", needs=4)),
         str(Shortfall("short", 4, 5, "", "One word is too many.", enough=True)),
     )
-    otter = ItemState("otter", "rejected", reason=f"draft left problems after attempt 3 of 3: {problems[0]}")
-    otter.problems = problems
+    otter = ItemState("otter", "rejected", reason=f"draft left problems: {problems[0]}", problems=problems)
+    badger = ItemState("badger", "failed", reason="The endpoint stayed down. " * 9)
 
-    shown = plain(final_page(run_of(otter), {}, 0, 100, 40))
+    shown = plain(final_page(run_of(otter, badger), "june", 0, 200))
 
-    assert shown[1].endswith("draft left problems after attempt 3 of 3")
-    assert shown[2] == "    true 1/5   The page says that a heron swims."
-    assert "short" not in "".join(shown), "it does not stop the item"
+    assert next(line for line in shown if "otter" in line).split() == ["otter", "true"], "short does not stop it"
+    assert max(map(len, shown)) < 80
+
+
+def test_very_many_items_are_summed_up_in_place_of_a_row_for_each():
+    items = [ItemState(f"no-key-{n}", "failed", reason="No key") for n in range(30)]
+    items += [ItemState("other", "failed", reason="KeyError")]
+    items += [ItemState(f"done-{n}", "done", started_at=1, ended_at=1 + 60 * n, cost_usd=n) for n in range(31)]
+
+    shown = "\n".join(plain(final_page(run_of(*items), "june", 0, 100)))
+
+    assert re.search(r"No key +30\n", shown) and re.search(r"KeyError +1\n", shown)
+    assert shown.count("no-key-") == 30, "someone has to find them"
+    assert "done-" not in shown
+    assert re.search(r"time +15:00 +30:00\n +cost +\$15\.00 +\$30\.00", shown)
 
 
 @pytest.mark.parametrize(
@@ -235,7 +217,7 @@ def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
 
 
 def test_what_a_service_tells_is_shown_in_a_terminal_and_in_a_log(capsys):
-    page = plain(live_page(run_of(running("a", told="2 of 4 trials ended")), 0, 80, 24))
+    page = plain(live_page(run_of(running("a", told="2 of 4 trials ended")), "june", 0, 80, 24))
     assert any("2 of 4 trials ended" in line for line in page)
 
     with display() as show:

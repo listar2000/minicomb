@@ -165,4 +165,4 @@ async def test_json_says_where_an_item_is(world, show, capsys, monkeypatch):
 
     capsys.readouterr()
     assert main(["show", str(world.out), "heron", "1"]) == 0
-    assert "✓ votes 3 points" in capsys.readouterr().out
+    assert "✓ rain         3" in capsys.readouterr().out

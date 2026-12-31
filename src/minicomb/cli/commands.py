@@ -38,7 +38,7 @@ from minicomb.cli.output import (
     width_here,
 )
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
-from minicomb.cli.text import as_argument, path_here, typed
+from minicomb.cli.text import as_argument, path_here
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.fetch import fetch
 from minicomb.engine.parts import Parts
@@ -148,7 +148,6 @@ def _run(
         for doubt in doubtful:
             print_note(doubt)
         print_all("Nothing was started." if doubtful else "Ready to run. Nothing was started.")
-        print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
         return 0
     assert out
     check_unused(out)  # Before the notes, which ask services.
@@ -281,16 +280,9 @@ def _work(
     run: Callable[..., Awaitable[RunState]], record: Record, item: str | None = None, earlier: Sequence[Event] = ()
 ) -> int:
     """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that."""
-    stopping = threading.Event()
-
-    def note() -> str:
-        if stopping.is_set():
-            return "The run is stopping its sandboxes. The record keeps what is finished."
-        return "Ctrl-C stops the run. The record keeps what is finished."
-
     try:
-        with display(earlier, item=item, note=note, watch=_watching(record)) as show:
-            state = _follow(run, show, stopping)
+        with display(earlier, name=path_here(record.path), item=item) as show:
+            state = _follow(run, show)
     except _Stopped:
         _finish(record, item)
         return 1
@@ -319,12 +311,10 @@ class _Stopped(Exception):
     """A run was stopped before its end, and its record is closed."""
 
 
-def _follow(
-    run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None], stopping: threading.Event
-) -> RunState:
-    """Call `run`, give its events to `show`, and return what it returns. Set `stopping` once it is told to stop. Raise
-    `_Stopped` when it was stopped before its end. If it had not started, that is `KeyboardInterrupt`, and if nobody
-    reads the output any more, `BrokenPipeError`.
+def _follow(run: Callable[..., Awaitable[RunState]], show: Callable[[Event], None]) -> RunState:
+    """Call `run`, give its events to `show`, and return what it returns. Raise `_Stopped` when it was stopped before
+    its end. If it had not started, that is `KeyboardInterrupt`, and if nobody reads the output any more,
+    `BrokenPipeError`.
 
     Ctrl-C, `kill`, a closed terminal, and a closed pipe such as `| head` stop it. It is cancelled only once, however
     many signals come, because a second time would cut short the stopping of its sandboxes. Only when a pipeline blocks
@@ -362,7 +352,6 @@ def _follow(
             _say("Still stopping. A sandbox that is left behind costs money.")
         else:
             task.cancel()
-            stopping.set()
             _say("Stopping the sandboxes. The record is kept.")
 
     def on_signal(*_: object) -> None:
@@ -466,9 +455,8 @@ def _watch(record: Path, item: str | None, graph: bool) -> int:
         opened.item(item, state)  # Raises an error for an unknown one.
 
     if reader.goes_on(state):
-        note = "Ctrl-C stops only the watching. The run goes on."
         try:
-            with display(events[:-1], item=item, graph=graph, note=lambda: note, watch=_watching(opened)) as show:
+            with display(events[:-1], name=path_here(opened.path), item=item, graph=graph) as show:
                 show(events[-1])  # It makes it draw what there is.
                 new: list[Event] = []
                 while True:
@@ -482,15 +470,9 @@ def _watch(record: Path, item: str | None, graph: bool) -> int:
                     time.sleep(max(0.2, 4 * (time.monotonic() - started)))
                     new = reader.look()
         except KeyboardInterrupt:
-            again = _watching(opened, item) + (" --graph" if graph else "")
-            _say(f"The run goes on. To follow it again: {again}")
+            _say("The run goes on.")
             raise
     return _finish(opened, item, graph=graph)
-
-
-def _watching(record: Record, item: str | None = None) -> str:
-    """The command that follows a run or an item."""
-    return f"minicomb watch {path_here(record.path)}" + (f" {as_argument(item)}" if item else "")
 
 
 @_cli.command("show", epilog=_MORE)

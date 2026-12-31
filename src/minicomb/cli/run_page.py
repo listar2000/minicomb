@@ -1,40 +1,30 @@
-"""The page of a run: a row for each item, and the totals below them. It is made from the run state, so `run`, `watch`
-and `show` all show the same. docs/cli.md describes what it looks like."""
+"""The pages of a run: how it stands while it goes on, and how its items went. They are made from the run state, so
+`run`, `watch` and `show` all show the same. docs/cli.md describes what they look like."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
-from itertools import accumulate
-from typing import Any
+from statistics import median
 
 from rich.text import Text
 
 from minicomb.cli.text import (
-    ENDLESS,
     MARKS,
     READABLE,
-    as_argument,
-    briefly,
     clean,
     cost,
+    costs,
     cut,
     duration,
-    finding,
-    first_lines,
     flow,
-    in_short,
+    in_columns,
     last_said,
     many,
-    needed_in_all,
     pad,
-    reason_of,
-    those_that_stop,
-    tokens,
-    typed,
+    stopped_by,
 )
-from minicomb.engine.events import ItemState, Plan, RunState, Status, total
+from minicomb.engine.events import ItemState, Place, Plan, RunState, Spent, Status
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
@@ -43,279 +33,181 @@ _QUIET_S = 300
 tool such as a test suite, may take four minutes. Trials take much longer, so an item that waits for the trials of a
 `solve` is never quiet."""
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-ROOM = 24
-"""With fewer columns than this beside its figures, a row's text stands below it."""
-_PROBLEMS = 3
-"""How many problems of an item the page shows. Its own page has all of them."""
-_LINES = 4
-"""How many lines each of them gets when there is room."""
-_SAME = 3
-"""So many items that ended with the same words share one row."""
-_STATUS = max(map(len, MARKS))
+_MANY = 20
+"""With more items of one status than this, the page says why they stopped and how often, in place of a row for each."""
+_BAR = 60
 ENDED: tuple[Status, ...] = ("done", "rejected", "failed")
+IN_ORDER: tuple[Status, ...] = ("rejected", "failed", "running", "waiting", "done")
+"""What needs a look comes first."""
 
 
-def live_page(state: RunState, now: float, width: int, height: int) -> list[Text]:
-    """The page while the run goes on. Items that are done have a row too while there is room for all, and one that runs
-    gets as many lines as fit. If one for each is still too much, a line says how many are left out."""
-    items = sorted(state.items.values(), key=lambda item: item.ended_at or 0)
+def head(state: RunState, name: str, now: float, width: int) -> list[Text]:
+    """What the run is called, and its totals."""
+    figures = [Text(f"{state.count('done')} of {len(state.items)} done")]
+    figures += [Text(duration(state.seconds(now))), Text(cost(state.spent))]
+    if lost := sum(item.machines_lost for item in state.items.values()):
+        figures.append(Text(f"{many(lost, 'machine')} lost", "yellow"))
+    if unsaved := sum(bool(item.unsaved) for item in state.items.values()):
+        figures.append(Text(f"{many(unsaved, 'item')} not saved", "yellow"))
+    return [*flow([Text(name, "bold"), Text(clean(state.pipeline))], width), *flow(figures, width)]
+
+
+# While it goes on
+
+
+def live_page(state: RunState, name: str, now: float, width: int, height: int) -> list[Text]:
+    """The page while the run goes on, with a line for each item that runs or was stopped. If there are too many, it
+    begins with those that may need a look, and says how many are left out."""
     running = [item for item in state.items.values() if item.status == "running"]
-    ended = _alike([item for item in items if item.status in ("rejected", "failed")])
-    done = [item for item in items if item.status == "done"]
-    below = totals(state, now, width)
+    stopped = [item for item in state.items.values() if item.status in ("rejected", "failed")]
+    stopped.sort(key=lambda item: item.ended_at or 0, reverse=True)
+    by_status = {status: state.count(status) for status in MARKS}
+    above = [*head(state, name, now, width), bar(by_status, len(state.items), min(width, _BAR))]
+    below = flow(counts(by_status, running, now), width)
 
-    if len(running) + len(ended) < height:
-        grids = [_grid([*running, *done], ended, now, width, running=lines) for lines in (3, 2)]
-        for before in (done, []):
-            for grid in grids:
-                page = [[line for item in before for line in _row(grid, item, now)]]
-                page += [[line for item in running for line in _running(grid, item, now)]]
-                page += [_spaced([_ended(grid, group, now) for group in ended])]
-                lines = _with_names(grid, page, below)
-                if len(lines) <= height:
-                    return lines
-
-    grid = _grid([*running, *done], ended, now, width, running=1)
-    rows = 2 if grid.room < ROOM else 1
-    room = height - len(below) - 3  # The names of the columns, and an empty line after each list.
-    heights = [rows + (len(group) > 1) for group in reversed(ended)]
-    more_ended = too_many(heights, max(room - len(running) * rows, room // 3))
-    room -= sum(heights[: len(ended) - more_ended]) + bool(more_ended)
-    if more_running := too_many([rows] * len(running), room):  # These come first then, the longest quiet on top.
+    room = height - len(above) - len(below) - (3 if running else 1) - (2 if stopped else 0)
+    for_stopped = min(len(stopped), max(room - len(running), room // 3))
+    if len(running) > room - for_stopped:  # The longest quiet on top.
         running.sort(key=lambda item: item.last_at or now if item.retrying or quiet_s(item, now) else math.inf)
-    going_on = [
-        [line for item in running[: len(running) - more_running] for line in _running(grid, item, now)],
-        [line for group in ended[more_ended:] for line in _ended_live(grid, group, now)],
+    page, for_id = above, max(width // 3, 10)
+    if running:
+        rows = in_columns(
+            *(_running(item, now, for_id) for item in running[: max(room, 0)]),
+            names=["  running", "step", "agent", "attempt", "time", ""],
+            right=(3, 4),
+            width=width * 10,  # Each stays on its line, which is cut below.
+        )
+        page += [Text(), rows[0], *_as_many(rows[1:], len(running), room - for_stopped)]
+    if stopped:
+        rows = in_columns(*([_beginning(item, for_id), stopped_by(item)] for item in stopped), width=width * 10)
+        page += [Text(), Text("Stopped", "dim"), *_as_many(rows, len(stopped), for_stopped)]
+    return [cut(line, width) for line in [*page, Text(), *below]][:height]
+
+
+def _as_many(rows: Sequence[Text], count: int, room: int) -> list[Text]:
+    """The rows if there is room for all `count`, or the first ones and how many more there are."""
+    if count <= room:
+        return [*rows]
+    kept = max(room - 1, 0)
+    return [*rows[:kept], Text(f"  … {count - kept} more", "dim")]
+
+
+def _beginning(item: ItemState, width: int, mark: tuple[str, str] | None = None) -> Text:
+    return Text.assemble(mark or MARKS[item.status], " ", cut(clean(item.id), width))
+
+
+def _running(item: ItemState, now: float, width: int) -> list[Text | str]:
+    mark = _RETRY if item.retrying else _QUIET if quiet_s(item, now) else (_SPINNER[int(now * 10) % 10], "cyan")
+    step, agent = place_of(item)
+    attempt = f"{item.attempt}/{item.attempts}" if item.attempt else ""
+    note = Text(retry_or_told(item), _RETRY[1] if item.retrying else "dim")
+    return [
+        _beginning(item, width, mark),
+        step,
+        agent,
+        attempt,
+        duration(item.seconds(now)),
+        cut(note or quiet_for(item, now), READABLE // 2),
     ]
-    if more_running:
-        going_on[0].append(Text(f"  … {more_running} more running", "dim"))
-    if more_ended:
-        going_on[1].insert(0, Text(f"  … {sum(map(len, ended[:more_ended]))} more rejected or failed", "dim"))
-    return _with_names(grid, going_on, below)[-height:]  # In a very small terminal, the totals matter most.
 
 
-def _with_names(grid: _Grid, lists: Iterable[list[Text]], totals: Sequence[Text]) -> list[Text]:
-    """A page of lists of rows, with an empty line after each of them."""
-    lines = [line for each in lists if each for line in [*each, Text()]]
-    return [*([_names(grid)] if lines else []), *lines, *totals]
+def counts(by_status: Mapping[Status, int], running: Iterable[ItemState], now: float) -> list[Text]:
+    """How many items there are of each status, and how many of the running ones retry or are quiet."""
+    told: list[tuple[str, str, int, str]] = [(*MARKS[status], by_status[status], status) for status in MARKS]
+    told.append((*_RETRY, sum(item.retrying is not None for item in running), "retrying"))
+    told.append((*_QUIET, sum(not item.retrying and quiet_s(item, now) > 0 for item in running), "quiet"))
+    return [Text(f"{mark} {count} {name}", style) for mark, style, count, name in told if count]
 
 
-def final_page(
-    state: RunState, returned: Mapping[str, Any], now: float, width: int, height: int | None = None
-) -> list[Text]:
-    """The page of a run that has ended, or how one stands that goes on: every item that is done or was cut off too, and
-    more about those that were rejected or failed. `returned` has what the pipeline returned for each item that is
-    done. With a `height`, a problem gets several lines if the page is not longer for it."""
-    if height is not None:
-        page = _final_page(state, returned, now, width, lines=_LINES)
-        if len(page) <= height:
-            return page
-    return _final_page(state, returned, now, width, lines=1)
+def bar(by_status: Mapping[Status, int], total: int, width: int) -> Text:
+    """How large a part of all items ended with each status, or is at work, in its colour. The rest is thin and grey."""
+    line = Text()
+    so_far = 0
+    for status in ENDED:
+        so_far += by_status[status]
+        line.append("━" * (round(width * so_far / max(total, 1)) - len(line)), MARKS[status][1])
+    return line.append("─" * (width - len(line)), "dim")
 
 
-def _final_page(state: RunState, returned: Mapping[str, Any], now: float, width: int, *, lines: int) -> list[Text]:
-    items = list(state.items.values())
-    done = [item for item in items if item.status == "done"]
-    cut_off = [item for item in items if item.cut_off]
-    running = [item for item in items if item.status == "running"]
-    waiting = [item for item in items if item.status == "waiting" and not item.cut_off]
-    bad = [item for status in ("rejected", "failed") for item in items if item.status == status]
-
-    ended, not_begun = _alike(bad), _alike(waiting)
-    grid = _grid([*done, *cut_off, *running], [*not_begun, *ended], now, width, lines=lines)
-
-    blocks = [_row(grid, item, now, "" if (value := returned[item.id]) is None else briefly(value)) for item in done]
-    blocks += [_row(grid, item, now, text := cut_off_at(item), needs=len(text)) for item in cut_off]
-    blocks += [_running(grid, item, now, moves=False) for item in running]
-    blocks += [_row(grid, group[0], now, "", _ids(group, grid, whole=True), group=group) for group in not_begun]
-    blocks += [_ended(grid, group, now) for group in ended]
-
-    return _with_names(grid, [_spaced(blocks)], totals(state, now, width))
+# How it went
 
 
-def _spaced(blocks: Sequence[list[Text]]) -> list[Text]:
-    """The rows of items, in which one of several lines stands apart."""
-    lines: list[Text] = []
-    before: list[Text] = []
-    for block in blocks:
-        if before and max(len(before), len(block)) > 1:
-            lines.append(Text())
-        lines += block
-        before = block
+def final_page(state: RunState, name: str, now: float, width: int) -> list[Text]:
+    """The page of a run that has ended, or how one stands that goes on. The items are grouped by their status."""
+    groups = [[item for item in state.items.values() if item.status == status] for status in IN_ORDER]
+    few = [item for group in groups if len(group) <= _MANY for item in group]
+    cells = dict(zip((item.id for item in few), costs(few), strict=True))
+    rows: list[Sequence[Text | str] | Text] = []
+    for status, group in zip(IN_ORDER, groups, strict=True):
+        if not group:
+            continue
+        rows += [Text(), Text.assemble((status.capitalize(), MARKS[status][1]), f"  {len(group)}")]
+        if len(group) > _MANY:
+            rows += _figures(group, now) if status == "done" else _by_reason(group, width)
+            continue
+        for item in group:
+            time = duration(item.seconds(now)) if item.started_at else ""
+            why = Text(_why(item), no_wrap=True, overflow="ellipsis")
+            rows.append([f"  {clean(item.id)}", time, cells[item.id], why])
+    return [*head(state, name, now, width), *in_columns(*rows, right=(1, 2), width=width)]
+
+
+def _why(item: ItemState) -> str:
+    """Why an item is not done yet, in a few words."""
+    if item.status == "running":
+        return at_work(item)
+    return cut_off_at(item) if item.cut_off else "" if item.status in ("waiting", "done") else stopped_by(item)
+
+
+def _by_reason(items: Iterable[ItemState], width: int) -> list[Text]:
+    """How many items have each reason, and which. Nobody has to look at those without one."""
+    reasons: dict[str, list[str]] = {}
+    for item in items:
+        reasons.setdefault(_why(item), []).append(clean(item.id))
+    lines = []
+    widest = max(Text(why).cell_len for why in reasons)
+    for why, ids in sorted(reasons.items(), key=lambda each: -len(each[1])):
+        if why:
+            lines.append(Text(f"  {pad(why, widest)}   {len(ids):>3}"))
+            longest = max(Text(id).cell_len for id in ids)
+            beside = max((min(width, READABLE) - 1) // (longest + 3), 1)
+            lines += [
+                Text("    " + "   ".join(pad(id, longest).plain for id in ids[n : n + beside]).rstrip(), "dim")
+                for n in range(0, len(ids), beside)
+            ]
     return lines
 
 
-def _alike(items: Iterable[ItemState]) -> list[list[ItemState]]:
-    """Items that ended, or did not begin yet. Those of which the same words can be said are one group, if there are
-    enough of them. It stands where the last of them would."""
-    same: dict[object, list[ItemState]] = {}
-    for item in items:
-        words = item.status, item.reason, item.problems
-        same[words] = [*same.pop(words, []), item]
-    return [
-        part for group in same.values() for part in ([group] if len(group) >= _SAME else [[item] for item in group])
-    ]
+def _figures(items: Sequence[ItemState], now: float) -> list[Text]:
+    seconds, usd = [item.seconds(now) for item in items], [item.cost_usd for item in items]
+    times = [duration(each) for each in (median(seconds), max(seconds))]
+    spent = [cost(Spent(cost_usd=each)) for each in (median(usd), max(usd))]
+    names = ["", "median", "most"]
+    return in_columns(["time", *times], ["cost", *spent], names=names, right=(1, 2), indent=2, width=READABLE)
 
 
-# The rows
+# A running item
 
 
-@dataclass(frozen=True)
-class _Grid:
-    """The widths of the columns."""
-
-    page: int
-    ids: int
-    times: int
-    costs: int
-    workers: int = 0
-    """The one of who works at a running item, before what the last checks found."""
-    lines: int = 1
-    """How many lines a problem gets."""
-    running: int = 3
-    """How many lines a running item gets, at most. With one, every item gets as few as possible."""
-
-    @property
-    def room(self) -> int:
-        """What is left for a row's text."""
-        return self.page - (2 + self.ids + 3 + _STATUS + 3 + self.times + 3 + self.costs + 3)
+def place_of(item: ItemState | Place) -> tuple[str, str]:
+    """The step and the agent at work. The name of the pipeline is around all steps, so it says nothing."""
+    running = [item.step] if isinstance(item, Place) else item.steps
+    steps = [step for step in running if not any(other.startswith(f"{step}/") for other in running)]
+    step = ", ".join(clean(inner) for inner in (step.partition("/")[2] for step in steps) if inner)
+    return step, clean(item.agent) or ("checks" if item.checking else "")
 
 
-def _grid(
-    items: Sequence[ItemState],
-    ended: Sequence[Sequence[ItemState]],
-    now: float,
-    width: int,
-    *,
-    lines: int = 1,
-    running: int = 3,
-) -> _Grid:
-    def widest(texts: Iterable[str], least: str) -> int:
-        return max(Text(text).cell_len for text in (*texts, least))
-
-    groups = [*([item] for item in items), *ended]
-    width = max(width - 2, 1)  # A terminal may draw a character wider than expected, and it shows ^C at the end.
-    times = widest((duration(item.seconds(now)) for group in groups for item in group), "time")
-    costs = widest((cost(total(group)) for group in groups), "$0.00+")
-    ids = widest((_id(group).plain for group in groups), "item")
-    without = _Grid(width, 0, times, costs)
-    ids = max(min(ids, without.room + 3), len("item"))
-    room = without.room - ids
-    workers = widest((at_work(item) for item in items if item.status == "running"), "")
-    if room < ROOM or (running == 1 and room < workers * 5 // 3):
-        workers = min(workers, room * 3 // 5 if room >= ROOM else width // 2)
-    return _Grid(width, ids, times, costs, workers, lines, running)
-
-
-def _id(group: Sequence[ItemState]) -> Text:
-    return Text(clean(group[0].id) if len(group) == 1 else many(len(group), "item"), "bold")
-
-
-def _names(grid: _Grid) -> Text:
-    parts = ["  ", pad("item", grid.ids), "   ", pad("status", _STATUS), "   "]
-    parts += [pad("time", grid.times, right=True), "   ", pad("cost", grid.costs, right=True)]
-    line = Text.assemble(*parts)
-    line.stylize("dim")
-    return line
-
-
-def _row(
-    grid: _Grid,
-    item: ItemState,
-    now: float,
-    text: Text | str = "",
-    below: Sequence[Text] = (),
-    *,
-    mark: tuple[str, str] | None = None,
-    id: Text | None = None,
-    group: Sequence[ItemState] = (),
-    needs: int = 0,
-) -> list[Text]:
-    """The row of an item, or of a `group` of them. Its `text` stands below it when there is too little room beside it,
-    or less than it `needs`, and an ID that is wider than its column stands above the rest."""
-    style = MARKS[item.status][1]
-    id = id or _id(group or [item])
-    start = Text.assemble(mark or MARKS[item.status], " ", id)
-    above = [start] if id.cell_len > grid.ids else []
-    row = Text.assemble(
-        pad(Text() if above else start, 2 + grid.ids),
-        "   ",
-        pad(Text(item.status, "" if item.status == "running" else style), _STATUS),
-        "   ",
-        pad("" if len(group) > 1 else duration(item.seconds(now)), grid.times, right=True),
-        "   ",
-        pad(cost(total(group or [item])), grid.costs, right=True),
-    )
-    if not text:
-        row.rstrip()
-        return [*above, row, *below]
-    if grid.room < max(ROOM, needs):
-        return [*above, row, _indented(grid, text), *below]
-    return [*above, Text.assemble(row, "   ", cut(text, grid.room)), *below]
-
-
-def _indented(grid: _Grid, text: Text | str) -> Text:
-    return Text("    ").append_text(cut(text, grid.page - 4))
-
-
-def _running(grid: _Grid, item: ItemState, now: float, *, moves: bool = True) -> list[Text]:
-    """A row that says who works at what. Beside that or below it is what the last checks found, and then what is done
-    just now. With fewer lines, more of this shares one, and what may need a look comes first, because the end may be
-    cut."""
-    mark = MARKS["running"]
-    if moves:
-        mark = _SPINNER[int(now * 10) % len(_SPINNER)], mark[1]
-    if item.retrying:
-        mark = _RETRY
-    elif quiet_s(item, now):
-        mark = _QUIET
-    needs_a_look = mark in (_RETRY, _QUIET)
-    who = Text(at_work(item))
-    found = Text(in_short(item.problems) if item.problems else "", "yellow")
-    just_now = _side_by_side(quiet_for(item, now), doing(item))
-    beside, below = found, [just_now]
-    room = grid.room - grid.workers - 3
-    if grid.running == 1:
-        beside, below = found or just_now, []
-        if needs_a_look:
-            who, beside = _side_by_side(just_now, who, found), Text()
-    elif found.cell_len > room and grid.running > 2:
-        beside, below = Text(), [found, just_now]
-    elif found.cell_len > room and room < ROOM:
-        beside, below = Text(), [_side_by_side(*((just_now, found) if needs_a_look else (found, just_now)))]
-    if beside and (who or found):
-        who = pad(cut(who, grid.workers), grid.workers)
-    id = _id([item])
-    id.truncate(grid.ids, overflow="ellipsis")
-    under = [_indented(grid, line) for line in below if line]
-    needs = 0 if grid.running == 1 else grid.workers
-    return _row(grid, item, now, _side_by_side(who, beside), under, mark=mark, id=id, needs=needs)
-
-
-def _side_by_side(*texts: Text) -> Text:
-    return Text("   ").join(filter(None, texts))
-
-
-def at_work(item: ItemState) -> str:
+def at_work(item: ItemState | Place) -> str:
     """Who works at a running item, in which step, and in which attempt."""
-    # The name of the pipeline is around all of them, so it says nothing.
-    innermost = [step for step in item.steps if not any(other.startswith(f"{step}/") for other in item.steps)]
-    step = ", ".join(clean(step.removeprefix(f"{item.steps[0]}/")) for step in innermost if step != item.steps[0])
-    return _place(step, item.agent or ("checks" if item.checking else ""), item.attempt, item.attempts)
+    step, agent = place_of(item)
+    place = f"{agent} in {step}" if agent and step else agent or step
+    return ", ".join(filter(None, (place, f"attempt {item.attempt}/{item.attempts}" if item.attempt else "")))
 
 
 def cut_off_at(item: ItemState) -> str:
     """Where an item was when its run stopped."""
     assert item.cut_off
-    was = item.cut_off
-    step = clean(was.step.partition("/")[2])
-    place = _place(step, was.agent or ("checks" if was.checking else ""), was.attempt, was.attempts)
-    return f"stopped at {place}" if place else "stopped"
-
-
-def _place(step: str, agent: str, attempt: int, attempts: int) -> str:
-    place = f"{clean(agent)} in {step}" if agent and step else clean(agent) or step
-    return ", ".join(part for part in (place, f"attempt {attempt}/{attempts}" if attempt else "") if part)
+    return " at ".join(filter(None, ("stopped", at_work(item.cut_off))))
 
 
 def doing(item: ItemState) -> Text:
@@ -352,74 +244,7 @@ def quiet_for(item: ItemState, now: float) -> Text:
     return Text(f"quiet for {duration(seconds)}" if seconds and not item.retrying else "", _QUIET[1])
 
 
-def _ended_live(grid: _Grid, group: Sequence[ItemState], now: float) -> list[Text]:
-    """One row, with as much of the reason as fits. A group has a line with as many of its IDs as fit."""
-    item = group[0]
-    reason, problems = clean(reason_of(item)), those_that_stop(item.problems)
-    if problems and reason != clean(item.reason or ""):
-        reason = ": ".join(filter(None, finding(problems[0]))) if len(problems) == 1 else in_short(problems)
-    id = _id(group)
-    id.truncate(grid.ids, overflow="ellipsis")
-    return _row(grid, item, now, reason, _ids(group, grid, whole=False), id=id, group=group)
-
-
-def _ids(group: Sequence[ItemState], grid: _Grid, *, whole: bool) -> list[Text]:
-    """The IDs of a group, all of them, or as many as fit on one line and how many more there are."""
-    if len(group) == 1:
-        return []
-    ids = [_id([item]) for item in group]
-    width = min(grid.page, READABLE) - 4
-    lines = flow(ids, width)
-    if len(lines) > 1 and not whole:
-        more = f"… {len(ids)} more"
-        fit = sum(so_far <= width - len(more) for so_far in accumulate(id.cell_len + 3 for id in ids))
-        lines = flow([*ids[:fit], Text(f"… {len(ids) - fit} more", "dim")], width)
-    return [Text("    ").append_text(line) for line in lines]
-
-
-def _ended(grid: _Grid, group: Sequence[ItemState], now: float) -> list[Text]:
-    """The reason, below it what was found, and the IDs of a group."""
-    item = group[0]
-    reason, below = clean(reason_of(item)), []
-    if grid.room < max(ROOM, Text(reason).cell_len):
-        below = [Text(f"    {line}") for line in first_lines(reason, min(grid.page - 4, READABLE), 3) if line]
-        reason = ""
-    problems = those_that_stop(item.problems)
-    found = [finding(problem) for problem in problems[:_PROBLEMS]]
-    names = max((Text(name).cell_len for name, _ in found), default=0)
-    for name, what in found:
-        start = Text.assemble("    ", pad(Text(name, "yellow"), names), "   " if names else "")
-        if grid.page - start.cell_len < ROOM:
-            start, what = Text("    "), f"{name}: {what}" if name else what
-        for line in first_lines(what, min(grid.page - start.cell_len, READABLE), grid.lines):
-            below.append(start.append(line))
-            start = Text(" " * (start.cell_len - Text(line).cell_len))
-    if len(problems) > _PROBLEMS:
-        below.append(_indented(grid, Text(f"and {many(len(problems) - _PROBLEMS, 'more problem')}", "dim")))
-    if needed := needed_in_all(item):
-        below += [Text(f"    {line}") for line in first_lines(needed, min(grid.page - 4, READABLE), 2)]
-    return _row(grid, item, now, reason, [*below, *_ids(group, grid, whole=True)], group=group)
-
-
-def too_many(rows: list[int], room: int) -> int:
-    """How many items, of so many rows each, to leave out so that the others and a line about them fit."""
-    return 0 if sum(rows) <= room else sum(so_far > room - 1 for so_far in accumulate(rows))
-
-
-def to_follow(state: RunState, watch: str, now: float, *, graph: bool = False) -> list[Text]:
-    """How to follow one item, which is the one that has been quiet for the longest, if any is, and how to see the run
-    as a graph."""
-    running = [item for item in state.items.values() if item.status == "running"]
-    if not running:
-        return []
-    item = max(running, key=lambda item: quiet_s(item, now))
-    offers = {"To follow one item": f"{watch} {as_argument(item.id)}"}
-    if not graph:
-        offers["To see it as a graph"] = f"{watch} --graph"
-    return [Text.assemble((f"{does}: ", "dim"), typed(command)) for does, command in offers.items()]
-
-
-# The totals
+# What a command says beside the page
 
 
 def goes_on(state: RunState) -> list[Text]:
@@ -428,10 +253,10 @@ def goes_on(state: RunState) -> list[Text]:
     plan = state.plan or Plan()
     count = len(plan.items)
     kept = [item.status for id, item in state.items.items() if id not in plan.items]
-    counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
+    stay = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
     says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
-    if counts:
-        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
+    if stay:
+        says += f" {' and '.join(stay)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
     lines = [Text(says)]
     if replaced := plan.replaced:
         lines.append(Text(f"Done before, and without output until done again: {_some(replaced)}."))
@@ -443,7 +268,7 @@ def goes_on(state: RunState) -> list[Text]:
 def left_alone(state: RunState) -> list[Text]:
     """What a command says of items that it would have run if another one had not taken them."""
     ids = state.plan.in_use if state.plan else []
-    return [Text(f"Another command has these, so this one leaves them alone: {_some(ids)}.")] if ids else []
+    return [Text(f"Left to another command: {_some(ids)}.")] if ids else []
 
 
 def _some(ids: Sequence[str]) -> str:
@@ -452,55 +277,3 @@ def _some(ids: Sequence[str]) -> str:
 
 def no_more(state: RunState) -> str:
     return f"No more items start, because several in a row failed like this: {clean(state.no_more or '')}"
-
-
-def totals(state: RunState, now: float, width: int) -> list[Text]:
-    ended = sum(state.count(status) for status in ENDED)
-    items = many(len(state.items), "item")
-    title = [Text(clean(state.pipeline), "bold")]
-    title += [Text(items if ended == len(state.items) else f"{ended} of {items} ended")]
-    spent = state.spent
-    title += [Text(duration(state.seconds(now))), Text(cost(spent)), Text(f"{tokens(spent.tokens)} tokens", "dim")]
-    if lost := sum(item.machines_lost for item in state.items.values()):
-        title.append(Text(f"{many(lost, 'machine')} lost", "yellow"))
-    if unsaved := sum(bool(item.unsaved) for item in state.items.values()):
-        title.append(Text(f"{many(unsaved, 'item')} not saved", "yellow"))
-    if spent.some_cost_estimated:
-        title.append(Text("≈ by public prices", "dim"))
-    if state.without_price:
-        title.append(Text(f"no public price for {', '.join(map(clean, state.without_price))}", "dim"))
-    elif spent.some_cost_unknown:
-        title.append(Text("a part of the cost was not reported", "dim"))
-    by_status = {status: state.count(status) for status in MARKS}
-    running = [item for item in state.items.values() if item.status == "running"]
-    width = max(width - 2, 1)
-    line = [bar({status: by_status[status] for status in ENDED}, len(state.items), min(width, READABLE))]
-    lines = [*flow(title, width), *flow(counts(by_status, running, now), width)]
-    if state.no_more and running:  # Afterwards, it stands with what to do next.
-        lines += [Text(part, "yellow") for part in first_lines(no_more(state), min(width, READABLE), 3)]
-    return [*(line if width < ENDLESS - 2 else []), *lines]
-
-
-def counts(by_status: Mapping[Status, int], running: Sequence[ItemState], now: float) -> list[Text]:
-    """How many items there are of each status, and how many of the running ones retry or are quiet."""
-    texts = [
-        Text(f"{mark} {by_status[status]} {status}", style)
-        for status, (mark, style) in MARKS.items()
-        if by_status[status]
-    ]
-    retrying = sum(item.retrying is not None for item in running)
-    quiet = sum(not item.retrying and quiet_s(item, now) > 0 for item in running)
-    for (mark, style), count, name in ((_RETRY, retrying, "retrying"), (_QUIET, quiet, "quiet")):
-        if count:
-            texts.append(Text(f"{mark} {count} {name}", style))
-    return texts
-
-
-def bar(by_status: Mapping[Status, int], total: int, width: int) -> Text:
-    """How large a part of all items has each status, in its colour. The rest is thin and grey."""
-    line = Text()
-    so_far = 0
-    for status, count in by_status.items():
-        so_far += count
-        line.append("━" * (round(width * so_far / max(total, 1)) - len(line)), MARKS[status][1])
-    return line.append("─" * (width - len(line)), "dim")

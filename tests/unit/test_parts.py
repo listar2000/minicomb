@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-import sys
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from minicomb import LLM, Agent, Reject, Rubric, TransientError, check, step, ve
 from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
 from minicomb.engine.events import Event, ItemState, fold
-from minicomb.engine.parts import Did, Part, Parts, Reply
+from minicomb.engine.parts import Part, Parts
 from minicomb.engine.record import open_record
 from minicomb.harbor import solve
 from tests.support.world import World, queued, score
@@ -92,20 +91,46 @@ async def test_every_reply_loop_verify_and_solve_is_a_part_and_so_is_a_step_with
     assert sum(part.tokens for part in parts) == item.tokens
     assert sum(part.cost_usd for part in parts) == pytest.approx(item.cost_usd)
 
-    page = plain(item_page(item, parts, 0, 120)).splitlines()
-    assert page[2].split() == ["step", "agent", "attempt", "time", "cost"]
-    assert page[4].endswith("   page.md is too short; rubric not run")
-    assert page[5].endswith("1 problem: clear 2/5")
-    assert page[7].endswith('{ "title": "On rain" }')
-    assert page[8].split() == ["✓", "5", "pipeline", "checks", "0:00", "passed"]
-    assert page[9].endswith("1 of 2 trials passed")
+    page = re.sub(r" +(0:00.*)?\n", "\n", plain(item_page(item, parts, 0, 120)) + "\n")
+    assert (
+        page.partition("\n\n")[2]
+        == """\
+prepare
+  ✓      code
+
+draft
+  ✗  1   writer 1/3
+         is_long   page.md is too short
+  ✗  2   writer 2/3
+         clear 2 of 5
+  ✓  3   writer 3/3
+
+pipeline
+  ✓  4   editor
+  ✓  5   checks
+  ✓  6   solver
+         1 of 2 trials passed
+"""
+    )
 
     second = plain(part_page(item, parts[2], 0, 100))
     assert "Reply 2" in second
     assert '"points"' not in second, "the page says what the verdict means instead"
-    assert "\n✓ is_long   ✗ rubric\nrubric gives 7 of 10 points. It needs at least 4 for each criterion.\n" in second
-    assert second.index("clear   2 of 5 points, and it needs 4") < second.index("Fog 2.") < second.index("It is clear.")
-    assert second.index("true   5 of 5 points") < second.index("Yes.")
+    assert second.partition("\n\n")[2].startswith("""\
+  check     points   needs
+✓ is_long
+✗ clear     2 of 5       4
+✓ true      5 of 5
+
+clear  2 of 5
+  Fog 2.
+
+  quoted   page.md: "Rain"
+  scale    It is clear.
+
+true  5 of 5
+  Yes.
+""")
 
 
 async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
@@ -190,12 +215,11 @@ async def test_a_part_that_failed_says_so_and_why(world):
         ("", True),
         ("", None),
     ]
-    page = plain(item_page(ItemState("item", "done"), parts, 0, 200)).splitlines()
-    assert page[3].startswith("! 1") and page[3].endswith("failed: the service is down")
-    assert page[4].startswith("! 2") and "no such disk" in page[4]
-    assert page[5].startswith("✗ 3") and page[5].endswith("rejected: too shy")
-    assert page[6].startswith("! 4") and "failed: only 0 of 1 trials" in page[6]
-    assert page[7].startswith("✓ 5")
+    page = plain(item_page(ItemState("item", "done"), parts, 0, 200))
+    assert re.search(r"\n  !  1   editor 1 .*\n +failed: the service is down\n", page)
+    assert re.search(r"\n  !  2   writer 1, 1/3 .*\n +failed: OSError: no such disk\n", page)
+    assert re.search(r"\n  ✗  3   checks .*\n +rejected: too shy\n", page)
+    assert re.search(r"\n  !  4   solver .*\n.*\n +failed: only 0 of 1 trials .*\n  ✓  5   writer 2 ", page)
     assert "It was rejected: too shy" in plain(part_page(ItemState("item"), parts[2], 0, 100))
 
 
@@ -231,7 +255,7 @@ async def test_the_pages_say_where_the_last_files_are_and_the_sessions_of_each_a
 
     def named(what: str, *attempt: str) -> str:
         assert main(["show", str(world.out), "item", *attempt]) == 0
-        [folder] = re.findall(f"^{what} +(.*?)/?\n", capsys.readouterr().out, re.MULTILINE)
+        [folder] = re.findall(f"^  {what} +(.*?)/?\n", capsys.readouterr().out, re.MULTILINE)
         return folder
 
     assert (Path(named("last attempt")) / "page.md").read_text() == "Rain 2."
@@ -257,17 +281,14 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     def show(number: str) -> tuple[str, dict[str, Path]]:
         assert main(["show", str(world.out), "item", number]) == 0
         page = capsys.readouterr().out
-        return page, {name: Path(path) for name, path in re.findall(r"^(\w+) +(/.+)$", page, re.MULTILINE)}
+        return page, {name: Path(path) for name, path in re.findall(r"^  (\w+) +(/.+)$", page, re.MULTILINE)}
 
     attempt, kept = show("1")
-    assert re.search("writer   writer/1   0:00", attempt)
-    assert attempt.startswith("\n✓ item   passed   row 1   pipeline   attempt 1 of 3   0:00   $0.0")
+    assert "\nwriter   1   0:00\n" in attempt, "its model is writer/1"
+    assert attempt.startswith("\n✓ item   attempt 1 of 3 in pipeline   0:00   $0.0")
     assert kept.keys() == {"messages", "sessions"}
     assert "Write about rain." in kept["messages"].read_text()
     assert show("3")[1]["service"].is_dir()
-    assert main(["show", str(world.out)]) == 0
-    used = r"writer/1 \(writer\), editor/1 \(editor\), solver/1 \(solver\)\n"
-    assert re.search(f"\nStarted [-0-9]+ [:0-9]+ with {used}", capsys.readouterr().out)
 
 
 def events_of(*happened: tuple[Any, ...]) -> list[Event]:
@@ -297,10 +318,16 @@ def test_an_attempt_that_was_cut_off_did_not_fail_and_the_next_run_goes_on():
     assert parts[0].ended_at == 5, "not when the next run began"
 
     item = ItemState("a", "done", started_at=1, ended_at=9)
-    page = plain(item_page(item, parts, 0, 100)).splitlines()
-    assert "stopped" in page[3]
-    assert page[4].strip() == "started again"
-    assert "passed" in page[5]
+    assert (
+        plain(item_page(item, parts, 0, 100)).partition("\n\n")[2]
+        == """\
+draft
+  ·  1   writer 1/3   0:01
+         stopped
+
+draft  started again
+  ✓  2   writer       0:01"""
+    )
 
 
 def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_did_last():
@@ -318,14 +345,8 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
         page = live_item_page(item, Parts("a", events).parts, 0, width, height)
         assert len(page) <= height
         assert max(line.cell_len for line in page) <= width
-        assert page[-1].plain == "  0:50   → bash: ls 49", "how long after its start"
+        assert page[-1].plain == "  0:50   bash   ls 49", "how long after its start"
         assert any(" 8 " in line.plain for line in page), "the attempt that runs"
-
-
-def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
-    noop = Reply("noop_fails", 1, ended_at=2, told="0 of 1 trials passed")
-    part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, replies=[noop], passed=True)
-    assert plain(item_page(ItemState("a", "done"), [part], 2, 80)).rstrip().endswith("0:02   passed")
 
 
 async def test_when_only_the_points_in_all_are_too_few_the_pages_say_how_many_are_needed(world, capsys):
@@ -339,37 +360,6 @@ async def test_when_only_the_points_in_all_are_too_few_the_pages_say_how_many_ar
     await world.run_one(pipeline, {"page.md": "Rain."})
 
     needed = "rubric gives 8 of 10 points. It needs 9 in all."
-    for arguments in ([], ["item"], ["item", "1"]):
+    for arguments in (["item"], ["item", "1"]):
         assert main(["show", str(world.out), *arguments]) == 0
         assert capsys.readouterr().out.count(needed) == 1
-
-
-async def test_in_a_terminal_the_page_of_an_item_shortens_what_was_found_to_fit(world, capsys, monkeypatch):
-    @step
-    async def pipeline(ws):
-        (await verify(ws, [has_much_to_say])).require()
-
-    @check
-    def has_much_to_say(ws):
-        return [f"{n}: {'It says too little about the otter. ' * 30}" for n in range(3)]
-
-    await world.run_one(pipeline)
-    monkeypatch.setenv("COLUMNS", "80")
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    lines = {}
-    for height in (100, 45):
-        monkeypatch.setenv("LINES", str(height))
-        assert main(["show", str(world.out), "item"]) == 0
-        lines[height] = len(capsys.readouterr().out.splitlines())
-    assert lines[45] <= 45 < lines[100]
-
-
-def test_a_long_reply_is_cut_in_its_row_also_where_the_page_has_no_edge():
-    answer = json.dumps({"query": "wren " * 1000})
-    reply = Reply("writer", 0, ended_at=1, did=[Did("text", answer, 0)])
-    part = Part(1, 1, "draft", 0, ended_at=1, agent="writer", replies=[reply])
-    page = plain(item_page(ItemState("item", "done"), [part], 1, 100_000))
-    assert "wren wren" in page
-    assert "…" in page
-    assert max(map(len, page.splitlines())) < 1000
-    assert plain(part_page(ItemState("item"), part, 1, 100)).count("wren") == 1000

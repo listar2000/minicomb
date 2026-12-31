@@ -479,10 +479,8 @@ async def pipe(ws):
         return capsys.readouterr().out
 
     run = shown()
-    assert re.search(r"\b1 done\b", run)
-    assert re.search(r"\b1 rejected\b", run)
-    assert "otter" in run
-    assert "271" in run
+    assert "1 of 2 done" in run
+    assert re.search(r"Rejected +1\n +otter .*about_a_bird\n", run)
 
     done = shown("heron")
     for part in ("done", "draft", "271", "june/items/heron"):
