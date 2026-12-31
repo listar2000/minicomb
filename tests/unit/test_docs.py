@@ -46,8 +46,9 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     for page in [*ROOT.glob("*.md"), *DOCS.rglob("*.md"), *(ROOT / "examples").rglob("*.md")]:
         for link in re.findall(r"\]\((?!https?:)([^)\s]+)\)", page.read_text()):
             file, _, heading = link.partition("#")
-            target = page.parent / file if file else page
-            if not target.exists() or (heading and heading not in headings(target)):
+            target = (ROOT / file[1:] if file.startswith("/") else page.parent / file) if file else page
+            moves = page.name.startswith("+") and not file.startswith("/")  # A release note ends up on another page.
+            if moves or not target.exists() or (heading and heading not in headings(target)):
                 broken.append(f"{page.relative_to(ROOT)}: {link}")
     assert not broken
 
