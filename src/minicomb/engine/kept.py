@@ -34,6 +34,9 @@ class SavedCall:
     key: str
     """A hash of its name, its arguments, the files that it could see and `Call.scope` of the step around it, and its
     number among equal calls there."""
+    scope: str
+    """`Call.scope` of a step that has saved commands, or empty. Only that step may reuse it, as another one could have
+    the results of the same commands already."""
     uses: Mapping[str, str | None]
     """What it used in the settings, such as `agent.writer`, and a hash of the values that count."""
     outcome: Literal["done", "rejected", "cut off"]

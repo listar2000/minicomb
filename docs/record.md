@@ -59,10 +59,10 @@ A saved call is reused if the files that it made are still there, and if everyth
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
-- the names and arguments of the steps around it, but not their source, so you can edit an outer step and keep what is saved in it;
+- the names, folders and arguments of the steps around it, but not their source, so you can edit an outer step and keep what is saved in it;
 - the harness, model and options of each agent it uses, the model and options of each LLM, and the options of each service with the source of its class and of those that it inherits from.
 
-No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a service also depends on the `reply_timeout_s` of the agent that it runs. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts. But if equal calls in one step start in another order in a later run, or you take one of them out, one can get the result of another. When it matters which is which, put each into a step with an argument of its own.
+No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a service also depends on the `reply_timeout_s` of the agent that it runs. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts. Which is which goes by the order in which they start in their step. So one can get the result of another if a later run starts them in another order, if you take one of them out, or if one failed before it began, such as with files that could not be read. This is also so for equal calls in two steps with the same name, folder and arguments, even when these see different files. If you take the first of two such steps out, the second is made again if it had a saved command. When it matters which is which, put each into a step with an argument of its own.
 
 A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, the agent goes on and has the attempts that were left.
 

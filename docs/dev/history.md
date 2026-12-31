@@ -90,7 +90,7 @@ When a reply ends, `View.commit` ends the box in which it ran (W10), and sorts w
 - **R3.** A saved call counts only if the commits that it needs are in the history: its end, if it changed something, and every version in its value or its `Reject`.
 - **R4.** A loop keeps the commit of each of its replies. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
 - **R5.** `ws.run` is saved if it ended with exit code 0. Otherwise it runs again with its step, like the pipeline's own code. A step in which nothing but such commands ran is still saved as one call.
-- **R6.** Which step a call is in belongs to its key: the name and the arguments of each step around it, but neither their source nor the files that they see. So an edit of a step keeps what is saved in it, and with other arguments it is made again. Equal calls in one step, and equal steps, are numbered in the order in which they start, and the number belongs to the key too. So no two calls of an item have the same key, whatever is saved of them.
+- **R6.** Which step a call is in belongs to its key: the name, the folder and the arguments of each step around it, but neither their source nor the files that they see. So an edit of a step keeps what is saved in it, and with other arguments it is made again. A step that is saved whole, but has saved commands in it, is reused only by the step with the same number. Equal calls in one step, and equal steps, are numbered in the order in which they start, and the number belongs to the key too. So no two calls of an item have the same key, whatever is saved of them.
 
 ## Sessions with agents
 
