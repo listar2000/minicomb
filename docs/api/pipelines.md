@@ -532,6 +532,8 @@ A workspace file is missing or unreadable, a Dockerfile in it does not build, or
 
 Inside a check it counts as a problem the check found. In a step it rejects the item, as any [`Reject`](pipelines.md#class-reject) does.
 
+It is a kind of [`Reject`](pipelines.md#class-reject).
+
 ## class Job
 
 ```python
@@ -642,6 +644,8 @@ Ran(
 
 How a command of [`Workspace.run`](pipelines.md#wsrun) ended, and what became of the files. Each list has at most 100 names.
 
+It is a kind of [`ExecResult`](plugins.md#class-execresult).
+
 - `ran.exit_code: int`
 - `ran.stdout: str`
 - `ran.stderr: str`
@@ -675,6 +679,8 @@ except Reject as rejection:
         raise
     await ws.copy("draft.md", of=last)
 ```
+
+It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).
 
 ## class Report
 
@@ -722,6 +728,12 @@ Raise [`Reject`](pipelines.md#class-reject) with the problems unless the report 
 
 ```python
 from minicomb import Service
+
+await service(
+    files: Workspace | Version | Path,
+    *args: Any,
+    **kwargs: Any,
+)
 ```
 
 Work that a pipeline has done outside its sandboxes, on a copy of some files. Write a subclass, make one object of it beside the pipeline, `render = Render()`, and call that: `await render(ws.at("site"), width=800)`.
@@ -734,7 +746,7 @@ Nothing reaches the workspace, and the call goes on when the machine of the item
 
 - `Service.name: str`: What its table in the settings and its folder in the record are called.
 - `Service.keys: Sequence[str]`: The environment variables that it always needs. The settings still have to name them in `pass_env`.
-- `Service.resumes: bool`: Whether [`run`](pipelines.md#servicerun) goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call wrote, such as finished parts or the ID of a job elsewhere. Otherwise it is always empty, and [`run`](pipelines.md#servicerun) starts anew.
+- `Service.resumes: bool`: Whether [`run`](pipelines.md#servicerun) goes on where it was interrupted. Then `job.out` still has what an earlier start of the same call wrote, such as finished parts or the ID of a job elsewhere. If the service got other keys since then, it is empty, as it always is without this, and [`run`](pipelines.md#servicerun) starts anew.
 - `Service.options: O`: What the settings say. It is there from [`check`](pipelines.md#servicecheck) on, and not yet when the pipeline's file is imported.
 - `Service.env: Mapping[str, str]`: The variables that `pass_env` names, with their values. They are there as long as `options`.
 
@@ -806,10 +818,14 @@ The settings, the pipeline reference or the command line is wrong. Raised before
 
 Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not exist, a `build` that does not build, and what [docs/settings.md](../settings.md) lists.
 
+It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).
+
 ## class Step
 
 ```python
 from minicomb import Step
+
+await step(ws: Workspace, *args: Any, **kwargs: Any)
 ```
 
 An async function over a workspace. Calling it runs it within the current run.
@@ -834,6 +850,8 @@ TransientError(text: str, /)
 Something outside the pipeline failed and may work if tried again, such as an overloaded endpoint.
 
 Plug-ins raise it. Minicomb retries the operation; when no retry remains, the item is `failed`.
+
+It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).
 
 ## class Version
 
@@ -939,3 +957,5 @@ WorkspaceBusy(text: str, /)
 ```
 
 Two calls that run at the same time may change the same file, or did. Say with `writes` what each of them writes, or give each its own fork.
+
+It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).

@@ -9,7 +9,7 @@ import textwrap
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from minicomb.cli.api_page import LINK, Entry, blocks, reference
+from minicomb.cli.api_page import LINK, Code, Entry, blocks, reference
 
 FOLDER = Path(__file__).parents[1] / "docs/api"
 FILES = {"Writing a pipeline": "pipelines.md", "Harbor tasks": "harbor.md", "Writing a plug-in": "plugins.md"}
@@ -19,31 +19,34 @@ MADE = "<!-- scripts/api_pages.py makes this page from the docstrings in src/min
 
 def main() -> int:
     sections = reference()
-    everything = [each for entries in sections.values() for entry in entries for each in (entry, *entry.parts)]
     places = {
-        id(each): f"{FILES[section]}#{_anchor(_title(each))}"
+        each: f"{FILES[section]}#{_anchor(_title(each))}"
         for section, entries in sections.items()
         for entry in entries
         for each in (entry, *entry.parts)
         if each.module or each.short
     }
     assert len({*places.values()}) == len(places), "two headings would have the same link"
-    links = {name: places[id(each)] for each in everything if id(each) in places for name in each.names[:-1]}
+    links = {name: place for each, place in places.items() for name in each.names[:-1]}
     pages = {"README.md": _index(sections, places)}
     for section, entries in sections.items():
         pages[FILES[section]] = _page(section, entries, links)
 
     FOLDER.mkdir(exist_ok=True)
-    changed = [file.name for file in FOLDER.iterdir() if file.name not in pages]
-    for name in changed:
-        (FOLDER / name).unlink()
+    changed = []
+    for file in FOLDER.glob("*.md"):
+        if file.name not in pages and MADE in file.read_text(
+            encoding="utf-8"
+        ):  # Not a file that someone else put here.
+            file.unlink()
+            changed.append(file.name)
     for name, text in pages.items():
         file = FOLDER / name
         if not file.exists() or file.read_text(encoding="utf-8") != text:
             file.write_text(text, encoding="utf-8")
             changed.append(name)
     if changed:
-        print(f"docs/api/ was out of date. Written again: {', '.join(changed)}")
+        print(f"docs/api/ was out of date. Written again or removed: {', '.join(changed)}")
     return 1 if changed else 0
 
 
@@ -58,7 +61,7 @@ def _anchor(title: str) -> str:
     return re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
 
 
-def _index(sections: Mapping[str, Iterable[Entry]], places: Mapping[int, str]) -> str:
+def _index(sections: Mapping[str, Iterable[Entry]], places: Mapping[Entry, str]) -> str:
     parts = [
         "# API reference",
         MADE,
@@ -68,10 +71,10 @@ def _index(sections: Mapping[str, Iterable[Entry]], places: Mapping[int, str]) -
     ]
     for section, entries in sections.items():
         rows = [
-            f"| [`{each.short or each.name}`]({places[id(each)]}) | {_escaped(each.summary)} |"
+            f"| [`{each.short or each.name}`]({places[each]}) | {_escaped(each.summary)} |"
             for entry in entries
             for each in (entry, *entry.parts)
-            if id(each) in places
+            if each in places
         ]
         parts += [f"## {section}", "\n".join(["| Name | What it is for |", "| --- | --- |", *rows])]
     return "\n\n".join(parts) + "\n"
@@ -84,6 +87,8 @@ def _page(section: str, entries: Iterable[Entry], links: Mapping[str, str]) -> s
         parts += _text(entry, links)
         if entry.kind and not entry.call and not entry.parts:
             parts.append(f"It is {'' if entry.kind[0] in QUOTES else 'a '}`{entry.kind}`.")
+        elif entry.kind:
+            parts.append(_linked(f"It is a kind of `{entry.kind}`.", entry, links))
         values = [part for part in entry.parts if not part.short]
         parts += ["\n".join(_value(part, links) for part in values)] if values else []
         for part in entry.parts:
@@ -100,7 +105,9 @@ def _value(part: Entry, links: Mapping[str, str]) -> str:
 
 def _text(entry: Entry, links: Mapping[str, str]) -> list[str]:
     return [
-        _code(block) if isinstance(block, str) else "\n".join(_linked(line, entry, links) for line in block)
+        _code(block.text, block.language)
+        if isinstance(block, Code)
+        else "\n".join(_linked(line, entry, links) for line in block)
         for block in blocks(entry.text)
     ]
 
@@ -118,8 +125,8 @@ def _linked(line: str, entry: Entry, links: Mapping[str, str]) -> str:
     return re.sub(r"`([\w.]+)`", link, line)
 
 
-def _code(text: str) -> str:
-    return f"```python\n{text.rstrip()}\n```"
+def _code(text: str, language: str = "python") -> str:
+    return f"```{language}\n{text.rstrip()}\n```"
 
 
 def _escaped(text: str) -> str:

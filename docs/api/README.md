@@ -83,7 +83,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 
 | Name | What it is for |
 | --- | --- |
-| [`solve(files, solver, times=..., ...)`](harbor.md#solve) | Have a solver try a Harbor task, and get its `Trials`. |
+| [`solve(files, solver, times=...)`](harbor.md#solve) | Have a solver try a Harbor task, and get its `Trials`. |
 | [`noop_fails`](harbor.md#noop_fails) | A solution that does nothing earns less than the full reward, and the tests do grade it. |
 | [`oracle_passes`](harbor.md#oracle_passes) | The task's own solution earns the full reward. |
 | [`solution_fails(name, ...)`](harbor.md#solution_fails) | As `noop_fails`, for a wrong solution you wrote. |

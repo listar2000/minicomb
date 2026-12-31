@@ -303,6 +303,8 @@ SandboxEnded(text: str, /)
 
 A sandbox has ended. What failed in it may work in a new one, and asking this one again is of no use.
 
+It is a kind of [`TransientError`](pipelines.md#class-transienterror).
+
 ## class SandboxSpec
 
 ```python
@@ -319,6 +321,8 @@ SandboxSpec(
     setup: str = "",
     lifetime_s: float = 21600,
     saved: str | None = None,
+    kept: str | None = None,
+    privileged: bool = False,
 )
 ```
 
@@ -334,6 +338,8 @@ The sandbox to create. Give `image`, a registry reference, or `build`, a local f
 - `SandboxSpec.setup: str`: A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`.
 - `SandboxSpec.lifetime_s: float`: The provider stops the sandbox after this long, even if minicomb has died.
 - `SandboxSpec.saved: str | None`: What [`Sandbox.save`](plugins.md#sandboxsave) returned, to start with the folder that it saved. Only for a provider that has `saves`. The provider may then keep the image, size and network of the sandbox that was saved. Raise [`SaveGone`](plugins.md#class-savegone) when there is no such save.
+- `SandboxSpec.kept: str | None`: The folder that [`Sandbox.save`](plugins.md#sandboxsave) will be called with. Only the machine of an item has one, so only there does root need the rights that `SandboxProvider.mounts` speaks of. A sandbox with only `saved` is to read the save, maybe while the machine that made it still runs.
+- `SandboxSpec.privileged: bool`: Whether an agent in it is to have all rights on it, so that Docker works there. Only given to [`check`](pipelines.md#check).
 
 ## class SaveGone
 
@@ -344,6 +350,8 @@ SaveGone(text: str, /)
 ```
 
 There is no such save of a sandbox any more.
+
+It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).
 
 ## class ShellSandbox
 

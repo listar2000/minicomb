@@ -25,6 +25,7 @@ repos:
         entry: uv run python scripts/api_pages.py
         language: system
         pass_filenames: false
+        always_run: true  # Also for a commit that only removes a page.
       # "Turn" as a verb is fine, and so are names of others, such as chat completions.
       - id: old-words
         name: "Not chat or turn, but session, attempt, message or reply (docs/glossary.md)"
