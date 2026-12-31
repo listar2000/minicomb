@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 from minicomb.errors import SettingsError
-from minicomb.protocols import ReplyEvent, Usage
+from minicomb.protocols import ReplyEvent, Usage, cost_in
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
@@ -26,6 +27,14 @@ _HOOK = {"type": "command", "command": f"echo '{json.dumps(_ALLOW)}'"}
 _SETTINGS = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [_HOOK]}]}})
 """Says yes whenever Claude Code asks for permission. It refuses to skip its permission checks when it runs as root."""
 
+_TOKENS = {
+    "input_tokens": "inputTokens",
+    "output_tokens": "outputTokens",
+    "cache_read_input_tokens": "cacheReadInputTokens",
+    "cache_creation_input_tokens": "cacheCreationInputTokens",
+}
+"""What an answer calls them, and what Claude Code calls them at the end of a reply."""
+
 
 class ClaudeCodeHarness:
     """Runs Claude Code so that the files in the workspace are only files to it.
@@ -37,8 +46,8 @@ class ClaudeCodeHarness:
     Claude Code may send a request to the model up to three more times when it fails. Minicomb can only start the
     program again with the whole message. When a service stays down, a request is sent 4 times in each try of a reply.
 
-    Tokens and cost are what Claude Code says about the reply, with its subagents. It works out the cost from its own
-    list of prices. The cost is None for a model that is not in the list.
+    Claude Code passes on what a service says about the cost of an answer. For its subagents and for summing up a
+    session it tells only the tokens, when the reply ends, so these have no cost.
     """
 
     install = f"""\
@@ -64,8 +73,14 @@ done
 
 printf %s "$MODEL_OPTIONS" > "$CLAUDE_CONFIG_DIR/settings.json"  # The settings of the `user`.
 options=(--print --model "$MODEL" --settings {shlex.quote(_SETTINGS)} --setting-sources user)
-options+=(--input-format stream-json --output-format stream-json --verbose)
+options+=(--input-format stream-json --output-format stream-json --verbose --include-partial-messages)
 [[ ! -e $MEMORY/projects ]] || options+=(--continue)
+
+# Its answers have a line for every few letters. This drops those, and goes on when Ctrl-C ends the reply.
+without_letters() (
+    trap '' INT
+    exec sed --unbuffered '/^{{"type":"stream_event","event":{{"type":"content_block_/d'
+)
 
 # As JSON and `client_composed`, the message is only text. Otherwise one that starts with a slash is a command.
 message=$(
@@ -76,7 +91,8 @@ message=$(
     printf %s "$message"
 )
 echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}, "client_composed": true}}' |
-    claude "${{options[@]}}"
+    claude "${{options[@]}}" | without_letters
+exit "${{PIPESTATUS[1]}}"
 """
 
     session = "projects/*/*.jsonl"
@@ -93,9 +109,17 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
             raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        error = None
+        error, begun, told = None, {}, Counter[str]()
         async for line in output:
             match _parsed(line):
+                case {"type": "stream_event", "event": {"type": "message_start", "message": {"usage": begun}}}:
+                    pass
+                case {"type": "stream_event", "event": {"type": "message_delta", "usage": usage} as answer}:
+                    if (cost_usd := cost_in(answer)) is not None:
+                        # Services differ in what they say at the start, and what only at the end.
+                        tokens = Counter({name: usage.get(name) or begun.get(name) or 0 for name in _TOKENS})
+                        told += tokens
+                        yield ReplyEvent("usage", usage=_usage(tokens, cost_usd))
                 case {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent} as said:
                     error = said.get("error")
                     for block in blocks:
@@ -104,7 +128,9 @@ echo '{{"type": "user", "message": {{"role": "user", "content": "'"$message"'"}}
                         elif block["type"] == "text" and parent is None and not error:
                             yield ReplyEvent("text", block["text"])
                 case {"type": "result", "model_usage_since_last_result": spent} as result:
-                    yield ReplyEvent("usage", usage=_usage(list(spent.values())))
+                    used = Counter({name: sum(each[here] for each in spent.values()) for name, here in _TOKENS.items()})
+                    if rest := used - told:
+                        yield ReplyEvent("usage", usage=_usage(rest))
                     if result["is_error"]:
                         reason = result.get("result") or "; ".join(result.get("errors", ()))
                         yield ReplyEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
@@ -126,19 +152,16 @@ def _may_pass(status: int | None, error: str | None) -> bool:
     return status in (408, 429) or status >= 500
 
 
-def _usage(spent: Sequence[Mapping[str, Any]]) -> Usage:
-    """The sum over the models of a reply."""
-    read = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
-    # For a model without a price in its list, Claude Code takes that of another one.
-    has_price = all(model["costBasis"] == "list" for model in spent)
+def _usage(tokens: Counter[str], cost_usd: float | None = None) -> Usage:
+    """`tokens` have the names of `_TOKENS`. Those without a cost are left over from several requests."""
+    new, output, read, written = (tokens[name] for name in _TOKENS)
     return Usage(
-        input_tokens=sum(model[name] for model in spent for name in read),
-        output_tokens=sum(model["outputTokens"] for model in spent),
-        cost_usd=sum(model["costUSD"] for model in spent) if has_price else None,
-        is_estimate=True,
-        cache_read_tokens=sum(model["cacheReadInputTokens"] for model in spent),
-        cache_write_tokens=sum(model["cacheCreationInputTokens"] for model in spent),
-        is_sum=True,
+        input_tokens=new + read + written,
+        output_tokens=output,
+        cost_usd=cost_usd,
+        cache_read_tokens=read,
+        cache_write_tokens=written,
+        is_sum=cost_usd is None,
     )
 
 

@@ -40,7 +40,7 @@ The older open models also answer at the first address. Do not use it for them: 
 
 ## What is different here
 
-- **Cost.** Bedrock does not say what a request cost, so for an LLM the cost is [an estimate](README.md#what-it-costs) from Amazon's prices. The cost of an agent comes from [the price list of its harness](../harnesses/README.md).
+- **Cost.** Bedrock does not say what a request cost, so the cost is [an estimate](README.md#what-it-costs) from Amazon's prices.
 - **Long messages.** Many of the older models stop after 8,192 output tokens unless a request asks for more, for an LLM for example with `options = { max_tokens = 32000 }`.
 - **gpt-oss.** These models often write a few words before the JSON that they are asked for. Choose another model for an LLM that judges.
 - **Claude.** On Bedrock, Claude models have no OpenAI-compatible API, so an LLM cannot use them.

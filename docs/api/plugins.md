@@ -143,6 +143,16 @@ What an endpoint is asked: the messages of a session, of which the last one want
 - `CompletionRequest.options: Mapping[str, Any]`: Extra request fields from the settings, such as `temperature` or `reasoning`.
 - `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service that has several companies behind it can then keep the session on the one whose cache has it.
 
+## cost_in
+
+```python
+from minicomb.protocols import cost_in
+
+cost_in(answer: Mapping[str, Any]) -> float | None
+```
+
+What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`.
+
 ## class DecisionEndpoint
 
 ```python
@@ -243,7 +253,7 @@ from minicomb.protocols import Harness
 
 A program that lets a model work inside a sandbox, such as Claude Code.
 
-A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes the calls to the model. It knows the providers and their models, signs in, writes the requests, and says what they cost.
+A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes the calls to the model. It knows the providers and their models, signs in, and writes the requests.
 
 All sessions of a run use the same object, so it must not remember anything about one of them.
 

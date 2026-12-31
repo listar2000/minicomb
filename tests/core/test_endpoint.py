@@ -132,9 +132,12 @@ async def test_usage_is_reported_and_has_a_cost_only_when_the_service_gives_one(
     cached = {"cached_tokens": 90, "cache_write_tokens": 5}
     counts = {"prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": cached}
     priced = await complete(service, Answer([*REPLY[:2], usage_chunk(**counts, cost=0.0125), DONE]))
+    at_vercel = usage_chunk(prompt_tokens=100, completion_tokens=20, cache_creation_input_tokens=5, cost=0)
+    free = await complete(service, Answer([*REPLY[:2], at_vercel, DONE]))
     unpriced = await complete(service, Answer([*REPLY[:2], usage_chunk(prompt_tokens=100, completion_tokens=20), DONE]))
 
     assert priced.usage == Usage(100, 20, 0.0125, cache_read_tokens=90, cache_write_tokens=5)
+    assert free.usage == Usage(100, 20, 0, cache_write_tokens=5)
     assert unpriced.usage == Usage(100, 20, None)
 
 
