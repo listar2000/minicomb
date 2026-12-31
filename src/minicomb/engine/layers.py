@@ -139,9 +139,9 @@ class Layers:
         return self._machine.sandbox if self._machine else None
 
     @property
-    def known(self) -> list[CommitId]:
-        """The commits that this computer knows to be on the machine."""
-        return [*self._commits]
+    def known(self) -> list[CommitId] | None:
+        """For `on_machine.commit` and `move`."""
+        return [*self._commits] if getattr(self._provider, "saves_in_place", False) else None
 
     async def holds(self) -> Collection[CommitId]:
         if self._saved:
@@ -251,9 +251,13 @@ class Layers:
                 contents = (await machine.ask("contents", hashes=hashes))["contents"]
             else:
                 there, contents = new_id(), []
-                await machine.ask("lay_out", hashes=hashes, folder=there)
-                await machine.download(there, work)
-                await machine.ask("discard", folder=there)
+                try:
+                    await machine.ask("lay_out", hashes=hashes, folder=there)
+                    await machine.download(there, work)
+                finally:
+                    with suppress(MinicombError, TimeoutError):
+                        async with asyncio.timeout(KILL_LIMIT_S):
+                            await machine.ask("discard", folder=there)
             await in_thread(take_in, work, contents)
 
     async def _settle(self) -> None:
@@ -302,7 +306,10 @@ class Layers:
         self, spec: SandboxSpec, saved: str | None, *, views: bool
     ) -> tuple[_Machine, list[CommitId]]:
         """A machine that is ready, and the commits that it has. Without `views`, it only reads what is `saved`."""
-        given: dict[str, Any] = {"setup": SETUP + spec.setup, "kept": PLACE} if views else {}
+        # `fetch` has an image that can read a save as it is. That of an item may need the tools for that too.
+        given: dict[str, Any] = {} if self.home.reads_only else {"setup": SETUP + spec.setup}
+        if views:
+            given["kept"] = PLACE
         try:
             sandbox = await self._provider.create(replace(spec, saved=saved, **given))
             machine = _Machine(sandbox)
@@ -366,7 +373,7 @@ class Layers:
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
                 asked = self._asked
-                safe = (await self.ask("name_safe", commits=self.known))["commits"]
+                safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
                 try:
                     saved, seconds = await self.home.repeat(partial(machine.save, self.home.lost))
                 except SandboxEnded:

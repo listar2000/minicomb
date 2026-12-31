@@ -32,14 +32,14 @@ LIMIT_S = 120
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
 
-LABEL = "minicomb.machine"
-"""On the containers that write to a volume."""
+READS = "minicomb.reads"
+"""The label of a container that only reads a volume."""
 
 MACHINE = (
     *("--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE", "--cap-add", "SYS_PTRACE"),
     *("--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"),
     *("--sysctl", "net.ipv4.ip_forward=1", "--pids-limit", str(8 * PROCESSES)),
-    *("--cgroupns", "private", "--no-healthcheck", "--label", LABEL),
+    *("--cgroupns", "private", "--no-healthcheck"),
 )
 """What a container may do that is the machine of an item: mount file systems, make networks and control groups, set
 limits and enter boxes. Without `SYS_PTRACE`, one command in a hundred cannot enter its box. Docker's seccomp would
@@ -151,7 +151,7 @@ class DockerProvider:
         also the save, because it stays when the container is gone."""
         if type(volume) is not bool:
             raise SettingsError(f"`volume` is true or false, and not {volume!r}")
-        self.mounts = self.saves = volume
+        self.mounts = self.saves = self.saves_in_place = volume
         self._cpus: int | SettingsError | None = None
         """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
         for this, and later Docker may just be restarting."""
@@ -220,7 +220,7 @@ class DockerSandbox:
     async def start(self, image: str) -> None:
         if saved := self._spec.saved:  # The container that wrote it may still run, so this one only reads.
             await _check_volume(_volume(saved))
-            return await self._run(image, "--volume", f"{saved}:ro,nocopy")
+            return await self._run(image, "--label", READS, "--volume", f"{saved}:ro,nocopy")
         await self._run(image)
 
     async def _run(self, image: str, *options: str) -> None:
@@ -348,11 +348,11 @@ class DockerMachine(DockerSandbox):
         if self._is_saved:
             await _check_volume(volume)
         await self._run(image, *MACHINE, "--volume", f"{self._save}:nocopy")
-        filters = ("--filter", f"volume={volume}", "--filter", f"label={LABEL}")
-        found = await _docker("ps", *filters, "--format", "{{.Names}}")
+        about = f'{{{{.Names}}}}{{{{if .Label "{READS}"}}}} reads{{{{end}}}}'
+        found = await _docker("ps", "--filter", f"volume={volume}", "--format", about)
         if found.exit_code:
             raise _error(_said(found))
-        if others := {*found.stdout.split()} - {self._name}:
+        if others := {name for name in found.stdout.splitlines() if not name.endswith(" reads")} - {self._name}:
             raise TransientError(f"docker: the container {others.pop()} still works with the files of this item")
 
     async def save(self, folder: str, keep_s: float) -> str:

@@ -723,9 +723,15 @@ class Starts:
         )
 
 
-async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path):
+async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path, monkeypatch):
     """F9. The commits keep their IDs, their files and the first of them."""
-    start = Starts(tmp_path)
+    start, create, specs = Starts(tmp_path), this_machine.ThisMachine.create, []
+
+    async def noted(self: this_machine.ThisMachine, spec: SandboxSpec) -> this_machine.OneFolder:
+        specs.append(spec)
+        return await create(self, spec)
+
+    monkeypatch.setattr(this_machine.ThisMachine, "create", noted)
     history = start()
     (tmp_path / "given").mkdir()
     (tmp_path / "given" / "a").write_text("1")
@@ -750,6 +756,7 @@ async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path
     history = start()  # The last save is still that of the machine with the old ones.
     view = await history.open(commits[4], ViewSpec(writes=None))
     assert not history.views.machine.spec.saved
+    assert all(spec.setup.startswith(layers.SETUP) for spec in specs), "also the one that only reads the old save"
     await view.exec("touch c")
     assert [*await history.tree((await view.commit(new_id())).commit)] == ["a", "b", "large-file", "c"]
     await history.close()
@@ -976,6 +983,7 @@ async def test_the_disk_of_a_machine_that_was_killed_has_the_last_reply(tmp_path
     """V3. With Docker, a save is the disk itself, so the next machine finds more there than the last save had: here a
     reply, of whose commit this computer may not have heard."""
     start, spec = Starts(tmp_path), ViewSpec(writes=None, name="author")
+    start.provider.saves_in_place = True
     history = start()
     first = await history.begin(None, new_id())
     view = await history.open(first, spec)
@@ -1008,6 +1016,47 @@ async def test_the_disk_of_a_machine_that_was_killed_has_the_last_reply(tmp_path
     assert (again.at, again.memo) == (second, ["one", "two"])
     assert await history.read(second, "a") == b"2\n"
     assert (await again.exec("cat a /root/session")).stdout == "2\n2\n"
+    place = history.views.machine.place  # The machine before had another, as one with an older minicomb could.
+    hidden = Path(f"{place}/views/{again.id}/system/up{place}.helper")
+    assert hidden.is_char_device(), "S4: the view does not see the files of others on their way to this computer"
+    await history.close()
+
+
+async def test_a_reply_leaves_the_list_of_commits_alone_that_a_save_may_be_copying(tmp_path, monkeypatch):
+    """F2. With Modal and Sail, a save could else name a commit that it lacks, and nobody could go on with it."""
+    start = Starts(tmp_path)
+    history = start()
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None, name="author"))
+    await view.exec("echo 1 > a")
+    await view.commit(new_id(), ["one"])
+    while not start.saves:
+        await asyncio.sleep(0.01)
+    monkeypatch.setattr(layers, "QUIET_S", 100)
+    names = history.views.machine.place / "safe.json"
+    before = names.read_text()
+    await view.exec("echo 2 > a")
+    await view.commit(new_id(), ["one", "two"])
+    assert names.read_text() == before
+    await history.close()
+
+
+async def test_a_download_that_broke_off_takes_no_room_on_the_machine(tmp_path, monkeypatch):
+    start = Starts(tmp_path)
+    history = start()
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("head -c 2000000 /dev/zero > large")
+    made = (await view.commit(new_id())).commit
+    download, tries = this_machine.OneFolder.download, []
+
+    async def breaks_off(self: this_machine.OneFolder, source: str, target: Path) -> None:
+        tries.append(source)
+        if len(tries) == 1:
+            raise TransientError("the connection was lost")
+        await download(self, source, target)
+
+    monkeypatch.setattr(this_machine.OneFolder, "download", breaks_off)
+    assert len(await history.read(made, "large")) == 2_000_000
+    assert (len(tries), os.listdir(f"{history.views.machine.place}.helper/out")) == (2, [])
     await history.close()
 
 

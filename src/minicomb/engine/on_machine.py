@@ -182,6 +182,7 @@ def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
         _try_box()
         for path, view in stay.items():  # Its networks, and the files under it, were not in the save.
             name = os.path.basename(path)
+            _hide(path)
             _show_reading(name, view["reading"])
             _new_network(name)
             _store(f"{path}/view.json", {**view, "left": view["at"], "shows": None})
@@ -286,7 +287,7 @@ def lay_out(hashes: Sequence[str], folder: str) -> dict[str, Any]:
 
 
 def discard(folder: str) -> dict[str, Any]:
-    _sweep(f"{OUT}/{folder}")
+    shutil.rmtree(f"{OUT}/{folder}", ignore_errors=True)
     return {}
 
 
@@ -318,14 +319,20 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
         for part in ("up", "all"):
             os.makedirs(f"{new}/{folder}/{part}")
     _show_reading(view, spec["reading"])
-    for hidden in filter(os.path.exists, HIDDEN):
-        os.makedirs(os.path.dirname(f"{new}/system/up{hidden}"), exist_ok=True)
-        os.mknod(f"{new}/system/up{hidden}", stat.S_IFCHR, 0)
+    _hide(new)
     os.mkdir(f"{new}/docker")
     _new_network(view)
     ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
     _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0, "memo": None})
     os.rename(new, f"{VIEWS}/{view}")
+
+
+def _hide(folder: str) -> None:
+    """Hide what is not for the view in this folder. One that comes from a save may be from before some of it."""
+    for hidden in filter(os.path.exists, HIDDEN):
+        os.makedirs(os.path.dirname(f"{folder}/system/up{hidden}"), exist_ok=True)
+        if not os.path.lexists(f"{folder}/system/up{hidden}"):
+            os.mknod(f"{folder}/system/up{hidden}", stat.S_IFCHR, 0)
 
 
 def _show_reading(view: str, reading: Mapping[str, tuple[str, str]]) -> None:
@@ -334,7 +341,7 @@ def _show_reading(view: str, reading: Mapping[str, tuple[str, str]]) -> None:
         _show(f"{SHOWN}/{view}/{number}", {}, trees.inside(MC.tree(commit), folder))
 
 
-def move(view: str, to: str, box: int, memo: Any, known: Sequence[str]) -> dict[str, Any]:
+def move(view: str, to: str, box: int, memo: Any, known: Sequence[str] | None) -> dict[str, Any]:
     """Show another commit from the next command on. `known` is as `commit` takes it."""
     with _locked(view):
         _end_reply(view, box)
@@ -343,10 +350,10 @@ def move(view: str, to: str, box: int, memo: Any, known: Sequence[str]) -> dict[
     return {}
 
 
-def _note(view: str, now: Mapping[str, Any], known: Sequence[str]) -> None:
-    """Write down how a view is now. With Docker, the next machine finds the disk as it was at the last moment, and not
-    as it was at a save. So before, what it needs to go on with the view is named safe."""
-    if now["name"]:
+def _note(view: str, now: Mapping[str, Any], known: Sequence[str] | None) -> None:
+    """Write down how a view is now. If the next machine gets this disk, and not a copy of it from the last save, what
+    it needs to go on with the view is named safe before. Then there are `known` commits."""
+    if now["name"] and known is not None:
         needed, id = {*known}, now["at"]
         while id and id not in needed:
             needed.add(id)
@@ -375,10 +382,11 @@ def close(view: str) -> dict[str, Any]:
     return {}
 
 
-def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any, known: Sequence[str]) -> dict[str, Any]:
+def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any, known: Sequence[str] | None) -> dict[str, Any]:
     """End the reply, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
     `Store.add` takes it, if something was kept. Without a `memo`, the one before stays. `known` are the commits that
-    minicomb's computer knows to be here, because the memo may be about any of them."""
+    minicomb's computer knows to be here, because the memo may be about any of them. It is None if saves are copies: one
+    may be under way, and has to find the list of commits as it was when it began."""
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
