@@ -112,4 +112,4 @@ jobs:
       - *uv
       - *sync
       - *boxes
-      - run: uv run pytest -n 4 --durations 10 -k docker tests/live/test_harness.py
+      - run: uv run pytest -n 8 --durations 10 -k docker tests/live/test_harness.py  # They mostly wait.

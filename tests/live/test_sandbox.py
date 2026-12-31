@@ -310,7 +310,7 @@ async def existing(use: str) -> set[str]:
 async def test_no_sandbox_is_left_behind_even_if_nobody_stops_it(use, provider):
     before = await existing(use)
     stopped = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=300))
-    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=20))
+    await provider.create(SandboxSpec(image=IMAGE, lifetime_s=10))
     # Use an account in which nothing else starts sandboxes meanwhile, because these would count as ours.
     created = await existing(use) - before
     assert len(created) >= 2

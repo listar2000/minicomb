@@ -99,7 +99,8 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         here = [file.read_bytes() for file in (record.history(id) / "data").iterdir()]
         assert b"Rain.\n" not in here, "`fetch` has to ask the save"
         pages = []
-        for version in versions:
+        fetched = versions if id == "heron" else versions[-1:]  # Each one starts a sandbox.
+        for version in fetched:
             started, to = time.monotonic(), Path(f"{id}-{version['id'][:7]}")
             assert main(["fetch", "june", id, version["id"][:7], "--to", str(to)]) == 0
             page += f"{version['id'][:7]} fetched in {time.monotonic() - started:.1f} s\n"
@@ -108,7 +109,7 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
             if version["by"] != "input":
                 assert os.access(to / "photos/show", os.X_OK)
             assert (to / "photos/cover").is_symlink() == (version["by"] == "command")
-        assert pages == [None, None, "Rain.\n", last]
+        assert pages == [None, None, "Rain.\n", last][-len(fetched) :]
         assert ("output" in record.folders(id)) == (id == "heron")
         capsys.readouterr()
         with capsys.disabled():
