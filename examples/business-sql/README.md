@@ -28,9 +28,9 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Install minicomb with the extra `harbor`, and with `--with "harbor[sail]"`. Then, from this folder:
-
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
 ```sh
+uv tool install "../..[harbor,sail]" --with "harbor[sail]"
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
 minicomb run pipeline.py:make_task -i inputs.json
 minicomb show

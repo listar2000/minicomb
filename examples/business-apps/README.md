@@ -23,15 +23,15 @@ There is no judge: code decides all. Change a model in [`minicomb.toml`](minicom
 
 - **Inputs.** An input is a file such as [`items/contracts.json`](items/contracts.json), with a name and a description of the app. One paragraph is enough. Two are here, listed in [`inputs.json`](inputs.json). [The data set](https://huggingface.co/datasets/Snowflake/AgentWorldModel-1K) of the source has a thousand.
 - **Tasks for each app.** `--set pipeline.requests=5`.
-- **Tries of the solver.** `--set pipeline.trials=4`.
+- **Tries of the solver.** `--set pipeline.tries=4`.
 - **The size of the machine.** All agents of an app share one, with `cpus = 8` and `memory_mb = 4096`. In a run with 4 processors all of them were busy, and with either number the memory in use peaked at 1.4 GB. With `--set pipeline.at_once=10`, ten tasks at once instead of five, it was 2.8 GB. Sail counts the processors of all apps that run at once against your plan, so take fewer to run many apps side by side.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Install minicomb as `minicomb[harbor,sail]`, and with `--with "harbor[sail]"`. Then, from this folder:
-
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
 ```sh
+uv tool install "../..[harbor,sail]" --with "harbor[sail]"
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
 minicomb run pipeline.py:build_app -i inputs.json
 minicomb show

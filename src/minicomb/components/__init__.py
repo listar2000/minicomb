@@ -19,7 +19,7 @@ __all__ = ["name_task", "pack", "prompts"]
 def prompts(folder: Path) -> Callable[..., str]:
     """Return a prompt reader that a step can take as an argument.
 
-    With `ask = prompts(folder)`, `ask("requests", count=10)` reads `folder/requests.md` and fills in `$count`.
+    With `prompt = prompts(folder)`, `prompt("requests", count=10)` reads `folder/requests.md` and fills in `$count`.
     Pass a mapping as the second argument to share values across prompts, using keywords to override them.
     As in `string.Template`, write `$$` for a dollar sign. Braces in JSON and dollars in the values stay as they are.
     A missing file raises `FileNotFoundError`. A stray `$`, a missing value or an unused keyword raises `ValueError`.

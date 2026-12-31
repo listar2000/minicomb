@@ -35,7 +35,9 @@ the sandboxes run. -->
 
 ## Run it
 
-<!-- What it needs, the commands (`run` with `-i inputs.json`, `show`, `export`), where the exported result is, and about how long one input takes and what it costs. -->
+<!-- Say what it needs. Start the commands with `uv tool install "../..[harbor,sail]" --with "harbor[sail]"` for Sail
+or `uv tool install "../..[modal]"` for Modal. Include `run` with `-i inputs.json`, `show` and `export`. Say where the
+result is, how long one input takes and what it costs. -->
 
 ## Source
 
