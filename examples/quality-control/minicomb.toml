@@ -11,10 +11,10 @@ memory_mb = 4096
 model = "vercel:openai/gpt-6.2-sol"
 
 [agent.judge]  # of another family than the maker
-model = "vercel:google/gemini-4-neon"
+model = "vercel:anthropic/claude-opus-5.6"
 
-[agent.second_judge]
-model = "vercel:openai/gpt-6.2-sol"
+[agent.second_judge]  # of another family than the judge, and not of the maker's, which calls much right work wrong
+model = "vercel:google/gemini-4-neon"
 
 [llm.editor]
 model = "vercel:openai/gpt-6.2-sol"
