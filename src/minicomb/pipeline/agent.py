@@ -111,7 +111,9 @@ class Session:
         """Send a message and return the reply's text.
 
         With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with
-        its problems, up to three times, and then raises `MinicombError`. An agent finds the schema in its message.
+        its problems, up to three times, and then raises `MinicombError`. An agent finds the schema in its message. If
+        the schema is not of an object, such as that of a list, an LLM is asked for an object with the value in its
+        field `reply`, because some services give only objects.
 
         Raise `MinicombError` for an agent's reply that took longer than `reply_timeout_s`, and for an LLM's reply that
         its output limit cut off. With `schema`, such a reply goes back like one that does not match.
@@ -125,7 +127,7 @@ class Session:
         faults: list[str] = []
         for _ in range(4):  # The message, and three corrections.
             reply = await self._send(message, schema)
-            value, faults = (None, [reply.unfinished]) if reply.unfinished else _json_in(reply.text, schema)
+            value, faults = (None, [reply.unfinished]) if reply.unfinished else _json_in(reply, schema)
             if not faults:
                 return value
             message = f"Your reply does not fit:\n{_listed(faults)}\n\nReply again, with only the JSON value."
@@ -337,6 +339,8 @@ class _Reply:
     text: str
     unfinished: str = ""
     """Why this is not a whole reply, in a sentence that suits the pipeline's author and the model."""
+    wrapped: bool = False
+    """Whether the model was asked for `_in_an_object(schema)`."""
 
 
 class _OpenAgent:
@@ -528,10 +532,12 @@ class _OpenLLM:
         mine = llm_settings(self.name)
         message = _text(message)
         messages = (*self._messages, Message("user", message))
+        wrapped = schema is not None and schema.get("type") != "object"
+        asked = _in_an_object(schema) if schema is not None and wrapped else schema
         with _shown(mine, message if self._messages else "") as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
-                CompletionRequest(mine.model, messages, schema=schema, options=mine.options, session=self._id),
+                CompletionRequest(mine.model, messages, schema=asked, options=mine.options, session=self._id),
                 on_text=lambda text: shown.add(ReplyEvent("text", text)),
             )
             shown.add(ReplyEvent("usage", usage=ended.usage))
@@ -539,7 +545,7 @@ class _OpenLLM:
         exchange = _exchange(message, ended.text)
         remember(*exchange)
         self._messages += exchange
-        return _Reply(ended.text, shown.unfinished)
+        return _Reply(ended.text, shown.unfinished, wrapped)
 
     async def end(self, may_go_on: bool) -> None:
         """Nothing is open."""
@@ -702,13 +708,23 @@ def _listed(lines: Sequence[str]) -> str:
     return "\n".join(f"- {line}" for line in lines)
 
 
-def _json_in(reply: str, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
+def _in_an_object(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The schema of an object whose field `reply` matches this schema. OpenAI's models give nothing but objects."""
+    inner = dict(schema)
+    of_all = {name: inner.pop(name) for name in ("$schema", "$defs", "definitions") if name in inner}
+    fields = {"properties": {"reply": inner}, "required": ["reply"], "additionalProperties": False}
+    return {**of_all, "type": "object", **fields}
+
+
+def _json_in(reply: _Reply, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
     """The JSON value in a reply, which may be in a code block, and why it does not match."""
-    blocks = re.findall(r"^```\w*\n(.*?)^```", reply, re.DOTALL | re.MULTILINE)
+    blocks = re.findall(r"^```\w*\n(.*?)^```", reply.text, re.DOTALL | re.MULTILINE)
     try:
-        value = strict_json(blocks[-1] if blocks else reply)
+        value = strict_json(blocks[-1] if blocks else reply.text)
     except ValueError as error:
         return None, [f"it is not JSON: {error}"]
+    if reply.wrapped and isinstance(value, dict) and [*value] == ["reply"]:  # Some models never see the schema.
+        value = value["reply"]
     faults = [*mismatches(value, schema)]
     more = [f"and {len(faults) - _MOST_FAULTS:,} more"] if len(faults) > _MOST_FAULTS else []
     return value, faults[:_MOST_FAULTS] + more

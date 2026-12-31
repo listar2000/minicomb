@@ -904,7 +904,7 @@ await session.say(message: str, *, schema: Mapping[str, Any] | None = None) -> A
 
 Send a message and return the reply's text.
 
-With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with its problems, up to three times, and then raises [`MinicombError`](pipelines.md#class-minicomberror). An agent finds the schema in its message.
+With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with its problems, up to three times, and then raises [`MinicombError`](pipelines.md#class-minicomberror). An agent finds the schema in its message. If the schema is not of an object, such as that of a list, an LLM is asked for an object with the value in its field `reply`, because some services give only objects.
 
 Raise [`MinicombError`](pipelines.md#class-minicomberror) for an agent's reply that took longer than `reply_timeout_s`, and for an LLM's reply that its output limit cut off. With `schema`, such a reply goes back like one that does not match.
 

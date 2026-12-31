@@ -219,7 +219,8 @@ class CompletionRequest:
     model: str
     messages: tuple[Message, ...]
     schema: Mapping[str, Any] | None = None
-    """A JSON Schema the reply should match. The endpoint asks for it; minicomb checks the reply itself."""
+    """A JSON Schema the reply should match, always of an object. The endpoint asks for it; minicomb checks the reply
+    itself."""
     options: Mapping[str, Any] = field(default_factory=dict)
     """Extra request fields from the settings, such as `temperature` or `reasoning`."""
     session: str = ""
