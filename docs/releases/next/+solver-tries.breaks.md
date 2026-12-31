@@ -1,1 +1,1 @@
-In [Business apps](/examples/business-apps/README.md) and [Filing research](/examples/filing-research/README.md), **`pipeline.trials` is now `pipeline.tries`**. Change `--set pipeline.trials=4` to `--set pipeline.tries=4` on the command line and rename `trials` to `tries` in the `[pipeline]` table of `minicomb.toml`.
+In [Business apps](/examples/business-apps/README.md) and [Filing research](/examples/filing-research/README.md), **`pipeline.trials` is now `pipeline.tries`**.
