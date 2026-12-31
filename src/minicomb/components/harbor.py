@@ -28,7 +28,7 @@ def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | 
     ]
 
 
-QUESTION = """\
+QUESTION: str = """\
 Why did each trial fail? Judge each trial on its own, from its files and the task.
 Draw no conclusions from how many trials failed.
 
@@ -40,14 +40,16 @@ Compare what the solver did with what each failed test demands. Where could a ca
 requirement? Don't blame the task if reading the instruction or looking around the machine would have settled it.
 Check whether the machine worked as promised and whether the test would reject work that is right on a fair reading
 of the instruction. The task's own solution knows the tests. A test can be wrong even if that solution passes it."""
+"""What `explain` asks if you give it no `question`."""
 
-CAUSES = {
+CAUSES: Mapping[str, str] = {
     "work": "The solver could have known what was asked, but got it wrong or did not finish.",
     "task": (
         "The instruction, the environment or the tests are at fault. "
         "Work that is right on a fair reading of the instruction would fail too."
     ),
 }
+"""The causes that `explain` lets the judge choose from if you give it none: `work` and `task`, with their meanings."""
 
 
 def _failed(trials: Trials) -> list[str]:
@@ -131,11 +133,17 @@ class Round:
 
     @property
     def is_last(self) -> bool:
+        """Whether no other round follows, whatever `until` says."""
         return self.number == self.of
 
 
 def hard_but_fair(now: Round) -> bool:
-    """Some valid trials passed and some failed. The judge explained every failure and blamed none on the task."""
+    """Some valid trials passed and some failed. The judge explained every failure and blamed none on the task.
+
+    Only the cause `task` counts as a fault of the task. If your judge has `causes` of its own, keep that name for
+    every such fault, or give `harden` your own `until` and `remind`. Otherwise it accepts a task that the judge found
+    unfair.
+    """
     why = now.why or {}
     return (
         0 < now.trials.passes < now.trials.valid
@@ -145,7 +153,10 @@ def hard_but_fair(now: Round) -> bool:
 
 
 def what_was_wrong(now: Round) -> str:
-    """Tell the author what to repair, or how to change the difficulty if the task needs no repair."""
+    """Tell the author what to repair, or how to change the difficulty if the task needs no repair.
+
+    As in `hard_but_fair`, only failures with the cause `task` are faults to repair.
+    """
     faults = [f"- {name}: {reason['why']}" for name, reason in (now.why or {}).items() if reason["cause"] == "task"]
     if faults:
         return """\
@@ -187,6 +198,10 @@ async def harden(
     An agent as `judge` explains failures with `explain`. A function `judge(fork, now)` runs even when all trials
     passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds,
     `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
+
+    Raise `ValueError` before the first trial if `rounds` is less than 1, or if an agent as solver has `times` below 1,
+    or below 2 with `hard_but_fair`. The same goes for `hard_but_fair` without a judge, and for more than one round when
+    `revise` is None and `judge` is not a function.
 
     `until(now)` must return a bool or the call raises `TypeError`. Call `otherwise(now)` only if `until` returns
     False on the last round. It chooses that round or an earlier one. Without it, raise `Reject` with the last

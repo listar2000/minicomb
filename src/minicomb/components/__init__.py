@@ -1,5 +1,7 @@
 """Fill in prompts and put together task files. Copy a function into your pipeline if you need to change it."""
 
+from __future__ import annotations
+
 import json
 import posixpath
 import tomllib
@@ -67,7 +69,8 @@ async def pack(
     or this computer (a `Path`), without filling in placeholders. A missing source raises `FileProblem`.
 
     Give the task a subfolder of its own. If `task` is the workspace itself or overlaps a source in the
-    workspace, raise `ValueError` before changing anything.
+    workspace, raise `ValueError` before changing anything. Links are not followed for this, so give no source that
+    leads into `task` through a link: it is gone when it would be copied.
     """
     task = posixpath.normpath(task)
     if task == ".":

@@ -96,6 +96,22 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`trials.pass_rate`](harbor.md#trialspass_rate) | The share of valid trials that passed. |
 | [`valid`](harbor.md#valid) | The files of a task are there, no link leads out of it, and `task.toml` parses. |
 
+## Components
+
+| Name | What it is for |
+| --- | --- |
+| [`CAUSES`](components.md#causes) | The causes that `explain` lets the judge choose from if you give it none: `work` and `task`, with their meanings. |
+| [`explain(ws, trials, judge, ...)`](components.md#explain) | Ask `judge` to explain the failed trials from `solve`. |
+| [`hard_but_fair(now)`](components.md#hard_but_fair) | Some valid trials passed and some failed. |
+| [`harden(ws, solver, revise, ...)`](components.md#harden) | Try a task and revise it until `until(now)` holds. |
+| [`pack(ws, template, task, ...)`](components.md#pack) | Replace `task` in the workspace with the folder `template` on this computer. |
+| [`prompts(folder)`](components.md#prompts) | Return a prompt reader that a step can take as an argument. |
+| [`proven(...)`](components.md#proven) | Return checks for the task in `task`. |
+| [`QUESTION`](components.md#question) | What `explain` asks if you give it no `question`. |
+| [`Round`](components.md#class-round) | One round of `harden`, numbered from 1 to `of`. |
+| [`round.is_last`](components.md#roundis_last) | Whether no other round follows, whatever `until` says. |
+| [`what_was_wrong(now)`](components.md#what_was_wrong) | Tell the author what to repair, or how to change the difficulty if the task needs no repair. |
+
 ## Writing a plug-in
 
 | Name | What it is for |

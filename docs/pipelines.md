@@ -216,25 +216,23 @@ A service does work outside the item's sandboxes, on a copy of one folder, such 
 
 ## Prompts, task files and checks
 
-Import what you need from [`minicomb.components`](../src/minicomb/components/), or copy a function into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
+Import what you need from [`minicomb.components`](api/components.md), or copy [a function](../src/minicomb/components/) into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
 
 ```python
 from minicomb.components import pack, prompts
 from minicomb.components.harbor import explain, proven
 ```
 
-- With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. Write `$$` for a dollar sign. Braces in JSON need no change.
-- `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged. Give the task a folder of its own.
-- `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Once `valid` passes, the trials run at the same time. Leave out `wrong` or give several names. Put your own checks beside them, as in `until=[packaged, *proven("task")]`.
-- After `solve`, `why = await explain(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. The default causes are `work` and `task`. You can give your own `question`, `causes` (names and meanings) or `task` folder. Never show the reasons to a solver. They can give the solution away.
+- With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`.
+- `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged.
+- `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Put your own beside them, as in `until=[packaged, *proven("task")]`.
+- After `solve`, `why = await explain(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. Never show the reasons to a solver. They can give the solution away.
 
-Every placeholder needs a value, and every prompt keyword or `fill` entry needs a placeholder. In `ask("requests", settings, count=10)`, the prompt can ignore entries in the `settings` mapping, and keywords override them.
-
-In `task.toml`, put placeholders inside double quotes. Write `"$${API_KEY}"` in the template to leave `"${API_KEY}"` for [Harbor](harbor.md#keys). Passing the key in `fill` would write it into the task.
+[The reference](api/components.md) has the rules of each, such as how prompts share values, and how a template keeps a dollar sign or a key.
 
 ### Revising a task
 
-`harden` tries a task with a solver. The default rule, `hard_but_fair`, stops when some valid trials passed, some failed and the judge explained every failure without finding fault with the task.
+[`harden`](api/components.md#harden) tries a task with a solver. The default rule, `hard_but_fair`, stops when some valid trials passed, some failed and the judge explained every failure without finding fault with the task.
 
 ```python
 from minicomb.components.harbor import harden, proven

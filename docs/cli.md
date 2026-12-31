@@ -96,9 +96,9 @@ With Modal and Sail, `fetch` starts a small sandbox from the item's last [save](
 
 ## `minicomb api [NAME]`
 
-Looks up what a pipeline can use. Without a name, it is the index: every call, below what it belongs to, first those for a pipeline, then those for Harbor tasks and for a plug-in. With a name, it shows what the call takes and what it does, in the version that you have installed. [The API reference](api/README.md) has the same as pages.
+Looks up what a pipeline can use. Without a name, it is the index: every call, below what it belongs to, first those for a pipeline, then those for Harbor tasks, the [components](api/components.md) and those for a plug-in. With a name, it shows what the call takes and what it does, in the version that you have installed. [The API reference](api/README.md) has the same as pages.
 
-`NAME` is what you write in a pipeline, such as `ws.copy`, `agent.work` or `Rubric`. Its last part is enough, as in `copy`. If that fits several, you get a list of them. The exit code is 0, or 2 if there is no such name.
+`NAME` is what you write in a pipeline, such as `ws.copy`, `agent.work` or `Rubric`. Its last part is enough, as in `copy`. If that fits several, you get a list of them, as for the name of a module, such as `components`. The exit code is 0, or 2 if there is no such name.
 
 ## `minicomb providers [add NAME]`
 
