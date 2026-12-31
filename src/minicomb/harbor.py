@@ -21,6 +21,8 @@ from minicomb.protocols import Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
+__all__ = ["Trial", "Trials", "noop_fails", "oracle_passes", "solution_fails", "solve", "valid"]
+
 if TYPE_CHECKING:
     from minicomb.plugins.trials.harbor import HarborRunner
 

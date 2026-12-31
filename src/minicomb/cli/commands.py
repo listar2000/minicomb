@@ -20,6 +20,7 @@ from typing import Any
 import click
 from rich.text import Text
 
+from minicomb.cli.api_page import describe_found, describe_index, look_up
 from minicomb.cli.data import attempt_data, history_data, run_data
 from minicomb.cli.display import display
 from minicomb.cli.doubts import doubts, doubts_about_models, doubts_about_saves
@@ -38,7 +39,7 @@ from minicomb.cli.output import (
     width_here,
 )
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
-from minicomb.cli.text import as_argument, path_here
+from minicomb.cli.text import REPOSITORY, as_argument, path_here
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.fetch import fetch
 from minicomb.engine.parts import Parts
@@ -47,14 +48,14 @@ from minicomb.engine.runner import How, check_run, items_to_resume, load_pipelin
 from minicomb.engine.secrets import SECRET
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, told_by
-from minicomb.settings import SOURCE, load_settings
+from minicomb.settings import load_settings
 
 _RECORD = click.argument("record", type=Path)
 _ITEM = click.argument("item", required=False)
 _GRAPH = click.option(
     "--graph", is_flag=True, help="Draw the stages of the pipeline, how its items stand in each and how they moved."
 )
-_DOCS = f"https://github.com/listar2000/minicomb/blob/{SOURCE}/docs"
+_DOCS = f"{REPOSITORY}/docs"
 _MORE = f"More: {_DOCS}/cli.md"
 
 
@@ -554,6 +555,26 @@ def _fetch(record: Path, item: str, version: str, to: Path) -> int:
     print_all(f"The files of {id} are in {path_here(to)}/")
     for sandbox in left:
         print_note(f"the sandbox {sandbox} could not be stopped; it stops by itself within an hour")
+    return 0
+
+
+@_cli.command("api", epilog=f"To learn how to write a pipeline: {_DOCS}/pipelines.md")
+@click.argument("name", required=False)
+def _api(name: str | None) -> int:
+    """Look up what a pipeline can use.
+
+    Without a NAME, it lists every call. With one, it shows what the call takes, does and costs. A NAME is what you
+    write in a pipeline, or only its last part.
+
+    \b
+    For example:
+      minicomb api
+      minicomb api ws.copy
+      minicomb api Rubric
+
+    The exit code is 0, or 2 if there is no such name.
+    """
+    print_all(*(describe_found(look_up(name), width_here()) if name else describe_index(width_here())))
     return 0
 
 

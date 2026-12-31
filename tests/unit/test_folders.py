@@ -28,6 +28,7 @@ MAY_IMPORT = {
     "components/harbor.py": rf"({PUBLIC}|harbor\.(Trials|valid|oracle_passes|noop_fails|solution_fails))$",
     "harbor.py": rf"({PUBLIC}|{NEEDED}|plugins\.trials\.harbor\.HarborRunner)$",
     "cli": rf"({SHARED}|engine|cli)\b",
+    "cli/api_page.py": rf"({SHARED}|Check|Service|cli)\b",
     **{f"cli/{name}.py": rf"({SHARED}|engine\.{EVENTS}|cli)\b" for name in PAGES},
     "plugins": PLUGINS,
     "plugins/trials/harbor.py": rf"{PLUGINS}|harbor\.Trial$",

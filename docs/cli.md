@@ -56,6 +56,12 @@ Puts the files of one [version](glossary.md#version) of an item into a new or em
 
 With Modal and Sail, `fetch` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the provider's key, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet. The exit code is 0, or 2 if there is no such version or its files are gone.
 
+## `minicomb api [NAME]`
+
+Looks up what a pipeline can use. Without a name, it is the index: every call, below what it belongs to, first those for a pipeline, then those for Harbor tasks and for a plug-in. With a name, it shows what the call takes and what it does, in the version that you have installed.
+
+`NAME` is what you write in a pipeline, such as `ws.copy`, `agent.work` or `Rubric`. Its last part is enough, as in `copy`. If that fits several, you get a list of them. The exit code is 0, or 2 if there is no such name.
+
 ## `minicomb providers [add NAME]`
 
 Shows the [providers](providers/README.md) that every run on this machine can use, and where their keys are. With `add NAME`, it registers one. It asks for the key and does not show it. In a script, write the key to its standard input. For a provider that is already there, only the key changes.

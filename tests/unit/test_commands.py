@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import minicomb.harbor
+import minicomb.protocols
 from minicomb.cli import main
 from minicomb.cli.output import print_all
 from minicomb.cli.text import in_shell_lines
@@ -395,6 +397,23 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
     ):
         assert main(command) == 2
         assert advice in capsys.readouterr().err
+
+
+def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_lists_them(capsys):
+    main(["api"])
+    index = capsys.readouterr().out
+    for module in (minicomb, minicomb.harbor, minicomb.protocols):
+        for name in module.__all__:
+            assert re.search(rf"^@?{name}\b", index, re.MULTILINE), name
+            assert main(["api", name]) == 0
+            assert f"from {module.__name__} import {name}\n" in capsys.readouterr().out
+
+    main(["api", "copy"])
+    assert "await ws.copy(" in capsys.readouterr().out
+    main(["api", "read"])
+    assert re.findall(r"^[\w.]+", capsys.readouterr().out, re.MULTILINE) == ["ws.read", "version.read", "Harness.read"]
+    assert main(["api", "ws.cpy"]) == 2
+    assert 'did you mean "ws.copy"?' in capsys.readouterr().err
 
 
 def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
