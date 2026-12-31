@@ -72,7 +72,7 @@ be installed, `_Machine.prepare` says so."""
 
 HELPER = f"""exec python3 -X utf8 -S -E -c '
 import sys
-sys.path.insert(0, "{PLACE}/helper")
+sys.path.insert(0, "{PLACE}.helper")
 from minicomb.engine import on_machine
 on_machine.main()'"""
 CHECK_PYTHON = "python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'"
@@ -137,6 +137,11 @@ class Layers:
     @property
     def machine(self) -> Sandbox | None:
         return self._machine.sandbox if self._machine else None
+
+    @property
+    def known(self) -> list[CommitId]:
+        """The commits that this computer knows to be on the machine."""
+        return [*self._commits]
 
     async def holds(self) -> Collection[CommitId]:
         if self._saved:
@@ -272,9 +277,10 @@ class Layers:
         spec = self._spec("default")
         self._settings = await in_thread(_settings_of, spec)
         if self._saved:
+            goes_on = self._saved[1] == self._settings and not self.home.reads_only
             try:
-                machine, safe = await self._new_machine(spec, self._saved[0])
-                if self.home.reads_only or self._saved[1] == self._settings:
+                machine, safe = await self._new_machine(spec, self._saved[0], views=goes_on)
+                if self.home.reads_only or goes_on:
                     self._commits, self._safe = {*safe}, safe
                     return machine
                 try:  # The history goes on with a machine that has the new ones (F9).
@@ -286,22 +292,28 @@ class Layers:
             except SaveGone:
                 if self.home.reads_only:
                     raise
-        return (await self._new_machine(spec, None))[0]
+        return (await self._new_machine(spec, None, views=True))[0]
 
     def _files_of(self, commits: Collection[CommitId]) -> list[File]:
         store = self.home.store
         return [file for id in commits if store.has(id) for file in store.read(id)[1].values() if file]
 
-    async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, list[CommitId]]:
-        """A machine that is ready, and the commits that it has."""
-        # One that only reads a save opens no view.
-        views = {} if self.home.reads_only else {"setup": SETUP + spec.setup, "kept": PLACE}
+    async def _new_machine(
+        self, spec: SandboxSpec, saved: str | None, *, views: bool
+    ) -> tuple[_Machine, list[CommitId]]:
+        """A machine that is ready, and the commits that it has. Without `views`, it only reads what is `saved`."""
+        given: dict[str, Any] = {"setup": SETUP + spec.setup, "kept": PLACE} if views else {}
         try:
-            sandbox = await self._provider.create(replace(spec, saved=saved, **views))
+            sandbox = await self._provider.create(replace(spec, saved=saved, **given))
             machine = _Machine(sandbox)
             try:
                 self._on_machine(sandbox.id, True)
-                return machine, await machine.prepare(bool(views), bool(saved))
+                safe = await machine.prepare(views, bool(saved))
+                if views and (new := [id for id in safe if not self.home.store.has(id)]):
+                    # The last run was killed before it heard of them.
+                    for id, commit in (await machine.ask("describe", commits=new))["commits"].items():
+                        await in_thread(self.home.store.add, id, commit)
+                return machine, safe
             except BaseException:
                 await to_the_end(self._stop(machine))
                 raise
@@ -354,7 +366,7 @@ class Layers:
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
                 asked = self._asked
-                safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
+                safe = (await self.ask("name_safe", commits=self.known))["commits"]
                 try:
                     saved, seconds = await self.home.repeat(partial(machine.save, self.home.lost))
                 except SandboxEnded:
@@ -459,7 +471,9 @@ class _View:
             box = self._box
             self._leave(box)
             keys = self._home.secrets.forms
-            said = await self._layers.ask("commit", view=self.id, id=id, box=box, keys=keys, memo=memo)
+            said = await self._layers.ask(
+                "commit", view=self.id, id=id, box=box, keys=keys, memo=memo, known=self._layers.known
+            )
             done = Committed(**{name: _names(some) for name, some in said["done"].items()})
             if said["made"]:
                 await in_thread(self._home.store.add, id, said["made"])
@@ -476,7 +490,9 @@ class _View:
             trees.check_folder(await in_thread(self._home.store.tree, to), self._spec.folder)
             box = self._box
             self._leave(box)
-            await self._layers.ask_about([to], "move", view=self.id, to=to, box=box, memo=memo)
+            await self._layers.ask_about(
+                [to], "move", view=self.id, to=to, box=box, memo=memo, known=self._layers.known
+            )
 
     async def close(self) -> None:
         if not self._is_closed and not self._home.is_over:
@@ -545,9 +561,9 @@ class _Machine:
             await self.sandbox.upload(source, f"{PLACE}/uploads/{name}")
 
     async def download(self, name: str, target: Path) -> None:
-        """Bring the folder `name` of `work/` here."""
+        """Bring a folder here that `lay_out` has made."""
         async with self._copying():
-            await self.sandbox.download(f"{PLACE}/work/{name}", target)
+            await self.sandbox.download(f"{PLACE}.helper/out/{name}", target)
 
     async def save(self, lost: asyncio.Event) -> tuple[str, float]:
         """Save the history, and say how many seconds that took. No folder is on its way meanwhile, because at Sail a
@@ -576,7 +592,7 @@ class _Machine:
                 shutil.copy(Path(__file__).parents[1] / f"{module}.py", f"{folder}/minicomb/{module}.py")
             for package in ("minicomb", "minicomb/engine"):
                 (Path(folder) / package / "__init__.py").touch()
-            await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
+            await self.sandbox.upload(Path(folder), f"{PLACE}.helper")
         return (await self.ask("prepare", views=views, is_saved=is_saved))["commits"]
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:

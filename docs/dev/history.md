@@ -105,7 +105,7 @@ The view of an agent has a name, and a memo: the replies of its session, each wi
 
 ## When something breaks
 
-- **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that the machine had finished and this computer knew when it began, each with those that it came from, and no other.
+- **F1.** After a crash, a kill or a lost machine, every commit is either there as a whole or not there. A save holds every commit that the machine had finished and this computer knew when it began, each with those that it came from, and no other. With `volume`, Docker's save is the disk of the machine itself, as it was at the last moment. So a view with a name notes a reply only after the commits that the reply needs are safe on that disk, and the next start takes them from there if this computer has not heard of them.
 - **F2.** After a commit, a save starts in the background as soon as the machine is quiet for two seconds, but not before nine times as long as the last save took, so that saves take at most a tenth of the time. After two minutes it starts in any case. While a command runs in the view of an agent, a save is also asked for when that last happened five minutes ago. There is one at a time, and another follows if one was asked for since it began, also when it failed. One that fails is told, and so is it when the last one of an item takes longer than two minutes, unless the one before has all that was asked for. After a loss, no save begins. An older save is deleted only after the ID of the newer one is in the record, and so are contents on this computer that the newer one has.
 - **F3.** A machine that is lost is not repaired. The item starts again from the top on a new machine, made from the last save, and reuses the saved calls and the open sessions (V2), as when a run is resumed. One that ends before it is ready is only replaced by another one. A machine whose disk is full counts as lost, and the event and the error say so, with the size of the disk and the largest file or folder on it.
 - **F4.** From the moment when a machine is lost, nothing on it gives a result or an error that the pipeline could catch. The item starts nothing new, trials and other work that is not on the machine may finish and are saved, and then the item's task is cancelled and its history closed, without waiting in between, because a call that is carried to its end ignores the first. Until then, a call on the machine waits. After the loss, nothing counts as the item's result.
@@ -113,7 +113,7 @@ The view of an agent has a name, and a memo: the replies of its session, each wi
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
-- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten.
+- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten. Who only reads a save, as `minicomb fetch` does, changes nothing in it, because with `volume` the machine that made it may still work there.
 
 ## What the interface never assumes
 

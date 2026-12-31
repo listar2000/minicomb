@@ -98,6 +98,7 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     [
         ("Error response from daemon: get minicomb-1: no such volume", SaveGone),
         ("Error response from daemon: get minicomb-1: error looking up volume plugin x: no such volume", MinicombError),
+        ("Error response from daemon: get minicomb-1: no such volume driver", MinicombError),
         ("permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", MinicombError),
         ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is it running?", TransientError),
     ],

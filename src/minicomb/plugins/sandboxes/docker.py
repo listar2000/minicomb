@@ -32,11 +32,14 @@ LIMIT_S = 120
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
 
+LABEL = "minicomb.machine"
+"""On the containers that write to a volume."""
+
 MACHINE = (
     *("--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE", "--cap-add", "SYS_PTRACE"),
     *("--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"),
     *("--sysctl", "net.ipv4.ip_forward=1", "--pids-limit", str(8 * PROCESSES)),
-    *("--cgroupns", "private", "--no-healthcheck"),
+    *("--cgroupns", "private", "--no-healthcheck", "--label", LABEL),
 )
 """What a container may do that is the machine of an item: mount file systems, make networks and control groups, set
 limits and enter boxes. Without `SYS_PTRACE`, one command in a hundred cannot enter its box. Docker's seccomp would
@@ -141,10 +144,6 @@ while read -r _ place kind _; do
 done < /proc/mounts
 """
 
-# A container may be writing to the save. So the list of commits that are whole comes first, because it only grows. What
-# belongs to views is left out, because it changes.
-COPY = "cp /from/safe.json /to && cp -a /from/data /from/commits /to"
-
 
 class DockerProvider:
     def __init__(self, volume: bool = False) -> None:
@@ -176,7 +175,7 @@ class DockerProvider:
         image = name if spec.build else spec.image
         if not image:
             raise ValueError("a sandbox needs an image or a folder with a Dockerfile")
-        sandbox = DockerMachine(name, spec) if self.mounts and (spec.kept or spec.saved) else DockerSandbox(name, spec)
+        sandbox = DockerMachine(name, spec) if self.mounts and spec.kept else DockerSandbox(name, spec)
         try:
             if spec.build:
                 await _build(spec.build, name, limit_s=spec.lifetime_s)
@@ -219,6 +218,9 @@ class DockerSandbox:
         """Held during a restart, because a container looks as if it had ended in the middle of one."""
 
     async def start(self, image: str) -> None:
+        if saved := self._spec.saved:  # The container that wrote it may still run, so this one only reads.
+            await _check_volume(_volume(saved))
+            return await self._run(image, "--volume", f"{saved}:ro,nocopy")
         await self._run(image)
 
     async def _run(self, image: str, *options: str) -> None:
@@ -334,25 +336,19 @@ class DockerSandbox:
 
 class DockerMachine(DockerSandbox):
     """The container that is the machine of an item. A save is `volume:folder`, and the volume changes after it too, so
-    only one container works with it. One that only reads a save gets a copy."""
+    only one container writes to it."""
 
     def __init__(self, name: str, spec: SandboxSpec) -> None:
         super().__init__(name, spec)
-        self._is_saved = bool(spec.saved and spec.kept)
-        folder = spec.kept or (spec.saved or "").partition(":")[2]
-        self._save = spec.saved if spec.saved and spec.kept else f"{name}:{folder}"
+        self._is_saved = bool(spec.saved)
+        self._save = spec.saved or f"{name}:{spec.kept}"
 
     async def start(self, image: str) -> None:
-        spec, volume = self._spec, _volume(self._save)
-        if spec.saved:
-            await _check_volume(_volume(spec.saved))
-        if spec.saved and not self._is_saved:
-            volumes = ("--volume", f"{_volume(spec.saved)}:/from:ro", "--volume", f"{volume}:/to")
-            command = ("--user", "0", "--network", "none", "--entrypoint", "sh", image, "-c", COPY)
-            await _checked("run", "--rm", "--pull", "never", *volumes, *command, limit_s=spec.lifetime_s)
-        await self._run(image, *(MACHINE if spec.kept else ()), "--volume", f"{self._save}:nocopy")
-        # Not one that only copies, because Docker chose its name.
-        filters = ("--filter", f"volume={volume}", "--filter", "name=minicomb-")
+        volume = _volume(self._save)
+        if self._is_saved:
+            await _check_volume(volume)
+        await self._run(image, *MACHINE, "--volume", f"{self._save}:nocopy")
+        filters = ("--filter", f"volume={volume}", "--filter", f"label={LABEL}")
         found = await _docker("ps", *filters, "--format", "{{.Names}}")
         if found.exit_code:
             raise _error(_said(found))
@@ -380,7 +376,7 @@ def _volume(save: str) -> str:
 async def _check_volume(name: str) -> None:
     found = await _docker("volume", "inspect", name)
     if found.exit_code:
-        if f"get {name}: no such volume" in found.stderr:
+        if found.stderr.rstrip().endswith(f"get {name}: no such volume"):
             raise SaveGone(f"docker has no volume {name}")
         raise _error(_said(found))
 

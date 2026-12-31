@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import itertools
 import json
@@ -25,7 +26,7 @@ from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import name_of
 from minicomb.engine.trees import new_id
-from minicomb.errors import MinicombError, TransientError
+from minicomb.errors import MinicombError, SandboxEnded, TransientError
 from minicomb.protocols import SandboxSpec
 from tests.support import this_machine
 from tests.support.history_rules import *  # noqa: F403
@@ -49,7 +50,7 @@ async def maker(tmp_path_factory):
         this_machine.ThisMachine(tmp_path_factory.mktemp("machines")),
         SandboxSpec(memory_mb=MEMORY_MB),
         own_system=True,
-        crash="pkill -9 -f /mc/helper",
+        crash="pkill -9 -f /mc.helper",
     )
     yield machines
     await machines.stop_all()
@@ -117,7 +118,7 @@ async def test_a_command_that_comes_after_its_reply_does_nothing(view):
     at = (await view.commit(new_id())).commit
     for do, given in ("commit", {"id": new_id(), "keys": [], "memo": None}), ("move", {"to": at, "memo": None}):
         with pytest.raises(MinicombError, match="its reply has ended"):
-            await machine.ask(do, view=view.id, box=1, **given)
+            await machine.ask(do, view=view.id, box=1, known=[], **given)
 
 
 async def test_a_save_has_every_commit_that_was_named_for_it(view, tmp_path):
@@ -241,7 +242,7 @@ async def test_no_save_has_a_commit_without_the_one_before_it(view):
     """F1. On a machine from such a save, nobody can open it, and nobody sends the other one."""
     history, at = view.history, (await view.commit(new_id())).commit
     place = Path(history.views.machine.place)
-    with open(place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
+    with open(f"{place}.helper/minicomb/engine/on_machine.py", "a") as helper:
         helper.write("\nadd = MC.add\nMC.add = lambda *commit: (add(*commit), time.sleep(1))\n")
     first = await change(history, at, Write("a", b"1"))
     second = await change(history, first, Write("a", b"2"))
@@ -259,7 +260,7 @@ async def test_no_save_has_a_commit_without_the_one_before_it(view):
 async def test_files_that_travel_again_are_not_deleted_by_the_try_before(view, monkeypatch, ends):
     """F6. The connection breaks, and the machine goes on with what it was asked."""
     history, sandbox = view.history, (await view.history.views.running()).sandbox
-    with open(sandbox.place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
+    with open(f"{sandbox.place}.helper/minicomb/engine/on_machine.py", "a") as helper:
         helper.write("\nkeep = MC.keep\nMC.keep = lambda *file: (time.sleep(1), keep(*file))\n")
     execute, first = sandbox.exec, []
 
@@ -336,7 +337,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
     first = await history.begin(tmp_path / "given", new_id())
     place = Path((await history.views.running()).sandbox.place)
     (place / "kill").mkdir()
-    with open(place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
+    with open(f"{place}.helper/minicomb/engine/on_machine.py", "a") as helper:
         helper.write(KILLED_AT)
 
     async def work(step: int | None) -> tuple[list[Any], list[int]]:
@@ -368,7 +369,7 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
 
         mark = new_id()
         doing("open_view", mark)
-        view = await history.open(first, ViewSpec(writes=("d/", "gone/", "new", "e"), evidence=((mark,),)))
+        view = await history.open(first, ViewSpec(writes=("d/", "gone/", "new", "e"), evidence=((mark,),), name=mark))
         await run("for f in d/a new keep s; do echo 2 > $f; done; rm -r gone e; echo 2 > e")
         end = await commit()
         await run(
@@ -572,6 +573,8 @@ async def test_a_view_in_a_container_may_not_ask_linux_for_more_than_docker_allo
     assert asked.stdout.split() == ["1"] * 6, asked.stderr
     started = 'import subprocess, threading; threading.Thread(target=print).start(); subprocess.run(["true"])'
     assert (await view.exec(f"python3 -c '{started}'")).exit_code == 0, "threads and programs still start"
+    clone3 = "import ctypes; l = ctypes.CDLL(None, use_errno=True); l.syscall(435, 0, 0); print(ctypes.get_errno())"
+    assert (await view.exec(f'python3 -c "{clone3}"')).stdout == f"{errno.ENOSYS}\n", "so programs take `clone`"
 
 
 async def test_a_folder_to_read_may_have_any_name(view, tmp_path):
@@ -968,8 +971,48 @@ async def test_nothing_counts_that_was_being_written_when_a_save_began(tmp_path)
     await history.close()
 
 
-@pytest.mark.parametrize("lacking", ["safe.json", "data/*", "commits/*"])
-async def test_a_save_that_lacks_something_is_neither_used_nor_emptied(tmp_path, lacking):
+@pytest.mark.parametrize("is_heard", [True, False])
+async def test_the_disk_of_a_machine_that_was_killed_has_the_last_reply(tmp_path, monkeypatch, is_heard):
+    """V3. With Docker, a save is the disk itself, so the next machine finds more there than the last save had: here a
+    reply, of whose commit this computer may not have heard."""
+    start, spec = Starts(tmp_path), ViewSpec(writes=None, name="author")
+    history = start()
+    first = await history.begin(None, new_id())
+    view = await history.open(first, spec)
+    await view.exec("echo 1 > a")
+    await view.commit(new_id(), ["one"])
+    while not start.saves:
+        await asyncio.sleep(0.01)
+    monkeypatch.setattr(layers, "QUIET_S", 100)
+    machine, ask = history.views.machine, layers._Machine.ask
+
+    async def killed(self: layers._Machine, do: str, **arguments: Any) -> dict[str, Any]:
+        said = await ask(self, do, **arguments)
+        if do == "commit":
+            start.saves.append((await machine.save("/mc", 0), start.saves[-1][1]))
+            machine.lose()
+            if not is_heard:
+                raise SandboxEnded("this sandbox has ended")
+        return said
+
+    await view.exec("echo 2 | tee a > /root/session")
+    with monkeypatch.context() as patch:
+        patch.setattr(layers._Machine, "ask", killed)
+        made = asyncio.create_task(view.commit(second := new_id(), ["one", "two"]))
+        while not made.done() and not start.losses:
+            await asyncio.sleep(0.01)
+    await history.close()
+    await asyncio.wait({made})
+    history = start()
+    again = await history.open(first, spec)
+    assert (again.at, again.memo) == (second, ["one", "two"])
+    assert await history.read(second, "a") == b"2\n"
+    assert (await again.exec("cat a /root/session")).stdout == "2\n2\n"
+    await history.close()
+
+
+@pytest.mark.parametrize("lacking", ["safe.json", "data/*", "commits/*", "the list"])
+async def test_a_save_that_lacks_something_is_neither_used_nor_emptied(tmp_path, monkeypatch, lacking):
     """F2. With Docker, the next machine works in the save itself."""
     start = Starts(tmp_path)
     history = start()
@@ -978,14 +1021,22 @@ async def test_a_save_that_lacks_something_is_neither_used_nor_emptied(tmp_path,
     reply = (await view.commit(new_id())).commit
     await history.close()
     save = tmp_path / "machines/saves" / start.saves[-1][0]
-    next(save.glob(lacking)).unlink()
-    left = sorted(save.rglob("*"))
+    if lacking == "the list":
+        (save / "safe.json").write_text("false")
+    else:
+        next(save.glob(lacking)).unlink()
+    found, stop = [], this_machine.OneFolder.stop
 
+    async def look(self: this_machine.OneFolder) -> None:
+        found.append({path.relative_to(self.place) for path in self.place.rglob("*")})
+        await stop(self)
+
+    monkeypatch.setattr(this_machine.OneFolder, "stop", look)
     history = start()
     with pytest.raises(MinicombError, match="the save "):
         await history.has([reply])
     await history.close()
-    assert sorted(save.rglob("*")) == left
+    assert found[0] == {path.relative_to(save) for path in save.rglob("*")}
 
 
 async def test_a_machine_whose_disk_is_full_counts_as_lost(world):

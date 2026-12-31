@@ -52,14 +52,18 @@ from minicomb.engine.trees import File, Tree
 from minicomb.folders import content_of
 from minicomb.patterns import covers
 
-TOP = str(Path(__file__).resolve().parents[3])
-"""`/mc`. This file is in `helper/minicomb/engine/` there."""
+HELPER = str(Path(__file__).resolve().parents[2])
+"""`/mc.helper`, which has this program. It is not in `/mc`, where one that only reads a save may not write."""
+TOP = HELPER.removesuffix(".helper")
+"""`/mc`."""
 MC = Store(Path(TOP))
 DATA, COMMITS, WORK, VIEWS, RUN, UPLOADS, TRASH = (
     f"{TOP}/{name}" for name in ("data", "commits", "work", "views", "run", "uploads", "trash")
 )
 SHOWN = f"{TOP}.shown"
 """Modal would save each file in it with as many zeros as it has bytes."""
+OUT = f"{HELPER}/out"
+"""What is on its way to minicomb's computer."""
 SAFE = f"{TOP}/safe.json"
 CRUN = ["/usr/local/lib/minicomb/crun", "--cgroup-manager=cgroupfs", f"--root={RUN}/crun"]
 GROUPS = "/sys/fs/cgroup"
@@ -67,7 +71,7 @@ GROUPS = "/sys/fs/cgroup"
 OPAQUE = "trusted.overlay.opaque"
 """On a folder that a view made, it hides what the commit has in this folder."""
 
-HIDDEN = (TOP, SHOWN, "/run/netns", "/run/mount", "/state/exec")
+HIDDEN = (TOP, SHOWN, HELPER, "/run/netns", "/run/mount", "/state/exec")
 """What a view does not see of the machine: other views and commits, and, where Sail keeps it, what each command has
 said. Nothing else on the machine changes after `prepare`. It must not, because the views stand on it, and OverlayFS
 wants what is under it to stay as it is."""
@@ -148,9 +152,10 @@ class Problem(Exception):
 def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
     """Make the machine ready, before anything else is asked of it, and say which commits it has. If it was made from a
     save, those are the ones that were complete when the save began. Of its views, those stay that have a `memo` and
-    need no other commit. With `views` false, nobody will open one. A save that lacks something stays as it is."""
+    need no other commit. A save that lacks something stays as it is, and so does all of it if `views` is false. Then
+    it may be that of a machine that still runs, and nobody will open a view."""
     safe = _load(SAFE)
-    if is_saved and safe is None:
+    if is_saved and not isinstance(safe, list):
         raise Problem("damaged", "the save does not say what it has")
     safe = safe or []
     known = {f"{COMMITS}/{id}.json" for id in safe}
@@ -159,7 +164,9 @@ def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
     used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
     if gone := used - {*_paths(DATA)}:
         raise Problem("damaged", f"the save lacks {len(gone)} of its contents")
-    stay = {path: view for path in _paths(VIEWS) if views and (view := _saved_view(path, safe))}
+    if not views:
+        return {"commits": safe}
+    stay = {path: view for path in _paths(VIEWS) if (view := _saved_view(path, safe))}
     others = {*_paths(DATA), *_paths(COMMITS), *_paths(VIEWS)} - used - known - stay.keys()
     for path in (RUN, WORK, UPLOADS, *others):  # They may not be whole.
         _discard(path)
@@ -167,8 +174,6 @@ def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
         os.makedirs(folder, exist_ok=True)
     names = {os.path.basename(path) for path in stay}  # They get theirs anew below.
     _sweep(*(path for path in _paths(SHOWN) if os.path.basename(path) not in names))
-    if not views:
-        return {"commits": safe}
     _check_tools()
     try:
         if os.path.exists(f"{GROUPS}/cgroup.type"):  # The group of a whole machine has no such file.
@@ -270,17 +275,24 @@ def contents(hashes: Sequence[str]) -> dict[str, Any]:
 
 
 def lay_out(hashes: Sequence[str], folder: str) -> dict[str, Any]:
-    """The contents as files in a folder in `/mc/work`, to be downloaded. Whoever asks removes it with `discard`."""
-    path = _new_folder(folder)
+    """The contents as files in a new folder of `OUT`, to be downloaded. Whoever asks removes it with `discard`."""
+    os.makedirs(f"{OUT}/{folder}")
     for hash in hashes:
-        os.link(MC.place(hash), f"{path}/{hash}")
+        try:
+            os.link(MC.place(hash), f"{OUT}/{folder}/{hash}")
+        except OSError:  # With Docker, it is another file system.
+            shutil.copyfile(MC.place(hash), f"{OUT}/{folder}/{hash}")
     return {}
 
 
 def discard(folder: str) -> dict[str, Any]:
-    _discard(f"{WORK}/{folder}")
-    _sweep()
+    _sweep(f"{OUT}/{folder}")
     return {}
+
+
+def describe(commits: Sequence[str]) -> dict[str, Any]:
+    """These commits as `take` gets them."""
+    return {"commits": {id: MC.commit(id) for id in commits}}
 
 
 # Views
@@ -322,13 +334,26 @@ def _show_reading(view: str, reading: Mapping[str, tuple[str, str]]) -> None:
         _show(f"{SHOWN}/{view}/{number}", {}, trees.inside(MC.tree(commit), folder))
 
 
-def move(view: str, to: str, box: int, memo: Any) -> dict[str, Any]:
-    """Show another commit from the next command on."""
+def move(view: str, to: str, box: int, memo: Any, known: Sequence[str]) -> dict[str, Any]:
+    """Show another commit from the next command on. `known` is as `commit` takes it."""
     with _locked(view):
         _end_reply(view, box)
         now = _load(f"{VIEWS}/{view}/view.json")
-        _store(f"{VIEWS}/{view}/view.json", {**_moved(now, to), "memo": memo})
+        _note(view, {**_moved(now, to), "memo": memo}, known)
     return {}
+
+
+def _note(view: str, now: Mapping[str, Any], known: Sequence[str]) -> None:
+    """Write down how a view is now. With Docker, the next machine finds the disk as it was at the last moment, and not
+    as it was at a save. So before, what it needs to go on with the view is named safe."""
+    if now["name"]:
+        needed, id = {*known}, now["at"]
+        while id and id not in needed:
+            needed.add(id)
+            id = MC.read(id)[0]
+        if not needed.issubset(_load(SAFE) or []):
+            name_safe([*needed])
+    _store(f"{VIEWS}/{view}/view.json", now)
 
 
 def _moved(now: Mapping[str, Any], to: str) -> dict[str, Any]:
@@ -350,9 +375,10 @@ def close(view: str) -> dict[str, Any]:
     return {}
 
 
-def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any) -> dict[str, Any]:
+def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any, known: Sequence[str]) -> dict[str, Any]:
     """End the reply, which ran in `box`, and make the commit `id` of what is kept of it. `made` is that commit, as
-    `Store.add` takes it, if something was kept. Without a `memo`, the one before stays."""
+    `Store.add` takes it, if something was kept. Without a `memo`, the one before stays. `known` are the commits that
+    minicomb's computer knows to be here, because the memo may be about any of them."""
     with _locked(view):
         now = _load(f"{VIEWS}/{view}/view.json")
         if id not in now["answers"]:
@@ -361,7 +387,7 @@ def commit(view: str, id: str, box: int, keys: Sequence[str], memo: Any) -> dict
             now = _sort(view, now, id, Secrets.of(keys))
             if memo is not None:
                 now["memo"] = memo
-            _store(f"{VIEWS}/{view}/view.json", now)  # Until here, a second try finds everything as it was.
+            _note(view, now, known)  # Until here, a second try finds everything as it was.
             _leave_only(f"{VIEWS}/{view}/workspace/up", now["beside"])  # Else a save would have the rest too.
             _sweep()
         done = now["answers"][id]
@@ -803,7 +829,7 @@ def _run(command: Sequence[str]) -> None:
 OPERATIONS = {
     each.__name__: each
     for each in (
-        *(prepare, name_safe, take, lacks, contents, lay_out, discard),
+        *(prepare, name_safe, take, lacks, contents, lay_out, discard, describe),
         *(open_view, move, close, stop, commit),
     )
 }

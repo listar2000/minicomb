@@ -70,9 +70,9 @@ async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs
 async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silently(world, monkeypatch):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    change_save(world, use="elsewhere", options={"volume": True})
+    change_save(world, use="elsewhere")
 
-    with pytest.raises(SettingsError, match=r'elsewhere has .* item.*with `use = "elsewhere"` and `volume = true`'):
+    with pytest.raises(SettingsError, match=r'elsewhere has .* item.*with `use = "elsewhere"`'):
         await world.run_one(two_pages)
     monkeypatch.setattr(ThisMachine, "saves", False)
     change_save(world, use="tests.support.this_machine:WorldMachines")
