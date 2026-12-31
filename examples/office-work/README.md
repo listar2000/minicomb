@@ -38,7 +38,7 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 ```sh
 uv run fetch.py        # once: downloads the documents into items/
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:office_work items/ --out runs/first
+minicomb run pipeline.py:office_work items/*/ --out runs/first
 minicomb show runs/first
 ```
 

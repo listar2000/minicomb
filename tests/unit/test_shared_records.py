@@ -132,7 +132,7 @@ async def cancelled_while_its_end_is_written(world):
     run.uncancel()
 
 
-ASKED = ("format", "version", "pipeline", "command", "settings", "input")
+ASKED = ("format", "version", "pipeline", "command", "settings", "input", "output")
 ITEMS = {"item": {}, "other": {}}
 
 

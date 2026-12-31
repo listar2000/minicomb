@@ -8,6 +8,7 @@ import pytest
 
 import minicomb.harbor  # noqa: F401
 from minicomb import SettingsError, step
+from minicomb.engine.inputs import Entry
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.runner import check_run
@@ -28,7 +29,7 @@ async def pipeline(ws):
 
 async def check(text: str) -> None:
     Path("minicomb.toml").write_text(text)
-    await check_run(pipeline, None, load_settings(Path("minicomb.toml")))
+    await check_run(pipeline, [Entry()], load_settings(Path("minicomb.toml")))
 
 
 @pytest.fixture(autouse=True)

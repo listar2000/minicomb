@@ -47,7 +47,7 @@ def has_an_end(ws):
     if "The end." not in ws.read("page.md"):
         yield "page.md has no end"
 
-@step(writes=["page.md", "photos/**"])
+@step(input="./", writes=["page.md", "photos/**"])
 async def pipe(ws):
     await ws.run("ln -s 1.raw photos/cover; printf 'echo hi' > photos/show; chmod +x photos/show", writes="photos/**")
     await Agent("writer").work(ws, "Write page.md.", until=[has_an_end], attempts=2)
@@ -79,7 +79,7 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     sandbox = f'[sandbox.default]\nuse = "{use}"\nimage = "python:3.12-slim"\ncpus = 1\nlifetime_s = 900\n'
     write_files(tmp_path, {"follows.py": PIPELINE, "minicomb.toml": SETTINGS + sandbox})
     try:
-        ended = main(["run", "follows.py:pipe", "items", "--out", "june"])
+        ended = main(["run", "follows.py:pipe", "items/heron", "items/owl", "--out", "june"])
         told = capsys.readouterr().out
         assert (ended, "1 of 2 done" in told, "Rejected  1" in told) == (1, True, True), told
         look_at_all_versions(photo, provider, capsys)

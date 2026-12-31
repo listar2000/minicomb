@@ -331,8 +331,11 @@ async def test_an_item_does_not_go_on_with_half_of_its_input(world):
     for _ in range(2):
         item = await world.run_one(pipeline)
         assert item.status == "failed", "so it goes on when the input is whole again"
-        assert "items/item/input is not what the item started from" in item.reason
+        assert "items/item/input or `input=` in the pipeline has changed" in item.reason
     half.touch()
+    pipeline.input = "given/"
+    assert "`input=` in the pipeline has changed" in (await world.run_one(pipeline)).reason
+    pipeline.input = "./"
     assert (await world.run_one(pipeline)).value == 2
     assert len(calls) == 1
 
@@ -379,6 +382,9 @@ async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, mo
     items["owl"][f"{KEY}.md"] = ""
     await refused(r"owl/\[secret\].md cannot be kept")
     del items["owl"][f"{KEY}.md"]
+    items[KEY] = {}
+    await refused(r"\[secret\] cannot be kept")
+    del items[KEY]
 
     write_files(world.out / ".items/owl", {"bird.md": "Someone's own"})
     for items_in_it in (items, None):
@@ -439,13 +445,13 @@ async def test_a_value_or_a_rejection_with_a_key_is_the_same_in_every_run(world)
     assert len(told) == 2 and told[0] == told[1]
 
 
-async def test_a_record_among_the_items_is_refused(world):
+async def test_a_record_in_an_input_is_refused(world):
     @step
     async def pipeline(ws):
         pass
 
-    world.out = world.items / "record"
-    with pytest.raises(SettingsError):  # The next run would take it for an item.
+    world.out = world.items / "heron/record"
+    with pytest.raises(SettingsError, match="gets a copy of it"):
         await world.run(pipeline, {"heron": {"bird.md": ""}})
 
 

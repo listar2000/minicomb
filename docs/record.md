@@ -4,10 +4,11 @@ For anyone looking into a run, or building on what it saved. [Under the hood](un
 
 ```text
 runs/june/
+├── input.json            the input file, with the paths of the copies below
 └── items/<id>/           an item, with all that belongs to it
     ├── item.json         its input, pipeline, settings and command, and how it ended: status, reason, problems, value, time, cost
     ├── events.jsonl      every event, one on each line
-    ├── input/            a copy of the folder that it starts from, if it has one
+    ├── input/            a copy of the file or folder that it starts from, if it has one
     ├── output/           for an item that is done, what the pipeline made
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
     ├── last-attempt/     for a rejected item, the files that were turned down
@@ -18,7 +19,8 @@ runs/june/
 
 Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. You can move or rename the whole record, and resuming still finds the saved calls.
 
-- **`item.json`** is there before the item starts, with what was asked for. Its `input` names the folder that you gave. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
+- **`item.json`** is there before the item starts, with what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name that the input file has for its output, or the ID. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
+- **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i runs/june/input.json --out RECORD` starts a new run from them, also when your files are gone.
 - **`output/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out. If a pattern with `*` and a slash at its end, such as `*/` or `tasks/*/`, delivers several folders, each of them [stands alone](under-the-hood.md#what-comes-to-your-computer).
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.

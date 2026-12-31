@@ -39,6 +39,7 @@ import pytest
 
 from minicomb import step
 from minicomb.engine.events import Event, RunState
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import is_record, open_record
 from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.step import Step
@@ -180,18 +181,24 @@ class World:
 
     async def run(self, pipeline: Step, items: Mapping[str, Files] | None, **options: Any) -> dict[str, Outcome]:
         """Run a pipeline and return how each item ended. `options` are those of `run_pipeline`, or those of `resume` if
-        there is a run already. Then the `items` are those that the record has."""
+        there is a run already. Then the `items` are those that the record has.
+
+        Their files are at the top of the workspace, unless the pipeline has an `input` of its own. If that is a file,
+        each item gets only its file of that name."""
         shutil.rmtree(self.items, ignore_errors=True)
+        if items:
+            pipeline.input = pipeline.input or "./"
         if is_record(self.out):
             hows = dict.fromkeys(open_record(self.out).ids(), How(pipeline, self.settings))
             self.state = await resume(self.out, hows, **options)
             return self.outcomes()
         for name, files in (items or {}).items():
             write_files(self.items / name, files)
-        if items is not None:
-            self.items.mkdir(exist_ok=True)
-        folder = self.items if items is not None else None
-        self.state = await run_pipeline(pipeline, folder, self.out, self.settings, **options)
+        entries = [Entry(folder=self.items / name) for name in sorted(items or {})]
+        if items and pipeline.input and not pipeline.input.endswith("/"):
+            write_files(self.items, {f"{name}.given": files[pipeline.input] for name, files in items.items()})
+            entries = [Entry(file=self.items / f"{name}.given") for name in sorted(items)]
+        self.state = await run_pipeline(pipeline, entries or [Entry()], self.out, self.settings, **options)
         return self.outcomes()
 
     async def run_one(self, pipeline: Step, files: Files | None = None, **options: Any) -> Outcome:

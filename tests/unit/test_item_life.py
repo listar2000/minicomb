@@ -14,6 +14,7 @@ from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
 from minicomb.engine import item, layers
 from minicomb.engine.home import History
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
@@ -142,7 +143,7 @@ async def test_a_machine_that_does_not_stop_keeps_no_other_item_waiting(world, m
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):
     monkeypatch.delattr(ThisMachine, "forget")
     with pytest.raises(SettingsError, match=r"WorldMachines has no `forget`; docs/sandboxes/custom\.md"):
-        await check_run(two_pages, None, world.settings)
+        await check_run(two_pages, [Entry()], world.settings)
 
 
 async def test_the_page_names_files_that_a_step_changed_and_did_not_hand_on(world, capsys):

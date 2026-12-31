@@ -24,7 +24,7 @@ def ends_as_agreed(ws):
 
 complete = Rubric(LLM("editor"), {"complete": "plan.md mentions every stop in trip.json."})
 
-@step(writes="plan.md")
+@step(input="trip.json", writes="plan.md")
 async def day_plan(ws):
     work = await Agent("writer").work(
         ws, "Write plan.md: two plain sentences on a day at the stops in trip.json.", until=[ends_as_agreed, complete]
@@ -41,7 +41,7 @@ def test_a_pipeline_runs_and_resumes_from_the_command_line(service: Service, tmp
         tmp_path,
         {
             "trips.py": PIPELINE,
-            "items/bonn/trip.json": {"stops": ["the river", "the market"]},
+            "trips/bonn.json": {"stops": ["the river", "the market"]},
             "minicomb.toml": f"""
 [sandbox.default]
 use = "modal"
@@ -55,7 +55,7 @@ model = "{service.provider.name}:{service.model}"
 """,
         },
     )
-    command = ["run", "trips.py:day_plan", "items", "--out", "june"]
+    command = ["run", "trips.py:day_plan", "trips/bonn.json", "--out", "june"]
 
     assert main(command) == 0, capsys.readouterr().out
     record = open_record(Path("june"))
@@ -66,7 +66,7 @@ model = "{service.provider.name}:{service.model}"
     assert state.cost_usd > 0, "Pi knows the prices"
     assert state.spent.some_cost_estimated != service.says_cost, "the editor is no agent, so only the service can tell"
 
-    assert main(command) == 0
+    assert main(["resume", "june"]) == 0
     assert open_record(Path("june")).state().tokens == state.tokens, "nothing is done again"
 
     main(["show", "june", "bonn"])

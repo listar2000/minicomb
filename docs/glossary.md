@@ -11,13 +11,15 @@ The ten words that everyone needs come first: a [run](#run) takes each [input](#
 
 ## Input
 
-What an [item](#item) starts from: a folder. The [record](#record) keeps a copy of it, and only that is used once the [run](#run) has started.
+What an [item](#item) starts from: a prompt, a file or a folder, or a prompt with one of the two. The [record](#record) keeps a copy of it, and only that is used once the [run](#run) has started. The same input may be there several times, and each is an item.
 
-**Proposed:** one JSON object, with files beside it if it needs some. The same content is the same input, whatever its folder is called.
+## Input file
+
+The JSON file that lists the [inputs](#input) of a [run](#run) ([the input file](cli.md#the-input-file)). Prompts and paths that are typed become one too. All its inputs have the same shape, such as a prompt and a folder each.
 
 ## Item
 
-One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. Its ID is the name of the input's folder. **Not** a [task](#task), which is always a Harbor task.
+One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. Its ID is the name of its file, without the ending, or of its folder, or `item`, with a number if several would have the same. **Not** a [task](#task), which is always a Harbor task.
 
 **Proposed:** each item gets a name of its own, such as `happy-winter`. So one input can have several items, for example with different models.
 

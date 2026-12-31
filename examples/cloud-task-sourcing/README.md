@@ -32,7 +32,7 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and a
 
 ```sh
 export AI_GATEWAY_API_KEY=... MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=...
-minicomb run pipeline.py:find_task seeds/ --out runs/first
+minicomb run pipeline.py:find_task seeds/*/ --out runs/first
 minicomb show runs/first
 ```
 

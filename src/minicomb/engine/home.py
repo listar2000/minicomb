@@ -231,11 +231,11 @@ class History:
         self._bringing = asyncio.Lock()
         self._views = kind(self._home, **others)
 
-    async def begin(self, files: Path | None, id: CommitId, *, may_differ: bool = True) -> CommitId:
-        """The first commit, with what is in `files`, or empty. An item that goes on gets the one it had if it began
-        with the same files, and `id` is not used. If they are others, it gets a new one, or unless they `may_differ`,
-        this raises `MinicombError` and changes nothing."""
-        return await self._home.do(in_thread(self._begin, files, id, may_differ))
+    async def begin(self, files: Path | None, id: CommitId, place: str = ".", *, may_differ: bool = True) -> CommitId:
+        """The first commit, with the file or the folder `files` at `place`, or empty. An item that goes on gets the one
+        it had if it began with the same files there, and `id` is not used. If they are others, it gets a new one, or
+        unless they `may_differ`, this raises `MinicombError` and changes nothing."""
+        return await self._home.do(in_thread(self._begin, files, id, place, may_differ))
 
     async def has(self, commits: Sequence[CommitId]) -> Sequence[bool]:
         """Which of these commits are there, for an item that goes on."""
@@ -403,14 +403,18 @@ class History:
         if missing := await in_thread(self._home.missing, files):
             await self._views.bring(missing)
 
-    def _begin(self, files: Path | None, id: CommitId, may_differ: bool) -> CommitId:
-        new = self._take_in(files and files.resolve())  # So its contents are here in any case.
+    def _begin(self, files: Path | None, id: CommitId, place: str, may_differ: bool) -> CommitId:
+        new: dict[str, File] = {}
+        if files:
+            taken = self._take_in(files.resolve())  # So its contents are here in any case.
+            trees.put(new, place, taken if files.is_dir() else taken["file"])
         if self._first.exists():
             if self._store.tree(before := self._first.read_text()) == new:
                 return before
             if not may_differ:
                 raise MinicombError(
-                    f"{files} is not what the item started from; if the record was copied, copy it again"
+                    f"{files} or `input=` in the pipeline has changed since the item started; undo that, or start a "
+                    "new run"
                 )
         self._store.make(id, None, new)
         with self._store.work() as work:
@@ -418,12 +422,12 @@ class History:
             (work / "first").replace(self._first)
         return id
 
-    def _take_in(self, source: Path | None) -> dict[str, File]:
+    def _take_in(self, source: Path) -> dict[str, File]:
         """What is in a folder now, or this file as `file`."""
         with aside() as copy:  # Somebody may change it at any time.
-            if source and source.is_dir() and not source.is_symlink():
+            if source.is_dir() and not source.is_symlink():
                 copy_folder(source, copy)
-            elif source:
+            else:
                 shutil.copy2(source, copy / "file", follow_symlinks=False)
             files = self._store.take_in(copy, self._home.secrets)
         self._check(files)

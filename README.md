@@ -35,7 +35,7 @@ fair = Rubric(
 checks = [valid, oracle_passes, noop_fails, fair]
 
 
-@step(writes="task/")
+@step(input="idea.md", writes="task/")
 async def environment(ws):
     task = ws.at("task")
     await author.work(task, WRITE + await ws.read("idea.md"), until=checks)
@@ -128,7 +128,7 @@ pleasant = Rubric(
 )
 
 
-@step(writes="plan.md")
+@step(input="trip.json", writes="plan.md")
 async def day_plan(ws):
     await writer.work(
         ws,
@@ -156,12 +156,12 @@ minicomb providers add vercel
 
 Each name can use another model and another [provider](docs/providers/README.md), such as Amazon Bedrock or a proxy. The agent works in Docker on your machine. To run many at once, use [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md).
 
-**4. Add an item, and run.** Each folder in `items/` is one input, which we call an item:
+**4. Write an input, and run.** The pipeline takes a file and finds it as `trip.json`. Each file that you give is an item:
 
 ```sh
-mkdir -p items/lisbon
-echo '{"days": 2, "stops": ["Castle", "Aquarium"]}' > items/lisbon/trip.json
-minicomb run trips.py:day_plan items/ --out runs/june
+mkdir trips
+echo '{"days": 2, "stops": ["Castle", "Aquarium"]}' > trips/lisbon.json
+minicomb run trips.py:day_plan trips/lisbon.json --out runs/june
 ```
 
 **5. Look at what came out.**
@@ -171,7 +171,7 @@ cat runs/june/items/lisbon/output/plan.md
 minicomb show runs/june lisbon
 ```
 
-If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For more trips, put their folders into another folder and start a new run.
+If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For several trips at once, type `trips/*.json`. An input can also be [a prompt or a folder](docs/cli.md#the-input-file).
 
 To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
 

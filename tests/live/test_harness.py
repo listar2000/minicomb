@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from minicomb import Agent, step
+from minicomb.engine.inputs import Entry
 from minicomb.engine.plugins import setup_of
 from minicomb.engine.runner import run_pipeline
 from minicomb.engine.secrets import Secrets
@@ -189,7 +190,7 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     if name == "claude-code" and service is BEDROCK and "anthropic" not in service.model:
         pytest.skip("on Bedrock, Claude Code can use only Claude models")
 
-    @step
+    @step(input="./")
     async def pipeline(ws):
         session = Agent("writer").session(ws)
         await session.say(
@@ -205,7 +206,7 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
         providers={service.provider.name: service.provider},
         sandboxes={"default": SandboxSettings(use=cloud, image="python:3.12", network=False)},
     )
-    state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)
+    state = await run_pipeline(pipeline, [Entry(folder=tmp_path / "items/door")], tmp_path / "record", settings)
 
     made = tmp_path / "record/items/door/output"
     assert (made / "note.txt").read_text().strip() == "The door is blue."

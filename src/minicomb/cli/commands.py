@@ -42,6 +42,7 @@ from minicomb.cli.providers import add_provider, describe_providers, load_keys
 from minicomb.cli.text import REPOSITORY, as_argument, path_here
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.fetch import fetch
+from minicomb.engine.inputs import input_file, read_entries
 from minicomb.engine.parts import Parts
 from minicomb.engine.record import Command, Record, check_unused, is_record, open_record
 from minicomb.engine.runner import How, check_run, items_to_resume, load_pipeline, resume, run_pipeline
@@ -108,15 +109,19 @@ _AT_ONCE = click.option("--at-once", metavar="N", type=click.IntRange(1), help="
 
 @_cli.command("run", options_metavar="--out RECORD [OPTIONS]", epilog=_MORE)
 @click.argument("name", metavar="PIPELINE")
-@click.argument("folder", metavar="[ITEMS]", required=False)
+@click.argument("paths", metavar="[PATH...]", nargs=-1)
+@click.option("-p", "prompts", metavar="PROMPT", multiple=True, help="An item with this prompt. *")
+@click.option("-i", "inputs", metavar="FILE", type=Path, help="Take the items from this input file.")
 @click.option("--out", metavar="RECORD", type=Path, help="A new folder that keeps everything the run does.")
 @click.option("--settings", "file", metavar="FILE", help="Read these settings instead of minicomb.toml.")
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
 @_AT_ONCE
-@click.option("--dry", is_flag=True, help="Check and print the settings and items, start nothing.")
+@click.option("--dry", is_flag=True, help="Check everything and print the input file, start nothing.")
 def _run(
     name: str,
-    folder: str | None,
+    paths: Sequence[str],
+    prompts: Sequence[str],
+    inputs: Path | None,
     out: Path | None,
     file: str | None,
     changes: Sequence[str],
@@ -125,30 +130,31 @@ def _run(
 ) -> int:
     """Run a pipeline.
 
-    PIPELINE is a step, as file.py:name or package.module:name. ITEMS is a folder with a folder for each item, and the
-    record keeps a copy of each. Without it, the pipeline runs once, on an empty workspace.
+    PIPELINE is a step, as file.py:name or package.module:name. Each PATH is a file or a folder, and one item. So is
+    each PROMPT, but one with one PATH are an item together. Without any, the pipeline runs once, on an empty workspace.
 
     \b
     For example:
-      minicomb run trips.py:day_plan items/ --dry
-      minicomb run trips.py:day_plan items/ --out runs/june
+      minicomb run trips.py:day_plan -p "Two days in Lisbon" --out runs/june
+      minicomb run trips.py:day_plan trips/*.json --out runs/june
+      minicomb run trips.py:day_plan -i inputs.json --out runs/june
 
     The exit code is 0 if every item is done, 1 if one is not or you stop the run, and 2 for a mistake in the command
     or the settings. An option with a * can be repeated.
     """
     if not out and not dry:
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
-    items = Path(folder) if folder else None
     settings = file or ("minicomb.toml" if Path("minicomb.toml").exists() else None)
     command = _changed(Command(os.getcwd(), name, settings), changes)
     how = _load(command, at_once)
+    items = read_entries(prompts, paths, inputs, how.pipeline.needs)
     if dry:
-        ids = _until_stopped(check_run(how.pipeline, items, how.settings, out))
-        doubtful = _doubts(how)
-        print_all(*describe_plan(how.pipeline.name, ids, how.settings), Text())
-        for doubt in doubtful:
+        _until_stopped(check_run(how.pipeline, items, how.settings, out))
+        # Beside the input file, so that that can be saved.
+        print_all(*describe_plan(how.pipeline.name, len(items), how.settings), Text(), stderr=True)
+        for doubt in _doubts(how):
             print_note(doubt)
-        print_all("Nothing was started." if doubtful else "Ready to run. Nothing was started.")
+        print_json(input_file(items))
         return 0
     assert out
     check_unused(out)  # Before the notes, which ask services.

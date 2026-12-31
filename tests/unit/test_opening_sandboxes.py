@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import TransientError, check, open_sandbox, step, verify
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.settings import SandboxSettings
@@ -58,7 +59,7 @@ async def test_a_sandbox_of_the_pipeline_is_in_the_record_while_it_runs(world):
     use = "tests.support.fakes:FakeSandboxProvider"
     big = SandboxSettings("big", use=use)
     settings = replace(world.settings, sandboxes={**world.settings.sandboxes, "big": big})
-    state = await run_pipeline(pipeline, None, world.out, settings)
+    state = await run_pipeline(pipeline, [Entry()], world.out, settings)
 
     assert state.items["item"].ended["value"] == {"use": use, "options": {}}, state.items["item"].reason
     assert running() == {}

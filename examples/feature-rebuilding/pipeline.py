@@ -34,7 +34,7 @@ attacker, solver, judge = Agent("attacker"), Agent("solver"), Agent("judge")
 prompt = prompts(Path(__file__).parent / "prompts")
 
 
-@step(writes=["task/", "audit.json", "measured.json"])
+@step(input="./", writes=["task/", "audit.json", "measured.json"])
 async def rebuild_feature(ws) -> dict:
     await fetch(ws)
     await design(ws)

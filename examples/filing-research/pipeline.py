@@ -38,7 +38,7 @@ explorer, bridger, collector = Agent("explorer"), Agent("bridger"), Agent("colle
 verifier, solver = LLM("verifier"), Agent("solver")
 
 
-@step(writes=["task/", "research.json"])
+@step(input="./", writes=["task/", "research.json"])
 async def research(ws, extensions: int = 1, trials: int = 4) -> dict:
     """One item is one company. Each extension leads on to another company, as one more hop."""
     if extensions < 1:

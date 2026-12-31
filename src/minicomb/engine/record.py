@@ -27,6 +27,7 @@ from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.home import aside
+from minicomb.engine.inputs import Entry, input_file
 from minicomb.engine.kept import Kept
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
@@ -36,7 +37,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 10
+FORMAT = 11
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -64,6 +65,10 @@ class Record:
         line."""
         told = _read_item(self.path, id)["command"]
         return told and Command(told["folder"], told["pipeline"], told["settings"], tuple(told["changes"]))
+
+    def entry(self, id: str) -> Entry:
+        """What an item starts from, with the paths that were given, and not those of the copies."""
+        return _entry_in(_read_item(self.path, id))
 
     @property
     def live(self) -> bool:
@@ -342,14 +347,13 @@ class ItemWriter:
         return self._record.state.items[self.id].kept
 
     @property
-    def input(self) -> Path | None:
-        """The copy of the folder that it starts from, or None if it starts from nothing. Raise `MinicombError` when the
-        copy is gone, because the item would begin with nothing and pay for all its calls again."""
-        if "folder" not in self._asked["input"]:
-            return None
-        if not (copy := self._folder / _INPUT).is_dir():
-            raise MinicombError(f"{copy} is gone, and the item starts from what is in it")
-        return copy
+    def entry(self) -> Entry:
+        """What it starts from, with the path of the copy. Raise `MinicombError` when the copy is gone, because the item
+        would begin with nothing and pay for all its calls again."""
+        entry = _with_copy(_entry_in(self._asked), self._folder)
+        if entry.path and not (entry.path.is_file() if entry.file else entry.path.is_dir()):
+            raise MinicombError(f"{entry.path} is gone, and the item starts from it")
+        return entry
 
     def clear(self, asked: Mapping[str, Any]) -> None:
         """Delete what an earlier end of the item left, and write into `item.json` only what is asked for: what it said
@@ -517,10 +521,10 @@ OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", 
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
 _INPUT, _HISTORY, _EVENTS, _ITEM = "input", "history", "events.jsonl", "item.json"
-_ASKED = ("format", "version", "pipeline", "command", "settings", "input")
+_ASKED = ("format", "version", "pipeline", "command", "settings", "input", "output")
 """What `item.json` says of an item before it starts, and after its end too."""
-_UNFINISHED = ".items"
-"""The folder of the items of a new run, until all of them are there."""
+_UNFINISHED, _INPUT_FILE = ".items", "input.json"
+"""The folder of the items of a new run, until all of them are there, and the input file that would make them again."""
 _RUNNING = ".running-"
 """Begins the name of the file on which a command holds a lock while it goes on. Its ID follows."""
 _OLD = "run.json"
@@ -553,9 +557,10 @@ def check_unused(path: Path) -> None:
 
 @contextmanager
 def new_items(path: Path) -> Iterator[Path]:
-    """A folder in which to make every item of a new record. At the end of the block, all of them appear in the record
-    at once, and without an end nothing is left. A process that is killed leaves the unfinished folder, and nobody
-    deletes it, because it could be someone's own. Raise `SettingsError` as `check_unused`."""
+    """A folder in which to `make_item` for every item of a new record, and to `write_input_file`. At the end of the
+    block, all of it appears in the record at once, and without an end nothing is left. A process that is killed leaves
+    the unfinished folder, and nobody deletes it, because it could be someone's own. Raise `SettingsError` as
+    `check_unused`."""
     check_unused(path)
     was_there = path.exists()
     path.mkdir(parents=True, exist_ok=True)
@@ -570,7 +575,12 @@ def new_items(path: Path) -> Iterator[Path]:
         if (path / "items").exists():  # Another command was faster.
             check_unused(path)
         yield new
-        new.rename(path / "items")
+        (new / f".{_INPUT_FILE}").rename(path / _INPUT_FILE)
+        try:
+            new.rename(path / "items")
+        except BaseException:  # Any earlier, an `input.json` there would be that of another command.
+            (path / _INPUT_FILE).unlink()
+            raise
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         if not was_there:
@@ -579,23 +589,47 @@ def new_items(path: Path) -> Iterator[Path]:
         raise
 
 
-def make_item(folder: Path, source: Path | None, asked: Mapping[str, Any], secrets: Secrets) -> Event:
-    """Make the folder of a new item, with a copy of its `source` and what was `asked` for, as `asked_for` gives it. The
-    copy has no keys, as the item's history would have none. Return the first event of that history. Raise
-    `SettingsError` when `source` is gone."""
+def make_item(folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Secrets) -> Event:
+    """Make the folder of a new item, with a copy of its file or folder and what was `asked` for, as `asked_for` gives
+    it. Neither has keys, as the item's history would have none. Return the first event of that history. Raise
+    `SettingsError` when its input is gone."""
     folder.mkdir()
-    if source:
-        if not source.is_dir():
-            raise SettingsError(f"{source} is gone, so the record cannot get a copy of it")
-        with aside() as copy:
-            copy_folder(source, copy)
+    if to := _with_copy(entry, folder).path:
+        assert entry.path
+        if not entry.path.exists():
+            raise SettingsError(f"{entry.path} is gone, so the record cannot get a copy of it")
+        with aside() as copy:  # A process that is killed leaves no key in the record.
+            if entry.folder:
+                copy_folder(entry.folder, copy)
+            else:
+                shutil.copy2(entry.path, copy / to.name)
             secrets.clean_files(copy)
             copy_folder(copy, folder / _INPUT)
-    _write_json(folder / _ITEM, asked)
+    given = secrets.clean(entry.as_json())
+    output = given.pop("output", folder.name)
+    _write_json(folder / _ITEM, {**asked, "input": given, "output": output})
     data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)
     (folder / _EVENTS).write_bytes(_to_bytes(vars(queued)) + b"\n")
     return queued
+
+
+def write_input_file(new: Path, entries: Mapping[str, Entry], secrets: Secrets) -> None:
+    """Write the input file of a run whose items are in `new`, the folder of `new_items`. It leads to their copies, so a
+    new run can start from it."""
+    copies = [_with_copy(entry, Path("items", id)) for id, entry in entries.items()]
+    _write_json(new / f".{_INPUT_FILE}", secrets.clean(input_file(copies)))
+
+
+def _with_copy(entry: Entry, folder: Path) -> Entry:
+    """`entry` with the path of the copy, which is in the folder of its item."""
+    copy = folder / _INPUT
+    return replace(entry, file=entry.file and copy / entry.file.name, folder=entry.folder and copy)
+
+
+def _entry_in(told: Mapping[str, Any]) -> Entry:
+    """What `item.json` says of the input."""
+    return Entry.of(told["input"])
 
 
 def asked_for(pipeline: str, settings: Settings, command: Command | None, secrets: Secrets) -> dict[str, Any]:

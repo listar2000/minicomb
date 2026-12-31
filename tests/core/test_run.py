@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, Rubric, SettingsError, check, step, verify
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import How, resume, run_pipeline
 from tests.support.world import KEY, KEY_ENV, read_files, score
@@ -501,10 +502,10 @@ async def test_a_run_that_makes_no_sense_is_refused_before_anything_starts(world
         started.append("started")
 
     with pytest.raises(SettingsError):
-        await world.run(pipeline, {})
+        await run_pipeline(pipeline, [Entry(prompt="Rain")], world.out, world.settings)
     await world.run_one(pipeline)
     with pytest.raises(SettingsError, match="minicomb resume"):
-        await run_pipeline(pipeline, None, world.out, world.settings)
+        await run_pipeline(pipeline, [Entry()], world.out, world.settings)
     with pytest.raises(SettingsError):
         await world.run_one(pipeline, redo=["no_such_step"])
     assert started == ["started"]

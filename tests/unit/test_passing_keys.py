@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
+from minicomb.engine.inputs import Entry
 from minicomb.engine.runner import check_run, run_pipeline
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import Trial, solve
@@ -188,9 +189,9 @@ async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, t
     monkeypatch.delenv(NAME)
 
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        await check_run(pipeline, None, settings)
+        await check_run(pipeline, [Entry()], settings)
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        await run_pipeline(pipeline, None, world.out, settings)
+        await run_pipeline(pipeline, [Entry()], world.out, settings)
     assert not world.out.exists()
 
 
@@ -238,7 +239,7 @@ async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_rea
 
     world.agent("solver")
     settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
-    await run_pipeline(pipeline, None, world.out, settings)
+    await run_pipeline(pipeline, [Entry()], world.out, settings)
 
     [item] = world.outcomes().values()
     [folder] = world.out.glob("items/item/services/harbor/*/jobs/*/trial")
@@ -264,7 +265,7 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
 
     world.agent("solver")
     settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
-    await run_pipeline(pipeline, None, world.out, settings)
+    await run_pipeline(pipeline, [Entry()], world.out, settings)
 
     [item] = world.outcomes().values()
     assert (item.value, got) == ("[secret] and [secret]", ["[secret] and [secret]"]), item.reason

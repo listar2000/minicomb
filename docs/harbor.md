@@ -20,12 +20,12 @@ harness = "terminus-2"
 model = "vercel:your/model"
 ```
 
-The author and the judge use `[agent.default]`. An item is a folder with an `idea.md`:
+The author and the judge use `[agent.default]`. An item is a file with an idea, which the pipeline finds as `idea.md`:
 
 ```sh
-mkdir -p items/invoices
-echo "An invoice program whose totals are a few cents off." > items/invoices/idea.md
-minicomb run tasks.py:environment items/ --out runs/first
+mkdir ideas
+echo "An invoice program whose totals are a few cents off." > ideas/invoices.md
+minicomb run tasks.py:environment ideas/invoices.md --out runs/first
 minicomb show runs/first invoices
 ```
 

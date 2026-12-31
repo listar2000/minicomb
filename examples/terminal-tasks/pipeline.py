@@ -38,7 +38,7 @@ investigator = Agent("investigator")
 prompt = prompts(HERE / "prompts")
 
 
-@step(writes=["task/", "variants/", "difficulty.json"])
+@step(input="./", writes=["task/", "variants/", "difficulty.json"])
 async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
