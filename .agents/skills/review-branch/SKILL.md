@@ -22,7 +22,7 @@ gh api "repos/{owner}/{repo}/pulls/N/reviews" -f event=COMMENT -f commit_id=SHA 
 
 If you may not write to GitHub, hand the review to whoever started you, who posts it unchanged.
 
-CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. If whoever leads the work, and did not write the change, tells you to let it pass although you found something blocking, list that under Minor with the reason they gave. Never do so for a finding about security. Do not set the status yourself, do not change the branch, and do not merge.
+CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. If whoever leads the work, and did not write the change, tells you after some rounds to let it pass although something blocking is open, list that under Minor with the reason they gave. Never do so for a finding about security. Do not set the status yourself, do not change the branch, and do not merge.
 
 When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base.
 

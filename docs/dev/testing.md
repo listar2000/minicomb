@@ -4,7 +4,7 @@ Which tests we have, and when a new one is worth adding.
 
 | Suite | What it is | When it runs |
 | --- | --- | --- |
-| `tests/core` | The behaviour that makes minicomb minicomb. | Always. A test that passes on `main` must keep passing. |
+| `tests/core` | The behaviour that makes minicomb minicomb. | Always. Must pass. |
 | `tests/unit` | Details that the core suite does not reach. | Always. Must pass. |
 | `tests/live` | Real services and real money. | Within the budget of the approved [proposal](review.md#the-proposal). |
 
