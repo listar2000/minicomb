@@ -16,20 +16,36 @@ from minicomb.errors import SettingsError
 
 @dataclass(frozen=True)
 class _Service:
-    """A service with an OpenAI-compatible API that minicomb knows, so that it needs only a key."""
+    """A service that minicomb knows, so that it needs only a key. Its API is OpenAI-compatible, but for a decider."""
 
     url: str
     key_env: str
     """The usual variable for its key."""
     region: str = ""
     """The one it has if nobody says another, for a service whose `url` has a place for it."""
+    decisions_url: str = ""
+    """Where its decision models are, if it has any."""
+    has_others: bool = True
+    """Whether it has models that write, for agents and LLMs."""
 
 
 _SERVICES = {
-    "vercel": _Service("https://ai-gateway.vercel.sh/v1", "AI_GATEWAY_API_KEY"),
-    "openrouter": _Service("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    "vercel": _Service(
+        "https://ai-gateway.vercel.sh/v1",
+        "AI_GATEWAY_API_KEY",
+        decisions_url="https://ai-gateway.vercel.sh/typesafe/v1/systemone",
+    ),
+    "openrouter": _Service(
+        "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", decisions_url="https://openrouter.ai/api/v1/systemone"
+    ),
     "bedrock": _Service(
         "https://bedrock-runtime.{region}.amazonaws.com/openai/v1", "AWS_BEARER_TOKEN_BEDROCK", region="us-east-1"
+    ),
+    "typesafe": _Service(
+        "https://api.typesafe.ai/v1",
+        "TYPESAFE_API_KEY",
+        decisions_url="https://api.typesafe.ai/v1/systemone",
+        has_others=False,
     ),
 }
 """To add one, a line here is enough. If the program of a harness knows the service too, its `run` can say so. If
@@ -59,6 +75,19 @@ class ProviderSettings:
     key_env: str | None = None
     options: Mapping[str, Any] = field(default_factory=dict)
     """Arguments of a plug-in."""
+
+    @property
+    def decisions_url(self) -> str:
+        """Where deciders send their requests, or nothing if a provider of minicomb's own has no decision models. A
+        plug-in of someone's own knows it by itself."""
+        if service := _SERVICES.get(self.use):
+            return service.decisions_url
+        return f"{self.url.rstrip('/')}/systemone" if self.use == "proxy" else ""
+
+    @property
+    def only_decides(self) -> bool:
+        """Whether it has only decision models, so that no agent or LLM can use it."""
+        return self.use in _SERVICES and not _SERVICES[self.use].has_others
 
     @property
     def service(self) -> str:

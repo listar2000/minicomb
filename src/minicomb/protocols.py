@@ -7,7 +7,7 @@ gets no arguments, because an agent's `options` are for the program that it runs
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -18,6 +18,9 @@ __all__ = [
     "WORKSPACE",
     "Completion",
     "CompletionRequest",
+    "DecisionEndpoint",
+    "DecisionRequest",
+    "Decisions",
     "Endpoint",
     "ExecResult",
     "Harness",
@@ -233,6 +236,117 @@ class Endpoint(Protocol):
         stalls, so that nothing arrives for a while. Raise another `MinicombError` when the request is refused. Neither
         may show the key.
         """
+        ...
+
+
+# Deciders
+
+
+@dataclass(frozen=True)
+class YesNo:
+    """A question that is answered with yes or no, such as "Can a script solve it?"."""
+
+    question: str
+    yes: str = ""
+    """When it is a yes, if the question does not make that clear."""
+    no: str = ""
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A question with a fixed set of answers, of which one is right."""
+
+    question: str
+    options: Mapping[str, str] | Sequence[str]
+    """The answers, each with what it means, or only their names. A last one such as "none of these" gives a text that
+    fits nowhere a place to go."""
+
+    def __post_init__(self) -> None:
+        if not self.options or isinstance(self.options, str):
+            raise ValueError("a Choice needs a list or a dictionary of options")
+
+
+@dataclass(frozen=True)
+class Score:
+    """A question about how much or how well, on a scale of your own."""
+
+    question: str
+    levels: Sequence[str]
+    """What each level means, from the lowest to the highest, at least two."""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.levels, str) or len(self.levels) < 2:
+            raise ValueError("a Score needs a list of at least two levels, from the lowest to the highest")
+
+
+type Question = YesNo | Choice | Score
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a decider answers to one question. Read `yes`, `choice` or `score`, whichever fits the question."""
+
+    kind: Literal["yes", "choice", "score"]
+    """Which of the three it has."""
+    value: float | str
+    """What that one gives, for code that treats all questions alike."""
+    probabilities: Mapping[str, float] = field(default_factory=dict)
+    """For a `Choice`, how likely each option is, and for a `Score`, each level. Empty for a `YesNo`, where `yes`
+    says it all, and when the service does not tell."""
+
+    @property
+    def yes(self) -> float:
+        """For a `YesNo`: how likely a yes is, from 0 to 1."""
+        return self._read("yes")
+
+    @property
+    def choice(self) -> str:
+        """For a `Choice`: the name of the most likely option."""
+        return self._read("choice")
+
+    @property
+    def score(self) -> float:
+        """For a `Score`: from 0 for the first level to 1 for the second, and so on. It is the average over all levels,
+        so it can lie between two."""
+        return self._read("score")
+
+    def _read(self, kind: str) -> Any:
+        if kind != self.kind:
+            raise TypeError(f"this answer has a `{self.kind}` and no `{kind}`, because of the kind of its question")
+        return self.value
+
+
+@dataclass(frozen=True)
+class DecisionRequest:
+    """What an endpoint is asked for a decider."""
+
+    model: str
+    about: str | Mapping[str, Any]
+    """What the questions are about: a text, or JSON."""
+    questions: Mapping[str, Question]
+    """By the name that each answer gets too."""
+    options: Mapping[str, Any] = field(default_factory=dict)
+    """Extra request fields from the settings."""
+
+
+@dataclass(frozen=True)
+class Decisions:
+    """What an endpoint answers for a decider."""
+
+    answers: Mapping[str, Answer]
+    """By the names of the questions. One that the model refused is missing, and then minicomb raises an error."""
+    usage: Usage = Usage()
+
+
+@runtime_checkable
+class DecisionEndpoint(Protocol):
+    """A service with decision models. The class may be an `Endpoint` too, if the service also has other models."""
+
+    url: str
+    key: str | None
+
+    async def decide(self, request: DecisionRequest) -> Decisions:
+        """Answer all questions of one request. The errors are those of `Endpoint.complete`."""
         ...
 
 

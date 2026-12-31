@@ -35,6 +35,7 @@ They need real keys, so put these in `.env`, which Git ignores. A test whose var
 | Variable | What it is |
 | --- | --- |
 | `AI_GATEWAY_API_KEY` | For the tests that call a model on Vercel AI Gateway. |
+| `TYPESAFE_API_KEY` | For the test of a decider at TypeSafe. |
 | `OPENROUTER_API_KEY` | For the tests that call a model on OpenRouter. |
 | `AWS_BEARER_TOKEN_BEDROCK` | For the tests that call a model on Amazon Bedrock, in the region `us-east-1`. |
 | `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | For the tests that create Modal sandboxes. |

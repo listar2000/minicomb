@@ -35,6 +35,8 @@ type EventKind = Literal[
     "reply_started",  # agent: str, the agent or LLM, model: str, and message: str, what a session was told after the
     # first reply, such as why a judge has to answer again. It is empty in a loop, where that is what its checks found.
     "reply_ended",  # agent: str, outcome and error: see below
+    "decided",  # agent: str, the decider, model: str, seconds: float, how long the answers took, and text: str, what it
+    # was asked about and its answers, in short. It belongs to no reply. Its `usage` comes next.
     "text",  # text: str
     "tool",  # text: str
     "checks_started",

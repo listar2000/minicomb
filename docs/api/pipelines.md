@@ -346,6 +346,44 @@ llm.session() -> Session
 
 Open a session, in which the LLM remembers what was said. It sees no files, so put what it needs in the message.
 
+## class Decider
+
+```python
+from minicomb import Decider
+
+Decider(name: str)
+```
+
+A decision model, which answers fixed questions about a text and writes nothing. The settings table `decider.<name>` says which model.
+
+- `decider.name: str`
+
+### decider.ask
+
+```python
+await decider.ask(
+    about: str | Mapping[str, Any],
+    questions: Mapping[str, YesNo | Choice | Score],
+) -> dict[str, Answer]
+```
+
+Ask all questions about a text, or about JSON, in one request. The answers have the names of the questions.
+
+```python
+found = await Decider("triage").ask(
+    thread,
+    {
+        "scriptable": YesNo("Can a script solve it?"),
+        "topic": Choice("What is it about?", {"network": "", "storage": "", "other": "anything else"}),
+        "clarity": Score("How clear is the thread?", ["vague", "usable", "precise"]),
+    },
+)
+if found["scriptable"].yes < 0.8 or found["topic"].choice == "other":
+    raise Reject("not a fit")
+```
+
+Each question is answered without the others. Raise [`MinicombError`](pipelines.md#class-minicomberror) when an answer is missing, because the model may refuse a question, and that is no "no".
+
 ## @check
 
 ```python
@@ -459,6 +497,42 @@ rubric.at(folder: str) -> Rubric
 
 The same rubric for a subfolder. Each of its problems begins with the folder.
 
+## class Answer
+
+```python
+from minicomb import Answer
+```
+
+What a decider answers to one question. Read [`yes`](pipelines.md#answeryes), [`choice`](pipelines.md#answerchoice) or [`score`](pipelines.md#answerscore), whichever fits the question.
+
+- `answer.kind: Literal['yes', 'choice', 'score']`: Which of the three it has.
+- `answer.value: float | str`: What that one gives, for code that treats all questions alike.
+- `answer.probabilities: Mapping[str, float]`: For a [`Choice`](pipelines.md#class-choice), how likely each option is, and for a [`Score`](pipelines.md#class-score), each level. Empty for a [`YesNo`](pipelines.md#class-yesno), where [`yes`](pipelines.md#answeryes) says it all, and when the service does not tell.
+
+### answer.yes
+
+```python
+answer.yes: float
+```
+
+For a [`YesNo`](pipelines.md#class-yesno): how likely a yes is, from 0 to 1.
+
+### answer.choice
+
+```python
+answer.choice: str
+```
+
+For a [`Choice`](pipelines.md#class-choice): the name of the most likely option.
+
+### answer.score
+
+```python
+answer.score: float
+```
+
+For a [`Score`](pipelines.md#class-score): from 0 for the first level to 1 for the second, and so on. It is the average over all levels, so it can lie between two.
+
 ## class Check
 
 ```python
@@ -520,6 +594,19 @@ Minicomb saves it in the record, so a check of your own has to give `scores` and
 - `CheckResult.reasons: Mapping[str, str] | None`: Why its judge gave these points, for each criterion, also when the rubric passed.
 - `CheckResult.note: str`: What an agent should know besides the problems. A loop puts it after them in its next message. A rubric that failed says how many points it gives and needs, and what is good already.
 - `CheckResult.out_of: int | None`: The most points that one criterion can get.
+
+## class Choice
+
+```python
+from minicomb import Choice
+
+Choice(question: str, options: Mapping[str, str] | Sequence[str])
+```
+
+A question with a fixed set of answers, of which one is right.
+
+- `choice.question: str`
+- `choice.options: Mapping[str, str] | Sequence[str]`: The answers, each with what it means, or only their names. A last one such as "none of these" gives a text that fits nowhere a place to go.
 
 ## class FileProblem
 
@@ -729,6 +816,19 @@ report.require() -> None
 ```
 
 Raise [`Reject`](pipelines.md#class-reject) with the problems unless the report passed.
+
+## class Score
+
+```python
+from minicomb import Score
+
+Score(question: str, levels: Sequence[str])
+```
+
+A question about how much or how well, on a scale of your own.
+
+- `score.question: str`
+- `score.levels: Sequence[str]`: What each level means, from the lowest to the highest, at least two.
 
 ## class Service
 
@@ -968,3 +1068,17 @@ WorkspaceBusy(text: str, /)
 Two calls that run at the same time may change the same file, or did. Say with `writes` what each of them writes, or give each its own fork.
 
 It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).
+
+## class YesNo
+
+```python
+from minicomb import YesNo
+
+YesNo(question: str, yes: str = "", no: str = "")
+```
+
+A question that is answered with yes or no, such as "Can a script solve it?".
+
+- `YesNo.question: str`
+- `YesNo.yes: str`: When it is a yes, if the question does not make that clear.
+- `YesNo.no: str`

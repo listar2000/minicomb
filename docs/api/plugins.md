@@ -143,6 +143,58 @@ What an endpoint is asked: the messages of a session, of which the last one want
 - `CompletionRequest.options: Mapping[str, Any]`: Extra request fields from the settings, such as `temperature` or `reasoning`.
 - `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service that has several companies behind it can then keep the session on the one whose cache has it.
 
+## class DecisionEndpoint
+
+```python
+from minicomb.protocols import DecisionEndpoint
+```
+
+A service with decision models. The class may be an [`Endpoint`](plugins.md#class-endpoint) too, if the service also has other models.
+
+- `DecisionEndpoint.url: str`
+- `DecisionEndpoint.key: str | None`
+
+### DecisionEndpoint.decide
+
+```python
+async def decide(self, request: DecisionRequest) -> Decisions: ...
+```
+
+Answer all questions of one request. The errors are those of [`Endpoint.complete`](plugins.md#endpointcomplete).
+
+## class DecisionRequest
+
+```python
+from minicomb.protocols import DecisionRequest
+
+DecisionRequest(
+    model: str,
+    about: str | Mapping[str, Any],
+    questions: Mapping[str, YesNo | Choice | Score],
+    options: Mapping[str, Any] = {},
+)
+```
+
+What an endpoint is asked for a decider.
+
+- `DecisionRequest.model: str`
+- `DecisionRequest.about: str | Mapping[str, Any]`: What the questions are about: a text, or JSON.
+- `DecisionRequest.questions: Mapping[str, Question]`: By the name that each answer gets too.
+- `DecisionRequest.options: Mapping[str, Any]`: Extra request fields from the settings.
+
+## class Decisions
+
+```python
+from minicomb.protocols import Decisions
+
+Decisions(answers: Mapping[str, Answer], usage: Usage = Usage())
+```
+
+What an endpoint answers for a decider.
+
+- `decisions.answers: Mapping[str, Answer]`: By the names of the questions. One that the model refused is missing, and then minicomb raises an error.
+- `decisions.usage: Usage`
+
 ## class Endpoint
 
 ```python
