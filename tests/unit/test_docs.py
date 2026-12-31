@@ -53,6 +53,12 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     assert not broken
 
 
+def test_the_next_release_can_use_every_note():
+    notes = [file for file in (DOCS / "releases/next").iterdir() if file.name != "README.md"]
+    named = re.compile(r"\+[a-z0-9-]+\.(breaks|new|fixed)\.md")
+    assert [file.name for file in notes if not named.fullmatch(file.name) or not file.read_text().strip()] == []
+
+
 def test_the_page_of_examples_lists_them_all():
     page = (ROOT / "examples/README.md").read_text()
     examples = [file.parent.name for file in (ROOT / "examples").glob("*/pipeline.py")]

@@ -60,18 +60,20 @@ jobs:
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          if git diff --quiet HEAD^1 HEAD -- src || grep -E "^No release note: *[^[:space:]<]" <<< "$BODY"; then exit 0; fi
+          text=$(perl -0pe 's/<!--.*?-->//gs' <<< "$BODY")  # The template explains the line in a comment.
+          if git diff --quiet HEAD^1 HEAD -- src || grep -E "^No release note: *[^[:space:]<]" <<< "$text"; then exit 0; fi
           echo "docs/releases/next/README.md says how to add a note. If nobody will notice the change, say so in the"
           echo "description, in a line that begins with 'No release note:'."
           uv run towncrier check --compare-with HEAD^1
-      - name: A pull request that sets the version changes nothing but what scripts/release.sh does
+      - name: A release changes nothing but what scripts/release.sh does
         if: github.event_name == 'pull_request'
         run: |
           version=$(uv version --short)
-          if git show HEAD^1:pyproject.toml | grep -Fx "version = \"$version\""; then exit 0; fi
+          before=$(git show HEAD^1:pyproject.toml | grep "^version = ")
+          if [[ "$before" == "version = \"$version\"" || "$version" == *.dev* ]] &&
+            git diff --quiet HEAD^1 HEAD -- "docs/releases/v*.md"; then exit 0; fi
           git worktree add --quiet ../base HEAD^1
           ../base/scripts/release.sh "$version"
-          git -C ../base add --all
           git -C ../base diff --cached --exit-code "$GITHUB_SHA"
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - name: Allow the boxes in which the tests run

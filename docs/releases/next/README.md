@@ -2,7 +2,7 @@
 
 For anyone whose change will be noticed by those who use minicomb. Add a file with one or two sentences to this folder, in the same pull request. The next release puts all of them together, and deletes the files.
 
-Name it `+<what-it-is-about>.<kind>.md`, such as `+lost-saves.fixed.md`:
+Name it `+<what-it-is-about>.<kind>.md`, such as `+lost-saves.fixed.md`, with only small letters, digits and hyphens before the kind:
 
 | Kind | For |
 | --- | --- |

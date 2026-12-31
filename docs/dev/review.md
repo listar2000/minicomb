@@ -81,9 +81,11 @@ If `main` is broken, fixing or reverting comes before all other work.
 
 ## A release
 
-A release has nothing new in it. Run `scripts/release.sh 0.3.0` on a branch from the latest `main`, commit what it changed, and open the pull request. If `main` moves on before the merge, do it again.
+A release has nothing new in it. Run `scripts/release.sh 0.3.0` on a branch from the latest `main`, commit what it staged, and open the pull request.
 
-CI makes the same release from `main` and compares, so the reviewer only looks at whether `checks` passed on this commit, and whether the number fits. A mistake in the notes is corrected in a pull request of its own, in `docs/releases/next/`, and never in the release.
+CI makes the same release from `main` and compares. The reviewer does so too, because a pull request can change what CI does, and looks at whether the number fits. That is the whole review. A mistake in the notes is corrected in a pull request of its own, in `docs/releases/next/`, and never in the release.
+
+Merge it by hand, never with auto-merge. Run `git fetch origin main` just before, and see that the release still begins at the latest `main`. If not, make it again, or a change that came in between has no note in it.
 
 Merging it publishes the version. If a test fails then, nothing is published. Repair it, keep the version, and the next merge tries again.
 
