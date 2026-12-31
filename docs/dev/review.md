@@ -59,24 +59,26 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 | --- | --- |
 | `checks` | Formatting, linting, types, unit tests or the package build fail, the title has the wrong form, or the description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
 | `core` | A core test fails. |
-| `layers` | A core test or a rule of an item's history fails on a real machine. |
+| `layers (0)`, `(1)`, `(2)` | A core test or a rule of an item's history fails on a real machine. Each has a third of the tests. |
 | `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
 When a check fails, find out why. Do not rerun it hoping for a pass. A test that sometimes fails is a bug.
 
 ## Merging
 
-When there has been a review and each finding has its answer, the author checks that the newest review with a text, from the maintainer's account, names the base that the pull request has now, and turns on auto-merge. GitHub then squashes it into `main` as soon as all statuses pass on the latest commit and there is no conflict.
+The author merges last, when no review is under way. Read the base and the latest commit of the pull request again, and check that the newest review with a text, from the maintainer's account, passes that commit against that base. Then turn on auto-merge. GitHub squashes the pull request into `main` as soon as all statuses pass and there is no conflict.
 
 ```sh
 gh pr merge N --auto --squash --body-file FILE
 ```
 
-This is only for `main`: on any other branch it merges at once, without waiting. An agent in the cloud may also lack the command. In both cases, wait until all statuses pass, and merge the commit yourself:
+This is only for `main`: on any other branch it merges at once, without waiting. An agent in the cloud may also lack the command. In both cases, wait until every job in the table above has passed, check the review in the same way, and merge the commit yourself:
 
 ```sh
 gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
 ```
+
+Auto-merge stays on when you push. So turn it off with `gh pr merge N --disable-auto` before you push, change the base or ask for another review, and begin this section again after it.
 
 The file has the commit message. Leave links and comments that only concern the author's tools out of it.
 
