@@ -571,6 +571,30 @@ def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
     assert calls() == ["started", "started"]
 
 
+def test_pause_stops_the_work_of_another_terminal_until_it_is_resumed(capsys):
+    run = start("run", pipeline(WAITING), *items("a", "b"), "--at-once", "1")
+    try:
+        wait_for_start(run)
+        [first] = [id for id, item in last_run().state().items.items() if item.status == "running"]
+        assert minicomb("pause", first) == 0
+        assert f"{first} is saved, and its machine has stopped." in capsys.readouterr().out
+        wait_for_calls(run, ["started"] * 2)
+        assert minicomb("pause") == 0
+        output = run.communicate(timeout=10)[0]
+    finally:
+        run.kill()
+
+    assert run.returncode == 1, "its items are not done"
+    assert "Traceback" not in output
+    assert minicomb("show") == 0
+    assert "Paused  2" in capsys.readouterr().out
+
+    Path("go-on").touch()
+    assert minicomb("resume") == 0
+    assert minicomb("pause", first) == 2
+    assert f"{first} is done, so there is nothing to pause" in capsys.readouterr().err
+
+
 def test_show_tells_how_the_run_and_each_item_went(capsys):
     given = items("heron", "otter")
     pipe = pipeline("""

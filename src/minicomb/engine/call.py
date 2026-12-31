@@ -72,7 +72,10 @@ class Run:
         at: float | None = None,
         **data: Any,
     ) -> None:
-        event = self.record.add(Event(kind, at or time.time(), item, step, data, call, reply))
+        self.show(self.record.add(Event(kind, at or time.time(), item, step, data, call, reply)))
+
+    def show(self, event: Event) -> None:
+        """Tell the screen of this command, and not the record."""
         if self.on_event:
             self.on_event(event)
 

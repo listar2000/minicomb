@@ -82,6 +82,7 @@ class RunSettings:
     retry_wait_s: float = field(default=5, metadata={"at least": 0})
     """The wait before the first retry. Each later wait is twice as long."""
     item_timeout_s: float | None = field(default=None, metadata={"above": 0})
+    """It counts over all pauses and crashes, but not during them. An item that ended has all of it again."""
 
 
 @dataclass(frozen=True)

@@ -209,7 +209,7 @@ def _place(
     last = [part for part in way if _end(part) >= way[-1].started_at]  # Nothing began after these.
     broke = sorted((part for part in last if part.status in ("rejected", "failed")), key=_end)
     here = broke[:1] or last[-1:]  # The first one that broke stopped the others.
-    if item.status == "waiting":
+    if item.status in ("waiting", "paused"):
         here = [part for part in last if part.status == "stopped"] or here
     elif item.status in ("running", "done"):
         here = [part for part in last if part.status == "running"]

@@ -18,7 +18,7 @@ at_once = 4            # items at the same time
 attempts = 3           # attempts in a loop
 retries = 6            # retries after a transient error, about 5 minutes in all
 retry_wait_s = 5       # wait before the first; each later wait is twice as long
-item_timeout_s = 7200  # an item that takes longer fails; no limit by default
+item_timeout_s = 7200  # an item that takes longer fails, without the time of a pause; no limit by default
 
 [pipeline]             # arguments of the pipeline
 rounds = 3

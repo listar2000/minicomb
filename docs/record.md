@@ -81,13 +81,23 @@ Two options make more again:
 - **`--rejected`** gives rejected items a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
 - **`--redo STEP`** makes the calls in that step again, in each item that called it, even one that is done. What came before that step is kept, so name the innermost step that you want again.
 
+### Pausing
+
+A pause is a crash that you make yourself, without its losses. `minicomb pause`, Ctrl-C and `kill` all do the same with an item that is running: its agents stop where they are, its machine is saved for the last time and stopped, and services are told to stop. Resuming goes on from there by the rules on this page, also in the middle of a reply. Only the message that the agent was just writing is lost.
+
+- **The next item starts** in the place of one that you paused, up to `at_once`. If you pause a run, none does.
+- **An item that had not begun** does not begin after `minicomb pause`. After Ctrl-C, it is `waiting`. Resuming takes both.
+- **The time limit stands still.** `item_timeout_s` counts the time in which the pipeline worked on the item, over all pauses. A last save and the time after a crash do not count. Only an item that ended, such as one that took too long, has all of it again.
+- **What a killed command left** can be paused too. That stops its sandboxes. The item goes on from the save before.
+- **An item that is paused already** can be paused again. That stops the sandboxes that are left, and a `resume` that is still reading the settings leaves the item paused.
+
 ### When a machine is lost
 
 If a machine is lost during the run, its item starts again from the last save at once. When a save fails, the page of the item says why, because a new machine would lack what came after the save before. The next version tries again. The item fails when three starts, one after the other, found nothing more to reuse than the one before.
 
 A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew. When that is because 30 days are over, `resume` says before it starts how many these are.
 
-A run that is killed cannot stop its sandboxes. `show` lists them, and `minicomb resume NAME` with the name of this run stops them, also those of items that it does not go on with. Before an item starts again, its old sandbox is stopped. Without that, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
+A run that is killed cannot stop its sandboxes. `show` lists them. `minicomb pause NAME` with the name of this run stops those of all its items that have not ended, and starts nothing. `minicomb resume NAME` stops all of them, also those of items that it does not go on with. Before an item starts again, its old sandbox is stopped. Without that, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
 
 ### Sessions that go on
 

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from minicomb.engine.kept import Kept, Machine
 
-type Status = Literal["waiting", "running", "done", "rejected", "failed"]
+type Status = Literal["waiting", "running", "paused", "done", "rejected", "failed"]
 
 type EventKind = Literal[
     "item_queued",  # by: str, an ID of the command that is going to run it, or empty when the item was made,
@@ -49,8 +49,9 @@ type EventKind = Literal[
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
     "item_ended",  # status: Status, reason: str | None, problems: list[str], and value, as `readable` gives it
     "item_stopping",  # it is cancelled from here on, so what follows says how its steps end and not where it was
-    "item_stopped",  # how: "stopped", or "died" if its process did; then it is as old as what happened last. It ends a
-    # start that has no `item_ended`
+    "item_stopped",  # how: "paused", when it has its last save and its machine has stopped, or whenever someone pauses
+    # it while it does not run. Or "died" if its process did; then it is as old as what happened last. It ends a start
+    # that has no `item_ended`
     # What a command tells only to its own screen. No record has these, and they name no item in `Event.item`:
     "items_chosen",  # the fields of `Plan`
     "item_left",  # id: str, of an item that was chosen, and that another command has taken since then
@@ -180,10 +181,13 @@ class ItemState(Spent):
     ended_at: float | None = None
     ran_before: tuple[tuple[float, float], ...] = ()
     """When it began and ended each time that it ran before."""
+    used_s: float = 0
+    """How much of its `item_timeout_s` earlier starts used up: until its pipeline had ended or it was stopped, without
+    the last save and without bringing its files here. After an end, it has all of it again."""
     machines_lost: int = 0
     """How often it started again because its machine had ended, over all runs."""
     unsaved: str = ""
-    """Why the last save of its machine failed."""
+    """Why the last save of its machine failed, or why the machine was lost before it."""
     last_at: float | None = None
     """When something last happened in it, such as the use of a tool."""
     agent: str = ""
@@ -197,9 +201,11 @@ class ItemState(Spent):
     place: Place = Place()
     """Where it is."""
     cut_off: Place | None = None
-    """For an item that waits because it was stopped before it had ended."""
+    """For an item that is paused or waits because it was stopped before it had ended."""
     died: bool = False
-    """Whether it was cut off because its process died."""
+    """Whether it was cut off because its process died, also if someone has paused it since."""
+    pauses: int = 0
+    """How often it was paused, also when it was already."""
     pipeline: str = ""
     queued_by: str = ""
     """The command that is going to run it, or did so last."""
@@ -207,6 +213,8 @@ class ItemState(Spent):
     """The agents, LLMs and solvers that worked with each model, over all runs."""
     without_price: list[str] = field(default_factory=list)
     """The models for which there is no public price, although it was needed. What they cost is not counted."""
+    _since: float | None = field(default=None, repr=False)
+    """When what `used_s` counts began, while that goes on."""
     _stopping: Place | None = field(default=None, repr=False)
     """Where it was when it began to stop."""
     _replies: dict[_Reply, str] = field(default_factory=dict, repr=False)
@@ -235,16 +243,17 @@ class ItemState(Spent):
                 self.ran_before = self.ran(event.at)  # With the time until its machine was lost.
                 self.status = "running"
                 self.started_at = event.at
+                self._stop_clock(event.at)
+                self._since = event.at
                 self.steps.clear()  # What went on before its machine was lost.
                 self._problems.clear()
                 self._forget()
                 self.unsaved = ""
             case "machine_saved":
                 self.unsaved = ""
-            case "save_failed":
-                self.unsaved = data["error"]
-            case "machine_lost":
-                self.machines_lost += 1
+            case "save_failed" | "machine_lost":  # What came after the last save is gone with the machine too.
+                self.unsaved = data["error"] or "it gave no reason"
+                self.machines_lost += event.kind == "machine_lost"
             case "step_started":
                 self.steps.append(event.step or "")
                 self._attempts[event.step, None] = 0, 0
@@ -252,6 +261,8 @@ class ItemState(Spent):
                 self.steps = [step for step in self.steps if step != event.step]
                 self._problems.pop(event.step, None)
                 self._forget(event.step)
+                if "/" not in (event.step or ""):  # The pipeline itself.
+                    self._stop_clock(event.at)
             case "call_reused":
                 self.reused += 1
             case "attempt_started":
@@ -296,12 +307,14 @@ class ItemState(Spent):
                 if model and spent.tokens and spent.some_cost_unknown and model not in self.without_price:
                     self.without_price.append(model)
             case "item_stopping":
-                self._stopping = self.place
+                self._stopping = self._stopping or self.place  # Ctrl-C can come during a pause.
+                self._stop_clock(event.at)
             case "item_ended":
                 self.status = data["status"]
                 self.reason = data["reason"]
                 self.ended = data
                 self.ended_at = event.at
+                self.used_s, self._since = 0, None
                 self.steps.clear()
                 self._problems = {None: tuple(data.get("problems", ()))}
                 self._forget()
@@ -327,10 +340,12 @@ class ItemState(Spent):
 
     def _waiting(self, at: float) -> ItemState:
         """The same item, waiting to run again: with what it spent, and what its last checks found."""
+        self._stop_clock(at)
         waiting = ItemState(
             self.id,
             input=self.input,
             ran_before=self.ran(at),
+            used_s=self.used_s,
             checks=self.checks,
             attempts_used=self.attempts_used,
             machines_lost=self.machines_lost,
@@ -338,11 +353,17 @@ class ItemState(Spent):
             kept=self.kept,
             pipeline=self.pipeline,
             queued_by=self.queued_by,
+            pauses=self.pauses,
             models=self.models,
             without_price=self.without_price,
         )
         waiting.add(self)
         return waiting
+
+    def _stop_clock(self, at: float) -> None:
+        if self._since is not None:
+            self.used_s += max(at - self._since, 0)  # A clock can be set back.
+            self._since = None
 
     def _forget(self, *of: str | None) -> None:
         """Forget what goes on in a step, or in a call of a step, or with nothing named, in all of them."""
@@ -411,9 +432,13 @@ class RunState:
                     item = self.items[item.id] = item._waiting(event.at)
                     item.pipeline, item.queued_by = given["pipeline"], given["by"]
                     item.input = given.get("input", item.input)
-                elif event.kind == "item_stopped" and item.status == "running":
-                    waiting = self.items[item.id] = item._waiting(event.at)
-                    waiting.cut_off, waiting.died = item._stopping or item.place, event.data["how"] == "died"
+                elif event.kind == "item_stopped" and not item.ended:
+                    stopped = self.items[item.id] = item._waiting(event.at)
+                    if event.data["how"] == "paused":
+                        stopped.status = "paused"
+                        stopped.pauses += 1
+                    stopped.cut_off = item._stopping or item.place if item.status == "running" else item.cut_off
+                    stopped.died = item.died or event.data["how"] == "died"
                 else:
                     item._apply(event)
 

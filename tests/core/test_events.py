@@ -39,8 +39,8 @@ def test_items_go_from_waiting_to_how_they_ended():
     assert (state.items["d"].started_at, state.items["d"].ended_at) == (104, None)
     assert (state.started_at, state.seconds(140)) == (101, 39)
 
-    state.apply(event("item_stopped", 140, "d", how="stopped"))
-    assert (state.items["d"].status, state.seconds(999)) == ("waiting", 39)
+    state.apply(event("item_stopped", 140, "d", how="paused"))
+    assert (state.items["d"].status, state.seconds(999)) == ("paused", 39)
 
 
 def test_steps_are_all_those_running_now_in_the_order_they_started():

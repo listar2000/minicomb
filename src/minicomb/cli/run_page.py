@@ -42,7 +42,7 @@ _BAR = 60
 _INPUT = 30
 """How much of what an item starts from is beside its name."""
 ENDED: tuple[Status, ...] = ("done", "rejected", "failed")
-IN_ORDER: tuple[Status, ...] = ("rejected", "failed", "running", "waiting", "done")
+IN_ORDER: tuple[Status, ...] = ("rejected", "failed", "running", "paused", "waiting", "done")
 """What needs a look comes first."""
 
 
@@ -191,7 +191,9 @@ def _why(item: ItemState, now: float) -> str:
     """Why an item is not done yet, in a few words."""
     if item.status == "running":
         return "  ".join(filter(None, (retry_or_told(item), quiet_for(item, now).plain, at_work(item))))
-    return cut_off_at(item) if item.cut_off else "" if item.status in ("waiting", "done") else stopped_by(item)
+    if item.cut_off:
+        return cut_off_at(item)
+    return stopped_by(item) if item.status in ("rejected", "failed") else ""
 
 
 def _by_reason(items: Iterable[ItemState], now: float, width: int) -> list[Text]:

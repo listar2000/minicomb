@@ -42,7 +42,7 @@ All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message
 - A pipeline that wants to go on in one session opens it with `agent.session`.
 - When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
 - An agent remembers a [reply](#reply) that a failure broke off, as far as it got. The files that it left stay, and it gets the message again.
-- An agent whose session was cut off, for example by a crash or Ctrl-C, [goes on in it](record.md#sessions-that-go-on) if the last [save](#save) has it. Otherwise it goes on with the files, in a new session.
+- An agent whose session was cut off, for example by a crash or a [pause](#pause), [goes on in it](record.md#sessions-that-go-on) if the last [save](#save) has it. Otherwise it goes on with the files, in a new session.
 
 The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.
 
@@ -170,6 +170,10 @@ What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attemp
 
 A name, or one with `*`, that says which files a call `sees` or `writes` ([workspaces](pipelines.md#workspaces)).
 
+## Pause
+
+Stopping an [item](#item) so that it can go on later: after a last [save](#save), its [machine](#machine) stops. An item is paused by `minicomb pause` or Ctrl-C, and goes on when somebody [resumes](record.md#pausing) it. **Not** something that a [sandbox provider](#sandbox-provider) does with a sandbox.
+
 ## Pipeline
 
 The [step](#step) that a [run](#run) calls for each [item](#item).
@@ -264,7 +268,7 @@ What gets a card in the [graph of a run](cli.md#a-run-as-a-graph): an [agent](#a
 
 ## Status
 
-Where an item stands: `waiting`, `running`, `done`, `rejected` or `failed`.
+Where an item stands: `waiting`, `running`, `paused`, `done`, `rejected` or `failed`.
 
 ## Subscription plan
 

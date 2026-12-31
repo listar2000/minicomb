@@ -37,7 +37,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 12
+FORMAT = 13
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -133,6 +133,11 @@ class Record:
         # The second look is short. It has what happened to the first items while the others were read.
         return fold([*reader.look(), *reader.look()])
 
+    def ask_to_pause(self, id: str, queued_by: str) -> None:
+        """Ask the command that `queued_by` names to pause an item. It does so before the item starts, or while it runs.
+        No other command heeds the request, so one that comes too late changes nothing."""
+        (self.folder(id) / _PAUSE).write_text(queued_by)
+
     def folder(self, id: str) -> Path:
         """The folder of an item, with all that belongs to it."""
         return self.path / id
@@ -227,7 +232,8 @@ class Follower:
             return bool(self.live or self.commands)
         # The command may have begun and queued it during the last look.
         going = self.commands | self._record.commands()
-        return any(not each.ended and (self.live or each.queued_by in going) for each in state.items.values())
+        left = [each for each in state.items.values() if not each.ended]
+        return any(self.live or (each.queued_by in going and each.status != "paused") for each in left)
 
     def _look(self, id: str) -> list[Event]:
         if id not in self._places:
@@ -277,8 +283,8 @@ class OwnPath(NamedTuple):
 
 
 class ItemWriter:
-    """One item's folder in the record. Nothing is written there but between `take` and `close`. What it needs of the
-    folder is named from there, so that the folder can be moved."""
+    """One item's folder in the record. Nothing is written there but between `take` and `close`, except for a request to
+    pause it. What it needs of the folder is named from there, so that the folder can be moved."""
 
     def __init__(self, record: RecordWriter, id: str) -> None:
         self.id = id
@@ -302,7 +308,8 @@ class ItemWriter:
             raise SettingsError(f"{path.parent} cannot be written: {error.strerror}") from error
         # Whoever reads the events takes the lock for a moment, so one refusal does not mean that a run has it.
         if not any(_lock(self._events, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3)):
-            self.close()
+            self._events.close()
+            self._events = None
             return False
         place = _Place()
         events = place.read(self._events, path, live=False, end=_size(self._events))
@@ -332,12 +339,22 @@ class ItemWriter:
         except OSError:
             self._events.truncate(end)  # So that the next event starts on a new line.
             raise
+        if event.kind in ("item_queued", "item_stopped", "item_ended"):  # That answers a request to pause it.
+            (self._folder / _PAUSE).unlink(missing_ok=True)
         return event
 
     def close(self) -> None:
         """Let others take it."""
         if self._events:
             self._events.close()
+            self._events = None
+
+    def is_to_pause(self) -> bool:
+        """Whether someone asked this command to pause the item."""
+        try:
+            return (self._folder / _PAUSE).read_text() == self._record.id
+        except FileNotFoundError:
+            return False
 
     @property
     def kept(self) -> Kept:
@@ -524,6 +541,8 @@ OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", 
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
 _INPUT, _HISTORY, _EVENTS, _ITEM = "input", "history", "events.jsonl", "item.json"
+_PAUSE = ".pause"
+"""A request to pause the item: the `queued_by` of the command that is asked."""
 _TEXT = b'{"kind": "text", '
 """How the line of an event begins that has a piece of what an agent wrote."""
 _ASKED = ("format", "version", "name", "run", "pipeline", "command", "settings", "input", "output")
