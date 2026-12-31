@@ -12,7 +12,7 @@ The [provider](../providers/README.md) can be of any kind. Pi knows the built-in
 
 ## What the agent sees
 
-Pi's tools read, write and edit files and run commands. The commands do not get the provider's key as a variable, so it does not show up in what `env` prints, unless [`pass_env`](../../run/settings.md#keys-for-an-agent) names it.
+Pi's tools read, write and edit files and run commands.
 
 Pi uses no settings, extensions, skills or `AGENTS.md` from the workspace or the home folder, because a workspace may come from anywhere. Put what the agent should know in the pipeline's prompt.
 

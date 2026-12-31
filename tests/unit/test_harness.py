@@ -18,6 +18,14 @@ from tests.support.fakes import FakeSandbox
 from tests.support.world import write_files
 
 
+class View(FakeSandbox):
+    """It stands for a view. There is no relay here, so a program gets what the settings say."""
+
+    async def exec(self, command, *, relay=None, **options):
+        self.is_relayed = relay is not None
+        return await super().exec(command, **options)
+
+
 class Program:
     """A harness for a small script. Each line it prints is an event."""
 
@@ -49,7 +57,9 @@ async def test_a_program_gets_all_it_needs_and_exports_none_of_it(world):
     item = await world.run_one(pipeline)
 
     *given, folder, exported = item.value
-    assert given == ["helper/1", "http://fake.invalid", "[secret]", '{"effort": "low"}', "", "Look\naround."]
+    model, url, *rest = given
+    assert model == "helper/1" and url.startswith("http://10.77.") and url.endswith("/fake.invalid"), "the relay"
+    assert rest == ["none", '{"effort": "low"}', "", "Look\naround."]
     assert folder.endswith("/workspace")
     assert "BIRDS_REGION=north" in exported
     assert not {"MODEL", "MEMORY"} & {line.split("=")[0].split("_")[0] for line in exported.splitlines()}
@@ -79,17 +89,16 @@ AT_AWS = {"AWS_BEARER_TOKEN_BEDROCK=sk-fake-123", "AWS_REGION=eu-west-1"}
     [
         ("pi", AWS, {"MODEL_PROVIDER=amazon-bedrock", *AT_AWS}),
         ("claude-code", AWS, {"CLAUDE_CODE_USE_BEDROCK=1", *AT_AWS}),
-        ("pi", ProviderSettings("openrouter"), {"MODEL_PROVIDER=openrouter", "OPENROUTER_API_KEY=sk-fake-123"}),
     ],
-    ids=["pi at Bedrock", "claude-code at Bedrock", "pi at OpenRouter"],
+    ids=["pi", "claude-code"],
 )
-async def test_a_program_that_knows_a_service_gets_the_key_where_it_looks_for_it(tmp_path, harness, provider, told):
+async def test_a_program_gets_the_key_of_bedrock_where_it_looks_for_it(tmp_path, harness, provider, told):
     script = '#!/bin/sh\nenv > ../environment\necho "$@" > ../arguments\nexit 3\n'
     write_files(tmp_path, dict.fromkeys(("opt/pi/pi", "bin/claude"), script))
     for program in ("opt/pi/pi", "bin/claude"):
         (tmp_path / program).chmod(0o755)
     (tmp_path / "workspace").mkdir()
-    sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{tmp_path}/bin:{os.environ['PATH']}"}), tmp_path)
+    sandbox = View(SandboxSpec(env={"PATH": f"{tmp_path}/bin:{os.environ['PATH']}"}), tmp_path)
     provider = provider.completed()
     agent, endpoint = AgentSettings(harness=harness, model="a"), OpenAIEndpoint(provider.url, "sk-fake-123")
     session = HarnessSession(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))
@@ -99,7 +108,7 @@ async def test_a_program_that_knows_a_service_gets_the_key_where_it_looks_for_it
 
     environment = (tmp_path / "environment").read_text()
     assert told <= {*environment.splitlines()}
-    assert "ANTHROPIC_AUTH_TOKEN" not in environment
+    assert "ANTHROPIC_AUTH_TOKEN" not in environment and not sandbox.is_relayed, "it goes there by itself"
     arguments = (tmp_path / "arguments").read_text()
     assert "--model" in arguments and "sk-fake-123" not in arguments, "anyone on the machine can list them"
 
@@ -217,7 +226,7 @@ async def test_a_reply_whose_sandbox_ends_fails_for_that_reason_and_not_for_the_
         for program in ("opt/pi/pi", "bin/claude"):
             (folder / program).chmod(0o755)
         (folder / "workspace").mkdir()
-        sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}"}), folder)
+        sandbox = View(SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}"}), folder)
         agent, endpoint = AgentSettings(harness=harness, model="a"), OpenAIEndpoint("http://fake.invalid", None)
         provider = ProviderSettings("fake", url="http://fake.invalid").completed()
         session = HarnessSession(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))

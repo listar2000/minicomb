@@ -143,16 +143,6 @@ What an endpoint is asked: the messages of a session, of which the last one want
 - `CompletionRequest.options: Mapping[str, Any]`: Extra request fields from the settings, such as `temperature` or `reasoning`.
 - `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service that has several companies behind it can then keep the session on the one whose cache has it.
 
-## cost_in
-
-```python
-from minicomb.protocols import cost_in
-
-cost_in(answer: Mapping[str, Any]) -> float | None
-```
-
-What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`.
-
 ## class DecisionEndpoint
 
 ```python
@@ -253,7 +243,7 @@ from minicomb.protocols import Harness
 
 A program that lets a model work inside a sandbox, such as Claude Code.
 
-A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes the calls to the model. It knows the providers and their models, signs in, and writes the requests.
+A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider, adds the key, and notes what the answer cost.
 
 All sessions of a run use the same object, so it must not remember anything about one of them.
 
@@ -263,8 +253,8 @@ All sessions of a run use the same object, so it must not remember anything abou
   - `MODEL`, the ID of the model
   - `MODEL_PROVIDER`, the service that has the model, if it is a built-in provider such as `vercel`. The program may know it by itself. It is nothing for any other, which has only an address
   - `MODEL_REGION`, the region of `bedrock`, or nothing
-  - `MODEL_URL`, the address of the service
-  - `MODEL_KEY`, its key, or nothing when it has none
+  - `MODEL_URL`, an address in the sandbox that leads to the service. For `bedrock`, it is the service's own
+  - `MODEL_KEY`, which is `none`, for a program that insists on a key. For `bedrock`, it is the real one
   - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
   - [`MEMORY`](plugins.md#memory), a folder that is empty before the first reply and stays until the end of the session
 
@@ -335,7 +325,7 @@ What happened in an agent's reply.
 
 - `text`: the agent wrote `text`. A whole message at a time is enough.
 - `tool`: the agent uses a tool, and `text` describes it.
-- `usage`: what was spent since the last such event. A reply without any counts as one whose cost is unknown.
+- `usage`: what the program says that it spent since the last such event. It counts only if the program did not use `MODEL_URL`, because minicomb sees for itself what went through there.
 - `done`: the reply is over, and `text` is the agent's last message.
 - `failed`: the reply broke off, and `text` says why. `may_pass` says whether it may work if the message is sent again.
 
@@ -480,7 +470,6 @@ Usage(
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
     is_sum: bool = False,
-    answers: tuple[str, ...] = (),
 )
 ```
 
@@ -493,7 +482,16 @@ What a reply, a completion or a trial spent.
 - `usage.cache_read_tokens: int`: How many of the `input_tokens` the service still knew from an earlier request. They cost much less.
 - `usage.cache_write_tokens: int`: How many of the `input_tokens` it stored for a later request. For some models they cost more.
 - `usage.is_sum: bool`: Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one.
-- `usage.answers: tuple[str, ...]`: If a harness knows no cost: the IDs of all answers in it, as the service gave them. Minicomb may then learn from the service what they cost.
+
+## usage_in
+
+```python
+from minicomb.protocols import usage_in
+
+usage_in(answer: Mapping[str, Any]) -> Usage
+```
+
+What a service says that an answer of a model spent. `answer` is the JSON that has its `usage`, in the form of chat completions, Anthropic's Messages API, OpenAI's Responses API or decisions.
 
 ## WORKSPACE
 

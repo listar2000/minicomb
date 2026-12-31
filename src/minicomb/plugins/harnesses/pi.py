@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from minicomb.errors import SettingsError, instead
-from minicomb.protocols import ReplyEvent, Usage, cost_in
+from minicomb.protocols import ReplyEvent, Usage
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings
 
@@ -75,19 +75,19 @@ END
     # Nothing in the workspace or the home folder changes what Pi does. The brackets are there for `pi_extension.ts`,
     # whose lines are all that is printed, besides errors.
     run = f"""\
-case $MODEL_PROVIDER in  # Pi has its own name for it, and looks for the key in a variable that belongs to it.
-    vercel) MODEL_PROVIDER=vercel-ai-gateway MODEL_KEY_NAME=AI_GATEWAY_API_KEY ;;
-    openrouter) MODEL_KEY_NAME=OPENROUTER_API_KEY ;;
-    bedrock) MODEL_PROVIDER=amazon-bedrock MODEL_KEY_NAME=AWS_BEARER_TOKEN_BEDROCK; export AWS_REGION=$MODEL_REGION ;;
-    *) MODEL_PROVIDER=minicomb MODEL_KEY_NAME= ;;  # An address. `pi_extension.ts` tells Pi what is there.
+case $MODEL_PROVIDER in  # Pi has its own name for it. `pi_extension.ts` tells Pi the address.
+    vercel) MODEL_PROVIDER=vercel-ai-gateway MODEL_URL=${{MODEL_URL%/v1}} ;;  # Pi adds `/v1` itself.
+    openrouter) ;;
+    bedrock)
+        MODEL_PROVIDER=amazon-bedrock
+        if [[ ${{AWS_BEARER_TOKEN_BEDROCK-}} != "$MODEL_KEY" ]]; then  # Else the agent's commands may have it.
+            export AWS_BEARER_TOKEN_BEDROCK=$MODEL_KEY HIDDEN=AWS_BEARER_TOKEN_BEDROCK
+        fi
+        export AWS_REGION=$MODEL_REGION
+        ;;
+    *) MODEL_PROVIDER=minicomb ;;
 esac
-export MODEL MODEL_PROVIDER MODEL_URL MODEL_KEY_NAME MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
-export MODEL_KEY=${{MODEL_KEY:-none}}  # Without any, Pi does not call an address.
-if [[ $MODEL_KEY_NAME && ${{!MODEL_KEY_NAME-}} != "$MODEL_KEY" ]]; then
-    export "$MODEL_KEY_NAME=$MODEL_KEY"
-else
-    MODEL_KEY_NAME=  # It is in the sandbox because of `pass_env`, so the agent's commands should have it.
-fi
+export MODEL MODEL_PROVIDER MODEL_URL MODEL_KEY MODEL_OPTIONS PI_CODING_AGENT_DIR="$MEMORY/pi"
 mkdir -p "$PI_CODING_AGENT_DIR"
 printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
 {{ printf '['; cat; printf ']'; }} | /opt/pi/pi --print --offline --session "$MEMORY/session.jsonl" \\
@@ -108,7 +108,7 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
             raise SettingsError(f'Pi has no defaultThinkingLevel "{level}"; {instead(str(level), LEVELS)}')
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        text, failure, may_pass, cost_usd = "", None, False, None
+        text, failure, may_pass = "", None, False
         async for line in output:
             try:
                 event = json.loads(line)
@@ -117,19 +117,15 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
             match event:
                 case {"type": "tool_execution_start", "toolName": tool, "args": {**given}}:
                     yield ReplyEvent("tool", f"{tool}: {given.get('command') or given.get('path')}")
-                case {"type": "provider_stream_event", "data": answer}:
-                    cost_usd = cost_usd if (cost := cost_in(answer)) is None else cost
                 case {"type": "message_end", "message": reply, "may_pass": may_pass}:
-                    is_answer = reply["stopReason"] not in ("error", "aborted")
-                    if is_answer or reply["usage"]["totalTokens"] or cost_usd is not None:
-                        yield ReplyEvent("usage", usage=_usage(reply["usage"], cost_usd))
-                    cost_usd = None
+                    if reply["usage"]["totalTokens"]:
+                        yield ReplyEvent("usage", usage=_usage(reply["usage"]))
                     text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
                     failure = CUT if reply["stopReason"] == "length" else reply.get("errorMessage")
                     if text:
                         yield ReplyEvent("text", text)
                 case {"type": "session_compact", "usage": spent}:
-                    yield ReplyEvent("usage", usage=_usage(spent, None))
+                    yield ReplyEvent("usage", usage=_usage(spent))
                 case {"type": "session_compact_failed", "errorMessage": failure, "may_pass": may_pass}:
                     pass
                 case {"type": "agent_settled"}:  # Only now, because Pi may find a way out of a failure.
@@ -139,13 +135,12 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
                         yield ReplyEvent("failed", failure, may_pass=may_pass)
 
 
-def _usage(spent: Mapping[str, Any], cost_usd: float | None) -> Usage:
+def _usage(spent: Mapping[str, Any]) -> Usage:
     """Pi tells the tokens of a request, or of those that summed up a session. The cost in `spent` is from its own
     list of prices."""
     return Usage(
         input_tokens=spent["input"] + spent["cacheRead"] + spent["cacheWrite"],
         output_tokens=spent["output"],
-        cost_usd=cost_usd,
         cache_read_tokens=spent["cacheRead"],
         cache_write_tokens=spent["cacheWrite"],
     )

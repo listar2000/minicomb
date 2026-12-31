@@ -8,9 +8,12 @@ import itertools
 import json
 import os
 import subprocess
+import threading
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +93,24 @@ async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
     assert (await view.exec(f"find / -xdev \\( {programs} \\) -prune -o \\( {either} \\)")).stdout == ""
 
 
+async def test_no_other_view_can_use_the_relay_of_an_agent(view, tmp_path):
+    """It would spend with the agent's key. All views reach the machine, and the relay is there."""
+    other = await view.history.open(view.at, ViewSpec())
+    (tmp_path / "models").write_text("some/model")
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=tmp_path)) as service:
+        threading.Thread(target=service.serve_forever, args=(0.01,), daemon=True).start()
+        env = {"MODEL_URL": f"http://127.0.0.1:{service.server_port}", "MODEL_KEY": KEY}
+        address: asyncio.Queue[str] = asyncio.Queue()
+        agent = 'echo "$MODEL_URL/models $MODEL_KEY"; until [ -e go ]; do sleep 0.1; done; curl -s $MODEL_URL/models'
+        agents = asyncio.create_task(view.exec(agent, env=env, relay="mark", on_output=address.put_nowait))
+        url, key = (await address.get()).split()
+        others = await other.exec(f"curl -s -m 5 {url}")
+        await view.exec("touch go")
+        assert (key, others.stdout, others.exit_code != 0) == ("none", "", True)
+        assert (await agents).stdout.endswith("some/model")
+        service.shutdown()
+
+
 async def test_a_view_does_not_notice_that_others_open_and_close(view):
     """S10. The tar of Debian 12 fails if the ctime of a file changes while it reads, and `git diff-index` names it."""
     await view.exec("echo 1 > a")
@@ -105,7 +126,7 @@ async def test_a_view_does_not_notice_that_others_open_and_close(view):
 
 async def test_a_command_that_comes_after_its_reply_does_nothing(view):
     machine = await view.history.views.running()
-    late = {"view": view.id, "box": 1, "cwd": "/workspace", "env": {}, "timeout_s": None}
+    late = {"view": view.id, "box": 1, "cwd": "/workspace", "env": {}, "timeout_s": None, "relay": None}
     await view.commit(new_id())
     with pytest.raises(TransientError, match="its box has ended"):
         await machine.run("touch late\0", None, **late)

@@ -35,14 +35,6 @@ def spent(*tokens: int) -> dict[str, Any]:
     )
 
 
-def request(begun: dict[str, Any], *ended: dict[str, Any], stops: bool = True) -> list[dict[str, Any]]:
-    """What the service says about a request of the agent itself, at the start and at the end of the answer."""
-    start = {"type": "message_start", "message": {"usage": begun}}
-    events = [start, *({"type": "message_delta", "delta": {}, **end} for end in ended)]
-    events += [{"type": "message_stop"}] if stops else []
-    return [{"type": "stream_event", "event": event, "parent_tool_use_id": None} for event in events]
-
-
 def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[str, Any]:
     """The last line of a reply, with what each model spent in it."""
     used = {f"model-{n}": model for n, model in enumerate(models)}
@@ -73,47 +65,22 @@ async def test_a_reply_reports_texts_tools_and_what_it_spent():
 
 
 async def test_each_request_is_told_once_and_then_what_is_left():
-    cached = {"input_tokens": 10, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 5, "output_tokens": 0}
-    at_vercel = {"provider_metadata": {"gateway": {"cost": "0.5", "gatewayCost": "0.625"}}}
-    asked = [
-        *request(cached, {"usage": {"input_tokens": 0, "output_tokens": 50}, **at_vercel}),
-        *request({}, {"usage": {"input_tokens": 200, "output_tokens": 10, "cost": 0.125}}, stops=False),
-        *request({}, {"usage": {"output_tokens": 5, "cost": 0.25}}, {"usage": {"output_tokens": 20, "cost": 0.5}}),
-        *request({"input_tokens": 300}, {"usage": {"output_tokens": 30}}),
-        *request({}),
-    ]
-    in_all = (510, 5, 90, 110)
+    def request(begun: dict[str, int], ended: dict[str, int]) -> list[dict[str, Any]]:
+        """What Bedrock says about a request of the agent itself."""
+        start = {"type": "message_start", "message": {"usage": begun}}
+        events = [start, {"type": "message_delta", "usage": ended}, {"type": "message_stop"}]
+        return [{"type": "stream_event", "event": event, "parent_tool_use_id": None} for event in events]
 
-    *alone, _ = await read(*asked, result("Done.", spent(*in_all)))
-    *with_subagent, _ = await read(*asked, result("Done.", spent(*in_all), spent(30, 0, 0, 5)))
+    cached = {"input_tokens": 10, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 5, "output_tokens": 1}
+    asked = [*request(cached, {"output_tokens": 50}), *request({"input_tokens": 200}, {"output_tokens": 10})]
 
-    assert [event.usage for event in alone] == [
-        Usage(105, 50, 0.625, cache_read_tokens=90, cache_write_tokens=5),
-        Usage(200, 10, 0.125),
-        Usage(0, 20, 0.5),
-        Usage(300, 30),
-        Usage(),
-    ]
+    stopped = await read(*asked)
+    *alone, _ = await read(*asked, result("Done.", spent(210, 5, 90, 60)))
+    *with_subagent, _ = await read(*asked, result("Done.", spent(210, 5, 90, 60), spent(30, 0, 0, 5)))
+
+    each = [Usage(105, 50, cache_read_tokens=90, cache_write_tokens=5), Usage(200, 10)]
+    assert stopped == alone == [ReplyEvent("usage", usage=usage) for usage in each]
     assert with_subagent == [*alone, ReplyEvent("usage", usage=Usage(30, 5, is_sum=True))]
-
-
-async def test_answers_that_only_the_service_can_price_are_named_once():
-    def noted(message_id: str, **fields: str) -> dict[str, Any]:
-        """A line of the list of answers that Claude Code writes."""
-        return {"query_source": "sdk", "message_id": message_id, **fields}
-
-    mine = request({"input_tokens": 10}, {"usage": {"output_tokens": 5, "cost": 0.5}})
-    mine[0]["event"]["message"]["id"] = "msg_1"
-    first = [noted("msg_1", request_id="gen-1"), noted("msg_2", request_id="gen-2"), noted("gen_3")]
-    events = await read(
-        *mine, *first, result("Done.", spent(40, 0, 0, 9)), *first, noted("gen_4"), result("Done.", spent(7, 0, 0, 2))
-    )
-
-    assert [event.usage for event in events if event.kind == "usage"] == [
-        Usage(10, 5, 0.5),
-        Usage(30, 4, is_sum=True, answers=("gen-2", "gen_3")),
-        Usage(7, 2, is_sum=True, answers=("gen_4",)),
-    ]
 
 
 @pytest.mark.parametrize(

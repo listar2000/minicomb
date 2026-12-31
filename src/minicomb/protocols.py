@@ -32,7 +32,7 @@ __all__ = [
     "SandboxProvider",
     "SandboxSpec",
     "Usage",
-    "cost_in",
+    "usage_in",
 ]
 
 WORKSPACE = "/workspace"
@@ -63,13 +63,28 @@ class Usage:
     """How many of the `input_tokens` it stored for a later request. For some models they cost more."""
     is_sum: bool = False
     """Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one."""
-    answers: tuple[str, ...] = ()
-    """If a harness knows no cost: the IDs of all answers in it, as the service gave them. Minicomb may then learn
-    from the service what they cost."""
 
 
-def cost_in(answer: Mapping[str, Any]) -> float | None:
-    """What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`."""
+def usage_in(answer: Mapping[str, Any]) -> Usage:
+    """What a service says that an answer of a model spent. `answer` is the JSON that has its `usage`, in the
+    form of chat completions, Anthropic's Messages API, OpenAI's Responses API or decisions."""
+    usage = answer.get("usage") or {}
+    of_input = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+    names = ("cached_tokens", "prompt_cache_hit_tokens", "cache_read_input_tokens")  # Kimi, DeepSeek and Anthropic.
+    read = of_input.get("cached_tokens") or next(filter(None, map(usage.get, names)), 0)
+    written = of_input.get("cache_write_tokens") or usage.get("cache_creation_input_tokens") or 0
+    # Only the Messages API counts these beside the input.
+    apart = 0 if of_input or "prompt_tokens" in usage else read + written
+    return Usage(
+        input_tokens=(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) + apart,
+        output_tokens=usage.get("completion_tokens") or usage.get("output_tokens") or 0,
+        cost_usd=_cost_in(answer),
+        cache_read_tokens=read,
+        cache_write_tokens=written,
+    )
+
+
+def _cost_in(answer: Mapping[str, Any]) -> float | None:
     # Vercel AI Gateway says it beside the `usage`, as a text.
     apart = (answer.get("provider_metadata") or {}).get("gateway") or {}
     costs: tuple[Any, ...] = ((answer.get("usage") or {}).get("cost"), apart.get("gatewayCost"), apart.get("cost"))
@@ -380,7 +395,8 @@ class ReplyEvent:
 
     - `text`: the agent wrote `text`. A whole message at a time is enough.
     - `tool`: the agent uses a tool, and `text` describes it.
-    - `usage`: what was spent since the last such event. A reply without any counts as one whose cost is unknown.
+    - `usage`: what the program says that it spent since the last such event. It counts only if the program did not use
+      `MODEL_URL`, because minicomb sees for itself what went through there.
     - `done`: the reply is over, and `text` is the agent's last message.
     - `failed`: the reply broke off, and `text` says why. `may_pass` says whether it may work
       if the message is sent again.
@@ -400,8 +416,9 @@ class Harness(Protocol):
 
     A harness only describes its program: how to install it, how to run it for one reply, and how to read what it
     prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
-    program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes
-    the calls to the model. It knows the providers and their models, signs in, and writes the requests.
+    program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes
+    the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider,
+    adds the key, and notes what the answer cost.
 
     All sessions of a run use the same object, so it must not remember anything about one of them.
     """
@@ -418,8 +435,8 @@ class Harness(Protocol):
     - `MODEL_PROVIDER`, the service that has the model, if it is a built-in provider such as `vercel`. The program may
       know it by itself. It is nothing for any other, which has only an address
     - `MODEL_REGION`, the region of `bedrock`, or nothing
-    - `MODEL_URL`, the address of the service
-    - `MODEL_KEY`, its key, or nothing when it has none
+    - `MODEL_URL`, an address in the sandbox that leads to the service. For `bedrock`, it is the service's own
+    - `MODEL_KEY`, which is `none`, for a program that insists on a key. For `bedrock`, it is the real one
     - `MODEL_OPTIONS`, a JSON object with the agent's `options`, which are the program's own settings
     - `MEMORY`, a folder that is empty before the first reply and stays until the end of the session
 

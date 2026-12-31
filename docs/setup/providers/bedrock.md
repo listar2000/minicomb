@@ -40,6 +40,7 @@ The older open models also answer at the first address. Do not use it for them: 
 
 ## What is different here
 
+- **Key.** Pi and Claude Code sign in at Bedrock by themselves. So the agent's sandbox has the key, unlike [that of other providers](../harnesses/README.md#the-key).
 - **Cost.** Bedrock does not say what a request cost, so the cost is [an estimate](README.md#what-it-costs) from Amazon's prices.
 - **Long messages.** Many of the older models stop after 8,192 output tokens unless a request asks for more, for an LLM for example with `options = { max_tokens = 32000 }`.
 - **gpt-oss.** These models often write a few words before the JSON that they are asked for. Choose another model for an LLM that judges.

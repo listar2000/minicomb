@@ -97,8 +97,12 @@ class View(Protocol):
         stdin: str | None = None,
         timeout_s: float | None = None,
         on_output: Callable[[str], None] | None = None,
+        relay: str | None = None,
     ) -> ExecResult:
-        """As `Sandbox.exec`. It starts in `/workspace` if `cwd` is None. Several commands can run at once."""
+        """As `Sandbox.exec`. It starts in `/workspace` if `cwd` is None. Several commands can run at once.
+
+        With `relay`, a random text, the command gets the address of a relay in place of the variables `MODEL_URL` and
+        `MODEL_KEY` in `env`. What each request there spent is in the output, after this text (`engine/relay.py`)."""
         ...
 
     async def commit(self, id: CommitId, memo: Any = None) -> Committed:

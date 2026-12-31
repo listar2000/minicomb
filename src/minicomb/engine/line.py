@@ -504,10 +504,13 @@ class OpenView:
         stdin: str | None = None,
         timeout_s: float | None = None,
         on_output: Callable[[str], None] | None = None,
+        relay: str | None = None,
     ) -> ExecResult:
         """As `View.exec`."""
         self._is_used = True
-        return await self._view.exec(command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output)
+        return await self._view.exec(
+            command, cwd=cwd, env=env, stdin=stdin, timeout_s=timeout_s, on_output=on_output, relay=relay
+        )
 
     async def begin(self, number: int, asked: str, *, any_half: bool = False) -> tuple[SavedAnswer, Committed] | None:
         """Begin a reply: show the workspace as it is now. What a reply did that nobody ended is dropped.

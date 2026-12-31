@@ -72,7 +72,7 @@ On a server or in CI, the built-in providers need only their key in the environm
 
 Behind Vercel AI Gateway and OpenRouter, several companies may run the same model. Only the one that answered a session's last request has it in its cache, and there, what it has read before costs much less. So you name no company, and a session still stays with the one that it began with. If that one fails, the service takes another. Even the same company sometimes misses its cache. The questions of an LLM that `minicomb resume` asks again count as a new session.
 
-For this, each request of an agent or an LLM says in a header to which session it belongs. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
+For this, minicomb adds a header to each request of an agent or an LLM that says to which session it belongs. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
 
 Most models cache by themselves. Claude models cache only what a request marks. Pi marks it with the built-in providers, and Claude Code always does. An LLM does not, because most of its sessions are a single question, and marking costs more. If yours are long, turn it on in the LLM's `options`, in the way of [Vercel AI Gateway](vercel.md#a-cache-for-claude-models) or [OpenRouter](openrouter.md#a-cache-for-claude-models).
 
@@ -80,7 +80,7 @@ Most models cache by themselves. Claude models cache only what a request marks. 
 
 Minicomb shows what each item, agent and attempt cost. For agents, LLMs and deciders that it runs itself, it takes what the service says, and otherwise an estimate:
 
-1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies. Claude Code drops that for its subagents and for summing up a session. So when a reply ends, minicomb asks these two services again what those answers cost. It gives them up to half a minute, and then estimates.
+1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what they charged for it, and so do some proxies. Minicomb reads that from each answer on its way to the agent, so it counts every request, also those of subagents and those that sum up a session, with any [harness](../harnesses/README.md).
 2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price if they list one.
 
 For a [service](../../write/services.md#what-it-costs) such as [Harbor](../../write/harbor.md#cost), minicomb shows only what that says.
@@ -89,4 +89,4 @@ A `≈` in front of a cost means that it is an estimate, at least in part: what 
 
 Without a public price there is no estimate, and the totals name the model. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
 
-Many models cost more for a very long request. Where minicomb knows only the sum of several requests, as for the subagents of Claude Code, its estimate leaves that out.
+Many models cost more for a very long request. Where minicomb knows only the sum of several requests, as with Claude Code on [Bedrock](bedrock.md), its estimate leaves that out.

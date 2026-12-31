@@ -13,7 +13,7 @@ model = "openrouter:anthropic/claude-haiku-5.5"
 
 A model's ID has the company in front. [OpenRouter's list](https://openrouter.ai/models) shows them all. The key is in the variable `OPENROUTER_API_KEY`.
 
-It works with every built-in [harness](../harnesses/README.md). For Claude Code, OpenRouter [guarantees that it works](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) only with models that Anthropic itself runs. There, the agent's commands [can see the key](../harnesses/claude-code.md#limits).
+It works with every built-in [harness](../harnesses/README.md). For Claude Code, OpenRouter [guarantees that it works](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) only with models that Anthropic itself runs.
 
 ## Who runs the model
 
@@ -35,7 +35,7 @@ An LLM with a Claude model reads [nothing from a cache](README.md#one-company-fo
 
 ## Cost
 
-OpenRouter says with each answer what it took from your account, and minicomb shows that. Some requests of Pi have only [an estimate](../harnesses/README.md#cost), which can be far off, because the companies that run a model ask different prices. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
+OpenRouter says with each answer what it took from your account, and minicomb shows that. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
 
 ## The name `openrouter` for a proxy
 

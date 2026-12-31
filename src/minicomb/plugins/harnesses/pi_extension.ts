@@ -15,9 +15,7 @@ import {
 
 const COMMAND_S = 10 * 60;
 
-const { MODEL, MODEL_PROVIDER, MODEL_URL, MODEL_KEY_NAME, MODEL_OPTIONS } = process.env as Record<string, string>;
-// Pi reads the key from these when it calls the model.
-const KEYS = ["MODEL_KEY", MODEL_KEY_NAME];
+const { MODEL, MODEL_PROVIDER, MODEL_URL, MODEL_OPTIONS, HIDDEN } = process.env as Record<string, string>;
 
 function tell(event: object) {
     writeSync(3, `${JSON.stringify(event)}\n`);
@@ -41,11 +39,6 @@ export default function (pi: ExtensionAPI) {
         process.on("SIGINT", () => context.abort());
     });
 
-    // The end of an answer, as the service sent it. Pi leaves out what it says about the cost.
-    pi.on("provider_stream_event", ({ type, data }) => {
-        const { usage, provider_metadata } = data as Record<string, any>;
-        if (usage?.cost !== undefined || provider_metadata) tell({ type, data: { usage, provider_metadata } });
-    });
     pi.on("tool_execution_start", tell);
     pi.on("message_end", ({ type, message }) => {
         if (message.role !== "assistant") return;
@@ -68,11 +61,8 @@ export default function (pi: ExtensionAPI) {
     // Pi runs the tools of one reply at the same time, but a command may be there to look at the edit before it.
     const folder = process.cwd();
     const bash = createBashToolDefinition(folder, {
-        // The agent's commands do not need the key, and `env` would print it.
-        spawnHook: (command) => ({
-            ...command,
-            env: Object.fromEntries(Object.entries(command.env).filter(([name]) => !KEYS.includes(name))),
-        }),
+        // The agent's commands do not need the key of Amazon Bedrock, and `env` would print it.
+        spawnHook: ({ env: { MODEL_KEY, [HIDDEN]: _, ...env }, ...command }) => ({ ...command, env }),
     });
     Object.assign(bash.parameters.properties.timeout, { description: `Timeout in seconds (default: ${COMMAND_S})` });
     const tools: ToolDefinition<any, any, any>[] = [
@@ -87,18 +77,12 @@ export default function (pi: ExtensionAPI) {
         if (isToolCallEventType("bash", event)) event.input.timeout ??= COMMAND_S;
     });
 
-    // Each request says to which session it belongs. A service with several companies or accounts behind it can then
-    // keep a session on one of them, whose cache has it, and spread the sessions, which often begin in the same way.
-    // Pi itself says it only to OpenRouter.
-    pi.on("before_provider_headers", ({ headers }, context) => {
-        if (MODEL_PROVIDER !== "amazon-bedrock") headers["x-session-id"] ??= context.sessionManager.getSessionId();
-    });
-
-    if (MODEL_PROVIDER !== "minicomb") return;
+    if (MODEL_PROVIDER === "amazon-bedrock") return;
+    const address = { baseUrl: MODEL_URL, apiKey: "$MODEL_KEY" };
+    if (MODEL_PROVIDER !== "minicomb") return pi.registerProvider(MODEL_PROVIDER, address);
     // Only an address, so Pi has to be told what is there.
     pi.registerProvider("minicomb", {
-        baseUrl: MODEL_URL,
-        apiKey: "$MODEL_KEY",
+        ...address,
         api: "openai-completions",
         models: [
             {

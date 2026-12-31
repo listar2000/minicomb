@@ -1,0 +1,1 @@
+In a [harness of your own](/docs/setup/harnesses/custom.md), `MODEL_KEY` is `none`, and the program has to send its requests to `MODEL_URL`, where minicomb adds the key and the session's ID and counts the cost. `cost_in` of `minicomb.protocols` is now `usage_in`, which gives the whole `Usage`. An agent session that an earlier version left open starts anew.
