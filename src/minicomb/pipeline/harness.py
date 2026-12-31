@@ -81,8 +81,9 @@ class HarnessSession:
         reading = asyncio.create_task(self._read(output, on_event))
         try:
             done, _ = await asyncio.wait({running, reading}, timeout=limit_s, return_when=asyncio.FIRST_EXCEPTION)
-            for task in done:
-                task.result()
+            for task in (running, reading):  # When both failed, the end of the program is why `read` did.
+                if task in done:
+                    task.result()
             ended = await running  # After the limit, the program still saves what it did.
         finally:
             running.cancel()

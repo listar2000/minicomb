@@ -1,5 +1,6 @@
 """How minicomb runs the program that a harness describes."""
 
+import asyncio
 import json
 import os
 
@@ -7,6 +8,7 @@ import pytest
 
 from minicomb import Agent, MinicombError, open_sandbox, step
 from minicomb.engine.secrets import Secrets
+from minicomb.errors import SandboxEnded
 from minicomb.pipeline.harness import HarnessSession
 from minicomb.plugins.endpoint import OpenAIEndpoint
 from minicomb.protocols import ReplyEvent, SandboxSpec
@@ -195,3 +197,36 @@ async def test_an_agent_that_killed_its_own_program_hears_that_it_was_killed(wor
     item = await world.run_one(pipeline)
 
     assert "was killed" in item.value and "service" not in item.value
+
+
+class Prints(Program):
+    """It cannot read a line that was cut off."""
+
+    run = "claude"
+
+
+@pytest.mark.parametrize("harness", ["pi", "claude-code", f"{__name__}:Prints"])
+async def test_a_reply_whose_sandbox_ends_fails_for_that_reason_and_not_for_the_output_that_was_cut_off(
+    tmp_path, harness
+):
+    """Then the item starts again on a new machine. For any other reason, it would end as failed."""
+
+    async def lost(folder):
+        script = "#!/bin/sh\nprintf '{\"type\": '; touch ../begun; sleep 60\n"
+        write_files(folder, dict.fromkeys(("opt/pi/pi", "bin/claude"), script))
+        for program in ("opt/pi/pi", "bin/claude"):
+            (folder / program).chmod(0o755)
+        (folder / "workspace").mkdir()
+        sandbox = FakeSandbox(SandboxSpec(env={"PATH": f"{folder}/bin:{os.environ['PATH']}"}), folder)
+        agent, endpoint = AgentSettings(harness=harness, model="a"), OpenAIEndpoint("http://fake.invalid", None)
+        provider = ProviderSettings("fake", url="http://fake.invalid").completed()
+        session = HarnessSession(load_plugin("harness", harness, {}), sandbox, agent, provider, endpoint, Secrets([]))
+        reply = asyncio.create_task(session.reply("Look.", limit_s=60, on_event=lambda event: None))
+        while not (folder / "begun").exists():
+            await asyncio.sleep(0.01)
+        sandbox.lose()
+        with pytest.raises(SandboxEnded):
+            await reply
+
+    # Both failures come at once. Where the tasks are in memory used to decide which one was seen first.
+    await asyncio.gather(*(lost(tmp_path / str(number)) for number in range(12)))
