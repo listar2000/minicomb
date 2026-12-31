@@ -1,0 +1,1 @@
+**An LLM can be asked for a list, or anything else that is not an object.** With a schema such as `{"type": "array"}`, GPT models refused the request or put the list into an object, which never matched. Now minicomb asks for an object with the value in it, and returns the value.
