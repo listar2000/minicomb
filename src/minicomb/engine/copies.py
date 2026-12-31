@@ -1,4 +1,4 @@
-"""Views that each have a sandbox of their own, as with Docker.
+"""Views that each have a sandbox of their own, for a provider without `mounts`.
 
 The files are copied into the sandbox before a reply, and back after it. In between, the sandbox is restarted, which
 ends all that the reply left running."""
@@ -37,7 +37,7 @@ class Copies:
         home: Home,
         *,
         provider: SandboxProvider,
-        spec: Callable[[str], SandboxSpec],
+        spec: Callable[[], SandboxSpec],
         saved: tuple[str, str] | None,
         on_machine: Callable[[str, bool], None],
         on_saved: Callable[[str, str, float], None],
@@ -61,9 +61,9 @@ class Copies:
 
     async def open(self, at: CommitId, spec: ViewSpec) -> _View:
         try:
-            sandbox = await self.home.repeat(lambda: self._provider.create(self._spec(spec.sandbox)))
+            sandbox = await self.home.repeat(lambda: self._provider.create(self._spec()))
         except FileProblem as problem:  # It is about the settings, and no agent can change those.
-            raise SettingsError(f"sandbox.{spec.sandbox}: `build` does not build: {problem.reason}") from problem
+            raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
         view = _View(self, sandbox, at, spec)
         self._views.add(view)
         try:

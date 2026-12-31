@@ -92,7 +92,7 @@ Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-gra
 
 Puts the files of one [version](glossary.md#version) of an item into a new or empty folder. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough.
 
-With Modal and Sail, `fetch` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the provider's key, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet. The exit code is 0, or 2 if there is no such version or its files are gone.
+`fetch` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the key of the sandbox provider if it has one, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet. The exit code is 0, or 2 if there is no such version or its files are gone.
 
 ## `minicomb api [NAME]`
 
@@ -136,7 +136,7 @@ Stopped
 - **A running item** has the step, the agent and the attempt that it is at. `draft#2` is the second call of the step `draft`. The first sandbox can take a minute to start, because its image is built. To see what the agent does, [watch the item](#minicomb-watch-record-item----graph).
 - **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends. With too many items for the screen, those that are quiet or being retried come first.
 - **An item that stopped** says why in a few words. `honest` is a criterion of a [rubric](pipelines.md#rubrics) that lacked points, or a check that found something.
-- **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#with-modal-and-sail) on another one, and `1 item not saved` that its last save failed.
+- **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#when-a-machine-is-lost) on another one, and `1 item not saved` that its last save failed.
 - **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known.
 
 When the run has ended, the items are grouped by how they did:

@@ -431,7 +431,6 @@ async def open_view(
     sees: Patterns = None,
     writes: Patterns = None,
     evidence: Sequence[Patterns] = (),
-    sandbox: str = "default",
     reading: Mapping[str, Path | Version | Workspace] | None = None,
     env: Mapping[str, str] | None = None,
     privileged: bool = False,
@@ -443,7 +442,7 @@ async def open_view(
     at = line.now()
     line.check_asked(await line.item.history.tree(at), ws.folder, sees)
     beside = {name: _reading(files, ws) for name, files in (reading or {}).items()}
-    spec = ViewSpec(sees, writes, evidence, ws.folder, sandbox, beside, dict(env or {}), privileged, name)
+    spec = ViewSpec(sees, writes, evidence, ws.folder, beside, dict(env or {}), privileged, name)
     opened = OpenView(line, spec, await line.item.history.open(at, spec))
     if opened.is_found:  # What its agent did last is in no commit yet.
         await opened.pause()

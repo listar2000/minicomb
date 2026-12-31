@@ -107,7 +107,7 @@ async def test_a_save_is_gone_only_if_docker_says_so_of_its_volume(docker, said,
     """Otherwise all calls of the item would be made and paid for again."""
     docker(f"[[ $1 != volume ]] || {{ echo '{said}' >&2; exit 1; }}")
     with pytest.raises(MinicombError) as caught:
-        await DockerProvider(volume=True).create(SandboxSpec(image="nest", saved="minicomb-1:/mc", kept="/mc"))
+        await DockerProvider().create(SandboxSpec(image="nest", saved="minicomb-1:/mc", kept="/mc"))
     assert type(caught.value) is expected
 
 
@@ -127,7 +127,7 @@ async def test_a_setup_that_fails_may_work_later_and_leaves_no_image(docker, tmp
 
 
 async def test_a_container_that_cannot_be_used_is_removed(docker, tmp_path):
-    docker(f"echo $1 >> '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
+    docker(f"echo $1 | tee -a '{tmp_path}/calls'; [[ $1 != exec ]] || {{ echo 'no bash' >&2; exit 1; }}")
     with pytest.raises(MinicombError, match="no bash"):
         await DockerProvider().create(SandboxSpec(image="nest"))
     assert "rm" in (tmp_path / "calls").read_text().split()
@@ -182,6 +182,7 @@ async def test_no_container_is_left_however_often_creating_it_is_cancelled(docke
                 set -m
                 (touch '{container}.starting'; sleep 0.3; touch '{container}') &> /dev/null &
                 wait ;;
+            ps) echo it ;;
             rm) rm '{container}' 2> /dev/null || {{ echo 'No such container' >&2; exit 1; }} ;;
         esac
     """)

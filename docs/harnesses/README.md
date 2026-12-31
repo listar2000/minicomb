@@ -36,7 +36,7 @@ The requests are the program's own, so you cannot add a field to them, as an LLM
 
 Every harness is installed and runs in a sandbox, with any [sandbox provider](../sandboxes/README.md). You install nothing. Your machine only starts it and reads what it prints, so a small one can look after many agents.
 
-The agents of an item share one sandbox, but each works in a [view](../under-the-hood.md#what-happens-in-an-attempt) of its own. It finds neither the files nor the processes, ports, variables and temporary files of another. With Docker, each agent has a sandbox of its own.
+The agents of an item share one sandbox, but each works in a [view](../under-the-hood.md#what-happens-in-an-attempt) of its own. It finds neither the files nor the processes, ports, variables and temporary files of another.
 
 The harnesses of all agents in your settings are installed when the first sandbox starts. The sandbox provider keeps the result for the next run. Each version of minicomb installs a fixed version of the program.
 
@@ -63,6 +63,6 @@ The harness calls the model from the sandbox, so the agent could read the provid
 
 ## A sandbox without a network
 
-An agent whose sandbox has `network = false` still reaches its model. That works with [`modal`](../sandboxes/modal.md) and [`sail`](../sandboxes/sail.md), where all agents of an item share one machine. So it also reaches the providers of the other agents in the settings, except those that only Harbor has, and their pages say what else is open. With [`docker`](../sandboxes/docker.md) it does not.
+An agent whose sandbox has `network = false` still reaches its model. That works with [`modal`](../sandboxes/modal.md) and [`sail`](../sandboxes/sail.md), and because all agents of an item share one machine, it also reaches the providers of the other agents in the settings, except those that only Harbor has, and their pages say what else is open. With [`docker`](../sandboxes/docker.md) it does not.
 
 The model's provider has to be reachable from the sandbox. A service [at `localhost`](../providers/proxy.md#at-localhost) on your own machine is not.

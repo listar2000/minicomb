@@ -46,6 +46,7 @@ from minicomb.engine.fetch import fetch
 from minicomb.engine.inputs import input_file, read_entries
 from minicomb.engine.parts import Parts
 from minicomb.engine.plugins import Plugins
+from minicomb.engine.preflight import machines_to_try
 from minicomb.engine.record import Command, Record, check_unused, is_record, open_record
 from minicomb.engine.runner import (
     How,
@@ -179,6 +180,8 @@ def _run(
         print_all(*describe_plan(how.pipeline.name, len(items), how.settings), Text(), stderr=True)
         for doubt in _doubts(how):
             print_note(doubt)
+        if machines_to_try(Plugins(how.settings)):
+            print_all("The run itself first tries a container here, before anything is paid.", stderr=True)
         print_json(secrets.clean(input_file(items)))
         return 0
     assert out
@@ -186,6 +189,7 @@ def _run(
     check_names(items, secrets)
     for doubt in _doubts(how):
         print_note(doubt)
+    _tell_of_trying([how])
     run = functools.partial(run_pipeline, how.pipeline, items, out, how.settings, command=how.command)
     return _work(run, Record(out.absolute()))  # A step may change the current folder.
 
@@ -241,6 +245,7 @@ def _resume(
         hows |= dict.fromkeys(ids, how)
         for doubt in _doubts(how, {id: state.items[id] for id in ids}):
             print_note(doubt)
+    _tell_of_trying(hows.values())
     run = functools.partial(resume, record, hows, item, rejected=rejected, redo=redo, seen=state)
     return _work(run, Record(record.absolute()), item, events)
 
@@ -307,6 +312,11 @@ def _doubts(how: How, items: Mapping[str, ItemState] = MappingProxyType({})) -> 
     overrides = [_override(change)[0] for change in how.command.changes]
     found = doubts(how.pipeline, how.settings, _settings_of(how.command), overrides)
     return found + asyncio.run(doubts_about_models(how.settings)) + doubts_about_saves(how.settings, items)
+
+
+def _tell_of_trying(hows: Iterable[How]) -> None:
+    if any(machines_to_try(Plugins(how.settings)) for how in hows):
+        print_all("Trying a container on this computer first. That takes longer when its image has to be made.")
 
 
 def _work(

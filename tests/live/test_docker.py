@@ -1,14 +1,17 @@
 """What the Docker provider promises beyond `test_sandbox.py`. It needs no keys and costs nothing."""
 
 import asyncio
+import contextlib
 import os
 import subprocess
+import time
 from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 
 from minicomb.engine.history import ViewSpec
-from minicomb.engine.layers import Layers
+from minicomb.engine.layers import Layers, try_machine
 from minicomb.engine.trees import new_id
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider
@@ -163,7 +166,7 @@ async def test_no_container_is_left_when_creating_it_is_cancelled(tmp_path):
 @pytest.mark.parametrize("network", [True, False])
 async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_its_sandbox(tmp_path, network):
     spec = SandboxSpec(image=IMAGE, memory_mb=512, network=network, lifetime_s=600)
-    machines = Machines(Layers, DockerProvider(volume=True), spec, own_system=True)
+    machines = Machines(Layers, DockerProvider(), spec, own_system=True)
     try:
         history = await machines.make(tmp_path / "record")
         at = await history.begin(None, new_id())
@@ -195,34 +198,74 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
 
 async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_it():
     """`minicomb fetch` may come in the middle of a run. What the first container has may not change under it."""
-    provider, spec = DockerProvider(volume=True), SandboxSpec(image=IMAGE, lifetime_s=300, kept="/mc")
+    before = containers(), volumes()
+    provider, spec = DockerProvider(), SandboxSpec(image=IMAGE, lifetime_s=300, kept="/mc")
     show = "cd /mc; cat safe.json data/*; ls"
     first = await provider.create(spec)
     try:
-        await first.exec("cd /mc; mkdir data commits views; echo safe > safe.json; echo wren > data/bird")
+        await first.exec("cd /mc; mkdir data commits; echo safe > safe.json; echo wren > data/bird")
         saved = await first.save("/mc", keep_s=600)
-        with pytest.raises(TransientError, match=first.id):
+        with pytest.raises(TransientError, match="another container"):
             await provider.create(replace(spec, saved=saved))
         second = await provider.create(replace(spec, saved=saved, kept=None))
-        await first.exec("echo robin > /mc/data/other")
-        assert (await second.exec(show)).stdout.split() == [
-            "safe",
-            "wren",
-            "robin",
-            "commits",
-            "data",
-            "safe.json",
-            "views",
-        ]
+        assert not (await first.exec("echo robin > /mc/data/other")).exit_code, "whoever came late did not end it"
+        said = (await second.exec(show)).stdout.split()
+        assert said == ["safe", "wren", "robin", "commits", "data", "safe.json", "until"]
         assert (await second.exec("rm /mc/data/bird")).exit_code, "it could change what the first one has"
         await first.stop()
         first = await provider.create(replace(spec, saved=saved))  # A `fetch` holds up no run.
-        assert "views" in (await first.exec(show)).stdout
+        assert "robin" in (await first.exec(show)).stdout
         await second.stop()
-        assert len(volumes()) == 1
     finally:
         await first.stop()
     await provider.forget(saved)
     with pytest.raises(SaveGone):
-        await provider.create(replace(spec, saved=saved))
-    assert not containers() and not volumes()
+        await provider.create(replace(spec, saved=saved, kept=None))
+    assert (containers(), volumes()) == before
+
+
+async def test_a_volume_is_removed_when_its_own_last_save_has_expired():
+    """A later run does that. It belongs to somebody, so it stays when anything about it is in doubt."""
+    before, now = (containers(), volumes()), int(time.time())
+    kept = {"later": now + 600, "unknown": "soon", "written": now - 1, "read": now - 1}
+    made = {name: f"minicomb-{uuid4().hex}" for name in ("expired", "other", *kept)}
+    for name, volume in made.items():
+        await docker("volume", "create", "--label", f"minicomb.save={now - 60}", volume)
+        until = kept.get(name, now - 1)
+        await docker("run", "--rm", "--volume", f"{volume}:/mc", IMAGE, "sh", "-c", f"echo {until} > /mc/until")
+    spec = SandboxSpec(image=IMAGE, lifetime_s=300)
+    saved = {name: f"{volume}:/mc" for name, volume in made.items()}
+    sandboxes = [
+        await DockerProvider().create(replace(spec, saved=saved["written"], kept="/mc")),
+        await DockerProvider().create(replace(spec, saved=saved["read"])),
+        *[await DockerProvider().create(replace(spec, kept="/mc")) for _ in range(2)],
+    ]
+    try:
+        for sandbox in sandboxes[2:]:
+            saved[sandbox.id] = f"{sandbox.id}:/mc"
+        await asyncio.gather(*(sandbox.save("/mc", keep_s=30) for sandbox in sandboxes[2:]))
+        gone = {made["expired"], made["other"]}
+        assert volumes() - before[1] == {save.partition(":")[0] for save in saved.values()} - gone
+    finally:
+        for sandbox in sandboxes:
+            await sandbox.stop()
+        for save in saved.values():
+            await DockerProvider().forget(save)
+    assert (containers(), volumes()) == before
+
+
+@pytest.mark.parametrize("wait_s", [0.5, 1.5, 3, None])
+async def test_the_trial_before_a_run_leaves_nothing_also_when_it_is_cancelled(wait_s):
+    before = containers(), volumes()
+    trying = asyncio.create_task(try_machine(DockerProvider(), SandboxSpec(image=IMAGE, lifetime_s=300)))
+    if wait_s:
+        await asyncio.sleep(wait_s)
+        trying.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await trying
+    assert (containers(), volumes()) == before
+
+
+async def docker(*command: str) -> None:
+    process = await asyncio.create_subprocess_exec("docker", *command, stdout=subprocess.DEVNULL)
+    assert not await process.wait()

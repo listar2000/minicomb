@@ -66,7 +66,7 @@ Code that judges a [workspace](#workspace) and yields each [problem](#problem) i
 
 ## Save
 
-A copy of an item's [history](#history) that the [sandbox provider](#sandbox-provider) keeps, and from which a new [machine](#machine) can start. Docker makes none, because there the files are in the [record](#record). **Not** a [saved call](#saved-call).
+A copy of an item's [history](#history) that the [sandbox provider](#sandbox-provider) keeps, and from which a new [machine](#machine) can start. With Docker, it is the volume in which the machine keeps its files. **Not** a [saved call](#saved-call).
 
 # The other words
 
@@ -154,7 +154,7 @@ A call of `agent.work`: the [agent](#agent) makes [attempts](#attempt) until the
 
 ## Machine
 
-The one [sandbox](#sandbox) that an [item](#item) has at Modal or Sail, with its [history](#history) and a [view](#view) for each agent. With Docker, each view is a sandbox, and the history is in the [record](#record).
+The one [sandbox](#sandbox) that an [item](#item) has, with its [history](#history) and a [view](#view) for each agent. With Docker, it is a container on your computer.
 
 ## Model
 

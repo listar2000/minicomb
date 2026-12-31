@@ -202,7 +202,7 @@ A careful judge finds some small fault in almost everything, so with one point, 
 
 [`agent.session(ws)`](api/pipelines.md#agentsession) and [`llm.session()`](api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. [`llm.ask(...)`](api/pipelines.md#llmask) is for one question. Pass `schema=` to get JSON back.
 
-A step with a session in it runs again from the top when it was interrupted. With Modal and Sail, an agent then [goes on in its session](record.md#sessions-that-go-on), and does not repeat a reply that a save has, as long as your code sends the same messages.
+A step with a session in it runs again from the top when it was interrupted. An agent then [goes on in its session](record.md#sessions-that-go-on), and does not repeat a reply that a save has, as long as your code sends the same messages.
 
 ## Services
 

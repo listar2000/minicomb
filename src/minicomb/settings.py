@@ -107,7 +107,6 @@ class AgentSettings:
     """The ID that its provider uses."""
     provider: str = ""
     """The alias that the settings have in front of the model."""
-    sandbox: str = DEFAULT
     reply_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer reply is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)

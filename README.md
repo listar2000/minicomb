@@ -95,7 +95,7 @@ You could write one. For hundreds of inputs, you would then also have to build w
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and Docker, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/providers/README.md).
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and [Docker](docs/sandboxes/docker.md), which needs Linux 6.8 or newer and gives the container of an item some extra rights, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/providers/README.md).
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 

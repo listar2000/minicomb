@@ -49,7 +49,6 @@ options = { app = "mine" }
 [agent.judge]
 harness = "claude-code"
 model = "other:some/model"
-sandbox = "big"
 reply_timeout_s = 60
 options = { reasoning = { effort = "high" } }
 
@@ -91,7 +90,7 @@ def test_every_table_is_read(tmp_path):
         options={"app": "mine"},
     )
     assert settings.agent("judge") == AgentSettings(
-        "judge", "claude-code", "some/model", "other", "big", 60, {"reasoning": {"effort": "high"}}
+        "judge", "claude-code", "some/model", "other", 60, {"reasoning": {"effort": "high"}}
     )
     assert settings.llm("editor") == LLMSettings("editor", "small/model", "other", {"temperature": 0})
     assert settings.service("harbor") == ServiceSettings("harbor", {"environment": "modal"})

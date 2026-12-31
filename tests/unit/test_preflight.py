@@ -11,7 +11,9 @@ from minicomb import SettingsError, step
 from minicomb.engine.inputs import Entry
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import check_agent
-from minicomb.engine.runner import check_run
+from minicomb.engine.runner import check_run, run_pipeline
+from minicomb.plugins.endpoint import OpenAIEndpoint
+from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, Settings, load_settings
 
@@ -52,12 +54,8 @@ def project(tmp_path, monkeypatch) -> None:
             "only with Claude models",
         ),
         (FAR + WRITER + "env = { A = 'b' }\n" + CLOSED, "docker cannot open a closed network for models.example"),
-        (FAR + WRITER + "privileged = true", "agent.writer: `privileged` works only .* and not with `docker`"),
-        (
-            f"{FAR}{WRITER}privileged = true\n[sandbox.default]\noptions = {{ volume = true }}",
-            "agent.writer: docker cannot give an agent .* `privileged`",
-        ),
-        ('[sandbox.default]\noptions = { volume = "false" }', "`volume` is true or false, and not 'false'"),
+        (FAR + WRITER + "privileged = true", "agent.writer: docker cannot give an agent .* `privileged`"),
+        (FAR + WRITER + "privileged = true\nharness = 'mine:Own'", "agent.writer: docker cannot give an agent"),
         (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",
@@ -115,7 +113,6 @@ SOLVER = f'{HERE}{WRITER}service = "harbor"\nharness = "codex"\n[service.harbor.
         CLAUDE.format("opus"),
         CLAUDE.format("us.anthropic.claude-opus-5-6-v1:0"),
         FAR + WRITER,  # Nothing answers there, but only the agent's sandbox has to reach it.
-        FAR + WRITER + 'sandbox = "big"\n[sandbox.default]\n[sandbox.big]\nmemory_mb = 8192',
         # Someone's own plug-in may give another address than the settings.
         f'{OWN}url = "http://localhost:9/v1"\n{WRITER}',
         f'{OWN}{WRITER}service = "harbor"\nharness = "terminus-2"',
@@ -137,6 +134,33 @@ async def test_an_own_harness_may_have_its_model_in_the_sandbox():
     await check_agent(agent, provider, Plugins(Settings()))
     with pytest.raises(SettingsError, match="is not this machine"):
         await check_agent(replace(agent, harness="pi"), provider, Plugins(Settings()))
+
+
+async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is_paid(service, monkeypatch, tmp_path):
+    """`--dry` starts nothing, and a pipeline without agents may not need Docker at all."""
+    happened = []
+
+    async def answers(*_) -> None:
+        """Docker does, and has enough CPUs."""
+
+    async def refuses(*_) -> None:
+        happened.append("tried")
+        raise SettingsError("no rights")
+
+    async def pay(*_) -> None:
+        happened.append("paid")
+
+    monkeypatch.setattr(DockerProvider, "check", answers)
+    monkeypatch.setattr(DockerProvider, "create", refuses)
+    monkeypatch.setattr(OpenAIEndpoint, "check", pay)
+    await check(judge(service, "small") + '[agent.writer]\nmodel = "far:some/model"\n' + FAR.replace("proxy", "far"))
+    assert happened == ["paid"]
+    with pytest.raises(SettingsError, match="no rights"):
+        await run_pipeline(pipeline, None, tmp_path / "june", load_settings(Path("minicomb.toml")))
+    assert happened == ["paid", "tried"]
+    await check(judge(service, "small"))
+    await run_pipeline(pipeline, None, tmp_path / "july", load_settings(Path("minicomb.toml")))
+    assert happened == ["paid", "tried", "paid", "paid"]
 
 
 def judge(url: str, model: str) -> str:

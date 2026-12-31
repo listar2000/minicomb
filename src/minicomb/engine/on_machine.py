@@ -133,6 +133,7 @@ TIMED_OUT = 124
 MOST_PROCESSES = 16_384
 """How many processes and threads a view may have, so that others can still start some. It is half of what Linux allows
 a whole machine by default, and far more than any honest build has."""
+KEPT_PROCESSES = 1024
 MOST_OPEN_FILES = 1 << 20
 """How many files a process may have open, as in a container of Docker. Some machines allow 1,024, too few for a
 server."""
@@ -178,6 +179,10 @@ def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
     try:
         if os.path.exists(f"{GROUPS}/cgroup.type"):  # The group of a whole machine has no such file.
             _allow_groups(GROUPS)
+            most = Path(f"{GROUPS}/pids.max").read_text().strip()
+            if most != "max":  # The views together leave some for this program, which has to be able to end them.
+                os.makedirs(f"{GROUPS}/mc", exist_ok=True)
+                Path(f"{GROUPS}/mc/pids.max").write_text(str(int(most) - KEPT_PROCESSES))
         _prepare_networks()
         _try_box()
         for path, view in stay.items():  # Its networks, and the files under it, were not in the save.

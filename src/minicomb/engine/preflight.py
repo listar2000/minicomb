@@ -11,18 +11,22 @@ may expect that the run has started, and it can raise `SettingsError` when it is
 
 from __future__ import annotations
 
-from dataclasses import fields, replace
+from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from minicomb.engine.layers import try_machine
 from minicomb.engine.plugins import Plugins, services, spec_of
-from minicomb.errors import SettingsError
+from minicomb.errors import SettingsError, TransientError
+from minicomb.protocols import SandboxProvider
 from minicomb.providers import ProviderSettings
 from minicomb.settings import DEFAULT, AgentSettings, LLMSettings
 
 
-async def check_settings(plugins: Plugins) -> None:
-    """Raise `SettingsError` for what shows without starting anything."""
+async def check_settings(plugins: Plugins, *, may_start: bool) -> None:
+    """Raise `SettingsError` for what shows without starting anything. With `may_start`, also try whether this computer
+    can be the machine of an item, before anything is paid."""
     settings = plugins.settings
     for name in settings.services.keys() & services.keys():
         plugins.get("service", name)
@@ -30,9 +34,12 @@ async def check_settings(plugins: Plugins) -> None:
         _check_provider(name, plugins)
     for agent in settings.agents.values():
         if agent.model:
-            if not agent.service:
-                _check_sandbox(agent, plugins)
+            if agent.privileged and not agent.service and not plugins.get("sandbox", DEFAULT).mounts:
+                raise SettingsError(f"agent.{agent.name}: `privileged` works only where all agents share one sandbox")
             await _check_agent(agent, plugins)
+    if may_start and (machines := machines_to_try(plugins)):
+        with suppress(TransientError):  # Then the first item finds out, and tries again.
+            await try_machine(machines, plugins.spec_for_agents())
     # Only the requests of LLMs come from this machine, so only these can be tried here.
     llms: dict[str, list[LLMSettings]] = {}
     for llm in settings.llms.values():
@@ -46,12 +53,19 @@ async def check_settings(plugins: Plugins) -> None:
             raise SettingsError(f"provider.{alias}: {error}") from None
 
 
+def machines_to_try(plugins: Plugins) -> SandboxProvider | None:
+    """The provider of the items' machines, if they are on this computer and an agent will need one."""
+    provider = plugins.get("sandbox", DEFAULT)
+    needed = any(agent.model and not agent.service for agent in plugins.settings.agents.values())
+    return provider if needed and getattr(provider, "is_here", False) else None
+
+
 async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when the agent cannot work with its harness, its sandbox and `provider`."""
     try:
         if agent.service:
             raise SettingsError(f'only {agent.service} can run it, because its table has `service = "{agent.service}"`')
-        sandbox = plugins.settings.sandbox(agent.sandbox)
+        sandbox = plugins.settings.sandbox(DEFAULT)
         if not _is_own(agent.harness):
             await _ask(plugins.get("harness", agent.harness), agent, provider)
             if provider.is_here and not _is_own(sandbox.use):
@@ -62,13 +76,13 @@ async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins:
         address = urlsplit(provider.url)
         if not sandbox.network and provider.url and (address.scheme, address.port or 443) != ("https", 443):
             raise SettingsError(
-                f"with `network = false` in sandbox.{agent.sandbox}, it reaches its model only over HTTPS at port 443, "
+                f"with `network = false` in sandbox.{DEFAULT}, it reaches its model only over HTTPS at port 443, "
                 f"and not at {provider.url}"
             )
         if not _is_own(sandbox.use):
             hosts = (address.hostname,) if address.hostname else ()
             await _ask(
-                plugins.get("sandbox", agent.sandbox),
+                plugins.get("sandbox", DEFAULT),
                 replace(spec_of(sandbox), reachable=hosts, privileged=agent.privileged),
             )
     except SettingsError as error:
@@ -85,27 +99,15 @@ def _check_provider(name: str, plugins: Plugins) -> None:
         )
 
 
-def _check_sandbox(agent: AgentSettings, plugins: Plugins) -> None:
-    """Raise `SettingsError` when an agent wants another sandbox than its item can give it."""
-    own, items = plugins.settings.sandbox(agent.sandbox), plugins.settings.sandbox(DEFAULT)
-    shares = plugins.get("sandbox", DEFAULT).mounts
-    if agent.privileged and not shares:
-        raise SettingsError(
-            f"agent.{agent.name}: `privileged` works only where an item has a machine of its own, as with `modal` and "
-            f"`sail`, and not with `{items.use}`"
-        )
-    counts = {each.name for each in fields(own)} - {"name"} if shares else {"use", "options"}
-    if different := [name for name in sorted(counts) if getattr(own, name) != getattr(items, name)]:
-        why = f"with `{items.use}`, all agents of an item share one machine" if shares else "an item has one provider"
-        raise SettingsError(
-            f"agent.{agent.name}: sandbox.{agent.sandbox} has another `{'` and `'.join(different)}` than "
-            f"sandbox.{DEFAULT}, but {why}; make them the same"
-        )
-
-
 async def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
     """Raise `SettingsError` when neither its harness nor the service that runs it can work with the agent."""
     if not agent.service and _is_own(agent.harness):
+        sandbox = plugins.settings.sandbox(DEFAULT)
+        if agent.privileged and not _is_own(sandbox.use):
+            try:
+                await _ask(plugins.get("sandbox", DEFAULT), replace(spec_of(sandbox), privileged=True))
+            except SettingsError as error:
+                raise SettingsError(f"agent.{agent.name}: {error}") from None
         return
     provider = plugins.settings.provider(agent.provider)
     if _is_own(provider.use):  # It may give the agent another address than the settings have.

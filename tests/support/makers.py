@@ -54,7 +54,7 @@ class Machines:
             self._kind,
             folder=record,
             provider=self._provider,
-            spec=lambda name: self._spec,
+            spec=lambda: self._spec,
             secrets=Secrets([KEY]),
             repeat=repeat,
             saved=self._saves[record][:2] if record in self._saves else None,

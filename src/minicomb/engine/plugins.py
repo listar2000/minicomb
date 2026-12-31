@@ -70,14 +70,14 @@ class Plugins:
         """What the code of a service says, without the keys that it got."""
         return Secrets(self.passed.values()).clean(str(error))
 
-    def spec_for_agents(self, sandbox: str) -> SandboxSpec:
-        """The sandbox of the table `sandbox`, for any agent of the settings: it has the program of each, and reaches
-        each one's model. Someone else's plug-ins are made for this, so ask only in a run."""
+    def spec_for_agents(self) -> SandboxSpec:
+        """The sandbox of an item, for any agent of the settings: it has the program of each, and reaches each one's
+        model. Someone else's plug-ins are made for this, so ask only in a run."""
         agents = [agent for agent in self.settings.agents.values() if agent.model and not agent.service]
         harnesses = [self.get("harness", name) for name in sorted({agent.harness for agent in agents})]
         urls = [self.get("provider", name).url for name in sorted({agent.provider for agent in agents})]
         hosts = tuple(dict.fromkeys(host for url in urls if (host := urlsplit(url).hostname)))
-        return replace(spec_of(self.settings.sandbox(sandbox)), setup=setup_of(harnesses), reachable=hosts)
+        return replace(spec_of(self.settings.sandbox(DEFAULT)), setup=setup_of(harnesses), reachable=hosts)
 
 
 def setup_of(harnesses: Iterable[Harness]) -> str:

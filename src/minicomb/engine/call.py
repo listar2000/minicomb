@@ -348,7 +348,7 @@ class Call:
         while call.around and not call.key:  # In a check, it is the call that is checked, after so many replies.
             call = call.around
         attempt = None if call is self else len(call.replies)
-        of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.sandbox, agent.privileged]
+        of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.privileged]
         alike = _hash([self.item.kept.redone, call.key, attempt, of_agent, about])
         call.names[alike] += 1
         return _hash([alike, call.names[alike]])[:32]

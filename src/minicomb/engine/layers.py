@@ -95,6 +95,26 @@ LOST_LIMIT_S = 5
 """How long to try to stop a machine that is lost."""
 
 
+async def try_machine(provider: SandboxProvider, spec: SandboxSpec) -> None:
+    """Start a machine, let it try the box of an empty view, and stop it. Raise `SettingsError` if it cannot work."""
+    sandbox = await _create(provider, replace(_with_tools(spec), kept=PLACE))
+    try:
+        await _Machine(sandbox).prepare(views=True, is_saved=False)
+    finally:
+        await to_the_end(sandbox.stop())
+
+
+def _with_tools(spec: SandboxSpec) -> SandboxSpec:
+    return replace(spec, setup=SETUP + spec.setup)
+
+
+async def _create(provider: SandboxProvider, spec: SandboxSpec) -> Sandbox:
+    try:
+        return await provider.create(spec)
+    except FileProblem as problem:  # It is about the settings, and no agent can change those.
+        raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
+
+
 class Layers:
     """Until something has to run, there is no machine. One that is started has nothing, or what the save has."""
 
@@ -103,7 +123,7 @@ class Layers:
         home: Home,
         *,
         provider: SandboxProvider,
-        spec: Callable[[str], SandboxSpec],
+        spec: Callable[[], SandboxSpec],
         saved: tuple[str, str] | None,
         on_machine: Callable[[str, bool], None],
         on_saved: Callable[[str, str, float], None],
@@ -157,7 +177,7 @@ class Layers:
         reading = {name: (it.commit, it.folder) for name, it in spec.reading.items() if isinstance(it, Reading)}
         shown = {"sees": spec.sees, "writes": spec.writes, "evidence": spec.evidence, "folder": spec.folder}
         # The rest is for the helper, and for what the provider itself runs there.
-        memory_mb = self._spec("default").memory_mb * 7 // 8
+        memory_mb = self._spec().memory_mb * 7 // 8
         asked = {"at": at, **shown, "reading": reading, "memory_mb": memory_mb, "privileged": spec.privileged}
         asked["name"] = spec.name
         needed = [at, *(commit for commit, _ in reading.values())]
@@ -278,7 +298,7 @@ class Layers:
     async def _ready(self) -> _Machine:
         """A machine with what the save has, if there is one. If it ends on the way, this starts again with another one,
         because nobody has worked on it yet."""
-        spec = self._spec("default")
+        spec = self._spec()
         self._settings = await in_thread(_settings_of, spec)
         if self._saved:
             goes_on = self._saved[1] == self._settings and not self.home.reads_only
@@ -306,26 +326,20 @@ class Layers:
         self, spec: SandboxSpec, saved: str | None, *, views: bool
     ) -> tuple[_Machine, list[CommitId]]:
         """A machine that is ready, and the commits that it has. Without `views`, it only reads what is `saved`."""
-        # `fetch` has an image that can read a save as it is. That of an item may need the tools for that too.
-        given: dict[str, Any] = {} if self.home.reads_only else {"setup": SETUP + spec.setup}
-        if views:
-            given["kept"] = PLACE
+        if not self.home.reads_only:  # `fetch` has an image that can read a save as it is.
+            spec = _with_tools(spec)
+        machine = _Machine(await _create(self._provider, replace(spec, saved=saved, kept=PLACE if views else None)))
         try:
-            sandbox = await self._provider.create(replace(spec, saved=saved, **given))
-            machine = _Machine(sandbox)
-            try:
-                self._on_machine(sandbox.id, True)
-                safe = await machine.prepare(views, bool(saved))
-                if views and (new := [id for id in safe if not self.home.store.has(id)]):
-                    # The last run was killed before it heard of them.
-                    for id, commit in (await machine.ask("describe", commits=new))["commits"].items():
-                        await in_thread(self.home.store.add, id, commit)
-                return machine, safe
-            except BaseException:
-                await to_the_end(self._stop(machine))
-                raise
-        except FileProblem as problem:  # It is about the settings, and no agent can change those.
-            raise SettingsError(f"sandbox.default: `build` does not build: {problem.reason}") from problem
+            self._on_machine(machine.sandbox.id, True)
+            safe = await machine.prepare(views, bool(saved))
+            if views and (new := [id for id in safe if not self.home.store.has(id)]):
+                # The last run was killed before it heard of them.
+                for id, commit in (await machine.ask("describe", commits=new))["commits"].items():
+                    await in_thread(self.home.store.add, id, commit)
+            return machine, safe
+        except BaseException:
+            await to_the_end(self._stop(machine))
+            raise
 
     async def _stop(self, machine: _Machine, limit_s: float = STOP_LIMIT_S) -> None:
         with suppress(MinicombError, TimeoutError):  # Then the record goes on naming it.
@@ -617,8 +631,8 @@ class _Machine:
                 raise _unfit(answer["text"])
             case "machine":
                 raise SettingsError(
-                    f"sandbox.default: a view does not start on its machine: {answer['text']}\nIt has to be a virtual "
-                    "machine with a new Linux, as those of Modal and Sail are"
+                    f"sandbox.default: a view does not start on its machine: {answer['text']}\nIt needs Linux 6.8 or "
+                    "newer, on which root may mount file systems and make networks and control groups"
                 )
             case "lost":
                 raise TransientError(answer["text"])
