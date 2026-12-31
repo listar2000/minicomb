@@ -33,7 +33,7 @@ After a rebase, a merge of the base, or a change of base, first compare the file
 diff <(git diff --raw --no-abbrev --no-renames OLD_BASE OLD_SHA) <(git diff --raw --no-abbrev --no-renames NEW_BASE SHA) && echo same
 ```
 
-In either case, also look at what changed below, with `git diff --stat OLD_BASE NEW_BASE`, and read what the change uses of it, above all a repair that you asked for there. If it says `same`, every file of the change is as you reviewed it, and nothing else has to be read. If nothing speaks against it then, your verdict stays, so post it for the new SHA at once. If it does not say `same`, also read what changed in the files that it lists. If git printed an error, the comparison means nothing: get the missing commit first.
+In either case, also look at what changed below, with `git diff --stat OLD_BASE NEW_BASE`, and read what the change uses of it, above all a repair that you asked for there. If it says `same`, every file of the change is as you reviewed it, and nothing else has to be read. If nothing speaks against it then, your verdict stays, so read the description once more and post it for the new SHA at once. If it does not say `same`, also read what changed in the files that it lists. If git printed an error, the comparison means nothing: get the missing commit first.
 
 When the pull request is [a release](../../../contributing/review.md#a-release), make it again yourself, without running anything from it. In a new worktree of the latest `origin/main`, run `scripts/release.sh VERSION` and then `git diff --cached --exit-code SHA`. Any difference is blocking. Beyond that, only see whether the number fits what the notes say.
 

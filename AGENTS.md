@@ -10,7 +10,7 @@ Know what we are building: pipelines of agents, their checks, and what an item's
 
 1. Read the [glossary](docs/glossary.md). Use its words everywhere: code, commits, pull requests, and when you talk to people.
 2. Read [how the code is organised](contributing/architecture.md) and the [style guide](contributing/style.md).
-3. Read [testing](contributing/testing.md) before you write a test, and [writing](contributing/writing.md) before you write docs, comments or a pull request.
+3. Read [testing](contributing/testing.md) before you write a test, and [writing](contributing/writing.md) before you write docs, comments or a pull request. For docs, use the skill `writing-docs`.
 
 The specification is the docstrings in `src/minicomb`, the user guides in `docs/`, and the core suite.
 

@@ -38,7 +38,9 @@ def save_example(tmp_path, monkeypatch):
 
 
 PAGES = [page for page in ROOT.glob("*.md")] + [
-    page for folder in ("docs", "contributing", "releases", "examples") for page in (ROOT / folder).rglob("*.md")
+    page
+    for folder in ("docs", "contributing", "releases", "examples", ".agents")
+    for page in (ROOT / folder).rglob("*.md")
 ]
 
 

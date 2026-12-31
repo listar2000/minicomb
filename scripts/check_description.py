@@ -69,7 +69,7 @@ def main(base: str, body: str) -> int:
         problems.append(f"ended, or why none was needed. Changed: {', '.join(changed.split())}")
 
     longer = words("HEAD") - words(base)
-    if longer > 0 and not re.search(r"^Docs grew: *\S", body, re.MULTILINE):
+    if longer > 0 and not re.search(r"^Docs grew: *[^\s<]", body, re.MULTILINE):
         problems.append(f"The docs have {longer} more words. Correct or cut what is there, or say in a line that")
         problems.append("begins with `Docs grew:` which new feature needs them. See contributing/writing.md.")
 

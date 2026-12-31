@@ -33,3 +33,5 @@ If you are new, start with [a first run](../README.md#a-first-run) and then read
 ## Look up a call
 
 The [API reference](api/README.md) has every call: what it takes, what it costs and when it raises an error. `minicomb api` shows the same in a terminal.
+
+[GitHub](https://github.com/listar2000/minicomb/releases) has the release notes of each version.
