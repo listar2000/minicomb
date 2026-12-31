@@ -67,9 +67,10 @@ jobs:
       - &docker
         name: Start this version of Docker instead of the one of the runner
         # As https://docs.docker.com/engine/install/binaries/ says. docker/setup-docker-action takes 13 seconds longer.
+        shell: bash  # With `pipefail`.
         run: |
           sudo systemctl stop docker.socket docker containerd
-          curl -fsSL --retry 5 "https://download.docker.com/linux/static/stable/x86_64/docker-$VERSION.tgz" |
+          curl -fsSL --proto "=https" --retry 5 "https://download.docker.com/linux/static/stable/x86_64/docker-$VERSION.tgz" |
             sudo tar -xzC /opt
           echo /opt/docker >> "$GITHUB_PATH"
           sudo PATH="/opt/docker:$PATH" nohup dockerd --group docker --data-root /mnt/docker > dockerd.log 2>&1 &

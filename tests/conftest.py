@@ -19,7 +19,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     if not (number.isdecimal() and parts.isdecimal() and 1 <= int(number) <= int(parts)):
         raise pytest.UsageError(f"--part {part!r}: it is K/N, such as 1/4")
     ours = items[int(number) - 1 :: int(parts)]
-    config.hook.pytest_deselected(items=[item for item in items if item not in set(ours)])
+    config.hook.pytest_deselected(items=[item for at, item in enumerate(items) if at % int(parts) != int(number) - 1])
     items[:] = ours
 
 
