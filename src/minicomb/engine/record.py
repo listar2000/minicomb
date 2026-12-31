@@ -574,7 +574,7 @@ def _alone_in(runs: Path) -> Iterator[None]:
 def _delete_unfinished(runs: Path) -> None:
     """Delete what starts left that were killed. One that goes on has a lock on its folder."""
     for folder in runs.iterdir():
-        if folder.name.startswith(STARTING) and folder.is_dir():
+        if re.fullmatch(rf"{re.escape(STARTING)}[a-z]+-[a-z]+-[a-z]+", folder.name) and folder.is_dir():
             lock = os.open(folder, os.O_RDONLY)
             if _lock(lock, fcntl.LOCK_EX):
                 shutil.rmtree(folder, ignore_errors=True)

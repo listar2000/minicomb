@@ -67,18 +67,21 @@ from minicomb.errors import MinicombError, SettingsError, told_by
 from minicomb.settings import load_settings
 
 
-def _folder_of_records(text: str) -> Path:
-    if not text or text.startswith("-"):  # Click took the next option for it, as after an empty variable of the shell.
+def _folder_of_records(_: click.Context, __: click.Parameter, folders: Sequence[str]) -> Path:
+    if len(folders) > 1:  # Click would take the last.
+        raise SettingsError("--records is there more than once, and a command works in one folder of records")
+    folder = folders[0] if folders else str(RECORDS)
+    if not folder or folder[0] == "-":  # Click took the next option for it, as after an empty variable of the shell.
         raise SettingsError("--records has no folder after it; one whose name begins with a dash is ./-folder")
-    return Path(text)
+    return Path(folder)
 
 
 _NAME = click.argument("name", required=False)
 _RECORDS = click.option(
     "--records",
     metavar="FOLDER",
-    type=_folder_of_records,
-    default=str(RECORDS),
+    multiple=True,
+    callback=_folder_of_records,
     help="The folder that has all records, if not records/.",
 )
 _GRAPH = click.option(
@@ -188,7 +191,8 @@ def _run(
         items = read_entries(prompts, paths, next(map(Path, inputs), None), needs_of(how.pipeline))
     except SettingsError as error:
         raise SettingsError(secrets.clean(str(error))) from None
-    keys = key_files(_settings_of(command).parent)
+    # With other settings than usual, nobody reads the `.env` here. It has the keys of the usual ones all the same.
+    keys = [*key_files(_settings_of(command).parent), Path(".env").absolute()]
     if dry:
         _until_stopped(check_run(how.pipeline, items, records, how.settings, key_files=keys))
         # Beside the input file, so that that can be saved.

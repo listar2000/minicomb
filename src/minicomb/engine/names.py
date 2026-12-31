@@ -97,12 +97,9 @@ def _started_at(run: Path) -> float:
 def to_paste(does: str, run: Path, *arguments: str) -> str:
     """`minicomb DOES` with these arguments, for something in the folder of a run, so that it works when pasted here."""
     records, here = run.absolute().parents[1], Path.cwd()
-    where = [] if records == here / RECORDS else ["--records", str(_seen_from(here, records))]
+    folder = str(records.relative_to(here) if records.is_relative_to(here) else records)
+    where = [] if records == here / RECORDS else ["--records", f"./{folder}" if folder[0] == "-" else folder]
     return shlex.join(["minicomb", does, *arguments, *where])
-
-
-def _seen_from(here: Path, path: Path) -> Path:
-    return path.relative_to(here) if path.is_relative_to(here) else path
 
 
 def _folders(folder: Path) -> list[Path]:

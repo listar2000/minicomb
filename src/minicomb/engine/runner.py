@@ -100,7 +100,7 @@ async def check_run(
 def private_files(records: Path, key_files: Iterable[Path]) -> list[Path]:
     """What no copy of an input gets: the runs, because a run would get a copy of itself and of all others, and the
     files with the keys of whoever started it."""
-    return [records / RUNS, *key_files]
+    return [records / RUNS, *(file for file in key_files if file.is_file())]
 
 
 def items_to_resume(

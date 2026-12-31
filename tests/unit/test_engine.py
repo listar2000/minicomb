@@ -487,7 +487,10 @@ def test_starts_at_the_same_time_share_no_name_and_only_a_killed_one_is_cleaned_
     start = ".minicomb-start-"
     monkeypatch.setattr("minicomb.engine.names.draw", lambda: next(names))
     runs = tmp_path / "runs"
-    write_files(runs, {f"{start}old-red-owl/old-red-newt/events.jsonl": "", ".new-red-owl/input.json": ""})
+    write_files(
+        runs,
+        {f"{start}old-red-owl/old-red-newt/events.jsonl": "", ".new-red-owl/input.json": "", f"{start}notes/mine": ""},
+    )
     with new_run(tmp_path, 1) as (first, items), new_run(tmp_path, 1) as (second, others):
         assert [first.name, *items, second.name, *others] == [
             f"{start}calm-red-owl",
@@ -495,10 +498,10 @@ def test_starts_at_the_same_time_share_no_name_and_only_a_killed_one_is_cleaned_
             f"{start}big-red-owl",
             "big-red-newt",
         ]
-        assert {path.name for path in runs.iterdir()} == {".new-red-owl", first.name, second.name}
+        assert {path.name for path in runs.iterdir()} == {".new-red-owl", f"{start}notes", first.name, second.name}
         for new in (first, second):
             write_input_file(new, {}, Secrets([]))
-    there = {".new-red-owl", "calm-red-owl", "big-red-owl"}
+    there = {".new-red-owl", f"{start}notes", "calm-red-owl", "big-red-owl"}
     assert {path.name for path in runs.iterdir()} == there, "a run that someone has hidden stays"
 
     names = iter(["tiny-red-owl", "no/folder"])  # As when the disk is full by then.

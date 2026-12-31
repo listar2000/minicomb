@@ -648,7 +648,7 @@ async def pipe(ws):
 """)
     write_files(Path("conf"), {"minicomb.toml": SETTINGS, "keys": "SAIL_API_KEY=sail-0123456789"})
     Path("conf/.env").symlink_to("keys")
-    write_files(Path(), {"app/.env": "COLOUR=red"})
+    write_files(Path(), {".env": "SAIL_API_KEY=sail-0123456789", "app/.env": "COLOUR=red"})
     settings = ("--settings", "conf/minicomb.toml")
 
     assert minicomb("run", pipe, ".", *settings) == 0

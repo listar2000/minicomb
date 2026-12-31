@@ -414,6 +414,7 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
         (["export", june, "--version", "3f2a91c", "--to", "files"], f"{june} is a run, and only an item has versions"),
         (["run", "birds.py:pipe", "--records", "--dry"], "--records has no folder after it"),
         (["export", "--to", "files", "--records", ""], "--records has no folder after it"),
+        (["run", "birds.py:pipe", "--records", "--dry", "--records", "mine"], "--records is there more than once"),
         (["watch", heron, "--graph"], f"{heron} is an item"),
     ):
         assert main(command) == 2
@@ -595,7 +596,7 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "60")
     reason = "still too vague after three rounds, because the page never names the habitat of the animal"
     write("rejects", f"    raise Reject({reason!r})\n")
-    records = "a-rather-long-name-for-the-folder-of-all-records-that-nobody-will-want-to-type"
+    records = "./-a-rather-long-name-for-the-folder-of-all-records-that-nobody-will-want-to-type"
     assert main(["run", "rejects.py:pipe", "--records", records]) == 1
     run = last_run(Path(records))
     [name] = run.ids()
@@ -604,5 +605,5 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
 
     assert main(["show", name, "--records", records]) == 0
     shown = capsys.readouterr().out
-    assert f"{records}/runs/{run.path.name}/{name}/workspace/\n" in shown
+    assert f"{Path(records)}/runs/{run.path.name}/{name}/workspace/\n" in shown
     assert reason in " ".join(shown.split())
