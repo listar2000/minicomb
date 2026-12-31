@@ -8,7 +8,7 @@ Write the way you would explain it to a colleague who has not seen the code. Use
 - **Start with what the reader needs.** Open a page by saying what it covers and who it is for. Open a pull request with why the change is needed.
 - **Describe what is, not how it came to be.** "Now", "no longer" and "instead of the old" mean nothing to a later reader. History belongs in the commit message.
 
-A doc has one home for each fact. Link to it rather than repeating it. What happens while a pipeline runs, and what it means for a pipeline writer, belongs in [Under the hood](../under-the-hood.md), without names from the code. What is special about one plug-in belongs on that plug-in's own page, so that a reader who uses another one never meets it.
+A doc has one home for each fact. Link to it rather than repeating it. What happens while a pipeline runs, and what it means for a pipeline writer, belongs in [Under the hood](../under-the-hood.md), without names from the code. What a single call takes, costs or refuses belongs in its docstring, and nowhere else: [the API reference](../api/README.md) and `minicomb api` are made from it. What is special about one plug-in belongs on that plug-in's own page, so that a reader who uses another one never meets it.
 
 ## Titles, commits and pull requests
 

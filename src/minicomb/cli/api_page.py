@@ -26,7 +26,7 @@ SECTIONS: Mapping[str, Sequence[str]] = {
 }
 """Where the public names are: all that a module lists in `__all__`, or the ones named here."""
 
-_FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "Sandbox", "SandboxProvider")
+_FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "Sandbox", "SandboxProvider", "solve")
 """What a reader needs first. The rest of a section follows by name."""
 _MADE_BY_MINICOMB = {"Workspace", "Version", "Session", "Work", "Step", "Check", "Report", "Job", "Trial", "Trials"}
 """What a pipeline only gets, so nobody has to know how to make one."""
@@ -57,6 +57,38 @@ class Entry:
     def summary(self) -> str:
         """Its first sentence."""
         return re.split(r"(?<=\.)\s", " ".join(self.text.split()), maxsplit=1)[0]
+
+    @property
+    def names(self) -> list[str]:
+        """What it can be called, from its full name to only the last part."""
+        last = self.name.rpartition(".")[2]
+        return [self.name, *([f"{self.owner}.{last}"] if self.owner else []), last]
+
+
+LINK = re.compile(r"\bdocs/([\w/.-]+\.md(?:#[\w-]+)?)\b")
+"""How a docstring names a guide, or a heading of one."""
+
+
+@dataclass(frozen=True)
+class Code:
+    """An example in a docstring."""
+
+    text: str
+    language: str = "python"
+
+
+def blocks(text: str) -> Iterator[Code | list[str]]:
+    """The parts of a docstring: code, and a paragraph or a list as its items, each in one line."""
+    parts = iter(re.split(r"^```(\w*)\n(.*?)^```$", text, flags=re.MULTILINE | re.DOTALL))
+    for part in parts:
+        if part.strip():
+            for block in re.split(r"\n\s*\n", part.strip("\n")):
+                if block.startswith("    "):
+                    yield Code(textwrap.dedent(block))
+                else:
+                    yield [" ".join(each.split()) for each in re.split(r"\n(?=- )", block)]
+        if (language := next(parts, None)) is not None:
+            yield Code(next(parts), language)
 
 
 def reference() -> dict[str, list[Entry]]:
@@ -126,6 +158,7 @@ def _class(name: str, cls: type) -> Entry:
         if begin and begin.__doc__ and not begin.__doc__.startswith("Initialize self"):
             text += f"\n\n{inspect.getdoc(begin)}"
     if "__call__" in vars(cls):
+        call = {"call": _calls(name.lower(), "await ", _parameters(vars(cls)["__call__"], 1), None)["call"]}
         text += f"\n\n{inspect.getdoc(vars(cls)['__call__'])}"
     kinds = [base.__name__ for base in ours[-2:-1]]
     return Entry(name, text, kind=kinds[0] if kinds else "", parts=tuple(parts.values()), **call)
@@ -163,7 +196,8 @@ def _calls(name: str, before: str, parameters: Sequence[str], function: Any) -> 
         for n, each in enumerate(parameters)
         if "=" not in each and each not in ("*", "/")
     ]
-    optional = any("=" in each for each in parameters)
+    # Python takes nothing without a name after an argument with one.
+    optional = any("=" in each for each in parameters) and not any("=" in each for each in needed)
     return {
         "call": f"{before}{name}{_in_brackets(parameters)}{f' -> {result}' if result else ''}",
         "short": f"{name}({', '.join([*needed, *(['...'] if optional else [])])})",
@@ -203,7 +237,7 @@ def _written_out(kind: str, function: Any) -> str:
         if isinstance(alias := function.__globals__.get(name), TypeAliasType):
             told = re.sub(r"\b(?:\w+\.)+(\w)", r"\1", str(alias.__value__)).replace("Checker", "Check | Rubric")
             kind = re.sub(rf"\b{name}\b", told, kind)
-    return kind
+    return re.sub(r"\bP\.(kw)?args\b", "Any", kind)
 
 
 def _values_in(body: Iterable[ast.stmt]) -> dict[str, tuple[str, str]]:
@@ -235,26 +269,22 @@ def _values_in(body: Iterable[ast.stmt]) -> dict[str, tuple[str, str]]:
 
 def look_up(asked: str) -> list[Entry]:
     """The entries that `asked` can mean: a full name, or only its last part, as in `copy`."""
-    asked = re.sub(r"^(await |async with |@|minicomb\.)*|\(.*$", "", asked.strip())
+    asked = re.sub(r"^(await |async with |@)*|\(.*$", "", asked.strip())
     entries = [entry for section in reference().values() for entry in section]
-    module, _, rest = asked.partition(".")
-    if chosen := [entry for entry in entries if rest and entry.module == f"minicomb.{module}"]:
-        entries, asked = chosen, rest
+    full = asked if asked.startswith("minicomb.") else f"minicomb.{asked}"
+    module = ".".join(full.split(".")[:2])
+    if module not in {entry.module for entry in entries} and full == asked:
+        module = "minicomb"
+    if chosen := [entry for entry in entries if entry.module == module]:
+        entries, asked = chosen, full.removeprefix(f"{module}.")
     everything = [each for entry in entries for each in (entry, *entry.parts)]
-
-    def names(entry: Entry) -> Iterator[str]:
-        yield entry.name
-        last = entry.name.rpartition(".")[2]
-        if entry.owner:
-            yield f"{entry.owner}.{last}"
-        yield last
 
     for same in (str, str.lower):
         # A call before a value, because `run` is more often one than the script of a harness.
-        for wanted in (lambda entry: [*names(entry)][:-1] or [entry.name], names):
+        for wanted in (lambda entry: entry.names[:-1], lambda entry: entry.names):
             if found := [each for each in everything if same(asked) in map(same, wanted(each))]:
                 return found
-    known = dict.fromkeys(name for entry in everything for name in names(entry))
+    known = dict.fromkeys(name for entry in everything for name in entry.names)
     raise SettingsError(f"minicomb has no public name {asked}; {instead(asked, known)}")
 
 
@@ -307,19 +337,14 @@ def _begin(text: str) -> str:
 
 
 def _told(text: str, width: int) -> list[Text]:
-    """A docstring on the screen: its paragraphs wrapped, its code as it stands, and links that work from anywhere."""
-    text = re.sub(r"\bdocs/[\w/.-]+\.md\b", lambda page: f"{REPOSITORY}/{page[0]}", text)
+    """A docstring on the screen, with links that work from anywhere."""
+    text = LINK.sub(lambda page: f"{REPOSITORY}/{page[0]}", text)
     lines: list[str] = []
-    for n, part in enumerate(re.split(r"^```\w*\n(.*?)^```$", text, flags=re.MULTILINE | re.DOTALL)):
-        if n % 2:
-            lines += [*(f"  {line}" for line in part.splitlines()), ""]
-            continue
-        for block in re.split(r"\n\s*\n", part.strip()) if part.strip() else ():
-            if block.startswith("    "):
-                lines += block.splitlines()
-            else:
-                for each in re.split(r"\n(?=- )", block):
-                    first, *more = paragraphs(" ".join(each.split()), width)
-                    lines += [first, *(f"  {line}" if each.startswith("- ") else line for line in more)]
-            lines.append("")
-    return [Text(line) for line in "\n".join(lines).strip("\n").splitlines()]
+    for block in blocks(text):
+        if isinstance(block, Code):
+            lines += [f"  {line}" for line in block.text.splitlines()]
+        for each in () if isinstance(block, Code) else block:
+            first, *more = paragraphs(each, width)
+            lines += [first, *(f"  {line}" if each.startswith("- ") else line for line in more)]
+        lines.append("")
+    return [Text(line) for line in lines[:-1]]

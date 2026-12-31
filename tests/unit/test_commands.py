@@ -408,7 +408,7 @@ def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_li
             assert main(["api", name]) == 0
             assert f"from {module.__name__} import {name}\n" in capsys.readouterr().out
 
-    assert "\nsolve(files, solver, times=..., ...)" in index
+    assert re.search(r"^solve\(files, solver, times=\.\.\.\) ", index, re.MULTILINE)
     for name, call in (
         ("solve", "await solve(\n    files: Workspace | Version | Path,\n    solver:"),
         ("open_sandbox", "async with open_sandbox("),
@@ -418,6 +418,7 @@ def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_li
         assert f"\n{call}" in capsys.readouterr().out
     # `verify` gives a judge only the files that it may see.
     assert main(["api", "Rubric.judge"]) == 2
+    assert main(["api", "minicomb.solve"]) == 2
     capsys.readouterr()
 
     main(["api", "copy"])
