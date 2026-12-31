@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import minicomb
-from minicomb.engine.layers import MODULES
+from minicomb.engine.files.layers import MODULES
 
 SOURCE = Path(__file__).parents[2] / "src/minicomb"
 FILES = sorted(path.relative_to(SOURCE).as_posix() for path in SOURCE.rglob("*.py"))
@@ -15,14 +15,17 @@ FILES.remove("__init__.py")  # It passes on names from everywhere.
 
 PUBLIC = "|".join(minicomb.__all__)
 SHARED = "archive|errors|folders|patterns|protocols|providers|settings|shell|waiting|workspace"
-EVENTS = "(events|parts|shortfall|stages)"
+EVENTS = r"record\.(events|parts|shortfall|stages)"
 NEEDED = r"protocols\.Usage|providers\.ProviderSettings|settings\.AgentSettings"
 """What a service that runs agents needs beside the public names. So `harbor.py` uses nothing that others can't."""
 PLUGINS = r"(archive|errors|protocols|shell|waiting)\b|(providers|settings)\.\w*Settings$"
 PAGES = ("display", "run_page", "graph_page", "item_page")
 MAY_IMPORT = {
     **{f"{name}.py": rf"({SHARED})\b" for name in SHARED.split("|")},
-    "engine": rf"({SHARED}|engine)\b",
+    "engine": rf"({SHARED})\b",
+    "engine/files": rf"({SHARED}|engine\.(files|secrets))\b",
+    "engine/record": rf"({SHARED}|engine\.(files|record|secrets))\b",
+    "engine/run": rf"({SHARED}|engine)\b",
     "pipeline": rf"({SHARED}|engine|pipeline)\b",
     "components/__init__.py": rf"({PUBLIC})$",
     "components/harbor.py": rf"({PUBLIC}|harbor\.(Trials|solve|valid|oracle_passes|noop_fails|solution_fails))$",
@@ -37,7 +40,8 @@ MAY_IMPORT = {
 
 @pytest.mark.parametrize("file", FILES)
 def test_a_file_imports_only_from_where_it_may(file):
-    allowed = MAY_IMPORT.get(file) or MAY_IMPORT[file.split("/")[0]]
+    places = (place.as_posix() for place in (Path(file), *Path(file).parents))
+    allowed = next(MAY_IMPORT[place] for place in places if place in MAY_IMPORT)
     for node in ast.walk(ast.parse((SOURCE / file).read_text())):
         if isinstance(node, ast.Import | ast.ImportFrom):
             module = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""

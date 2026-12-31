@@ -9,8 +9,8 @@ from harbor.models.task.config import TaskConfig
 
 from minicomb import FileProblem
 from minicomb.components import name_task
-from minicomb.engine.inputs import read_entries
-from minicomb.engine.step import needs_of
+from minicomb.engine.record.inputs import read_entries
+from minicomb.engine.run.step import needs_of
 from minicomb.patterns import covers
 from minicomb.settings import load_settings
 

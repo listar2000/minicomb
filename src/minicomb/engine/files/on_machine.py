@@ -46,14 +46,14 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
-from minicomb.engine import trees
+from minicomb.engine.files import trees
+from minicomb.engine.files.store import Store, from_json, name_of
+from minicomb.engine.files.trees import File, Tree
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.store import Store, from_json, name_of
-from minicomb.engine.trees import File, Tree
 from minicomb.folders import content_of
 from minicomb.patterns import covers
 
-HELPER = str(Path(__file__).resolve().parents[2])
+HELPER = str(Path(__file__).resolve().parents[3])
 """`/mc.helper`, which has this program. It is not in `/mc`, where one that only reads a save may not write."""
 TOP = HELPER.removesuffix(".helper")
 """`/mc`."""
@@ -520,7 +520,7 @@ def _relayed(view: str, env: Mapping[str, str], mark: str | None) -> Iterator[Ma
     if mark is None:
         yield env
         return
-    from minicomb.engine.relay import Relay  # Only here, because this takes as long as most other calls in all.
+    from minicomb.engine.files.relay import Relay  # Only here, because this takes as long as most other calls in all.
 
     shown = subprocess.run(["ip", "-n", view, "-o", "address"], capture_output=True, text=True, check=True).stdout
     [inner] = re.findall(r" eth0 +inet (10\.77\.\S+)", shown)

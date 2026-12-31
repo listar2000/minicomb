@@ -15,8 +15,8 @@ from statistics import median
 import pytest
 
 from minicomb import Step, step
-from minicomb.engine.inputs import Entry
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.run.runner import run_pipeline
 from minicomb.plugins.sandboxes.sail import SailProvider
 from minicomb.settings import SandboxSettings, Settings
 from tests.live.needs import CLOUDS, needs

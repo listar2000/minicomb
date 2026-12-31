@@ -12,11 +12,12 @@ import pytest
 from minicomb import Agent, step
 from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
-from minicomb.engine import item, layers
-from minicomb.engine.home import History
-from minicomb.engine.inputs import Entry
-from minicomb.engine.record import Record, RecordWriter
-from minicomb.engine.runner import check_run
+from minicomb.engine.files import layers
+from minicomb.engine.files.home import History
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.record import Record, RecordWriter
+from minicomb.engine.run import item
+from minicomb.engine.run.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
 from minicomb.protocols import ReplyEvent
 from tests.support import fakes

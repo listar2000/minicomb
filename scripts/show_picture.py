@@ -20,9 +20,9 @@ from rich.console import Console
 from rich.text import Text
 
 from minicomb.cli.output import describe_item
-from minicomb.engine.events import Event, fold
-from minicomb.engine.parts import Parts
-from minicomb.engine.record import OUTPUT, Record
+from minicomb.engine.record.events import Event, fold
+from minicomb.engine.record.parts import Parts
+from minicomb.engine.record.record import OUTPUT, Record
 
 EVENTS = Path(__file__).with_suffix(".jsonl")
 PICTURE = Path(__file__).parents[1] / ".github/images/show.svg"

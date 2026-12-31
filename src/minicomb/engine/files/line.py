@@ -18,10 +18,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
 
-from minicomb.engine import trees
-from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
-from minicomb.engine.home import History
-from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
+from minicomb.engine.files import trees
+from minicomb.engine.files.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
+from minicomb.engine.files.home import History
+from minicomb.engine.files.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.errors import FileProblem, MinicombError, WorkspaceBusy
 from minicomb.folders import content_of, files_and_links, new_folder
 from minicomb.patterns import Patterns, below, covers, names_in, overlap

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.engine.names import when_started
+from minicomb.engine.record.names import when_started
 from tests.live.needs import leave_nothing
 from tests.support.world import last_run, write_files
 

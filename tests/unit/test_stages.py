@@ -13,9 +13,9 @@ from minicomb import LLM, Agent, Reject, check, step, verify
 from minicomb.cli import main
 from minicomb.cli.display import _draw
 from minicomb.cli.graph_page import graph_page
-from minicomb.engine.events import Event, RunState, Status, fold
-from minicomb.engine.record import Record
-from minicomb.engine.stages import Name, Stage, Stages
+from minicomb.engine.record.events import Event, RunState, Status, fold
+from minicomb.engine.record.record import Record
+from minicomb.engine.record.stages import Name, Stage, Stages
 from tests.support.world import World, queued
 
 

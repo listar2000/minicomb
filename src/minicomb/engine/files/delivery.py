@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable
 from dataclasses import replace
 
-from minicomb.engine.trees import File, Tree, around, folders_of
+from minicomb.engine.files.trees import File, Tree, around, folders_of
 from minicomb.errors import MinicombError
 from minicomb.patterns import Patterns, covers, excluded, folder_alone
 

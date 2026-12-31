@@ -8,7 +8,7 @@ import asyncio
 import pytest
 
 from minicomb import Agent, check, step
-from minicomb.engine.record import Record
+from minicomb.engine.record.record import Record
 from minicomb.harbor import solve
 
 

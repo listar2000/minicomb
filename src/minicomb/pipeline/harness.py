@@ -10,7 +10,7 @@ from contextlib import suppress
 from typing import Any
 from uuid import uuid4
 
-from minicomb.engine.line import OpenView
+from minicomb.engine.files.line import OpenView
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, TransientError
 from minicomb.protocols import MEMORY, WORKSPACE, Endpoint, Harness, ReplyEvent, usage_in

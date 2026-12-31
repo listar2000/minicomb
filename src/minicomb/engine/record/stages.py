@@ -12,8 +12,8 @@ from math import inf
 from statistics import median
 from typing import NamedTuple
 
-from minicomb.engine.events import Event, ItemState, Spent, Status, covered
-from minicomb.engine.parts import Part, Parts
+from minicomb.engine.record.events import Event, ItemState, Spent, Status, covered
+from minicomb.engine.record.parts import Part, Parts
 
 type Name = tuple[str, str]
 """A step, without the pipeline's own around it, and who works there: an agent, or `checks` on their own. Either can be

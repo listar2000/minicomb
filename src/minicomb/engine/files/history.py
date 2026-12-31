@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from minicomb.engine.trees import CommitId, Committed
+from minicomb.engine.files.trees import CommitId, Committed
 from minicomb.patterns import Patterns
 from minicomb.protocols import ExecResult
 
@@ -102,7 +102,8 @@ class View(Protocol):
         """As `Sandbox.exec`. It starts in `/workspace` if `cwd` is None. Several commands can run at once.
 
         With `relay`, a random text, the command gets the address of a relay in place of the variables `MODEL_URL` and
-        `MODEL_KEY` in `env`. What each request there spent is in the output, after this text (`engine/relay.py`)."""
+        `MODEL_KEY` in `env`. What each request there spent is in the output, after this text
+        (`engine/files/relay.py`)."""
         ...
 
     async def commit(self, id: CommitId, memo: Any = None) -> Committed:

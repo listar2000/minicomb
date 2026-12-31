@@ -10,7 +10,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from minicomb.engine.home import History
+from minicomb.engine.files.home import History
 from minicomb.engine.secrets import Secrets
 from minicomb.protocols import SandboxProvider, SandboxSpec
 from tests.support.twice import KEY, repeat

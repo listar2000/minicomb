@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from minicomb import step
-from minicomb.engine import export as module
-from minicomb.engine.events import RunState
-from minicomb.engine.export import export
-from minicomb.engine.record import Record, RecordWriter
+from minicomb.engine.record.events import RunState
+from minicomb.engine.record.record import Record, RecordWriter
+from minicomb.engine.run import export as module
+from minicomb.engine.run.export import export
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError
 from tests.support.world import read_files, write_files

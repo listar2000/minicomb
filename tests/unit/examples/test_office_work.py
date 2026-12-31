@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-EXAMPLE = Path(__file__).parents[2] / "examples/office-work"
+EXAMPLE = Path(__file__).parents[3] / "examples/office-work"
 READER = (EXAMPLE / "template/tests/office.py").read_text()
 SEED_FILE = "task/environment/files/branch_report.md"
 SEED = "# Branches\n\nThe north branch paid 410 claims in 2025, and the south branch paid 390.\n"

@@ -16,7 +16,7 @@ import pytest
 
 from minicomb import TransientError
 from minicomb.cli import commands, main
-from minicomb.engine.record import Record
+from minicomb.engine.record.record import Record
 from tests.support.world import KEY, KEY_ENV, last_run, name_of, read_files, write_files
 
 ROOT = Path(__file__).parents[2]

@@ -21,11 +21,11 @@ from typing import Protocol
 
 import pytest
 
-from minicomb.engine import history as real
-from minicomb.engine import trees
-from minicomb.engine.history import ViewSpec
-from minicomb.engine.home import History
-from minicomb.engine.trees import CommitId, digest_of, new_id
+from minicomb.engine.files import history as real
+from minicomb.engine.files import trees
+from minicomb.engine.files.history import ViewSpec
+from minicomb.engine.files.home import History
+from minicomb.engine.files.trees import CommitId, digest_of, new_id
 from minicomb.errors import FileProblem, TransientError, WorkspaceBusy
 from tests.support import model
 from tests.support.model import File, Link, Patterns, Pipe, Tree

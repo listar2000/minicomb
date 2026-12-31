@@ -15,8 +15,8 @@ from rich.text import Text
 
 from minicomb.cli.run_page import ENDED, bar, counts, head
 from minicomb.cli.text import ENDLESS, READABLE, clean, cost, cut, duration, flow, pad
-from minicomb.engine.events import RunState, Status
-from minicomb.engine.stages import Name, Stage
+from minicomb.engine.record.events import RunState, Status
+from minicomb.engine.record.stages import Name, Stage
 
 _WIDTHS = 22, 30
 """How wide a card is at least and at most, with its border."""

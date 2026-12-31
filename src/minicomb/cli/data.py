@@ -10,11 +10,11 @@ from typing import Any
 
 from minicomb.cli.output import Phase, kept_of
 from minicomb.cli.text import MARKS
-from minicomb.engine.events import ItemState, RunState
-from minicomb.engine.parts import Part, Parts
-from minicomb.engine.record import Record
-from minicomb.engine.shortfall import Shortfall
-from minicomb.engine.stages import Stage, Stages
+from minicomb.engine.record.events import ItemState, RunState
+from minicomb.engine.record.parts import Part, Parts
+from minicomb.engine.record.record import Record
+from minicomb.engine.record.shortfall import Shortfall
+from minicomb.engine.record.stages import Stage, Stages
 
 
 def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now: float) -> dict[str, Any]:

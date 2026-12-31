@@ -6,8 +6,8 @@ import pytest
 
 from minicomb import LLM, Agent, step
 from minicomb.cli import main
-from minicomb.engine.prices import price_of
-from minicomb.engine.record import Record
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.prices import price_of
 from minicomb.protocols import Completion, ReplyEvent, Usage
 from tests.support.fakes import FakeEndpoint, FakeHarness
 

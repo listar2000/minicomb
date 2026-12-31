@@ -28,7 +28,7 @@ from minicomb.cli.text import (
     stopped_by,
     whole,
 )
-from minicomb.engine.events import ItemState, Place, Plan, RunState, Spent, Status, total
+from minicomb.engine.record.events import ItemState, Place, Plan, RunState, Spent, Status, total
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")

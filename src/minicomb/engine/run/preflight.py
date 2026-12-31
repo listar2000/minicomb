@@ -16,8 +16,8 @@ from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
-from minicomb.engine.layers import try_machine
-from minicomb.engine.plugins import Plugins, services, spec_of
+from minicomb.engine.files.layers import try_machine
+from minicomb.engine.run.plugins import Plugins, services, spec_of
 from minicomb.errors import SettingsError
 from minicomb.protocols import SandboxProvider
 from minicomb.providers import ProviderSettings

@@ -24,21 +24,27 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from minicomb.engine import trees
-from minicomb.engine.history import KEPT_S, Reading, ViewSpec
-from minicomb.engine.store import Store
-from minicomb.engine.trees import CommitId, Committed, File, Names, new_id
+from minicomb.engine.files import trees
+from minicomb.engine.files.history import KEPT_S, Reading, ViewSpec
+from minicomb.engine.files.store import Store
+from minicomb.engine.files.trees import CommitId, Committed, File, Names, new_id
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.folders import content_of, files_and_links
 from minicomb.protocols import WORKSPACE, ExecResult, Sandbox, SandboxProvider, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
 
 if TYPE_CHECKING:
-    from minicomb.engine.home import Home
+    from minicomb.engine.files.home import Home
 
 MODULES = (
-    *("errors", "folders", "patterns", "engine/on_machine", "engine/relay", "engine/secrets", "engine/store"),
-    "engine/trees",
+    "errors",
+    "folders",
+    "patterns",
+    "engine/files/on_machine",
+    "engine/files/relay",
+    "engine/secrets",
+    "engine/files/store",
+    "engine/files/trees",
 )
 """What runs on the machine."""
 
@@ -78,7 +84,7 @@ cannot be installed, `_Machine.prepare` says so."""
 HELPER = f"""exec python3 -X utf8 -S -E -c '
 import sys
 sys.path.insert(0, "{PLACE}.helper")
-from minicomb.engine import on_machine
+from minicomb.engine.files import on_machine
 on_machine.main()'"""
 CHECK_PYTHON = "python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'"
 
@@ -620,10 +626,10 @@ class _Machine:
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
             raise _unfit("has no Python 3.9 or newer")
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "minicomb/engine").mkdir(parents=True)
+            (Path(folder) / "minicomb/engine/files").mkdir(parents=True)
             for module in MODULES:
-                shutil.copy(Path(__file__).parents[1] / f"{module}.py", f"{folder}/minicomb/{module}.py")
-            for package in ("minicomb", "minicomb/engine"):
+                shutil.copy(Path(__file__).parents[2] / f"{module}.py", f"{folder}/minicomb/{module}.py")
+            for package in ("minicomb", "minicomb/engine", "minicomb/engine/files"):
                 (Path(folder) / package / "__init__.py").touch()
             await self.sandbox.upload(Path(folder), f"{PLACE}.helper")
         return (await self.ask("prepare", views=views, is_saved=is_saved))["commits"]

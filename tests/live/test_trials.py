@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from minicomb import Agent, step
-from minicomb.engine.inputs import Entry
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.run.runner import run_pipeline
 from minicomb.harbor import Trials, solve
 from minicomb.settings import AgentSettings, ServiceSettings, Settings
 from tests.live.needs import GATEWAY, MODAL_KEYS, needs

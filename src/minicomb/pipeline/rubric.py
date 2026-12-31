@@ -11,8 +11,8 @@ from contextlib import suppress
 from pathlib import PurePosixPath
 from typing import Any
 
-from minicomb.engine.line import entries
-from minicomb.engine.shortfall import Shortfall
+from minicomb.engine.files.line import entries
+from minicomb.engine.record.shortfall import Shortfall
 from minicomb.errors import FileProblem, MinicombError
 from minicomb.patterns import Patterns, below, checked, covers
 from minicomb.pipeline.agent import LLM, Agent

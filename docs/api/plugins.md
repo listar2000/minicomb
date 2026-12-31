@@ -382,7 +382,7 @@ The sandbox to create. Give `image`, a registry reference, or `build`, a local f
 - `SandboxSpec.lifetime_s: float`: The provider stops the sandbox after this long, even if minicomb has died.
 - `SandboxSpec.saved: str | None`: What [`Sandbox.save`](plugins.md#sandboxsave) returned, to start with the folder that it saved. The provider may then keep the image, size and network of the sandbox that was saved. Raise [`SaveGone`](plugins.md#class-savegone) when there is no such save.
 - `SandboxSpec.kept: str | None`: The folder that [`Sandbox.save`](plugins.md#sandboxsave) will be called with. Only the machine of an item has one, on which all its agents work. So there, root has to be able to do all that root may do on a Linux machine, such as mount file systems and make networks and control groups. A sandbox with only `saved` is to read the save, maybe while the machine that made it still runs.
-- `SandboxSpec.privileged: bool`: Whether an agent in it is to have all rights on it, so that Docker works there. Only given to `SandboxProvider.check`.
+- `SandboxSpec.privileged: bool`: Whether an agent in it is to have all rights on it, so that Docker works there. Only given to `check(...)`, which built-in providers have, before a run starts.
 
 ## class SaveGone
 

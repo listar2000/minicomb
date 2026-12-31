@@ -6,7 +6,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NamedTuple
 
-from minicomb.engine.trees import CommitId
+from minicomb.engine.files.trees import CommitId
 
 
 class SavedReply(NamedTuple):

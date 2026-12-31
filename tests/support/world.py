@@ -37,12 +37,12 @@ from typing import Any
 import pytest
 
 from minicomb import step
-from minicomb.engine.events import Event, RunState
-from minicomb.engine.inputs import Entry
-from minicomb.engine.names import RECORDS, draw, find
-from minicomb.engine.record import Record
-from minicomb.engine.runner import How, resume, run_pipeline
-from minicomb.engine.step import Step
+from minicomb.engine.record.events import Event, RunState
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.names import RECORDS, draw, find
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.runner import How, resume, run_pipeline
+from minicomb.engine.run.step import Step
 from minicomb.protocols import CompletionRequest
 from minicomb.providers import ProviderSettings
 from minicomb.settings import (
@@ -225,7 +225,7 @@ class World:
         """Call `run_pipeline`, so that the items get these names, and the run the one that `out` ends with."""
         drawn = iter([self.out.name, *names])
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr("minicomb.engine.names.draw", lambda: next(drawn, None) or draw())
+            patch.setattr("minicomb.engine.record.names.draw", lambda: next(drawn, None) or draw())
             return await run_pipeline(pipeline, entries, self.records, settings or self.settings, **options)
 
     async def run_one(self, pipeline: Step, files: Files | None = None, **options: Any) -> Outcome:

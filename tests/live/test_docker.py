@@ -10,9 +10,9 @@ from uuid import uuid4
 
 import pytest
 
-from minicomb.engine.history import ViewSpec
-from minicomb.engine.layers import try_machine
-from minicomb.engine.trees import new_id
+from minicomb.engine.files.history import ViewSpec
+from minicomb.engine.files.layers import try_machine
+from minicomb.engine.files.trees import new_id
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.protocols import Sandbox, SandboxSpec

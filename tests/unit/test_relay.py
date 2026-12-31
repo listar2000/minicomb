@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from minicomb.engine.relay import Relay
+from minicomb.engine.files.relay import Relay
 from minicomb.protocols import Usage, usage_in
 
 KEY = "sk-fake-0123456789"

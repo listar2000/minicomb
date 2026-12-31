@@ -17,13 +17,13 @@ import time
 import pytest
 
 from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
-from minicomb.engine.call import current_call
-from minicomb.engine.context import save_reply, saved_call
-from minicomb.engine.inputs import Entry
-from minicomb.engine.kept import Kept
-from minicomb.engine.record import Record
-from minicomb.engine.runner import How, resume
-from minicomb.engine.store import Store, copy_file
+from minicomb.engine.files.store import Store, copy_file
+from minicomb.engine.record.inputs import Entry
+from minicomb.engine.record.kept import Kept
+from minicomb.engine.record.record import Record
+from minicomb.engine.run.call import current_call
+from minicomb.engine.run.context import save_reply, saved_call
+from minicomb.engine.run.runner import How, resume
 from minicomb.harbor import solve
 from tests.support.world import KEY, World, score, write_files
 
@@ -385,7 +385,7 @@ def test_a_content_that_another_process_keeps_meanwhile_is_not_replaced(tmp_path
         copy_file(source, to)
         store.place(first).write_text("the other one")
 
-    monkeypatch.setattr("minicomb.engine.store.copy_file", copy)
+    monkeypatch.setattr("minicomb.engine.files.store.copy_file", copy)
     (tmp_path / "a").write_text("1")
     (tmp_path / "b").hardlink_to(tmp_path / "a")
     store.keep(tmp_path / "a", first)

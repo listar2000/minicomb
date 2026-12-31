@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 import pytest
 
 from minicomb import LLM, Agent, step
-from minicomb.engine.codec import decode, encode
+from minicomb.engine.run.codec import decode, encode
 from tests.support.world import KEY
 
 

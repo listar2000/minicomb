@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from minicomb.engine.kept import Kept, Machine
+from minicomb.engine.record.kept import Kept, Machine
 
 type Status = Literal["waiting", "running", "paused", "done", "rejected", "failed"]
 

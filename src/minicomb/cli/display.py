@@ -28,9 +28,9 @@ from minicomb.cli.run_page import (
     starts_a_sandbox,
 )
 from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, in_short, pad, reason_of
-from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.parts import Parts
-from minicomb.engine.stages import Stages
+from minicomb.engine.record.events import Event, ItemState, RunState, fold
+from minicomb.engine.record.parts import Parts
+from minicomb.engine.record.stages import Stages
 
 
 def display(

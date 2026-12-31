@@ -41,9 +41,9 @@ The exit code is 0 when every item is done, 1 when one is not or you stopped the
 
 ### Trying a pipeline
 
-`--dry` finds mistakes in the settings and the items. Then run a single item, with a cheap model for each agent, such as `--set agent.writer.model=vercel:anthropic/claude-haiku-5.5`.
+`--dry` finds mistakes in the items and [the settings](settings.md#what-is-checked-before-a-run-starts), for the price of a short question at most to each model. Then run a single item with cheap models, as with `--set agent.writer.model=vercel:anthropic/claude-haiku-5.5` and `--set llm.editor.model=…`.
 
-`minicomb show` has what the models cost, for the run, each item and each attempt. What Modal or Sail charges for the sandboxes is not in it.
+`minicomb show` has [what the models cost](#the-page-of-a-run) for the run and each item, and `minicomb show ITEM` for each attempt. What Modal or Sail charges for the sandboxes is not in it.
 
 ### The input file
 
@@ -310,11 +310,11 @@ editor   claude-haiku-5.5   0:28
 
 | Command | What it prints |
 | --- | --- |
-| `show`, or `show` with a run | [A run](../../src/minicomb/engine/events.py) with its `items` and [`stages`](../../src/minicomb/engine/stages.py). `run` is its name. `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
-| `show ITEM` | [An item](../../src/minicomb/engine/events.py), with its `history` of [rows](../../src/minicomb/engine/parts.py), the `versions` of its files, and what was `spent_by` each agent or service. `input` is what it started from, with the paths that you gave. `folders` has the paths in the record, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
+| `show`, or `show` with a run | [A run](../../src/minicomb/engine/record/events.py) with its `items` and [`stages`](../../src/minicomb/engine/record/stages.py). `run` is its name. `phase` is `live`, `ended`, or `died` if its process did. `started_at` is when its first item began. `counts` has the number of items by status, and `sandboxes_left` names those that no run could stop. A stage also has `median_seconds`, `attempts`, and `sent_back_by` with how often each check did that. |
+| `show ITEM` | [An item](../../src/minicomb/engine/record/events.py), with its `history` of [rows](../../src/minicomb/engine/record/parts.py), the `versions` of its files, and what was `spent_by` each agent or service. `input` is what it started from, with the paths that you gave. `folders` has the paths in the record, `returned` what the pipeline gave back, and `put_back` the files that a step changed outside its `writes`. |
 | `show ITEM ATTEMPT` | A row, with what each agent `did` in its `replies`, the `results` of the checks, and the paths that are `kept`. |
 
-A cost comes with `some_cost_unknown`, which says that it may be higher, and `some_cost_estimated`. `seconds` counts all runs of the record. A [problem](../../src/minicomb/engine/shortfall.py) says `why`, and for a rubric also the `criterion` and its `points`. This prints each rejected item with the criteria that lack points:
+A cost comes with `some_cost_unknown`, which says that it may be higher, and `some_cost_estimated`. `seconds` counts all runs of the record. A [problem](../../src/minicomb/engine/record/shortfall.py) says `why`, and for a rubric also the `criterion` and its `points`. This prints each rejected item with the criteria that lack points:
 
 ```sh
 minicomb show --json | jq -r '.items[] | select(.status == "rejected") | [.id, .problems[].criterion] | @tsv'

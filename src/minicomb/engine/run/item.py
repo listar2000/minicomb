@@ -16,17 +16,17 @@ from math import inf
 from pathlib import Path
 from typing import Any
 
-from minicomb.engine.call import Call, Life, Run
-from minicomb.engine.codec import versions_in
-from minicomb.engine.context import on_made, repeating, saved_command
-from minicomb.engine.events import Status
-from minicomb.engine.history import KEPT_S
-from minicomb.engine.home import History
-from minicomb.engine.kept import Machine, worth
-from minicomb.engine.line import commit_of, main_workspace
-from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
-from minicomb.engine.step import Step, needs_of
-from minicomb.engine.trees import committed, kinds_of, new_id
+from minicomb.engine.files.history import KEPT_S
+from minicomb.engine.files.home import History
+from minicomb.engine.files.line import commit_of, main_workspace
+from minicomb.engine.files.trees import committed, kinds_of, new_id
+from minicomb.engine.record.events import Status
+from minicomb.engine.record.kept import Machine, worth
+from minicomb.engine.record.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
+from minicomb.engine.run.call import Call, Life, Run
+from minicomb.engine.run.codec import versions_in
+from minicomb.engine.run.context import on_made, repeating, saved_command
+from minicomb.engine.run.step import Step, needs_of
 from minicomb.errors import Reject, TransientError, told_by
 from minicomb.folders import copy_folder, new_folder, scratch
 from minicomb.settings import DEFAULT, load_plugin
@@ -306,7 +306,7 @@ def _end_after(error: BaseException) -> _End:
 
 # `inspect` shows where Python's own library is. With Homebrew's Python, `sysconfig` names another path to it.
 _LIBRARIES = (
-    str(Path(__file__).parents[1]),
+    str(Path(__file__).parents[2]),
     str(Path(inspect.__file__).parent),
     *(sysconfig.get_path(name) for name in ("purelib", "platlib")),
 )
