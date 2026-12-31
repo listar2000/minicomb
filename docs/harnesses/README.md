@@ -61,6 +61,6 @@ The harness calls the model from the sandbox, so the agent could read the provid
 
 ## A sandbox without a network
 
-An agent whose sandbox has `network = false` still reaches its model over HTTPS, and nothing else. That works with [`modal`](../sandboxes/modal.md) and [`sail`](../sandboxes/sail.md). With [`docker`](../sandboxes/docker.md) it does not.
+An agent whose sandbox has `network = false` still reaches its model. That works with [`modal`](../sandboxes/modal.md) and [`sail`](../sandboxes/sail.md), where all agents of an item share one machine. So it also reaches the providers of the other agents in the settings, except those that only Harbor has, and their pages say what else is open. With [`docker`](../sandboxes/docker.md) it does not.
 
 The model's provider has to be reachable from the sandbox. A service [at `localhost`](../providers/proxy.md#at-localhost) on your own machine is not.
