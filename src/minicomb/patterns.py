@@ -1,4 +1,4 @@
-"""Which files a call sees and writes, as patterns. docs/dev/history.md has the rules for them, from P1 to P6.
+"""Which files a call sees and writes, as patterns. contributing/history.md has the rules for them, from P1 to P6.
 
 It also runs on the machine that holds the files. So it imports nothing of minicomb, and works with Python 3.9.
 """

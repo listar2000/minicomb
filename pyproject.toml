@@ -69,13 +69,13 @@ missing-type-argument = "error"
 possibly-unresolved-reference = "error"
 deprecated = "ignore"  # It also refuses `-> Iterator[X]` for a context manager, which is how we write them.
 
-# scripts/release.sh collects the notes of a version. docs/releases/next/README.md says how to write one.
+# scripts/release.sh collects the notes of a version. releases/next/README.md says how to write one.
 [tool.towncrier]
-directory = "docs/releases/next"
-filename = "docs/releases/v{version}.md"
+directory = "releases/next"
+filename = "releases/v{version}.md"
 single_file = false
 title_format = false
-template = "docs/releases/template.md.jinja"
+template = "releases/template.md.jinja"
 
 [tool.towncrier.fragment]
 breaks.name = "What works differently"

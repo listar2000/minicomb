@@ -1,4 +1,4 @@
-"""The settings: what each name in a pipeline means. See docs/settings.md."""
+"""The settings: what each name in a pipeline means. See docs/run/settings.md."""
 
 from __future__ import annotations
 

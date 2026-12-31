@@ -131,7 +131,7 @@ async def test_a_machine_that_does_not_stop_keeps_no_other_item_waiting(world, m
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):
     monkeypatch.delattr(FakeSandboxProvider, "forget")
     given = Entry(folder=world.folder)  # After another test, `two_pages` wants one.
-    with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/sandboxes/custom\.md"):
+    with pytest.raises(SettingsError, match=r"FakeSandboxProvider has no `forget`; docs/setup/sandboxes/custom\.md"):
         await check_run(two_pages, [given], world.records, world.settings)
 
 

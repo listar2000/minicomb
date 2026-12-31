@@ -1,4 +1,4 @@
-"""The command line. See docs/cli.md."""
+"""The command line. See docs/run/cli.md."""
 
 from minicomb.cli.commands import entry, main
 

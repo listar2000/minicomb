@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hold a pull request to docs/dev/testing.md: `BODY="$(cat description.md)" scripts/check_tests.py origin/main`."""
+"""Hold a pull request to contributing/testing.md: `BODY="$(cat description.md)" scripts/check_tests.py origin/main`."""
 
 import os
 import re

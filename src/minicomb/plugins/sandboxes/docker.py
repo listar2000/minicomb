@@ -437,7 +437,7 @@ class DockerMachine(DockerSandbox):
 def _refused(error: MinicombError) -> SettingsError:
     return SettingsError(
         f"{error}\nThe container of an item needs Linux 6.8 or newer, and rights that this Docker may not give; "
-        "docs/sandboxes/docker.md says which"
+        "docs/setup/sandboxes/docker.md says which"
     )
 
 

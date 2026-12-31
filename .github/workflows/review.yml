@@ -1,7 +1,7 @@
 name: Review
 
 # Passes when the newest review of a pull request is about its latest commit and found nothing blocking. The reviewer
-# posts it with GitHub's reviews, and only its first line is read here. docs/dev/review.md says who reviews, and how.
+# posts it with GitHub's reviews, and only its first line is read here. contributing/review.md says who reviews, and how.
 #
 # It guards against mistakes, not against intent. All agents use the maintainer's account, so it cannot tell the reviewer
 # from the author. And like all of CI, it runs in the version that the pull request brings.

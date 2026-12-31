@@ -1,4 +1,4 @@
-"""What patterns mean, by the rules P1 to P6 of docs/dev/history.md."""
+"""What patterns mean, by the rules P1 to P6 of contributing/history.md."""
 
 import itertools
 import random

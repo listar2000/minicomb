@@ -1,4 +1,4 @@
-"""The rules of docs/dev/history.md as tests, for any implementation of a history.
+"""The rules of contributing/history.md as tests, for any implementation of a history.
 
 A module with a fixture `maker` imports them all, and so has them for its implementation. Most are rows of a table. A
 row says what comes out in plain words, so it checks the model of the rules as well.

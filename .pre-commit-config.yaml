@@ -1,5 +1,5 @@
 # What a commit has to pass. CI runs the same. The tools come from uv.lock, so everyone has the same versions.
-# To add a rule, see docs/dev/style.md.
+# To add a rule, see contributing/style.md.
 repos:
   - repo: local
     hooks:
@@ -42,5 +42,5 @@ repos:
           | [."`]turns?\b | \bturns?\ ?[:=]
         language: pygrep
         types: [text]
-        files: ^(README\.md|AGENTS\.md|docs/|src/)
-        exclude: ^docs/(glossary\.md$|releases/)
+        files: ^(README\.md|AGENTS\.md|contributing/|docs/|src/)
+        exclude: ^docs/glossary\.md$

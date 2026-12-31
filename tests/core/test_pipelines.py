@@ -92,7 +92,7 @@ async def test_a_check_renders_pages_in_a_sandbox_and_keeps_them_for_the_pipelin
 
 
 async def test_the_first_pipeline_of_the_guide_works(world, monkeypatch):
-    guide = (Path(__file__).parents[2] / "docs/pipelines.md").read_text()
+    guide = (Path(__file__).parents[2] / "docs/write/pipelines.md").read_text()
     file = world.folder / "guide_example.py"
     file.write_text(re.search(r"```python\n(.+?)```", guide, re.DOTALL)[1])
     spec = importlib.util.spec_from_file_location(file.stem, file)

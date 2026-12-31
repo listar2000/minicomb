@@ -2,7 +2,7 @@
 
 A line is a row of commits of one item, and its end is what the workspace shows. A step, a loop, a check and a command
 each work on a line of their own, a branch, and what they did lands on the line that they came from. The rules that the
-numbers name are in docs/dev/history.md.
+numbers name are in contributing/history.md.
 
 What a pipeline's code changes is collected (C10): the line knows at once which files it then has, or that it cannot be
 done, and the commit is made when somebody needs it. So a hundred writes are one commit.
