@@ -38,7 +38,7 @@ It looks for:
 - a wrong result, also when something fails, is cancelled, or happens twice;
 - a key, the name of a private project or company, a sandbox left running, a path that escapes a workspace;
 - a broken [boundary](architecture.md#boundaries), code that could be deleted, and anything that nobody needs yet;
-- tests that [testing](testing.md) advises against, and a test that changed although the behaviour was not meant to;
+- tests that [testing](testing.md) advises against, and a changed test that lets through what it caught before, unless that is meant;
 - docs that don't match the behaviour, or don't use the glossary's words.
 
 A finding names the file and line, says what goes wrong and when, and suggests a fix if there is a clear one. It is one of two kinds:
@@ -78,7 +78,7 @@ Auto-merge stays on when you push. So turn it off with `gh pr merge N --disable-
 
 The file has the commit message. Leave links and comments that only concern the author's tools out of it.
 
-Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge. If it fails, repair that first.
+Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge. If `main` is broken, repair or revert that first.
 
 ## A change in many parts
 

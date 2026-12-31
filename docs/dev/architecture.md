@@ -55,4 +55,4 @@ These keep the parts replaceable. The reviewer checks them.
 
 ## Where new code goes
 
-What a pipeline can do in a few lines of Python stays in the pipeline. What is about one service goes into its plug-in, under `options`. The rest goes into the module whose job it is.
+What a pipeline can do in a few lines of Python stays in the pipeline. Of the rest, what is about one service goes into its plug-in, under `options`, and what makes several pipelines simpler goes into the module whose job it is.
