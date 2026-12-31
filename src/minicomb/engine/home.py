@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol
 
 from minicomb.engine import trees
+from minicomb.engine.delivery import delivery
 from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, Views, ViewSpec, Write
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store, copy_file
@@ -273,10 +274,22 @@ class History:
         """Put the files of `folder` that `patterns` cover into the empty local folder `to`. What this computer has
         already does not travel again. A link that leads out of `folder` is left out, because Python would follow it on
         this computer."""
+        await self._fetch(lambda: {f.name: f for f in trees.fetched(self._store.tree(at), patterns, folder)}, to)
 
+    async def deliver(self, at: CommitId, patterns: Patterns, to: Path) -> None:
+        """Put what `patterns` deliver into the empty local folder `to`, as `delivery` says. No link leads out of it.
+        Raise `FileProblem` when a new name or link has a key in it."""
+
+        def chosen() -> Tree:
+            files = delivery(self._store.tree(at), patterns)
+            self._check([*files, *(file.link for file in files.values() if file.link)])
+            return files
+
+        await self._fetch(chosen, to)
+
+    async def _fetch(self, choose: Callable[[], Tree], to: Path) -> None:
         async def fetch() -> None:
-            tree = await in_thread(self._store.tree, at)
-            files = {file.name: file for file in await in_thread(trees.fetched, tree, patterns, folder)}
+            files = await in_thread(choose)
             await self._bring(files.values())
             await in_thread(partial(self._home.lay_out, files, to, is_read_only=False))
 

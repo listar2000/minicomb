@@ -58,6 +58,29 @@ def names_in(patterns: Patterns) -> tuple[str, ...]:
     return tuple(pattern.rstrip("/") for pattern in _positive(patterns or ()) if "*" not in pattern)
 
 
+def folder_alone(patterns: Patterns, name: str) -> str:
+    """The innermost folder around `name` that a pattern such as `*/` or `tasks/*/` matches. Each of these folders
+    stands alone. Empty if there is none."""
+    each = tuple(p.rstrip("/") for p in _positive(patterns) if "*" in p and p.endswith("/"))
+    while each and (name := name.rpartition("/")[0]):
+        if covers(each, name):
+            return name
+    return ""
+
+
+def excluded(patterns: Patterns, name: str, *, but_for: str = "") -> bool:
+    """Whether a pattern with `!` leaves this file out, without those that leave out the whole folder `but_for`."""
+
+    def leaves_out(pattern: str, name: str) -> bool:
+        return bool(_compiled((pattern,))[1].fullmatch(name))
+
+    def is_for_all_of(pattern: str, folder: str) -> bool:
+        return ("*" not in pattern or pattern.endswith(("/", _ANY))) and leaves_out(pattern, f"{folder}/")
+
+    refusing = [pattern for pattern in patterns or () if pattern.startswith("!")]
+    return any(leaves_out(some, name) and not (but_for and is_for_all_of(some, but_for)) for some in refusing)
+
+
 def overlap(one: Patterns, other: Patterns) -> bool:
     """Whether there could be a file that both cover."""
     if one == () or other == ():

@@ -28,10 +28,9 @@ from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
-from minicomb.engine.trees import File, committed, digest_of, file_at, kinds_of, new_id
-from minicomb.errors import FileProblem, MinicombError, Reject, told_by
+from minicomb.engine.trees import File, committed, digest_of, kinds_of, new_id
+from minicomb.errors import MinicombError, Reject, told_by
 from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
-from minicomb.patterns import Patterns
 from minicomb.protocols import SandboxProvider
 from minicomb.settings import DEFAULT, load_plugin
 from minicomb.waiting import in_thread, to_the_end
@@ -262,21 +261,21 @@ class _Item:
 
     async def _bring_home(self, life: Life, history: History, end: _End) -> _End:
         """Bring the files of the item here, and give its value as a person reads it."""
-        try:
-            if end.status == "done":
-                assert life.workspace
+        if end.status == "done":
+            output = await in_thread(self._item.new_folder, OUTPUT)
+            try:
                 names = {id(version): await version.files() for version in versions_in(end.value)}
-                results = await in_thread(self._item.new_folder, OUTPUT)
-                await _fetch(history, life.workspace.version, self._pipeline.writes, results)
-                await _replace_links(history, _version(life.left), results)
+                await history.deliver(commit_of(_version(life.left)), self._pipeline.writes, output)
                 return replace(end, value=readable(end.value, lambda version: names[id(version)]))
+            except Exception as error:
+                end = _end_after(error)
+                await in_thread(shutil.rmtree, output, ignore_errors=True)  # The disk may be full.
+        try:
             if life.left:
-                await _fetch(history, _version(life.left), None, await in_thread(self._item.new_folder, WORKSPACE))
+                await _fetch(history, _version(life.left), await in_thread(self._item.new_folder, WORKSPACE))
             if isinstance(end.error, Reject) and (attempt := end.error.version):
-                await _fetch(history, attempt, None, await in_thread(self._item.new_folder, LAST_ATTEMPT))
+                await _fetch(history, attempt, await in_thread(self._item.new_folder, LAST_ATTEMPT))
         except Exception as error:
-            if end.status == "done":
-                return _end_after(error)
             return replace(end, reason=f"{end.reason}\nIts files could not be brought here: {told_by(error)}")
         return end
 
@@ -298,32 +297,11 @@ def _version(files: Workspace | Version | None) -> Version:
     return files.version if isinstance(files, Workspace) else files
 
 
-async def _fetch(history: History, version: Version, patterns: Patterns, to: Path) -> None:
+async def _fetch(history: History, version: Version, to: Path) -> None:
     if isinstance(version.source, KeptFolder):
         await in_thread(copy_folder, version.source.path / version.folder, to)
     else:
-        await history.fetch(commit_of(version), patterns, to, version.folder)
-
-
-async def _replace_links(history: History, end: Version, results: Path) -> None:
-    """Put a file in the place of each link to a file of the pipeline's step that is not among the `results`. A link to
-    anything else that is not there is left out."""
-
-    def take_out() -> list[str]:
-        names = [name for name in files_and_links(results) if not (results / name).exists()]
-        for name in names:
-            (results / name).unlink()
-        return names
-
-    if names := await in_thread(take_out):
-        commit = commit_of(end)
-        tree = {file.name: file for file in await history.files(commit)}
-        for name in names:
-            with suppress(FileProblem):
-                file = file_at(tree, name)
-                await in_thread((results / name).write_bytes, await history.read(commit, file.name))
-                if file.executable:
-                    (results / name).chmod(0o755)
+        await history.fetch(commit_of(version), None, to, version.folder)
 
 
 def _end_after(error: BaseException) -> _End:
