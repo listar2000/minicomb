@@ -312,6 +312,8 @@ def _asked(question: Question) -> dict[str, Any]:
 def _answer(told: Any, question: Question) -> Answer | None:
     """The answer, or None when there is none or the model refused. The levels of a score come by their number."""
     match told:
+        case {"error": failure} if failure:
+            return None
         case {"type": "noul", "noul": value}:
             return Answer("yes", value)
         case {"type": "choice", "choice": value}:

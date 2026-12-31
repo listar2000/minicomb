@@ -61,7 +61,8 @@ def test_the_readme_of_an_example_follows_the_template(name):
     page = EXAMPLES / name / "README.md"
     assert headings(page) == headings(EXAMPLES / "TEMPLATE.md")
     settings = load_settings(EXAMPLES / name / "minicomb.toml")
-    models = {role.model for role in (*settings.agents.values(), *settings.llms.values())}
+    roles = (*settings.agents.values(), *settings.llms.values(), *settings.deciders.values())
+    models = {role.model for role in roles}
     assert [model for model in sorted(models) if f"`{model}`" not in page.read_text()] == []
 
 

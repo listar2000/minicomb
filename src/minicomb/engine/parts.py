@@ -226,10 +226,10 @@ class Parts:
                 reply.did.append(Did("decision", data["text"], event.at))
                 for each in (part, reply) if part.is_reply else (reply,):
                     each.started_at, each.ended_at = min(each.started_at, start), event.at
-                if data["error"]:
-                    reply.error = data["error"]
+                if error := data.get("error"):
+                    reply.error = error
                     if part.is_reply:
-                        part.outcome, part.error = "failed", data["error"]
+                        part.outcome, part.error = "failed", error
             case "text" | "tool" | "retry_started" if reply:
                 _add(reply, event)
             case "committed" if reply:
