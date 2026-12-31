@@ -62,14 +62,13 @@ async def kill_all(sandbox: FakeSandbox) -> None:
 @pytest.mark.parametrize(
     "end",
     [
-        FakeSandbox.restart,
         FakeSandbox.stop,
         lambda sandbox: sandbox.exec("sleep 60", timeout_s=0.1),
         cancel,
         cancel_at_once,
         kill_all,
     ],
-    ids=["restart", "stop", "timeout", "cancel", "cancel at once", "kill"],
+    ids=["stop", "timeout", "cancel", "cancel at once", "kill"],
 )
 async def test_the_end_of_a_sandbox_ends_all_that_it_left_behind_and_nothing_else(end, tmp_path, outside):
     sandboxes, locks = [], []

@@ -9,8 +9,6 @@ import os
 import pytest
 import pytest_asyncio
 
-from minicomb.engine.copies import Copies
-from minicomb.engine.layers import Layers
 from minicomb.protocols import SandboxSpec
 from minicomb.settings import load_plugin
 from tests.support.history_rules import *  # noqa: F403
@@ -26,14 +24,8 @@ pytestmark = [pytest.mark.live, pytest.mark.timeout(300), pytest.mark.asyncio(lo
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def maker(use):
-    provider = load_plugin("sandbox", use, {})
-    machines = Machines(
-        Layers if provider.mounts else Copies,
-        provider,
-        SandboxSpec(image="python:3.12-slim", lifetime_s=SECONDS + 1200),
-        own_system=True,
-        crash="pkill -9 -f /mc.helper" if provider.mounts else None,
-    )
+    spec = SandboxSpec(image="python:3.12-slim", lifetime_s=SECONDS + 1200)
+    machines = Machines(load_plugin("sandbox", use, {}), spec)
     yield machines
     await machines.stop_all()
 

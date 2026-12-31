@@ -97,7 +97,7 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         versions = json.loads(capsys.readouterr().out)["versions"]
         assert [version["by"] for version in versions] == ["input", "command", "reply", "reply"]
         here = [file.read_bytes() for file in (record.history(id) / "data").iterdir()]
-        assert (b"Rain.\n" in here) != provider.mounts, "with a machine for each item, `fetch` has to ask its save"
+        assert b"Rain.\n" not in here, "`fetch` has to ask the save"
         pages = []
         for version in versions:
             started, to = time.monotonic(), Path(f"{id}-{version['id'][:7]}")

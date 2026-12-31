@@ -1,6 +1,6 @@
 # The history of an item
 
-How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or one of the two kinds of views.
+How the files of an item work underneath: what a commit is, what a call sees, and what is kept of what it writes. Read it before you touch `workspace.py`, `engine/line.py`, `engine/home.py` or `engine/layers.py`.
 
 An item is one folder with a history. Every call works in a private view of that folder, and what it did becomes a commit. Nothing that failed ever reaches the folder, so nothing has to be cleaned up.
 
@@ -15,7 +15,7 @@ Each rule has a number. The tests name the rules that they hold, so if you chang
 - **Land**: put what a line changed on top of the line around it.
 - **View**: a commit as one agent or command finds it, at `/workspace`, where it can change everything.
 - **Evidence**: what a check writes for the agent to read.
-- **Machine**: the sandbox that holds an item's history and all its views, if the sandbox provider can do that.
+- **Machine**: the sandbox that holds an item's history and all its views.
 - **Save**: a copy of the history that the sandbox provider keeps, from which a new machine can start.
 
 A pipeline's author meets only the workspace, `sees`, `writes`, and versions. The other words are for us.
@@ -117,7 +117,7 @@ The view of an agent has a name, and a memo: the replies of its session, each wi
 
 ## What the interface never assumes
 
-These keep other places for views possible. Only two are built: one machine for an item, and a sandbox for each view.
+These keep other places for views possible. Only one is built: one machine for an item.
 
 - **N1.** Two views may be on different machines.
 - **N2.** A file is never close by: every call on the workspace is awaited, and nobody gets a path on a machine.
@@ -126,7 +126,7 @@ These keep other places for views possible. Only two are built: one machine for 
 
 ## Before you change the store
 
-These hold for `store.py`, `home.py`, `line.py`, `copies.py`, `layers.py` and `on_machine.py`. A mistake in one of them costs or mixes files, and random tests seldom find it, so read your change once for each.
+These hold for `store.py`, `home.py`, `line.py`, `layers.py` and `on_machine.py`. A mistake in one of them costs or mixes files, and random tests seldom find it, so read your change once for each.
 
 - **Nothing that can still be written shares its file with a kept content.** That includes a loop device in a privileged view, a file that somebody gave to `copy`, and on a Mac another name for the same file.
 - **A content is found by its hash alone.** So two contents that a view shows differently need different hashes, like a link and a file with the same text.

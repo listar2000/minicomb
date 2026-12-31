@@ -1,6 +1,6 @@
 """Bringing back the files of a version of an item, also when the machine that held them is gone.
 
-A history that lies in the record is only copied from. Otherwise a machine starts from the item's last save, only for
+What the record has itself is only copied from there. Otherwise a machine starts from the item's last save, only for
 this. Nothing is written to the record, because a run may be using it.
 """
 
@@ -9,11 +9,8 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from functools import partial
 from pathlib import Path
 
-from minicomb.engine import item
-from minicomb.engine.copies import Copies
 from minicomb.engine.home import History
 from minicomb.engine.kept import Save
 from minicomb.engine.plugins import spec_of
@@ -88,12 +85,12 @@ async def _try(record: Record, id: str, save: Save | None, commit: CommitId, to:
     def lose(_: str) -> None:
         raise TransientError("the machine ended")
 
+    # Without a save, nobody asks the provider for anything.
     provider = load_plugin("sandbox", save.machine.use, save.machine.options) if save else None
-    make = item.history_for(provider) if provider else partial(History, Copies)
     # A provider that keeps the size and the image of what was saved does not look at these. The image is the one that
     # most runs have, so Docker need not fetch it.
     spec = spec_of(SandboxSettings(cpus=1, memory_mb=1024, lifetime_s=LIFETIME_S))
-    history = make(
+    history = History(
         folder=record.history(id),
         provider=provider,
         spec=lambda: spec,

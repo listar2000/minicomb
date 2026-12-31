@@ -8,7 +8,6 @@ from unittest.mock import Mock
 import pytest
 
 from minicomb.engine import line
-from minicomb.engine.copies import Copies
 from minicomb.engine.trees import new_id
 from minicomb.errors import FileProblem, MinicombError, TransientError, WorkspaceBusy
 from minicomb.protocols import SandboxSpec
@@ -32,7 +31,7 @@ async def start(world, tmp_path):
             return ran
 
     async def start(files):
-        maker = Machines(Copies, FakeSandboxProvider(), SandboxSpec(), own_system=False)
+        maker = Machines(FakeSandboxProvider(), SandboxSpec())
         history = await maker.make(tmp_path / f"record-{len(histories)}")
         histories.append(history)
         given = tmp_path / f"files-{len(histories)}"

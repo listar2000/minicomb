@@ -347,6 +347,9 @@ async def test_a_command_that_is_cut_off_ends_the_others_of_its_reply(shared, tm
     await view.do("echo 1 > a")
     other = asyncio.create_task(view.view.exec("echo 2 > b; sleep 60"))
     await view.do("until [ -s b ]; do sleep 0.05; done")
+    assert (await view.view.exec("exit 124", timeout_s=60)).exit_code == 124
+    await view.do("sleep 0.5")
+    assert not other.done(), "a command that ends with 124 by itself was not cut off"
     slow = view.view.exec("echo 3 > c; sleep 60", timeout_s=1 if way == "too long" else None)
     if way == "too long":
         assert (await slow).exit_code == 124
@@ -927,8 +930,6 @@ async def test_work_goes_on_while_the_commits_go_over_to_a_machine(maker, tmp_pa
 
 async def test_a_commit_is_there_as_a_whole_or_not_at_all(maker, tmp_path):
     """F1 and F6: what works for the history is killed in the middle, and it goes on by itself."""
-    if maker.crash is None:
-        pytest.skip("nothing works for this history outside this process")
     item = Item(await maker.make(tmp_path / "record"))
     at = await item.begin(tree({f"d/{number}": "x" * 1000 for number in range(300)}))
     view = await item.open(at, writes=None)
@@ -1009,8 +1010,6 @@ async def test_a_machine_that_is_lost_at_once_takes_nothing_with_it(maker, tmp_p
 
 async def test_every_commit_gets_into_a_save(maker, tmp_path):
     """F2: also one that was made while another save was running."""
-    if not maker.keeps:
-        pytest.skip("the history ends with its machine, because its provider cannot save")
     item = Item(await maker.make(tmp_path / "record"))
     view = await item.open(await item.begin(tree({"a": "1"})), writes=None)
     await view.do("echo 1 > b")
@@ -1026,17 +1025,11 @@ async def test_every_commit_gets_into_a_save(maker, tmp_path):
     await item.history.close()
 
 
-# A system of its own. These run only where a sandbox is a real one.
-
-
-def needs_a_system(maker: Maker) -> None:
-    if not maker.own_system:
-        pytest.skip("a view of this history has no system of its own")
+# A system of its own.
 
 
 async def test_two_views_share_no_part_of_their_systems(maker, shared, tmp_path):
     """S4."""
-    needs_a_system(maker)
     at = await commit_of(shared, {"a": "1"}, tmp_path)
     one, two = await shared.open(at, writes=None, env={"MINE": "one"}), await shared.open(at, writes=None)
     serve = "python3 -m http.server 8123 > /dev/null 2>&1 & sleep 1"
@@ -1053,7 +1046,6 @@ async def test_two_views_share_no_part_of_their_systems(maker, shared, tmp_path)
 
 async def test_a_view_keeps_its_system_until_it_is_closed(maker, shared, tmp_path):
     """S5 and W8, and nothing of it is in a commit or in the next view."""
-    needs_a_system(maker)
     view = await shared.open(await commit_of(shared, {"a": "1"}, tmp_path), writes=None)
     places = "/tmp/of-one /usr/local/bin/of-one /memory/of-one"
     await view.do(f"mkdir -p /memory; touch {places}; echo 2 > a")
@@ -1069,7 +1061,6 @@ async def test_a_view_keeps_its_system_until_it_is_closed(maker, shared, tmp_pat
 
 async def test_work_leaves_nothing_behind_that_a_view_sees(maker, shared, tmp_path):
     """S10: of all that came to the machine outside of the workspace, the next view sees no more than the first one."""
-    needs_a_system(maker)
     at = await commit_of(shared, {"a": "1"}, tmp_path)
     await (await shared.open(at)).close()  # The machine is ready now.
     since = (await maker.outside(shared.history, "sleep 1; date +%s")).strip()
@@ -1097,7 +1088,6 @@ async def test_work_leaves_nothing_behind_that_a_view_sees(maker, shared, tmp_pa
 
 async def test_the_commands_of_one_reply_meet(maker, shared, tmp_path):
     """S7."""
-    needs_a_system(maker)
     view = await shared.open(await commit_of(shared, {"a": "1"}, tmp_path), writes=None)
     slow = asyncio.create_task(view.do("echo $$ > /tmp/number; sleep 60; echo late"))
     await asyncio.sleep(1)
@@ -1110,7 +1100,6 @@ async def test_the_commands_of_one_reply_meet(maker, shared, tmp_path):
 
 async def test_sockets_and_devices_never_get_into_a_commit(maker, shared, tmp_path):
     """W5. An overlay marks a removed file with a device of the numbers 0 and 0, so one could be taken for the other."""
-    needs_a_system(maker)
     view = await shared.open(await commit_of(shared, {"a": "1", "b": "2"}, tmp_path), writes=("b", "n", "s"))
     socket = "import socket; socket.socket(socket.AF_UNIX).bind('s')"
     await view.do(f'python3 -c "{socket}"; rm b; for n in b n; do mknod $n c 0 0 || mknod $n c 1 3; done')

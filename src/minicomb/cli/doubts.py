@@ -81,20 +81,16 @@ async def doubts_about_models(settings: Settings) -> list[str]:
 
 
 def doubts_about_saves(settings: Settings, items: Mapping[str, ItemState]) -> list[str]:
-    """What an item loses when its machine ends, if the sandbox provider cannot save it, and what is lost already,
-    because the save of one of the `items` that are about to go on has expired."""
-    found = []
-    use, provider = settings.sandbox(DEFAULT).use, Plugins(settings).get("sandbox", DEFAULT)
-    if provider.mounts and not provider.saves:
-        found.append(f"{use} cannot save a sandbox, so when that of an item is lost, all its work is made again")
+    """What is lost because the save of one of the `items` that are about to go on has expired."""
     expired = {id: item.kept.expired(time.time()) for id, item in items.items()}
-    if gone := [id for id, calls in expired.items() if calls]:
-        whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
-        found.append(
-            f"{use} kept the files of {whose} for {KEPT_S // 86400} days, and that is over; so up to "
-            f"{sum(expired.values())} finished calls and replies are made again, and paid for again"
-        )
-    return found
+    gone = [id for id, calls in expired.items() if calls]
+    if not gone:
+        return []
+    whose = f"{', '.join(gone[:5])}{f' and {len(gone) - 5} more' if gone[5:] else ''}"
+    return [
+        f"{settings.sandbox(DEFAULT).use} kept the files of {whose} for {KEPT_S // 86400} days, and that is over; so "
+        f"up to {sum(expired.values())} finished calls and replies are made again, and paid for again"
+    ]
 
 
 def _names_in(source: Path) -> list[tuple[str, str]]:

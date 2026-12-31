@@ -14,14 +14,14 @@ import re
 import shutil
 import signal
 import subprocess
-import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
-from minicomb.errors import FileProblem, SandboxEnded, TransientError
+from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.harbor import Trial
 from minicomb.protocols import (
     MEMORY,
@@ -32,7 +32,6 @@ from minicomb.protocols import (
     Endpoint,
     ExecResult,
     ReplyEvent,
-    Sandbox,
     SandboxSpec,
     Usage,
 )
@@ -111,6 +110,9 @@ def halves(text: str) -> tuple[str, str]:
     return text[: len(text) // 2], text[len(text) // 2 :]
 
 
+SAVED = ("data", "commits", "safe.json", "views")
+"""What a save has of the folder of a machine."""
+
 LATE_S = 0.2
 """How long after the end of a command its sandbox still reads what it printed."""
 
@@ -122,16 +124,19 @@ class FakeSandbox:
     `bash /site/build.sh` works. Inside a script file it is not, so scripts in tests use relative paths.
 
     It is as harsh as the protocol allows. A command that takes too long, or that is cancelled, ends all that runs in
-    the sandbox. What a program prints after the command that started it has ended is lost, and may end the program.
+    the sandbox, if that is not the machine of an item. What a program prints after the command that started it has
+    ended is lost, and may end the program.
     """
 
-    names: Sequence[str] = (WORKSPACE[1:], READING[1:], MEMORY[1:])
+    names: Sequence[str] = (WORKSPACE[1:], READING[1:], MEMORY[1:], "mc")
     """Folders of its root that a command may name before they exist."""
 
     def __init__(self, spec: SandboxSpec, root: Path) -> None:
         self.id = root.name
         self.spec = spec
         self.stopped = False
+        self.place = root / "mc"
+        """The local folder that stands for `/mc`."""
         self._root = root
         self._box: box.Box | None = None
         self._running: set[asyncio.subprocess.Process] = set()
@@ -214,12 +219,15 @@ class FakeSandbox:
             os.utime(path, (path.lstat().st_mtime // 1,) * 2, follow_symlinks=False)
 
     async def save(self, folder: str, keep_s: float) -> str:
-        raise NotImplementedError("its provider says that it cannot save")
-
-    async def restart(self) -> None:
-        """End everything that runs in it, and keep its files."""
         self._check_running()
-        self._end_all()
+        if current:
+            await current.may_save.wait()
+        saved = uuid4().hex
+        (to := self._root.parent / "saves" / saved).mkdir(parents=True)
+        # While it copies, commits come and go. A real save is of one moment, and so better than this.
+        await _copy(*(path for name in SAVED if (path := self._local(folder) / name).exists()), to)
+        self._check_running()
+        return saved
 
     async def stop(self) -> None:
         self.stopped = True
@@ -233,7 +241,10 @@ class FakeSandbox:
         self._end_all()
 
     def _cut_off(self, command: asyncio.subprocess.Process) -> None:
-        self._end_all()
+        if self.spec.kept:
+            kill(command)
+        else:
+            self._end_all()
 
     def _end_all(self) -> None:
         for process in self._running:  # On a Mac, this is all that can be ended.
@@ -273,23 +284,33 @@ def _mirror(source: Path, target: Path) -> None:
     shutil.copytree(source, target, symlinks=True)
 
 
+async def _copy(*paths: Path) -> None:
+    """Copy all but the last into the last."""
+    process = await asyncio.create_subprocess_exec("cp", "-a", *map(str, paths), stderr=subprocess.DEVNULL)
+    await process.wait()
+
+
 class FakeSandboxProvider:
-    """Creates sandboxes in the world's folder.
+    """Creates sandboxes in the world's folder, which are folders of this computer, each with a box for its processes.
 
-    From a Dockerfile it follows only the `COPY` lines, and one that copies a missing folder does not build.
+    From a Dockerfile it follows only the `COPY` lines, and one that copies a missing folder does not build. In the
+    machine of an item, minicomb mounts file systems and makes networks, so it needs a computer that `this_machine.py`
+    lets it use.
     """
-
-    mounts = False
-    saves = False
 
     def __init__(self, **options: Any) -> None:
         self._world = current
+        self._folder = self._world.folder / "machines"
 
-    async def create(self, spec: SandboxSpec) -> Sandbox:
+    async def create(self, spec: SandboxSpec) -> FakeSandbox:
         await asyncio.sleep(0)
         if self._world.sandbox_errors:
             raise self._world.sandbox_errors.pop(0)
-        root = Path(tempfile.mkdtemp(prefix="sandbox-", dir=self._world.folder)).resolve()
+        save = self._folder / "saves" / (spec.saved or "")
+        if not save.exists() and spec.saved:
+            raise SaveGone(f"there is no save {spec.saved}")
+        root = self._folder / uuid4().hex
+        (root / "mc").mkdir(parents=True)
         if spec.build:
             for line in (spec.build / "Dockerfile").read_text().splitlines():
                 if line.startswith("COPY "):
@@ -297,6 +318,8 @@ class FakeSandboxProvider:
                     if not (spec.build / source).is_dir():
                         raise FileProblem(f"the Dockerfile does not build: {line}: no such folder")
                     shutil.copytree(spec.build / source, root / target.lstrip("/"), dirs_exist_ok=True, symlinks=True)
+        if spec.saved:
+            await _copy(*save.iterdir(), root / "mc")
         sandbox = FakeSandbox(spec, root)
         self._world.sandboxes.append(sandbox)
         return sandbox
@@ -304,20 +327,25 @@ class FakeSandboxProvider:
     async def stop(self, id: str) -> None:
         for sandbox in self._world.sandboxes:
             if sandbox.id == id:
-                await sandbox.stop()
+                return await sandbox.stop()
+        # It ended with the process that had started it.
+        await asyncio.to_thread(shutil.rmtree, self._folder / id, ignore_errors=True)
 
     async def forget(self, saved: str) -> None:
-        """There are no saves."""
+        await asyncio.to_thread(shutil.rmtree, self._folder / "saves" / saved, ignore_errors=True)
 
 
 class FakeHarness:
     """Runs a program that repeats its message, and then follows the script of the agent that the model is named after.
 
-    It notes each reply in `$MEMORY`, so an agent's script sees whether minicomb takes care of that folder.
+    The script edits the files in the box of the reply. A box shows them only to its own processes, so the way there
+    leads through one of those. It notes each reply in `$MEMORY`, so an agent's script sees whether minicomb takes care
+    of that folder.
     """
 
     install = "true"
     run = f"""\
+readlink /proc/self/ns/mnt
 mkdir -p {READING}
 echo "$MODEL"; echo "$MEMORY"; pwd; cd {READING}; pwd
 cat; echo ."""
@@ -327,24 +355,49 @@ cat; echo ."""
         self._world = current
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        model, *folders = [await anext(output) for _ in range(4)]
-        memory, workspace, reading = map(Path, folders)
+        files, model, *folders = [await anext(output) for _ in range(5)]
+        box = self._way_to(files)
+        memory, workspace, reading = (Path(f"{box}{folder}") for folder in folders)
         message = "\n".join([line async for line in output]).removesuffix("\n.").removesuffix(".")
         agent = model.split("/")[0]
-        with (memory / FakeHarness.session).open("a+") as replies:
-            replies.seek(0)
-            number = len(replies.readlines()) + 1
-            print(json.dumps({"reply": number, "message": message}), file=replies)
-        reply = AgentReply(agent, self._world.count_session(agent, memory), number, message, workspace, reading)
         try:
+            with (memory / FakeHarness.session).open("a+") as replies:
+                replies.seek(0)
+                number = len(replies.readlines()) + 1
+                print(json.dumps({"reply": number, "message": message}), file=replies)
+            session = self._world.count_session(agent, memory)
+            reply = AgentReply(agent, session, number, message, workspace, reading)
             text = as_text(await self._world.take_reply(reply) or "Done.")
         except TransientError as error:
             yield ReplyEvent("failed", str(error), may_pass=True)
             return
+        except OSError:
+            if any(sandbox.stopped for sandbox in self._world.sandboxes):  # And with it the files of the box.
+                async for _ in output:  # What happens now, the command of the reply says.
+                    pass
+            raise
         for part in halves(text):
             yield ReplyEvent("text", part)
         yield ReplyEvent("usage", usage=Usage(input_tokens=100, output_tokens=20, cost_usd=0.01))
         yield ReplyEvent("done", text)
+
+    def _way_to(self, files: str) -> Path:
+        """A folder of this computer that shows the file system of the reply, whose mount namespace is `files`. It is
+        the same one for each reply of a session."""
+        process = next(path.parents[1] for path in Path("/proc").glob("[0-9]*/ns/mnt") if _leads_to(path, files))
+        view = re.search(r"/views/(\w+)", (process / "mountinfo").read_text())
+        assert view
+        box = self._world.folder / "boxes" / view[1]
+        box.parent.mkdir(exist_ok=True)
+        box.unlink(missing_ok=True)
+        box.symlink_to(process / "root")
+        return box
+
+
+def _leads_to(link: Path, target: str) -> bool:
+    with suppress(OSError):  # Processes come and go.
+        return os.readlink(link) == target
+    return False
 
 
 class FakeEndpoint:

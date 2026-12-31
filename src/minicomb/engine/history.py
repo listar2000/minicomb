@@ -1,17 +1,14 @@
-"""What the history of an item is given, and what it needs of the place where its views are. docs/dev/history.md has the
-rules, and `home.py` the history.
-
-There are two kinds of views. With `copies`, each has a sandbox of its own, and with `layers`, all of them are in one.
-"""
+"""What the history of an item is given, and what it needs of its views. docs/dev/history.md has the rules, `home.py`
+the history, and `layers.py` the views."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from minicomb.engine.trees import CommitId, Committed, File
+from minicomb.engine.trees import CommitId, Committed
 from minicomb.patterns import Patterns
 from minicomb.protocols import ExecResult
 
@@ -120,25 +117,4 @@ class View(Protocol):
 
     async def close(self) -> None:
         """End its processes and forget what is not in a commit. Closing it twice, or after `leave`, is fine."""
-        ...
-
-
-class Views(Protocol):
-    """Where the views of an item are. There are two kinds: `Copies` and `Layers`."""
-
-    async def holds(self) -> Collection[CommitId]:
-        """The commits whose contents are where the views are. It starts the machine from its save, if there is one.
-        Raise `SaveGone` if the provider does not have the save any more. From then on, there is none."""
-        ...
-
-    async def bring(self, files: Collection[File]) -> None:
-        """Bring the contents of these files to `Home.brought`."""
-        ...
-
-    async def open(self, at: CommitId, spec: ViewSpec) -> View:
-        """As `History.open`."""
-        ...
-
-    async def close(self) -> Collection[CommitId]:
-        """As `History.close`. Return the commits whose contents the last save has."""
         ...

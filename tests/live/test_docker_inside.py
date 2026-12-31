@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from minicomb.engine.history import ViewSpec
-from minicomb.engine.layers import Layers
 from minicomb.engine.trees import new_id
 from minicomb.protocols import ExecResult, SandboxSpec
 from minicomb.settings import load_plugin
@@ -63,7 +62,7 @@ async def test_containers_in_a_sandbox_can_talk_to_each_other(cloud, tmp_path):
 async def test_an_agent_that_is_privileged_can_use_docker(cloud, tmp_path):
     """Its containers end with the reply, its images stay, and other views go on."""
     provider = load_plugin("sandbox", cloud, {})
-    machines = Machines(Layers, provider, write_files(tmp_path), own_system=True)
+    machines = Machines(provider, write_files(tmp_path))
     try:
         history = await machines.make(tmp_path / "record")
         at = await history.begin(tmp_path / "files", new_id())

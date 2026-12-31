@@ -312,7 +312,7 @@ def test_a_moved_run_uses_the_code_and_the_settings_of_one_folder(capsys, monkey
     assert main(["resume", "june", "--rejected"]) == 1
 
 
-def test_a_set_that_replaces_another_or_held_a_key(capsys, monkeypatch):
+def test_a_set_that_replaces_another_or_held_a_key(world, capsys, monkeypatch):
     write("sets_twice", "    pass\n")
     monkeypatch.setenv("BIRD_KEY", "sk-bird-0123456789")
     fake = 'use = "tests.support.fakes:Fake'
@@ -511,7 +511,7 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
     assert told(writer.replace("writer", "writter") + default + judge + provider) == [misspelt]
 
 
-def test_a_service_that_does_not_answer_holds_up_only_a_run_that_has_something_to_do(capsys):
+def test_a_service_that_does_not_answer_holds_up_only_a_run_that_has_something_to_do(world, capsys):
     """An agent may reach it from its sandbox, so for that a note is enough."""
     write("asks", "    pass\n")
     provider = '[provider.bird]\nurl = "http://127.0.0.1:9/v1"\n'

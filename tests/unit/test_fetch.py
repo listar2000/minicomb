@@ -1,5 +1,5 @@
 """Bringing back the files of a version that are only in a save at the sandbox provider. That this works is for the core
-suite, which does it on real layers too. Here is what can be wrong with a save, and what happens to the sandbox."""
+suite. Here is what can be wrong with a save, and what happens to the sandbox."""
 
 import asyncio
 import os
@@ -16,10 +16,10 @@ from minicomb.engine.fetch import fetch
 from minicomb.engine.layers import Layers
 from minicomb.engine.record import Record, open_record
 from minicomb.errors import SaveGone
-from tests.support import fakes, this_machine
+from tests.support import fakes
 from tests.support.world import add_event, read_files
 
-USE = "tests.support.this_machine:WorldMachines"
+USE = "tests.support.fakes:FakeSandboxProvider"
 TOMORROW = time.time() + 86_400
 DAY = time.strftime("%Y-%m-%d", time.localtime(TOMORROW))
 
@@ -34,11 +34,8 @@ async def one_page(ws):
 @pytest.fixture
 def record(world, monkeypatch, tmp_path) -> Record:
     """Of a run whose item has the contents of its files at the provider only."""
-    if not this_machine.is_ready():
-        pytest.skip("needs a machine that may be lost")
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.chdir(tmp_path)
-    world.history = "layers"
     world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     asyncio.run(world.run_one(one_page))
     assert not [*(world.out / "items/item/history/data").iterdir()]
@@ -122,7 +119,7 @@ def test_ctrl_c_stops_the_sandbox_that_was_started(record, monkeypatch, capsys):
         started.append(Slow(f"sandbox-{len(started)}"))
         return started[-1]
 
-    monkeypatch.setattr(this_machine.WorldMachines, "create", create)
+    monkeypatch.setattr(fakes.FakeSandboxProvider, "create", create)
     version = record.versions("item")[-1].id[:7]
     assert main(["fetch", str(record.path), "item", version, "--to", "files"]) == 1
     assert [sandbox.stops for sandbox in started] == [1]
@@ -155,7 +152,6 @@ def test_a_command_that_lacks_something_says_how_to_write_it(record, capsys):
         assert problem in capsys.readouterr().err
 
 
-@pytest.mark.skipif(not this_machine.is_ready(), reason="needs a machine that may be lost")
 async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(world, monkeypatch, tmp_path):
     @step
     async def pipeline(ws):
@@ -167,7 +163,6 @@ async def test_what_was_lost_with_a_machine_is_told_apart_from_what_a_save_has(w
             world.lose_machines()
         reply.write("page.md", "Rain.")
 
-    world.history = "layers"
     world.may_save.clear()
     world.agent("scout", lambda reply: reply.write("facts.md", f"Facts {len(world.replies('scout'))}."))
     world.agent("writer", writer)

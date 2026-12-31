@@ -58,7 +58,11 @@ UNTIL = "until"
 """The file in a volume that says when its last save expires, by the clock of the computer that has Docker."""
 
 CLEAN_S = 10
-"""How long the first save of a run may look for old volumes. The next run goes on with the others."""
+"""How long after its beginning the first save of a run may begin to remove one more old volume. The next run goes on
+with the others."""
+
+MADE = re.compile(r"(minicomb-[0-9a-f]{32}) (\d+)")
+"""The name and the label of a volume that minicomb made."""
 
 LOG_END = 4000
 """How many characters of a build log to show."""
@@ -156,7 +160,7 @@ done < /proc/mounts
 
 
 class DockerProvider:
-    mounts = saves = saves_in_place = True
+    saves_in_place = True
     is_here = True
 
     def __init__(self) -> None:
@@ -222,7 +226,7 @@ class DockerProvider:
         with suppress(MinicombError, TimeoutError, ValueError):
             async with asyncio.timeout(CLEAN_S):
                 listed = await _checked("volume", "ls", "--format", f'{{{{.Name}}}} {{{{.Label "{LABEL}"}}}}')
-                made = re.findall(r"^(minicomb-[0-9a-f]{32}) (\d+)$", listed.stdout, re.MULTILINE)
+                made = [found.groups() for line in listed.stdout.splitlines() if (found := MADE.fullmatch(line))]
                 now = datetime.fromisoformat((await _checked("info", "--format", "{{.SystemTime}}")).stdout.strip())
                 for name in (name for name, at in made if int(at) + keep_s < now.timestamp()):
                     with suppress(MinicombError, OSError, ValueError):  # What nobody can read stays.
@@ -301,11 +305,11 @@ class DockerSandbox:
                     limit_s=None,
                 )
         except TimeoutError:
-            await self.restart()
+            await self._end_all()
             return ExecResult(124, "".join(output), "".join(errors))
         except BaseException:
             with suppress(MinicombError):
-                await self.restart()
+                await self._end_all()
             raise
         if result.exit_code:
             await self._check_running()
@@ -338,7 +342,7 @@ class DockerSandbox:
     async def save(self, folder: str, keep_s: float) -> str:
         raise MinicombError("docker cannot save a sandbox")
 
-    async def restart(self) -> None:
+    async def _end_all(self) -> None:
         # To the end, because a container that is stopped and not started again would look like one that has ended.
         await self._check(await to_the_end(self._restart()))
 
@@ -420,7 +424,7 @@ class DockerMachine(DockerSandbox):
         if noted.exit_code:
             raise _error(_said(noted))
 
-    async def restart(self) -> None:
+    async def _end_all(self) -> None:
         """Nothing, because it would end what all other views run. What is left of a command that was cut off ends with
         the box of its view."""
 
@@ -455,7 +459,8 @@ async def _remove_if_old(name: str, image: str, now: float) -> None:
         containers.append(looking.stdout.strip())
         with tempfile.TemporaryDirectory() as folder:
             await _checked("cp", f"{containers[1]}:/volume/{UNTIL}", folder)
-            until = Path(folder, UNTIL).read_text().strip()
+            file = Path(folder, UNTIL)
+            until = file.read_text().strip() if file.is_file() and file.stat().st_size < 20 else ""
         await _checked("rm", "--volumes", containers[1])
         del containers[1]
         if re.fullmatch(r"\d{10}", until) and int(until) < now:
@@ -468,19 +473,20 @@ async def _check_volume(name: str) -> None:
     """Raise `SaveGone` when there is no such volume, and refuse one that only looks like it."""
     if not await _label_of(name):
         raise MinicombError(
-            f"docker's volume {name} lacks the label {LABEL}, so minicomb did not make it. If you brought it back "
-            "yourself, make it again with that label, or remove it to start the item from nothing"
+            f"docker's volume {name} lacks the label {LABEL}=SECONDS, so minicomb did not make it. If you brought it "
+            "back yourself, make it again with that label, or remove it to start the item from nothing"
         )
 
 
 async def _label_of(name: str) -> str:
-    """When minicomb made this volume, or nothing if somebody else did."""
+    """When minicomb made this volume, in seconds since 1970, or nothing if somebody else did."""
     found = await _docker("volume", "inspect", "--format", f'{{{{index .Labels "{LABEL}"}}}}', name)
     if found.exit_code:
         if found.stderr.rstrip().endswith(f"get {name}: no such volume"):
             raise SaveGone(f"docker has no volume {name}")
         raise _error(_said(found))
-    return found.stdout.strip()
+    label = found.stdout.strip()
+    return label if MADE.fullmatch(f"{name} {label}") else ""
 
 
 async def _remove(name: str) -> None:

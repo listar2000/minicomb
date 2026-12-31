@@ -6,7 +6,6 @@ import pytest
 
 from minicomb import LLM, Agent, MinicombError, step
 from minicomb.protocols import Completion
-from tests.support.world import on_fakes
 
 NUMBER = {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]}
 
@@ -33,20 +32,24 @@ async def test_an_agent_and_the_pipeline_see_each_others_edits_between_replies(w
     assert [reply.session for reply in world.replies("helper")] == [1, 1]
 
 
-@on_fakes  # Only there does a session have a sandbox of its own.
 async def test_the_end_of_a_step_closes_its_sessions(world):
+    sessions = []
+
     @step
     async def talk(ws):
-        await Agent("helper").session(ws).say("Hello.")
-        return world.open_sandboxes
+        sessions.append(Agent("helper").session(ws))
+        await sessions[0].say("Hello.")
 
     @step
     async def pipeline(ws):
-        return [await talk(ws), world.open_sandboxes]
+        await talk(ws)
+        with pytest.raises(MinicombError, match="closed"):
+            await sessions[0].say("Are you still there?")
 
     world.agent("helper", lambda reply: "Hello.")
 
-    assert (await world.run_one(pipeline)).value == [1, 0]
+    item = await world.run_one(pipeline)
+    assert (item.status, len(world.replies("helper"))) == ("done", 1), item.reason
 
 
 async def test_an_llm_session_remembers_and_a_question_does_not(world):

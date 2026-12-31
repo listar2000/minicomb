@@ -111,13 +111,15 @@ async def test_a_save_is_gone_only_if_docker_says_so_of_its_volume(docker, said,
     assert type(caught.value) is expected
 
 
-async def test_a_volume_that_lost_its_label_is_refused_and_not_replaced(docker, tmp_path):
+@pytest.mark.parametrize("label", ["", "false"])
+async def test_a_volume_that_lost_its_label_is_refused_and_not_replaced(docker, tmp_path, label):
     """Somebody may have brought it back from a backup. As a save that is gone, it would be removed."""
-    docker(f"echo $1 $2 >> '{tmp_path}/calls'")
-    with pytest.raises(MinicombError, match=r"minicomb-1 lacks the label minicomb\.save") as caught:
-        await DockerProvider().create(SandboxSpec(image="nest", saved="minicomb-1:/mc", kept="/mc"))
+    docker(f"echo $1 $2 >> '{tmp_path}/calls'; [[ $1 != volume ]] || echo '{label}'")
+    saved = f"minicomb-{'0' * 32}:/mc"
+    with pytest.raises(MinicombError, match=r"0 lacks the label minicomb\.save") as caught:
+        await DockerProvider().create(SandboxSpec(image="nest", saved=saved, kept="/mc"))
     assert type(caught.value) is MinicombError
-    await DockerProvider().forget("minicomb-1:/mc")
+    await DockerProvider().forget(saved)
     calls = (tmp_path / "calls").read_text()
     assert "volume rm" not in calls and "run" not in calls
 

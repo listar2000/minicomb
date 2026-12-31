@@ -22,6 +22,7 @@ from typing import Protocol
 import pytest
 
 from minicomb.engine import history as real
+from minicomb.engine import trees
 from minicomb.engine.history import ViewSpec
 from minicomb.engine.home import History
 from minicomb.engine.trees import CommitId, digest_of, new_id
@@ -34,17 +35,11 @@ KEY = "a-key-that-no-commit-may-keep"
 
 
 class Maker(Protocol):
-    """How the tests get a history. Each implementation has one."""
+    """How the tests get a history."""
 
-    own_system: bool
-    """Whether each view has a system of its own. A folder that stands for a sandbox does not."""
-
-    keeps: bool
-    """Whether a history that was closed can go on. Not without saves, if it is on a machine."""
-
-    crash: Callable[[History], Awaitable[None]] | None
-    """Kill what works for this history outside this process, in the middle of what it does. It has to go on by
-    itself. None if there is nothing."""
+    async def crash(self, history: History) -> None:
+        """Kill what works for this history on its machine, in the middle of what it does. It has to go on by itself."""
+        ...
 
     async def lose(self, history: History) -> float:
         """End its machines without a warning, and say when its last save began, as `time.monotonic` counts. A commit
@@ -326,16 +321,16 @@ class View:
         await self.view.close()
 
 
-def as_files(files: Tree) -> list[real.File]:
+def as_files(files: Tree) -> list[trees.File]:
     """What `History.files` has to say about them."""
     listed = []
     for name, what in sorted(files.items()):
         if isinstance(what, Link):
             target = model.as_bytes(what.to)
-            listed.append(real.File(name, len(target), f"link {hashlib.sha256(target).hexdigest()}", link=what.to))
+            listed.append(trees.File(name, len(target), f"link {hashlib.sha256(target).hexdigest()}", link=what.to))
         elif isinstance(what, File):
             size, hash = len(what.content), hashlib.sha256(what.content).hexdigest()
-            listed.append(real.File(name, size, hash, what.executable))
+            listed.append(trees.File(name, size, hash, what.executable))
     return listed
 
 

@@ -1,7 +1,6 @@
 """What the docs promise about themselves."""
 
 import json
-import os
 import re
 import sys
 from dataclasses import replace
@@ -158,20 +157,19 @@ print("Saved.")
 
 async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, monkeypatch):
     save_example("harnesses/custom.md")
-    (tmp_path / "mini").write_text(MINI)
-    (tmp_path / "mini").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"})
+    path = {"PATH": "/workspace/bin:/usr/bin:/bin"}
+    world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"}, env=path)
 
     @step
     async def pipeline(ws):
+        await ws.run("chmod +x bin/mini", writes="bin/")
         session = Agent("writer").session(ws)
         return [await session.say("Swim."), await session.say("Then rest.")]
 
-    item = await world.run_one(pipeline)
+    item = await world.run_one(pipeline, {"bin/mini": MINI})
 
     assert item.value == ["I wrote it."] * 2, item.reason
-    assert item.files == {"plan.md": "Swim.\nThen rest."}
+    assert item.files["plan.md"] == "Swim.\nThen rest."
     assert (world.state.tokens, world.state.cost_usd) == (68, 1.0)
 
 

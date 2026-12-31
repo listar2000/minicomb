@@ -21,18 +21,19 @@ import minicomb
 from minicomb.engine import layers
 from minicomb.engine.history import Bring, ViewSpec, Write
 from minicomb.engine.home import History
-from minicomb.engine.layers import Layers
 from minicomb.engine.record import open_record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import name_of
 from minicomb.engine.trees import new_id
 from minicomb.errors import MinicombError, SandboxEnded, TransientError
 from minicomb.protocols import SandboxSpec
-from tests.support import this_machine
+from tests.support import fakes, this_machine
+from tests.support.fakes import FakeSandbox, FakeSandboxProvider
 from tests.support.history_rules import *  # noqa: F403
 from tests.support.makers import Machines, repeat
 from tests.support.random_history import work_at_random
 from tests.support.twice import KEY, change
+from tests.support.world import World
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="module"),
@@ -45,13 +46,8 @@ MEMORY_MB = 2048
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def maker(tmp_path_factory):
-    machines = Machines(
-        Layers,
-        this_machine.ThisMachine(tmp_path_factory.mktemp("machines")),
-        SandboxSpec(memory_mb=MEMORY_MB),
-        own_system=True,
-        crash="pkill -9 -f /mc.helper",
-    )
+    World(tmp_path_factory.mktemp("machines"))
+    machines = Machines(FakeSandboxProvider(), SandboxSpec(memory_mb=MEMORY_MB))
     yield machines
     await machines.stop_all()
 
@@ -77,9 +73,9 @@ async def view(maker, tmp_path):
 
 
 async def test_a_view_does_not_see_the_history(view):
-    """Neither the contents of the folder nor its name."""
-    place = Path(view.history.views.machine.place)
-    assert (await view.exec(f"ls -a {place.parent}")).stdout.split() == [".", ".."]
+    place = view.history.views.machine.place
+    seen = await view.exec(f"for name in {place} {place}.shown {place}.helper; do [ ! -e $name ] || echo $name; done")
+    assert (seen.exit_code, seen.stdout) == (0, "")
 
 
 async def test_a_view_sees_nothing_of_other_views_on_the_machine(view):
@@ -538,10 +534,16 @@ async def test_a_privileged_view_can_do_what_docker_needs(view):
 async def test_a_device_that_a_privileged_view_leaves_does_not_change_a_commit(view):
     """C1. Linux has one list of such devices, so they do not end with a box."""
     free = await view.history.open((await view.commit(new_id())).commit, ViewSpec(writes=None, privileged=True))
-    device = "mknod /dev/loop7 b 7 7; "
-    await free.exec(f"{device} truncate -s 1M image; losetup /dev/loop7 image")
-    commit = (await free.commit(new_id())).commit
-    await free.exec(f"{device} echo changed > /dev/loop7; sync; losetup -d /dev/loop7")
+    find = "mknod /dev/loop-control c 10 237; at=$(losetup --find | cut -d ' ' -f 1); mknod $at b 7 ${at#/dev/loop}"
+    made = await free.exec(f"truncate -s 1M image; {find} && losetup $at image && echo $at")
+    device = made.stdout.strip()
+    assert device, made.stderr  # Any other one may belong to the computer on which the tests run.
+    again = f"mknod {device} b 7 {device.removeprefix('/dev/loop')}"
+    try:
+        commit = (await free.commit(new_id())).commit
+        assert (await free.exec(f"{again}; echo changed > {device} && sync")).exit_code == 0
+    finally:
+        await free.exec(f"{again}; losetup -d {device}")
     other = await view.history.open(commit, ViewSpec())
     assert (await other.exec("head -c 7 image | tr -d '\\0'")).stdout == ""
 
@@ -702,14 +704,14 @@ class Starts:
         self.memory_mb = MEMORY_MB
         self.keys: list[str] = []
         self.record = folder / "record"
-        self.provider = this_machine.ThisMachine(folder / "machines")
+        World(folder)
+        self.provider = FakeSandboxProvider()
         self.running: set[str] = set()
         self.saves: list[tuple[str, str]] = []
         self.losses: list[str] = []
 
     def __call__(self, **others: Any) -> History:
         return History(
-            Layers,
             folder=self.record,
             provider=self.provider,
             spec=lambda: SandboxSpec(memory_mb=self.memory_mb),
@@ -725,13 +727,13 @@ class Starts:
 
 async def test_with_other_settings_the_history_moves_to_another_machine(tmp_path, monkeypatch):
     """F9. The commits keep their IDs, their files and the first of them."""
-    start, create, specs = Starts(tmp_path), this_machine.ThisMachine.create, []
+    start, create, specs = Starts(tmp_path), FakeSandboxProvider.create, []
 
-    async def noted(self: this_machine.ThisMachine, spec: SandboxSpec) -> this_machine.OneFolder:
+    async def noted(self: FakeSandboxProvider, spec: SandboxSpec) -> FakeSandbox:
         specs.append(spec)
         return await create(self, spec)
 
-    monkeypatch.setattr(this_machine.ThisMachine, "create", noted)
+    monkeypatch.setattr(FakeSandboxProvider, "create", noted)
     history = start()
     (tmp_path / "given").mkdir()
     (tmp_path / "given" / "a").write_text("1")
@@ -843,7 +845,7 @@ async def test_a_machine_that_cannot_be_noted_is_stopped(tmp_path, monkeypatch):
     history = start()
     with pytest.raises(AttributeError):
         await history.open(await history.begin(None, new_id()), ViewSpec())
-    assert [sandbox.stopped for sandbox in start.provider._running.values()] == [True]
+    assert [sandbox.stopped for sandbox in fakes.current.sandboxes] == [True]
     await history.close()
 
 
@@ -881,7 +883,7 @@ async def test_contents_stay_here_when_a_save_could_not_be_noted(tmp_path, monke
 
 
 async def test_a_save_that_does_not_end_is_tried_again(tmp_path, monkeypatch):
-    save, tries = this_machine.OneFolder.save, []
+    save, tries = FakeSandbox.save, []
 
     async def stuck_at_first(*given: Any) -> str:
         tries.append(given)
@@ -889,7 +891,7 @@ async def test_a_save_that_does_not_end_is_tried_again(tmp_path, monkeypatch):
             await asyncio.sleep(60)
         return await save(*given)
 
-    monkeypatch.setattr(this_machine.OneFolder, "save", stuck_at_first)
+    monkeypatch.setattr(FakeSandbox, "save", stuck_at_first)
     monkeypatch.setattr(layers, "SAVE_LIMIT_S", 1)
     start = Starts(tmp_path)
     history = start()
@@ -934,7 +936,7 @@ async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
     history = start()
     first = await history.begin(None, new_id())
     view = await history.open(first, ViewSpec(writes=None))
-    save, saves = this_machine.OneFolder.save, asyncio.Queue()
+    save, saves = FakeSandbox.save, asyncio.Queue()
 
     async def slow(*given: Any) -> str:
         saved = await save(*given)
@@ -946,7 +948,7 @@ async def test_what_comes_during_a_save_is_not_in_it(tmp_path, monkeypatch):
         await view.exec("echo >> a")
         return (await view.commit(new_id())).commit
 
-    monkeypatch.setattr(this_machine.OneFolder, "save", slow)
+    monkeypatch.setattr(FakeSandbox, "save", slow)
     replies = [await reply()]
     may_end = await saves.get()
     replies.append(await reply())
@@ -1043,15 +1045,15 @@ async def test_a_download_that_broke_off_takes_no_room_on_the_machine(tmp_path, 
     view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
     await view.exec("head -c 2000000 /dev/zero > large")
     made = (await view.commit(new_id())).commit
-    download, tries = this_machine.OneFolder.download, []
+    download, tries = FakeSandbox.download, []
 
-    async def breaks_off(self: this_machine.OneFolder, source: str, target: Path) -> None:
+    async def breaks_off(self: FakeSandbox, source: str, target: Path) -> None:
         tries.append(source)
         if len(tries) == 1:
             raise TransientError("the connection was lost")
         await download(self, source, target)
 
-    monkeypatch.setattr(this_machine.OneFolder, "download", breaks_off)
+    monkeypatch.setattr(FakeSandbox, "download", breaks_off)
     assert len(await history.read(made, "large")) == 2_000_000
     assert (len(tries), os.listdir(f"{history.views.machine.place}.helper/out")) == (2, [])
     await history.close()
@@ -1071,13 +1073,13 @@ async def test_a_save_that_lacks_something_is_neither_used_nor_emptied(tmp_path,
         (save / "safe.json").write_text("false")
     else:
         next(save.glob(lacking)).unlink()
-    found, stop = [], this_machine.OneFolder.stop
+    found, stop = [], FakeSandbox.stop
 
-    async def look(self: this_machine.OneFolder) -> None:
+    async def look(self: FakeSandbox) -> None:
         found.append({path.relative_to(self.place) for path in self.place.rglob("*")})
         await stop(self)
 
-    monkeypatch.setattr(this_machine.OneFolder, "stop", look)
+    monkeypatch.setattr(FakeSandbox, "stop", look)
     history = start()
     with pytest.raises(MinicombError, match="the save "):
         await history.has([reply])
@@ -1105,7 +1107,6 @@ async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
                         while True:
                             log.write(bytes(size))
 
-    world.history = "layers"
     world.agent("logger", logger)
     try:
         item = await world.run_one(pipeline)

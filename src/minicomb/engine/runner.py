@@ -130,12 +130,11 @@ def _all_in_use(out: Path, ids: Sequence[str]) -> SettingsError:
 
 
 def _check_saves(state: RunState, ways: Mapping[str, _Way]) -> None:
-    """Raise `SettingsError` when the sandbox provider cannot read the save of an item that is about to run."""
+    """Raise `SettingsError` when another sandbox provider has the save of an item that is about to run."""
     for id, way in ways.items():
         if not (save := state.items[id].kept.save):
             continue
-        plugins = way.run.plugins
-        if save.machine.use != plugins.settings.sandbox(DEFAULT).use or not plugins.get("sandbox", DEFAULT).saves:
+        if save.machine.use != way.run.settings.sandbox(DEFAULT).use:
             raise SettingsError(
                 f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says something else now; go on with "
                 f'`use = "{save.machine.use}"` and its `options`, or start a new run'

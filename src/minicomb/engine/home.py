@@ -16,18 +16,18 @@ from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, NoReturn, Protocol
+from typing import Any, NoReturn
 
 from minicomb.engine import trees
 from minicomb.engine.delivery import delivery
-from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, Views, ViewSpec, Write
+from minicomb.engine.history import Bring, Change, Copy, Reading, Remove, View, ViewSpec, Write
+from minicomb.engine.layers import Layers
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import Store, copy_file
 from minicomb.engine.trees import CommitId, Committed, File, Tree, new_id
 from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, TransientError
 from minicomb.folders import copy_folder, files_and_links, new_folder
 from minicomb.patterns import Patterns, covers
-from minicomb.protocols import SandboxProvider, SandboxSpec
 from minicomb.waiting import Repeat, in_thread, to_the_end
 
 _SMALL = 64_000
@@ -36,26 +36,13 @@ _SMALL = 64_000
 _MOST_NEIGHBOURS = 200
 
 
-class Kind(Protocol):
-    def __call__(
-        self,
-        home: Home,
-        *,
-        provider: SandboxProvider,
-        spec: Callable[[], SandboxSpec],
-        saved: str | None,
-        on_machine: Callable[[str, bool], None],
-        on_saved: Callable[[str, float], None],
-    ) -> Views: ...
-
-
 class _Ended(Exception):
     """A sandbox has ended, so nothing is to be repeated in it."""
 
 
 class Home:
-    """What both kinds of views share: the store of the item on this computer, and what happens when a sandbox is
-    lost."""
+    """What the history and its views share: the store of the item on this computer, and what happens when the machine
+    is lost."""
 
     def __init__(
         self,
@@ -214,7 +201,6 @@ class History:
 
     def __init__(
         self,
-        kind: Kind,
         *,
         folder: Path,
         secrets: Secrets,
@@ -229,7 +215,7 @@ class History:
         self._first = folder / "first"
         self._run = new_id()
         self._bringing = asyncio.Lock()
-        self._views = kind(self._home, **others)
+        self._views = Layers(self._home, **others)
 
     async def begin(self, files: Path | None, id: CommitId, place: str = ".", *, may_differ: bool = True) -> CommitId:
         """The first commit, with the file or the folder `files` at `place`, or empty. An item that goes on gets the one
@@ -362,7 +348,7 @@ class History:
         self._store.close()
 
     @property
-    def views(self) -> Views:
+    def views(self) -> Layers:
         """For the tests."""
         return self._views
 

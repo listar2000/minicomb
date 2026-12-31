@@ -11,11 +11,11 @@ from uuid import uuid4
 import pytest
 
 from minicomb.engine.history import ViewSpec
-from minicomb.engine.layers import Layers, try_machine
+from minicomb.engine.layers import try_machine
 from minicomb.engine.trees import new_id
 from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider
-from minicomb.protocols import SandboxSpec
+from minicomb.protocols import Sandbox, SandboxSpec
 from tests.live.needs import lacks_docker
 from tests.support.makers import Machines
 
@@ -63,13 +63,18 @@ async def test_a_command_that_is_cancelled_at_any_moment_leaves_nothing(sandbox)
             with pytest.raises(asyncio.CancelledError):
                 await running
         else:
-            await sandbox.restart()
+            await end_all(sandbox)
         shown = "touch /tmp/late; wc -l < /tmp/late; sleep 0.2; wc -l < /tmp/late; tail -1 /tmp/late"
         first, second, *last = (await sandbox.exec(shown)).stdout.split()
         assert first == second, f"the command {last} goes on"
 
 
-async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
+async def end_all(sandbox: Sandbox) -> None:
+    """Docker cannot end one command, so the end of one that is cut off is the end of all."""
+    assert (await sandbox.exec("sleep 60", timeout_s=0.1)).exit_code == 124
+
+
+async def test_a_command_that_is_cut_off_ends_everything_and_keeps_the_files(sandbox):
     other = await DockerProvider().create(SandboxSpec(image=IMAGE, network=False, lifetime_s=300))
     late = "bash -c 'while sleep 0.05; do echo >> /tmp/late; done' > /dev/null 2>&1 < /dev/null &"
     late_twice = "wc -l < /tmp/late; sleep 0.5; wc -l < /tmp/late"
@@ -77,7 +82,7 @@ async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
         for box in (sandbox, other):
             await box.exec(f"echo wren > /tmp/bird; touch /tmp/late; {late} (setsid nohup {late}); (env -i {late})")
         for box, untouched in ((sandbox, other), (other, None), (sandbox, None)):
-            await box.restart()
+            await end_all(box)
             before, after = (await box.exec(late_twice)).stdout.split()
             assert before == after, "nothing writes any more"
             assert (await box.exec("cat /tmp/bird")).stdout == "wren\n"
@@ -88,18 +93,18 @@ async def test_a_restart_ends_everything_and_keeps_the_files(sandbox):
         await other.stop()
 
 
-async def test_restarts_give_a_container_no_longer_life():
+async def test_commands_that_are_cut_off_give_a_container_no_longer_life():
     sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=8))
     try:
         for _ in range(3):
             await asyncio.sleep(1.5)
-            await sandbox.restart()
-        await asyncio.gather(sandbox.restart(), sandbox.exec("sleep 60", timeout_s=0.3))
+            await end_all(sandbox)
+        await asyncio.gather(end_all(sandbox), sandbox.exec("sleep 60", timeout_s=0.3))
         assert sandbox.id in containers()
         await asyncio.sleep(6)
         assert sandbox.id not in containers()
         with pytest.raises(SandboxEnded):
-            await sandbox.restart()
+            await sandbox.exec("true")
     finally:
         await sandbox.stop()
 
@@ -166,7 +171,7 @@ async def test_no_container_is_left_when_creating_it_is_cancelled(tmp_path):
 @pytest.mark.parametrize("network", [True, False])
 async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_its_sandbox(tmp_path, network):
     spec = SandboxSpec(image=IMAGE, memory_mb=512, network=network, lifetime_s=600)
-    machines = Machines(Layers, DockerProvider(), spec, own_system=True)
+    machines = Machines(DockerProvider(), spec)
     try:
         history = await machines.make(tmp_path / "record")
         at = await history.begin(None, new_id())

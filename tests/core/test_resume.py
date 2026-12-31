@@ -21,7 +21,6 @@ from minicomb.engine.record import open_record
 from minicomb.errors import WorkspaceBusy
 from minicomb.harbor import solve
 from tests.support.fakes import FakeHarness  # noqa: F401  (a test names it in the settings)
-from tests.support.this_machine import Harness  # noqa: F401  (the same)
 
 
 class Bug:
@@ -66,11 +65,10 @@ from {__name__} import open_record, research_then_write, scout
 from tests.support.world import World
 
 world = World(Path(sys.argv[1]))
-world.history = sys.argv[2]
 world.agent("scout", scout)
 
 async def die(reply):
-    while world.history == "layers" and not open_record(world.out).item("item").kept.save:
+    while not open_record(world.out).item("item").kept.save:
         await asyncio.sleep(0.01)  # What no save has yet would be done again.
     os._exit(7)
 
@@ -81,7 +79,7 @@ asyncio.run(world.run_one(research_then_write()))
 
 async def test_after_a_crash_only_the_interrupted_call_is_repeated(world):
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
-    command = [sys.executable, "-c", KILLED_RUN, world.folder, world.history]
+    command = [sys.executable, "-c", KILLED_RUN, world.folder]
     killed = subprocess.run(command, env=environment, timeout=20)
     assert killed.returncode == 7, "the process died while the writer worked"
     assert not open_record(world.out).live
@@ -165,7 +163,7 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
     table["options"] = {"effort": "high"}
     world.agent("writer", writer, **table)
     assert await calls_with() == (7, 3)
-    table["harness"] = f"{__name__}:{world.harness.split(':')[1]}"  # The same one under another name.
+    table["harness"] = f"{__name__}:FakeHarness"  # The same one under another name.
     world.agent("writer", writer, **table)
     assert await calls_with() == (8, 3)
     world.llm("clerk", clerk, model="clerk/2")

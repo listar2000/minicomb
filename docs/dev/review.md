@@ -73,8 +73,8 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 | Status | It fails when |
 | --- | --- |
 | `checks` | Formatting, linting, types, unit tests or the package build fail, the title has the wrong form, a change of `src` has no [release note](writing.md#release-notes), or a release has more than it should. |
-| `core` | A core test fails, with either way to keep an item's history. |
-| `layers (0)`, `(1)`, `(2)` | A rule of an item's history, or another unit test, fails on a real machine. Each has a third of these tests. |
+| `core` | A core test fails. |
+| `layers (0)`, `(1)`, `(2)` | A rule of an item's history, or another unit test, fails in the container of `scripts/test.sh`. Each has a third of these tests. |
 | `new-tests` | The description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
 | `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
