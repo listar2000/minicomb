@@ -171,12 +171,15 @@ async def run_pipeline(
 
     async def run_items(chosen: Sequence[str]) -> None:
         left, last = {*chosen}, deque[str](maxlen=_ALIKE)
+        stopping: dict[str, asyncio.Task[None]] = {}
 
         async def run_one(id: str) -> None:
             async with at_once:
                 left.discard(id)
                 if record.state.no_more:
                     return
+                if id in stopping:  # Its next machine may need what the one before still has.
+                    await stopping[id]
                 await run_item(run, id, pipeline, folders[id])
                 item = record.state.items[id]
                 # Without its numbers, such as the time until a service answers again.
@@ -186,7 +189,8 @@ async def run_pipeline(
 
         async with asyncio.TaskGroup() as group:
             held = [id for id, item in record.state.items.items() if item.kept.machines]
-            tasks = [group.create_task(stop_left_machines(run, record.item(id))) for id in held]
+            stopping |= {id: group.create_task(stop_left_machines(run, record.item(id))) for id in held}
+            tasks = [*stopping.values()]
             tasks += [group.create_task(run_one(id)) for id in chosen]
             try:
                 if tasks:

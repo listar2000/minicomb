@@ -3,13 +3,18 @@
 import asyncio
 import os
 import subprocess
+from dataclasses import replace
 
 import pytest
 
-from minicomb.errors import FileProblem, SandboxEnded
+from minicomb.engine.history import ViewSpec
+from minicomb.engine.layers import Layers
+from minicomb.engine.trees import new_id
+from minicomb.errors import FileProblem, SandboxEnded, SaveGone, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider
 from minicomb.protocols import SandboxSpec
 from tests.live.needs import lacks_docker
+from tests.support.makers import Machines
 
 pytestmark = [
     pytest.mark.live,
@@ -35,6 +40,10 @@ def ours(*listing: str) -> set[str]:
 
 def containers() -> set[str]:
     return ours("ps", "--all", "--format", "{{.Names}}")
+
+
+def volumes() -> set[str]:
+    return ours("volume", "ls", "--quiet")
 
 
 def images() -> set[str]:
@@ -149,3 +158,49 @@ async def test_no_container_is_left_when_creating_it_is_cancelled(tmp_path):
                 await creating.result().stop()
     await asyncio.sleep(3)
     assert containers() <= before
+
+
+@pytest.mark.parametrize("network", [True, False])
+async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_its_sandbox(tmp_path, network):
+    spec = SandboxSpec(image=IMAGE, memory_mb=512, network=network, lifetime_s=600)
+    machines = Machines(Layers, DockerProvider(volume=True), spec, own_system=True)
+    try:
+        history = await machines.make(tmp_path / "record")
+        at = await history.begin(None, new_id())
+        greedy, other = await history.open(at, ViewSpec()), await history.open(at, ViewSpec())
+        await other.exec("sleep 1000 > /dev/null 2>&1 & echo $! > /tmp/other")
+        for _ in range(2):
+            ended = await greedy.exec("sleep 9 & python3 -c 'bytearray(1 << 30)'; echo $?; kill $! && echo lives")
+            assert ended.stdout.split() == ["137", "lives"]
+            await greedy.commit(new_id())
+        assert (await other.exec("kill $(cat /tmp/other)")).exit_code == 0
+        reached = await other.exec("timeout 10 bash -c '</dev/tcp/pypi.org/443'")
+        assert (reached.exit_code == 0) is network, reached.stderr
+        await history.close()
+    finally:
+        await machines.stop_all()
+
+
+async def test_a_save_is_read_from_a_copy_and_only_one_container_works_with_it():
+    """`minicomb fetch` may come in the middle of a run. What the first container has may not change under it."""
+    provider, spec = DockerProvider(volume=True), SandboxSpec(image=IMAGE, lifetime_s=300, kept="/mc")
+    show = "cd /mc; cat safe.json data/*; ls"
+    first = await provider.create(spec)
+    try:
+        await first.exec("cd /mc; mkdir data commits views; echo safe > safe.json; echo wren > data/bird")
+        saved = await first.save("/mc", keep_s=600)
+        with pytest.raises(TransientError, match=first.id):
+            await provider.create(replace(spec, saved=saved))
+        second = await provider.create(replace(spec, saved=saved, kept=None))
+        assert (await second.exec(show)).stdout.split() == ["safe", "wren", "commits", "data", "safe.json"]
+        await second.stop()
+        await first.stop()
+        assert len(volumes()) == 1
+        first = await provider.create(replace(spec, saved=saved))
+        assert "views" in (await first.exec(show)).stdout
+    finally:
+        await first.stop()
+    await provider.forget(saved)
+    with pytest.raises(SaveGone):
+        await provider.create(replace(spec, saved=saved))
+    assert not containers() and not volumes()

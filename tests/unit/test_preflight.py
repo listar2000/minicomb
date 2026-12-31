@@ -53,6 +53,10 @@ def project(tmp_path, monkeypatch) -> None:
         (FAR + WRITER + "env = { A = 'b' }\n" + CLOSED, "docker cannot open a closed network for models.example"),
         (FAR + WRITER + "privileged = true", "agent.writer: `privileged` works only .* and not with `docker`"),
         (
+            f"{FAR}{WRITER}privileged = true\n[sandbox.default]\noptions = {{ volume = true }}",
+            "agent.writer: docker cannot give an agent .* `privileged`",
+        ),
+        (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",
         ),

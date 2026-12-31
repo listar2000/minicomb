@@ -66,6 +66,12 @@ class SandboxSpec:
     """What `Sandbox.save` returned, to start with the folder that it saved. Only for a provider that has `saves`. The
     provider may then keep the image, size and network of the sandbox that was saved. Raise `SaveGone` when there is no
     such save."""
+    kept: str | None = None
+    """The folder that `Sandbox.save` will be called with. Only the machine of an item has one, so only there does root
+    need the rights that `SandboxProvider.mounts` speaks of. A sandbox with only `saved` is to read the save, maybe
+    while the machine that made it still runs."""
+    privileged: bool = False
+    """Whether an agent in it is to have all rights on it, so that Docker works there. Only given to `check`."""
 
 
 @dataclass(frozen=True)

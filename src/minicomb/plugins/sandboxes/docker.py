@@ -22,7 +22,7 @@ from typing import IO
 from uuid import uuid4
 
 from minicomb.archive import add, unpack
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.protocols import ExecResult, Sandbox, SandboxSpec
 from minicomb.waiting import in_thread, to_the_end
 
@@ -31,6 +31,15 @@ LIMIT_S = 120
 
 PROCESSES = 4096
 """How many processes a container may have, so that one that starts them without end does not stop this machine."""
+
+MACHINE = (
+    *("--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE", "--cap-add", "SYS_PTRACE"),
+    *("--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"),
+    *("--sysctl", "net.ipv4.ip_forward=1", "--pids-limit", str(8 * PROCESSES)),
+)
+"""What a container may do that is the machine of an item: mount file systems, make networks and control groups, set
+limits and enter boxes. Without `SYS_PTRACE`, one command in a hundred cannot enter its box. Docker's seccomp would
+refuse `pivot_root`, and its AppArmor the mounts. The views get none of these rights."""
 
 ANSWER_S = 30
 """How long Docker may take to answer before a run starts, when nothing else would end the wait."""
@@ -116,11 +125,29 @@ for ((i = 0; i < ${#entries[@]}; i += 1000)); do rm -rf -- "${entries[@]:i:1000}
 """
 
 
-class DockerProvider:
-    mounts = False
-    saves = False
+# Docker mounts these files, and a view shows only the file system that `/` is on. A container has only its own control
+# groups, but may not write there.
+PREPARE = """
+for file in /etc/resolv.conf /etc/hosts /etc/hostname; do
+    text=$(< $file)
+    umount $file
+    echo "$text" > $file
+done
+while read -r _ place kind _; do
+    [[ $kind != cgroup* ]] || mount -o remount,bind,rw "$place"
+done < /proc/mounts
+"""
 
-    def __init__(self) -> None:
+# A container may be writing to the save. So the list of commits that are whole comes first, because it only grows. What
+# belongs to views is left out, because it changes.
+COPY = "cp /from/safe.json /to && cp -a /from/data /from/commits /to"
+
+
+class DockerProvider:
+    def __init__(self, volume: bool = False) -> None:
+        """With `volume`, an item has one container for all its views, which keeps its files in a volume. The volume is
+        also the save, because it stays when the container is gone."""
+        self.mounts = self.saves = volume
         self._cpus: int | SettingsError | None = None
         """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
         for this, and later Docker may just be restarting."""
@@ -128,6 +155,8 @@ class DockerProvider:
 
     async def check(self, spec: SandboxSpec) -> None:
         _check_network(spec)
+        if spec.privileged:
+            raise SettingsError("docker cannot give an agent the rights of `privileged`; use `modal` or `sail`")
         async with self._asking:
             if self._cpus is None:
                 self._cpus = await _count_cpus()
@@ -142,7 +171,7 @@ class DockerProvider:
         image = name if spec.build else spec.image
         if not image:
             raise ValueError("a sandbox needs an image or a folder with a Dockerfile")
-        sandbox = DockerSandbox(name, spec)
+        sandbox = DockerMachine(name, spec) if self.mounts and (spec.kept or spec.saved) else DockerSandbox(name, spec)
         try:
             if spec.build:
                 await _build(spec.build, name, limit_s=spec.lifetime_s)
@@ -152,11 +181,13 @@ class DockerProvider:
                 await _set_up(image, spec.setup, name + SET_UP, limit_s=spec.lifetime_s)
                 image = name + SET_UP
             # This ends even when it is cancelled, so that `stop` finds the container.
-            await to_the_end(_start(image, name, spec))
+            await to_the_end(sandbox.start(image))
             shell = await _docker("exec", name, "bash", "-c", ":")
             if shell.exit_code:
                 kind = FileProblem if spec.build else MinicombError
                 raise kind(f"the image cannot be a sandbox, because bash does not run in it: {_said(shell)}")
+            if self.mounts and spec.kept:
+                await _checked("exec", name, "bash", "-ec", PREPARE)
         except BaseException:
             with suppress(MinicombError):
                 await sandbox.stop()
@@ -167,7 +198,8 @@ class DockerProvider:
         await to_the_end(_remove(id))
 
     async def forget(self, saved: str) -> None:
-        """Docker has no saves."""
+        # It fails while a container has the volume.
+        await _docker("volume", "rm", "--force", _volume(saved))
 
 
 class DockerSandbox:
@@ -180,6 +212,19 @@ class DockerSandbox:
         self._variables = _variables(spec.env)
         self._restarting = asyncio.Lock()
         """Held during a restart, because a container looks as if it had ended in the middle of one."""
+
+    async def start(self, image: str) -> None:
+        await self._run(image)
+
+    async def _run(self, image: str, *options: str) -> None:
+        spec, ends_at = self._spec, math.ceil(time.time() + self._spec.lifetime_s)
+        await _checked(
+            *("run", "--detach", "--rm", "--init", "--no-healthcheck", "--pull", "never"),
+            *("--name", self._name, "--user", "0"),
+            *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
+            *(() if spec.network else ("--network", "none")),
+            *(*options, "--entrypoint", "sh", image, "-c", LIVE, str(ends_at)),
+        )
 
     async def exec(
         self,
@@ -282,6 +327,59 @@ class DockerSandbox:
             raise SandboxEnded(f"the sandbox has ended: {reason}")
 
 
+class DockerMachine(DockerSandbox):
+    """The container that is the machine of an item. A save is `volume:folder`, and the volume changes after it too, so
+    only one container works with it. One that only reads a save gets a copy."""
+
+    def __init__(self, name: str, spec: SandboxSpec) -> None:
+        super().__init__(name, spec)
+        self._is_saved = bool(spec.saved and spec.kept)
+        folder = spec.kept or (spec.saved or "").partition(":")[2]
+        self._save = spec.saved if spec.saved and spec.kept else f"{name}:{folder}"
+
+    async def start(self, image: str) -> None:
+        spec, volume = self._spec, _volume(self._save)
+        if spec.saved:
+            await _check_volume(_volume(spec.saved))
+        if spec.saved and not self._is_saved:
+            volumes = ("--volume", f"{_volume(spec.saved)}:/from:ro", "--volume", f"{volume}:/to")
+            command = ("--user", "0", "--network", "none", "--entrypoint", "sh", image, "-c", COPY)
+            await _checked("run", "--rm", "--pull", "never", *volumes, *command, limit_s=spec.lifetime_s)
+        await self._run(image, *(MACHINE if spec.kept else ()), "--volume", f"{self._save}:nocopy")
+        # Not one that only copies, because Docker chose its name.
+        filters = ("--filter", f"volume={volume}", "--filter", "name=minicomb-")
+        found = await _docker("ps", *filters, "--format", "{{.Names}}")
+        if found.exit_code:
+            raise _error(_said(found))
+        if others := {*found.stdout.split()} - {self._name}:
+            raise TransientError(f"docker: the container {others.pop()} still works with the files of this item")
+
+    async def save(self, folder: str, keep_s: float) -> str:
+        self._is_saved = True
+        return self._save
+
+    async def restart(self) -> None:
+        """Nothing, because it would end what all other views run. What is left of a command that was cut off ends with
+        the box of its view."""
+
+    async def stop(self) -> None:
+        await super().stop()
+        if not self._is_saved:
+            await _docker("volume", "rm", "--force", _volume(self._save))
+
+
+def _volume(save: str) -> str:
+    return save.partition(":")[0]
+
+
+async def _check_volume(name: str) -> None:
+    found = await _docker("volume", "inspect", name)
+    if found.exit_code:
+        if "no such volume" in found.stderr.lower():
+            raise SaveGone(f"docker has no volume {name}")
+        raise _error(_said(found))
+
+
 async def _remove(name: str) -> None:
     """Remove a container, and the images that were built for it."""
     removed = await _docker("rm", "--force", "--volumes", name)
@@ -322,16 +420,6 @@ async def _count_cpus() -> int | SettingsError:
 def _check_absolute(folder: str) -> None:
     if not folder.startswith("/"):
         raise ValueError(f'the path of a folder in a sandbox has to be absolute, and "{folder}" is not')
-
-
-async def _start(image: str, name: str, spec: SandboxSpec) -> None:
-    ends_at = math.ceil(time.time() + spec.lifetime_s)
-    await _checked(
-        *("run", "--detach", "--rm", "--init", "--pull", "never", "--name", name, "--user", "0"),
-        *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
-        *(() if spec.network else ("--network", "none")),
-        *("--entrypoint", "sh", image, "-c", LIVE, str(ends_at)),
-    )
 
 
 async def _build(folder: Path, name: str, *, limit_s: float) -> None:

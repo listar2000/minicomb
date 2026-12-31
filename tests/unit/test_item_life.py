@@ -86,6 +86,7 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
     async def stop(self, id):
         if id == "stuck":
             raise TransientError("the service does not answer")
+        await asyncio.sleep(0.1)
         stopped.append(id)
 
     monkeypatch.setattr(WorldMachines, "stop", stop)
@@ -93,8 +94,11 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
 
     assert item.status == "done", item.reason
     assert stopped == ["left"]
-    started = [event.data["id"] for event in open_record(world.out).events() if event.kind == "machine_runs"]
+    machines = [event for event in open_record(world.out).events() if event.kind in ("machine_runs", "machine_stopped")]
+    started = [event.data["id"] for event in machines if event.kind == "machine_runs"]
     assert len(started) == 1 + 2 + 1, "F9: with the same settings, the machine from the save is the only one"
+    [ended] = [n for n, event in enumerate(machines) if (event.kind, event.data["id"]) == ("machine_stopped", "left")]
+    assert machines[ended + 1].data["id"] == started[-1], "it may need what the one before had"
     assert open_record(world.out).state().machines.keys() == {"item"}
     assert main(["show", str(world.out), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": {"stuck": use}}
