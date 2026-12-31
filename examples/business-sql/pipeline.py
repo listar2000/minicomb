@@ -71,6 +71,9 @@ async def make_task(ws, tries=4, rounds=1) -> dict:
 
 async def revise(ws, reminder, now):
     blueprint = await ws.json("blueprint.json")
+    if await ws.exists("to_find.txt"):
+        reminder += "\n\nHere is the previous round's list of things to find.\n" + await ws.read("to_find.txt")
+        await ws.remove("to_find.txt")
     work = await reviser.work(
         ws,
         ask("harder", blueprint, reminder=reminder),
@@ -80,15 +83,18 @@ async def revise(ws, reminder, now):
         until=[database_keeps_the_rules, query_runs, judges(blueprint)],
     )
     await ws.write("request.txt", (await ws.read("request.txt")).strip())
-    faults = {trial: reason["why"] for trial, reason in (now.why or {}).items() if reason["cause"] == "task"}
+    faults = [
+        f"Judge on the previous task, {trial}: {reason['why']}"
+        for trial, reason in (now.why or {}).items()
+        if reason["cause"] == "task"
+    ]
     await finish_task(ws, faults)
     await ws.write_json("scores.json", points(work.report))
 
 
-async def finish_task(ws, faults=None):
-    problems = faults or []
-    await until(deliverable, ws, deliverable_fits, problems)
-    await until(second_copy, ws, second_copy_tells_right_from_wrong, problems)
+async def finish_task(ws, faults=()):
+    await until(deliverable, ws, deliverable_fits, faults)
+    await until(second_copy, ws, second_copy_tells_right_from_wrong, faults)
     await build_task(ws)
     (await verify(ws, proven("task", wrong="wrong"))).require()
 
@@ -137,14 +143,15 @@ def judges(blueprint) -> tuple[Rubric, ...]:
     )
 
 
-async def until(draft, ws, check, problems, drafts=3):
+async def until(draft, ws, check, faults, drafts=3):
     """Have `draft` make its file, and make it again with what `check` finds."""
+    problems = ()
     for _ in range(drafts):
-        await draft(ws, problems)
+        await draft(ws, [*faults, *problems])
         report = await verify(ws, [check])
         if report.passed:
             return
-        problems = list(report.problems)
+        problems = report.problems
     raise Reject(f"{draft.name} was still wrong after {drafts} drafts", problems=problems)
 
 
@@ -196,23 +203,21 @@ async def prompt(ws, name, *files, **more) -> str:
     return text
 
 
-async def correction(ws, name, problems: dict[str, str] | list[str]) -> str:
+async def correction(ws, name, problems) -> str:
     if not problems:
         return ""
     draft = await ws.read(name)
-    if isinstance(problems, dict):
-        faults = "\n".join(f"- {trial}: {why}" for trial, why in problems.items())
+    listed = "\n".join(f"- {problem}" for problem in problems)
+    if await ws.exists("to_find.txt"):
         return f"""
 
-Here is {name} from before the revision.
+Here is the last draft of {name}. It may be from before the revision.
 {draft}
 
-The judge found these faults in the previous task.
-{faults}
+Write it for the revised task above. Fix the following problems where they still apply.
+{listed}
 
-Write a fresh draft for the revised task above. Fix any of these faults that still apply here.
 Keep the solution and the judge's reasons out of the analyst's instructions."""
-    listed = "\n".join(f"- {problem}" for problem in problems)
     return f"\n\nYour last draft was:\n{draft}\n\nIt has these problems:\n{listed}\n\nGive it again, corrected."
 
 

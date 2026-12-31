@@ -144,6 +144,8 @@ def deliverable_fits(ws):
     if in_order(told) and not same(rows, run_backwards(database, query), in_order=True):
         yield "`order` is not empty, but the query leaves equals in any order; leave it empty"
     texts = " ".join([told["order"], *told["settled"], *(column["holds"] for column in told["columns"])])
+    if ws.exists("to_find.txt") and any(s.strip() and s.strip() in texts for s in ws.read("to_find.txt").splitlines()):
+        yield "A line copied from to_find.txt gives away what the analyst must work out. Leave it out."
     # A name such as `orders` is also a word, but one with an underscore can only come from the database.
     for name in sorted(set(re.findall(r"\b\w+_\w+\b", texts)) - set(names)):
         if re.search(rf"\b{re.escape(name)}\b", database, flags=re.IGNORECASE):

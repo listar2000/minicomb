@@ -146,6 +146,8 @@ NO_ERROR = [{"mistake": "none", "query": QUERY}]
         ("deliverable.json", told(columns=["branch"]), "are branch, taken"),
         ("deliverable.json", told(settled="Leave out sales_archive."), "name sales_archive"),
         ("deliverable.json", told(settled="Count from 2024-07-01."), "name 2024-07-01"),
+        ("to_find.txt", "Keep current sales.\n\n", ""),
+        ("to_find.txt", "Keep current sales.\n\nOnly the best three count.\n", "copied from to_find.txt"),
         (
             "second_copy.json",
             {"inserts": OTHER_ROWS.replace("(5, 5, '50')", "(5, 6, '50')"), "wrong_queries": WRONG},
