@@ -107,7 +107,20 @@ def _indented(text: str, width: int, style: str = "") -> list[Text]:
 
 def _timeline(parts: Sequence[Part], versions: Sequence[ItemVersion], now: float, width: int) -> list[Text]:
     """A row for each part, below the name of its step, with the version that it made. What did not pass has below it
-    what was found. A version that something else made has a row of its own."""
+    what was found. A version that something else made has a row of its own.
+
+    The rows name as many files as they have room for, or say how many there are."""
+    for named in (2, 1, 0):
+        rows = _rows(parts, versions, now, width, named)
+        cells = [row for row in rows if not isinstance(row, Text)]
+        if all(line.cell_len <= width for line in in_columns(*cells, right=(2, 3), width=ENDLESS)):
+            break
+    return in_columns(*rows, right=(2, 3), width=width)
+
+
+def _rows(
+    parts: Sequence[Part], versions: Sequence[ItemVersion], now: float, width: int, named: int
+) -> list[Sequence[Text | str] | Text]:
     made, others = _versions_of(parts, versions)
     happened: list[_Row] = [*parts, *others]
     happened.sort(key=lambda each: each.started_at if isinstance(each, Part) else each.at)
@@ -128,9 +141,9 @@ def _timeline(parts: Sequence[Part], versions: Sequence[ItemVersion], now: float
                 version = made.get(id(each))
                 mark = Text.assemble("  ", _mark(each), f" {each.number or '':>2}")
                 row = [mark, name, duration((each.ended_at or now) - each.started_at), spent[id(each)]]
-            files = [files_in_short(version.files), Text(short[version.id], "dim")] if version else ["", ""]
+            files = [files_in_short(version.files, named), Text(short[version.id], "dim")] if version else ["", ""]
             rows += [[*row, *files], *(_found(each, width) if isinstance(each, Part) else [])]
-    return in_columns(*rows, right=(2, 3), width=width)
+    return rows
 
 
 def _versions_of(
@@ -361,7 +374,8 @@ def version_line(version: ItemVersion) -> str:
 
 
 def files_in_short(files: Mapping[str, Mapping[str, Any]], most: int = 2) -> Text:
-    """The first names of the files that were added, changed and deleted, each kind with a sign of its own."""
+    """The first names of the files that were added, changed and deleted, each kind with a sign of its own. With 0 as
+    `most`, only how many there are."""
     added, deleted = files["added"], files["deleted"]
     others = {*added["first"], *deleted["first"]}
     changed = dict[str, Any](
@@ -371,6 +385,6 @@ def files_in_short(files: Mapping[str, Mapping[str, Any]], most: int = 2) -> Tex
     told = []
     for sign, kind, style in (("+", added, "green"), ("~", changed, "yellow"), ("-", deleted, "red")):
         if kind["count"]:  # Of very many files, the event may have no name of this kind.
-            names = listed(kind, most) if kind["first"] else many(kind["count"], "file")
+            names = listed(kind, most) if most and kind["first"] else many(kind["count"], "file")
             told.append(Text.assemble((sign, style), f" {names}"))
     return Text("  ").join(told)

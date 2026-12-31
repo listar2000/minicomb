@@ -426,6 +426,26 @@ draft  started again
     )
 
 
+def test_the_rows_of_an_item_name_as_many_files_as_the_screen_has_room_for():
+    names = {"count": 3, "first": ["task/environment/Dockerfile", "task/instruction.md", "task/tests/test.sh"]}
+    none = {"count": 0, "first": []}
+    made = {"commit": "c" * 32, "parent": None, "lands": None, "changed": names, "added": names, "deleted": none}
+    events = events_of(RUN, *BEGUN, ("committed", {**made, "put_back": none, "left_out": none}))
+    parts = Parts("a", events)
+
+    files = {}
+    for width in (100, 80, 60):
+        page = item_page(ItemState("a"), parts.parts, 0, width, versions=parts.versions)
+        (row,) = [line for line in page if " + " in line.plain]
+        assert row.cell_len <= width and row.plain.endswith("   ccccccc")
+        files[width] = row.plain.partition(" + ")[2].removesuffix("   ccccccc")
+    assert files == {
+        100: "task/environment/Dockerfile, task/instruction.md and 1 more",
+        80: "task/environment/Dockerfile and 2 more",
+        60: "3 files",
+    }
+
+
 def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_did_last():
     problems = {"passed": False, "problems": ["The page is too short. " * 9], "results": []}
     loop = [
