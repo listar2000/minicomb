@@ -226,7 +226,7 @@ async def _probe(ws: Workspace, engines: list[str], logs: str) -> list[str]:
     await ws.copy("preparation", "probe/environment/recipes")
 
     trials = await solve(ws.at("probe"), None, times=1, replacements=2)
-    folder = trials.trials[-1].folder
+    folder = await trials.logs.at(trials.trials[-1].folder.name).fetch()
     await ws.copy(folder, logs)
     if trials.passes:
         return []
