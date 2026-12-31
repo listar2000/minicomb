@@ -115,6 +115,7 @@ def describe_plan(name: str, items: int, settings: Settings) -> list[Text]:
     for kind, named in (
         ("agent", settings.agents),
         ("llm", settings.llms),
+        ("decider", settings.deciders),
         ("sandbox", settings.sandboxes),
         ("provider", settings.providers),
         ("service", settings.services),

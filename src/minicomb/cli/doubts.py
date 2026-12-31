@@ -28,11 +28,12 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
     tables: dict[str, Mapping[str, Any]] = {
         "agent": settings.agents,
         "llm": settings.llms,
+        "decider": settings.deciders,
         "sandbox": settings.sandboxes,
     }
     source = Path(inspect.getsourcefile(inspect.unwrap(pipeline)) or "")
     needed = _names_in(source)
-    for kind in ("agent", "llm"):
+    for kind in ("agent", "llm", "decider"):
         names = [name for known, name in needed if known == kind and name not in tables[kind]]
         for name in tables[kind]:
             if (kind, name) not in needed and (meant := misspelling_of(name, names)):
@@ -94,12 +95,13 @@ def doubts_about_saves(settings: Settings, items: Mapping[str, ItemState]) -> li
 
 
 def _names_in(source: Path) -> list[tuple[str, str]]:
-    """The agents and LLMs that a file makes, as far as their names are written there."""
+    """The agents, LLMs and deciders that a file makes, as far as their names are written there."""
     found: dict[tuple[str, str], None] = {}
     for node in ast.walk(ast.parse(source.read_bytes())):
         match node:
             case ast.Call(
-                func=ast.Name(id=("Agent" | "LLM") as kind) | ast.Attribute(attr=("Agent" | "LLM") as kind),
+                func=ast.Name(id=("Agent" | "LLM" | "Decider") as kind)
+                | ast.Attribute(attr=("Agent" | "LLM" | "Decider") as kind),
                 args=[ast.Constant(value=str(name)), *_],
             ):
                 found[kind.lower(), name] = None

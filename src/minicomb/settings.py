@@ -24,7 +24,7 @@ _VERSION = version("minicomb")
 SOURCE = "main" if ".dev" in _VERSION else f"v{_VERSION}"
 """The branch or the tag of this version in minicomb's repository."""
 
-_NAMED = ("agent", "llm", "provider", "sandbox", "service")
+_NAMED = ("agent", "llm", "decider", "provider", "sandbox", "service")
 """The tables that hold one table for each name."""
 
 _TABLES = ("run", "pipeline", *_NAMED)
@@ -133,6 +133,14 @@ class LLMSettings:
 
 
 @dataclass(frozen=True)
+class DeciderSettings(LLMSettings):
+    """The same keys as for an LLM."""
+
+
+type ModelSettings = AgentSettings | LLMSettings | DeciderSettings
+
+
+@dataclass(frozen=True)
 class ServiceSettings:
     name: str = DEFAULT
     options: Mapping[str, Any] = field(default_factory=dict)
@@ -145,8 +153,9 @@ class Settings:
     run: RunSettings = RunSettings()
     agents: Mapping[str, AgentSettings] = field(default_factory=dict)
     llms: Mapping[str, LLMSettings] = field(default_factory=dict)
+    deciders: Mapping[str, DeciderSettings] = field(default_factory=dict)
     providers: Mapping[str, ProviderSettings] = field(default_factory=dict)
-    """Those that an agent or an LLM uses."""
+    """Those that an agent, an LLM or a decider uses."""
     sandboxes: Mapping[str, SandboxSettings] = field(default_factory=dict)
     services: Mapping[str, ServiceSettings] = field(default_factory=dict)
     pipeline: Mapping[str, Any] = field(default_factory=dict)
@@ -162,6 +171,9 @@ class Settings:
 
     def llm(self, name: str) -> LLMSettings:
         return _with_model("llm", _look_up("llm", name, self.llms))
+
+    def decider(self, name: str) -> DeciderSettings:
+        return _with_model("decider", _look_up("decider", name, self.deciders))
 
     def provider(self, alias: str) -> ProviderSettings:
         if alias not in self.providers:
@@ -262,7 +274,9 @@ def load_plugin(kind: str, use: str, options: Mapping[str, Any]) -> Any:
         raise SettingsError(f'{kind} "{use}": {problem}') from (None if key else error)
 
 
-def _look_up[T: (AgentSettings, LLMSettings, SandboxSettings)](kind: str, name: str, tables: Mapping[str, T]) -> T:
+def _look_up[T: (AgentSettings, LLMSettings, DeciderSettings, SandboxSettings)](
+    kind: str, name: str, tables: Mapping[str, T]
+) -> T:
     if name in tables:
         return tables[name]
     if DEFAULT in tables:
@@ -272,7 +286,7 @@ def _look_up[T: (AgentSettings, LLMSettings, SandboxSettings)](kind: str, name: 
     raise SettingsError(f"the settings have no [{kind}.{name}] and no [{kind}.{DEFAULT}]; add one of them")
 
 
-def _with_model[T: (AgentSettings, LLMSettings)](kind: str, table: T) -> T:
+def _with_model[T: (AgentSettings, LLMSettings, DeciderSettings)](kind: str, table: T) -> T:
     if not table.model:
         raise SettingsError(f'{kind}.{table.name} has no model; add one, such as model = "{BUILT_IN[0]}:company/model"')
     return table
@@ -306,9 +320,10 @@ def _registered() -> tuple[dict[str, Any], str]:
 def _used_providers(
     settings: Settings, known: Mapping[str, tuple[ProviderSettings, str]]
 ) -> dict[str, ProviderSettings]:
-    """Those that an agent or an LLM uses, `completed`. `known` has each provider with the file that it is from."""
+    """Those that an agent, an LLM or a decider uses, `completed`. `known` has each provider with the file that it
+    is from."""
     used = {}
-    for kind, tables in (("agent", settings.agents), ("llm", settings.llms)):
+    for kind, tables in (("agent", settings.agents), ("llm", settings.llms), ("decider", settings.deciders)):
         for name, table in tables.items():
             if table.provider and table.provider not in known:
                 raise SettingsError(f"{kind}.{name}.model: {_unknown_provider(table.provider, known)}")
@@ -375,6 +390,7 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
             sandboxes[name] = replace(sandboxes[name], image=None)
     agents = _each(AgentSettings, tables, "agent", source, folder)
     llms = _each(LLMSettings, tables, "llm", source, folder)
+    deciders = _each(DeciderSettings, tables, "decider", source, folder)
     for name, agent in agents.items():
         _check_variables(agent.pass_env, f"{source}: agent.{name}.pass_env")
         _check_variables(agent.env, f"{source}: agent.{name}.env")
@@ -394,6 +410,7 @@ def _to_settings(tables: Mapping[str, Any], source: str, folder: Path) -> Settin
         run=one(RunSettings, "run"),
         agents={name: _with_alias(agent, f"{source}: agent.{name}") for name, agent in agents.items()},
         llms={name: _with_alias(llm, f"{source}: llm.{name}") for name, llm in llms.items()},
+        deciders={name: _with_alias(decider, f"{source}: decider.{name}") for name, decider in deciders.items()},
         providers=_to_providers(tables, source),
         sandboxes=sandboxes,
         services=services,
@@ -425,7 +442,7 @@ def _to_providers(tables: Mapping[str, Any], source: str) -> dict[str, ProviderS
     return providers
 
 
-def _with_alias[T: (AgentSettings, LLMSettings)](table: T, where: str) -> T:
+def _with_alias[T: (AgentSettings, LLMSettings, DeciderSettings)](table: T, where: str) -> T:
     """`table` with its `model` split into the alias of the provider and the model's ID. The ID can have a colon too."""
     alias, _, model = table.model.partition(":")
     if table.model and not (model and is_alias(alias)):

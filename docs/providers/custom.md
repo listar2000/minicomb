@@ -51,6 +51,27 @@ This table can be in the `minicomb.toml` of a run or in the [file of your machin
 
 It leaves out streaming, so the page of the run shows a reply only when it is whole. It does not say whether the output limit cut a reply off, or what a request cost, so minicomb [estimates that](README.md#what-it-costs).
 
+## Decision models
+
+For a service with decision models, the class has the method `decide`, beside `complete` or without it. It gets all questions about a text and returns the answers by their names. This is one for a service that only knows questions with yes and no:
+
+```python
+from minicomb import Answer
+from minicomb.protocols import Decisions
+
+
+class PlainDecisions:
+    def __init__(self, url, key=None):
+        self.url, self.key = url, key
+
+    async def decide(self, request):
+        asked = {name: question.question for name, question in request.questions.items()}
+        told = await self.send({"model": request.model, "text": request.about, "asked": asked})
+        return Decisions({name: Answer("yes", probability) for name, probability in told.items()})
+```
+
+`send` stands for the request, with the same errors as above. Leave out an answer that the service refused: minicomb then raises an error, because a refusal is not a "no".
+
 ## Who uses it
 
-An LLM, such as the judge of a rubric, goes through `complete`. An agent does not: its [harness](../harnesses/README.md) runs a program that sends its own requests to `url` with `key`, in the API that this program knows. So for a service with an API of its own, agents need [a harness of your own](../harnesses/custom.md) too.
+An LLM, such as the judge of a rubric, goes through `complete`, and a [decider](../deciders.md) through `decide`. An agent does not: its [harness](../harnesses/README.md) runs a program that sends its own requests to `url` with `key`, in the API that this program knows. So for a service with an API of its own, agents need [a harness of your own](../harnesses/custom.md) too.

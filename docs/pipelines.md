@@ -198,6 +198,10 @@ A careful judge finds some small fault in almost everything, so with one point, 
 
 `await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its [`results`](api/pipelines.md#class-report), which also have the judge's scores and reasons. After a loop, `work.report` is the last report.
 
+## Deciders
+
+To sort, filter or route many texts, ask a [`Decider`](api/pipelines.md#class-decider). It answers questions such as "Can a script solve it?" with a probability, for far less than an LLM costs. [Deciders](deciders.md) says how to use one.
+
 ## Sessions
 
 [`agent.session(ws)`](api/pipelines.md#agentsession) and [`llm.session()`](api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. [`llm.ask(...)`](api/pipelines.md#llmask) is for one question. Pass `schema=` to get JSON back.

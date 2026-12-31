@@ -70,6 +70,10 @@ In alphabetical order, to look things up.
 
 A [model](#model) that works in a [sandbox](#sandbox) through a [harness](#harness), written `Agent("name")`. A role such as writer or reviewer is the agent's name.
 
+## Answer
+
+What a [decider](#decider) says to one [question](#question): a probability, an option or a score. **Not** a [reply](#reply), which is a text.
+
 ## Check group
 
 [Checks](#check) in one tuple, which run at the same time.
@@ -86,13 +90,17 @@ The tests in `tests/core`, which hold the behaviour that makes minicomb minicomb
 
 One named requirement in a [rubric](#rubric), scored in **points**.
 
+## Decider
+
+A decision [model](#model), which answers fixed [questions](#question) about a text and writes nothing, written `Decider("name")` ([deciders](deciders.md)). **Not** a [judge](#judge), which gives reasons.
+
 ## Done
 
 Said of an [item](#item) whose pipeline returned. Checks pass, items are done.
 
 ## Endpoint
 
-The [plug-in](#plug-in) that sends an LLM's requests to a [provider](#provider) ([write your own](providers/custom.md)).
+The [plug-in](#plug-in) that sends the requests of an LLM or a [decider](#decider) to a [provider](#provider) ([write your own](providers/custom.md)).
 
 ## Event
 
@@ -164,7 +172,7 @@ The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is don
 
 ## Part
 
-What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve` or a [service](#service). They are counted through the whole item, and `minicomb show ITEM ATTEMPT` takes that number for each of them.
+What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve`, a [service](#service), or all that a [decider](#decider) answered in a step. They are counted through the whole item, and `minicomb show ITEM ATTEMPT` takes that number for each of them.
 
 ## Pattern
 
@@ -189,6 +197,10 @@ A Python `Protocol` class that a [plug-in](#plug-in) implements. The public clas
 ## Provider
 
 A company or a server that has [models](#model), such as Vercel AI Gateway, Amazon Bedrock or a proxy, under the name that the [settings](#settings) give it ([providers](providers/README.md)). **Not** a [sandbox provider](#sandbox-provider), or a [service](#service).
+
+## Question
+
+What a [decider](#decider) is asked: a `YesNo`, a `Choice` or a `Score`.
 
 ## Quiet
 
@@ -260,7 +272,7 @@ The [agent](#agent) that tries a [task](#task) through the [service](#service) `
 
 ## Stage
 
-What gets a card in the [graph of a run](cli.md#a-run-as-a-graph): an [agent](#agent), an [LLM](#llm) or a [solver](#solver) at work in a [step](#step), a `verify`, or a step that has none of these. Several [items](#item) can be at a stage at once.
+What gets a card in the [graph of a run](cli.md#a-run-as-a-graph): an [agent](#agent), an [LLM](#llm), a [decider](#decider) or a [solver](#solver) at work in a [step](#step), a `verify`, or a step that has none of these. Several [items](#item) can be at a stage at once.
 
 ## Status
 

@@ -27,7 +27,19 @@ SECTIONS: Mapping[str, Sequence[str]] = {
 }
 """Where the public names are: all that a module lists in `__all__`, or the ones named here."""
 
-_FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "Sandbox", "SandboxProvider", "solve")
+_FIRST = (
+    "Workspace",
+    "step",
+    "Agent",
+    "LLM",
+    "Decider",
+    "check",
+    "verify",
+    "Rubric",
+    "Sandbox",
+    "SandboxProvider",
+    "solve",
+)
 """What a reader needs first. The rest of a section follows by name."""
 _MADE_BY_MINICOMB = {
     "Workspace",
@@ -41,6 +53,7 @@ _MADE_BY_MINICOMB = {
     "Trial",
     "Trials",
     "Round",
+    "Answer",
 }
 """What a pipeline only gets, so nobody has to know how to make one."""
 _CALLED_BY_MINICOMB = {"Check.judge", "Rubric.judge", "Service.in_run"}

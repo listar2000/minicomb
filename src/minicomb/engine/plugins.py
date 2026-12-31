@@ -44,6 +44,8 @@ class Plugins:
             case "provider":
                 provider = self.settings.provider(name)
                 use, options = provider.use, {**provider.options, "url": provider.url, "key": key_of(provider)}
+                if provider.decisions_url:
+                    options["decisions_url"] = provider.decisions_url
             case "service":
                 return self._service(name)
         if (kind, name) not in self._made:

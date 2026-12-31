@@ -1,4 +1,5 @@
-"""The built-in endpoint, for any service with an OpenAI-compatible chat completions API."""
+"""The built-in endpoint, for any service with an OpenAI-compatible chat completions API. If the service has decision
+models, it asks them in the format that TypeSafe made and that others took over."""
 
 from __future__ import annotations
 
@@ -14,8 +15,20 @@ from typing import Any
 import httpx
 
 from minicomb.errors import MinicombError, SettingsError, TransientError, instead
-from minicomb.protocols import Completion, CompletionRequest, Message, Usage
-from minicomb.settings import LLMSettings
+from minicomb.protocols import (
+    Answer,
+    Choice,
+    Completion,
+    CompletionRequest,
+    DecisionRequest,
+    Decisions,
+    Message,
+    Question,
+    Score,
+    Usage,
+    YesNo,
+)
+from minicomb.settings import DeciderSettings, LLMSettings
 
 CHECK_S = 10
 LONG_WAIT_S = 10 * 60
@@ -33,7 +46,8 @@ class OpenAIEndpoint:
     thinks count as something, so an answer also has an hour in all.
     """
 
-    def __init__(self, url: str, key: str | None = None) -> None:
+    def __init__(self, url: str, key: str | None = None, decisions_url: str = "") -> None:
+        """`decisions_url` is where its decision models are, with the whole path."""
         try:
             address = httpx.URL(url)
         except httpx.InvalidURL:
@@ -45,6 +59,7 @@ class OpenAIEndpoint:
             raise SettingsError("the key of a provider has a space, a line break or a letter that no key can have")
         self.url = url.rstrip("/")
         self.key = key
+        self._decisions_url = decisions_url
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         # Making this takes long enough to hold up the event loop, so the requests share it.
         self._tls = httpx.create_ssl_context()
@@ -68,10 +83,14 @@ class OpenAIEndpoint:
         unknown = [model for model in models if known and model not in known]
         return {model: f'it does not list the model "{model}"; {instead(model, known)}' for model in unknown}
 
-    async def check(self, llms: Collection[LLMSettings]) -> None:
-        """Raise `SettingsError` when nothing answers, or when the service refuses the model of one of `llms`. Where the
-        list leaves a doubt, ask that model for a word."""
-        doubts = await self.doubts([llm.model for llm in llms])
+    async def check(self, used: Collection[LLMSettings]) -> None:
+        """Raise `SettingsError` when nothing answers, or when the service refuses a model of the LLMs and deciders in
+        `used`. Where the list leaves a doubt, ask that model for a word. Ask each decision model a question, because
+        few services list them, and that costs next to nothing."""
+        for decider in [table for table in used if isinstance(table, DeciderSettings)]:
+            await self._check_decider(decider)
+        llms = [table for table in used if not isinstance(table, DeciderSettings)]
+        doubts = await self.doubts([llm.model for llm in llms]) if llms else {}
         for llm in llms:
             if llm.model not in doubts:
                 continue
@@ -84,6 +103,18 @@ class OpenAIEndpoint:
                 said = " ".join(str(error).split())  # The command line prints an indented line as a command.
                 raise SettingsError(f"{doubts[llm.model]}\nIt says: {said}") from error
 
+    async def _check_decider(self, decider: DeciderSettings) -> None:
+        question = {"yes": YesNo("Does it say yes?")}
+        try:
+            async with asyncio.timeout(CHECK_S):
+                await self.decide(DecisionRequest(decider.model, "yes", question, decider.options))
+        except (TransientError, TimeoutError) as error:  # Nothing there is a mistake, and the rest may pass.
+            if isinstance(error.__cause__, httpx.ConnectError):
+                raise SettingsError(str(error)) from error
+        except MinicombError as error:
+            said = " ".join(str(error).split())
+            raise SettingsError(f'a decider cannot use the model "{decider.model}"\nIt says: {said}') from error
+
     async def _word(self, model: str, options: Mapping[str, Any]) -> None:
         await self.complete(CompletionRequest(model, (Message("user", "Say only: yes"),), options=options))
 
@@ -95,13 +126,38 @@ class OpenAIEndpoint:
                 if response.is_error or "text/event-stream" not in response.headers.get("Content-Type", ""):
                     raise self._refusal(response, await response.aread())
                 return await self._read(response, on_text)
-        except httpx.ReadTimeout as error:
-            raise TransientError(f"the answer from {self.url} stalled: nothing came for {STALL_S} seconds") from error
-        except TimeoutError as error:
-            raise TransientError(f"the answer from {self.url} was not finished after {ANSWER_S} seconds") from error
-        except httpx.RequestError as error:
-            what = str(error) or type(error).__name__
-            raise TransientError(f"the connection to {self.url} failed: {what}") from error
+        except (httpx.RequestError, TimeoutError) as error:
+            raise self._lost(error) from error
+
+    async def decide(self, request: DecisionRequest) -> Decisions:
+        body = {
+            "model": request.model,
+            "state": request.about,
+            "questions": {name: _asked(question) for name, question in request.questions.items()},
+        }
+        try:
+            async with (
+                asyncio.timeout(ANSWER_S),
+                httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=STALL_S) as client,
+            ):
+                response = await client.post(self._decisions_url, json=body | dict(request.options))
+        except (httpx.RequestError, TimeoutError) as error:
+            raise self._lost(error) from error
+        if response.is_error:
+            raise self._refusal(response, response.content)
+        try:
+            told = response.json()
+            answers = {name: _answer(told["answers"].get(name), each) for name, each in request.questions.items()}
+            return Decisions({name: each for name, each in answers.items() if each}, _usage_of(told))
+        except (ValueError, LookupError, TypeError, AttributeError):
+            raise self._error("the answer is no decision; is the url right?", 400, response.text) from None
+
+    def _lost(self, error: httpx.RequestError | TimeoutError) -> TransientError:
+        if isinstance(error, httpx.ReadTimeout):
+            return TransientError(f"the answer from {self.url} stalled: nothing came for {STALL_S} seconds")
+        if isinstance(error, TimeoutError):
+            return TransientError(f"the answer from {self.url} was not finished after {ANSWER_S} seconds")
+        return TransientError(f"the connection to {self.url} failed: {str(error) or type(error).__name__}")
 
     async def _read(self, response: httpx.Response, on_text: Callable[[str], None] | None) -> Completion:
         answer = _Answer()
@@ -228,10 +284,54 @@ def _status_of(failure: Any) -> int:
 def _reason(failure: Any) -> str:
     if not isinstance(failure, dict):
         return str(failure)
+    if detail := failure.get("detail"):  # What TypeSafe says is a text, an object or a list there.
+        return _reason(detail)
     # When a provider behind OpenRouter fails, the message only says so, and what the provider said is in `raw`.
     metadata = failure.get("metadata")
     said = (failure.get("message"), metadata.get("raw") if isinstance(metadata, dict) else metadata)
     return ": ".join(str(part) for part in said if part) or json.dumps(failure)
+
+
+def _asked(question: Question) -> dict[str, Any]:
+    if isinstance(question, YesNo):
+        meant = {"true": question.yes, "false": question.no}
+        criteria = {"criteria": {name: text for name, text in meant.items() if text}} if any(meant.values()) else {}
+        return {"type": "noul", "instructions": question.question, **criteria}
+    if isinstance(question, Choice):
+        options = question.options
+        told = options if isinstance(options, Mapping) else dict.fromkeys(options)
+        return {
+            "type": "choice",
+            "instructions": question.question,
+            "criteria": {name: text or None for name, text in told.items()},
+        }
+    return {"type": "score", "instructions": question.question, "criteria": [*question.levels]}
+
+
+def _answer(told: Any, question: Question) -> Answer | None:
+    """The answer, or None when there is none or the model refused. The levels of a score come by their number."""
+    match told:
+        case {"type": "noul", "noul": value}:
+            return Answer("yes", value)
+        case {"type": "choice", "choice": value}:
+            return Answer("choice", value, told.get("probabilities") or {})
+        case {"type": "score", "score": value} if isinstance(question, Score):
+            of_levels = told.get("probabilities") or {}
+            return Answer("score", value, {question.levels[int(n)]: each for n, each in of_levels.items()})
+    return None
+
+
+def _usage_of(told: Mapping[str, Any]) -> Usage:
+    """What a decision spent. Vercel says the cost apart, and as a text."""
+    usage = told.get("usage") or {}
+    apart = (told.get("provider_metadata") or {}).get("gateway") or {}
+    cost = usage.get("cost", apart.get("cost"))
+    return Usage(
+        input_tokens=usage.get("input_tokens") or 0,
+        output_tokens=usage.get("output_tokens") or 0,
+        cost_usd=None if cost is None else float(cost),
+        cache_read_tokens=(usage.get("input_tokens_details") or {}).get("cached_tokens") or 0,
+    )
 
 
 def _body(request: CompletionRequest) -> dict[str, Any]:
