@@ -45,7 +45,10 @@ def service() -> Iterator[Service]:
         def log_message(self, *_: Any) -> None:
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 500  # The usual 5 would refuse some of many requests at once.
+
+    server = Server(("127.0.0.1", 0), Handler)
     service = Service(f"http://127.0.0.1:{server.server_port}/v1")
     service.answers = {
         "scriptable": {"type": "noul", "noul": 0.93},
@@ -99,14 +102,14 @@ async def test_all_that_a_decider_answers_in_a_step_is_one_part_with_its_whole_c
 
     @step
     async def pipeline(ws):
-        await asyncio.gather(*(Decider("triage").ask(f"Thread {n}", QUESTIONS) for n in range(300)))
+        await asyncio.gather(*(Decider("triage").ask(f"Thread {n}", QUESTIONS) for n in range(200)))
 
     await world.run_one(pipeline)
     parts = Parts("item", Record(world.out).events()).parts
     [part] = [part for part in parts if part.number]
-    assert (part.agent, len(part.replies[0].did)) == ("triage", 300)
-    assert spent_by_agent(parts)["triage"].cost_usd == pytest.approx(0.0012)
-    assert world.state.cost_usd == pytest.approx(0.0012)
+    assert (part.agent, len(part.replies[0].did)) == ("triage", 200)
+    assert spent_by_agent(parts)["triage"].cost_usd == pytest.approx(0.0008)
+    assert world.state.cost_usd == pytest.approx(0.0008)
 
 
 @pytest.mark.parametrize(

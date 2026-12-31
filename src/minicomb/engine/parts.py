@@ -174,7 +174,9 @@ class Parts:
             return
         step, data = event.step or "", event.data
         # A decider has no replies, because one that is asked hundreds of times would fill the page with them.
-        own = event.reply or (data["agent"] if event.kind in ("decided", "usage") else None)
+        own = event.reply
+        if own is None and event.kind in ("decided", "usage"):
+            own = data.get("agent")
         here = step, event.call or own
         part, reply = self._open.get(here), self._replies.get((step, own))
         if event.kind == "checks_started":
@@ -312,7 +314,7 @@ class Parts:
         number = 1 + sum(part.number > 0 for part in self._parts)
         part = Part(number, self._run, step, event.at, call=event.call, agent=agent, attempt=attempt, attempts=attempts)
         self._parts.append(part)
-        self._open[step, event.call or event.reply or own] = part
+        self._open[step, event.call or (event.reply if own is None else own)] = part
         if event.call:
             self._last[step, event.call] = part
         return part

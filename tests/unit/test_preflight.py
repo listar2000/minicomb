@@ -40,6 +40,7 @@ def project(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "sk-secret-0123456789")
     monkeypatch.setenv("PROXY_KEY", "sk-secret-0123456789")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "sk-secret-0123456789")
 
 
 @pytest.mark.parametrize(

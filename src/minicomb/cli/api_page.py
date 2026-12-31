@@ -10,6 +10,7 @@ import re
 import textwrap
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from importlib import import_module
 from typing import Any, TypeAliasType, get_overloads
 
@@ -117,6 +118,7 @@ def blocks(text: str) -> Iterator[Code | list[str]]:
             yield Code(next(parts), language)
 
 
+@cache
 def reference() -> dict[str, list[Entry]]:
     """All public names by section."""
     found = {}
