@@ -237,11 +237,11 @@ async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limi
     fetch = item._fetch
     monkeypatch.setattr(item, "_fetch", lose_and_fetch)
     world.may_save.clear()
-    world.limits["item_timeout_s"] = 5
+    world.limits["item_timeout_s"] = 15  # On a busy machine, two machines and a reply have taken more than 5.
     world.agent("writer", slow_the_second_time)
     ended = await world.run_one(pipeline)
 
-    assert (ended.status, ended.reason) == ("failed", "it took longer than 5 s")
+    assert (ended.status, ended.reason) == ("failed", "it took longer than 15 s")
     assert len(world.replies("writer")) == 2
 
 

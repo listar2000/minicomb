@@ -57,13 +57,19 @@ def scout(reply):
 KILLED_RUN = f"""
 import asyncio, os, sys
 from pathlib import Path
-from {__name__} import research_then_write, scout
+from {__name__} import open_record, research_then_write, scout
 from tests.support.world import World
 
 world = World(Path(sys.argv[1]))
 world.history = sys.argv[2]
 world.agent("scout", scout)
-world.agent("writer", lambda reply: os._exit(7))
+
+async def die(reply):
+    while world.history == "layers" and not open_record(world.out).item("item").kept.save:
+        await asyncio.sleep(0.01)  # What no save has yet would be done again.
+    os._exit(7)
+
+world.agent("writer", die)
 asyncio.run(world.run_one(research_then_write()))
 """
 
