@@ -3,13 +3,15 @@
 import asyncio
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
 
 from minicomb import step
 from minicomb.engine import runner
 from minicomb.engine.events import RunState
-from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, open_record
+from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_items, open_record
 from minicomb.engine.runner import How, resume
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import SettingsError
@@ -229,3 +231,38 @@ def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_Place, "read", read_late)
     assert Record(tmp_path).events() == []
+
+
+async def test_an_item_that_another_command_finished_while_its_run_starts_is_not_run_again(world, monkeypatch):
+    ran = []
+
+    @step
+    async def pipeline(ws):
+        ran.append(await ws.read("id"))
+
+    @contextmanager
+    def and_another_command(out):
+        with new_items(out) as new:
+            yield new
+        with ThreadPoolExecutor() as threads:
+            hows = {"b": How(pipeline, world.settings)}
+            threads.submit(asyncio.run, resume(out, hows, "b")).result()
+
+    monkeypatch.setattr(runner, "new_items", and_another_command)
+    await world.run(pipeline, {id: {"id": id} for id in ("a", "b")})
+    assert (ran, world.state.items.keys()) == (["b", "a"], {"a"})
+
+
+async def test_a_redo_that_is_killed_while_it_deletes_the_old_output_keeps_what_was_asked_for(world, monkeypatch):
+    @step
+    async def pipeline(ws): ...
+
+    def killed(*_, **__):
+        raise asyncio.CancelledError
+
+    await world.run(pipeline, {"a": {}}, command=Command("/somewhere", "guide.py:pipeline"))
+    how = How(pipeline, world.settings, Command("/somewhere", "guide.py:pipeline", changes=("pipeline.amount=1",)))
+    with monkeypatch.context() as patch, pytest.raises(asyncio.CancelledError):
+        patch.setattr("minicomb.engine.record.shutil.rmtree", killed)
+        await resume(world.out, {"a": how}, redo=["pipeline"])
+    assert "pipeline.amount=1" in (world.out / "items/a/item.json").read_text()

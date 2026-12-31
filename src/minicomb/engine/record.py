@@ -344,9 +344,9 @@ class ItemWriter:
         """Delete what an earlier end of the item left, and write into `item.json` only what is asked for: what it said
         before, with what `asked` changes."""
         self._asked |= asked
+        _write_json(self._folder / _ITEM, self._asked)  # First, so that a kill in between loses nothing asked for.
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             shutil.rmtree(self._folder / name, ignore_errors=True)
-        _write_json(self._folder / _ITEM, self._asked)
 
     # Its saved calls
 
@@ -551,9 +551,10 @@ def new_items(path: Path) -> Iterator[Path]:
         raise
 
 
-def make_item(folder: Path, source: Path | None, asked: Mapping[str, Any], secrets: Secrets) -> None:
+def make_item(folder: Path, source: Path | None, asked: Mapping[str, Any], secrets: Secrets) -> Event:
     """Make the folder of a new item, with a copy of its `source` and what was `asked` for, as `asked_for` gives it. The
-    copy has no keys, as the item's history would have none. Raise `SettingsError` when `source` is gone."""
+    copy has no keys, as the item's history would have none. Return the first event of that history. Raise
+    `SettingsError` when `source` is gone."""
     folder.mkdir()
     if source:
         if not source.is_dir():
@@ -566,6 +567,7 @@ def make_item(folder: Path, source: Path | None, asked: Mapping[str, Any], secre
     data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)
     (folder / _EVENTS).write_bytes(_to_bytes(vars(queued)) + b"\n")
+    return queued
 
 
 def asked_for(pipeline: str, settings: Settings, command: Command | None, secrets: Secrets) -> dict[str, Any]:

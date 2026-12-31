@@ -292,7 +292,8 @@ def _work(
         with display(earlier, item=item, note=note, watch=_watching(record)) as show:
             state = _follow(run, show, stopping)
     except _Stopped:
-        return _finish(record, item)
+        _finish(record, item)
+        return 1
     # Not from the record, where other commands may have run some of its items again.
     if item:
         print_all(*describe_item(record, "ended", state, Parts(item, record.events(item))))

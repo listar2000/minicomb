@@ -161,13 +161,14 @@ async def run_pipeline(
     how = How(pipeline, settings, command)
     secrets = _secrets_of([plugins])
     asked = asked_for(pipeline.name, settings, command, secrets)
+    queued = []
     with new_items(out) as new:
         await in_thread(_check_copies, folders, new, secrets)
         for id, folder in folders.items():  # One at a time, so that a cancellation comes through after each.
             given = {"folder": secrets.clean(str(folder))} if folder else {}
-            await in_thread(make_item, new / id, folder, {**asked, "input": given}, secrets)
-    state = await in_thread(Record(out).state)
-    return await _go_on(out, state, Plan([*folders]), dict.fromkeys(folders, how), [plugins], on_event=on_event)
+            queued.append(await in_thread(make_item, new / id, folder, {**asked, "input": given}, secrets))
+    # Not read from the record, where another command may have run an item by now.
+    return await _go_on(out, fold(queued), Plan([*folders]), dict.fromkeys(folders, how), [plugins], on_event=on_event)
 
 
 async def resume(
