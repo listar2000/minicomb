@@ -271,7 +271,9 @@ from minicomb.components.harbor import explain, proven
 - `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Once `valid` passes, the trials run at the same time. Leave out `wrong` or give several names. Put your own checks beside them, as in `until=[packaged, *proven("task")]`.
 - After `solve`, `why = await explain(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. The default causes are `work` and `task`. You can give your own `question`, `causes` (names and meanings) or `task` folder. Never show the reasons to a solver. They can give the solution away.
 
-Both `prompts` and `pack` refuse missing and unused values. In `task.toml`, put placeholders inside double quotes. Write `"$${API_KEY}"` in the template to leave `"${API_KEY}"` for [Harbor](harbor.md#keys). Passing the key in `fill` would write it into the task.
+Every placeholder needs a value, and every prompt keyword or `fill` entry needs a placeholder. In `ask("requests", settings, count=10)`, the prompt can ignore entries in the `settings` mapping, and keywords override them.
+
+In `task.toml`, put placeholders inside double quotes. Write `"$${API_KEY}"` in the template to leave `"${API_KEY}"` for [Harbor](harbor.md#keys). Passing the key in `fill` would write it into the task.
 
 ### Revising a task
 

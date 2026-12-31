@@ -1,16 +1,16 @@
 A manager sent the request below to the data team. An analyst who has only the request and the database will write a query for it, and a script will compare the rows of that query with the rows of the manager's own query, value by value. The query will be used again on other rows of the same kind. Your work is to tell the analyst what the result has to look like, so that a careful analyst can arrive at the same rows without guessing.
 
 The request:
-{request}
+$request
 
 The database, which the analyst gets without the comments:
-{database}
+$database
 
 The manager's query, which the analyst never sees:
-{query}
+$query
 
 What it returns, with the columns first:
-{result}
+$result
 
 Give three things:
 
@@ -21,7 +21,7 @@ Give three things:
 The analyst is there to find out how to get to the result, so do not help with that:
 
 * Write as the manager would, about the business and not about the database. Name no table and no column other than those of the result, and use no SQL.
-* The analyst has to notice this in the data: {data_quality_concept}. So do not say that some values are dirty, how they are written, or which tables only look right. If the outcome of a dirty value is truly a matter of opinion, settle the outcome and not the way there.
-* The analyst has to work this out: {knowledge_concept}. So do not settle it. But where it makes a word of the request mean something else than a careful analyst would take it for, say whose meaning counts and leave the rest to be looked up in the database: "last year as our budgets count it", "regions as the board gets them reported". Half an explanation is worse than none, because it sounds as if nothing else were open. The one exception is a fact that neither the data nor knowledge of the business can tell. Then give the fact, and not what follows from it.
+* The analyst has to notice this in the data: $data_quality_concept. So do not say that some values are dirty, how they are written, or which tables only look right. If the outcome of a dirty value is truly a matter of opinion, settle the outcome and not the way there.
+* The analyst has to work this out: $knowledge_concept. So do not settle it. But where it makes a word of the request mean something else than a careful analyst would take it for, say whose meaning counts and leave the rest to be looked up in the database: "last year as our budgets count it", "regions as the board gets them reported". Half an explanation is worse than none, because it sounds as if nothing else were open. The one exception is a fact that neither the data nor knowledge of the business can tell. Then give the fact, and not what follows from it.
 * Give a rule and never its outcome for these rows: "counted back from the latest order on record", not a date or a year.
 * Do not repeat the request, and settle nothing that it already says.

@@ -1,1 +1,1 @@
-Pipelines can use [`prompts` and `pack`](/docs/pipelines.md#prompts-task-files-and-checks) from `minicomb.components` to fill in prompts and put together task files. `proven` from `minicomb.components.harbor` gives the checks for a Harbor task.
+In [`minicomb.components`](/docs/pipelines.md#prompts-task-files-and-checks), `prompts` fills in prompt files from shared values and keyword arguments, and `pack` puts together task files. `proven` from `minicomb.components.harbor` gives the checks for a Harbor task.

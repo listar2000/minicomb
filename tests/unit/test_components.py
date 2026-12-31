@@ -14,10 +14,14 @@ async def test_a_step_can_fill_a_prompt_without_changing_its_values(world, tmp_p
 
     @step
     async def read(ws, ask):
-        return ask("ask", name="$price", price=5)
+        item = {"name": "apple", "price": 5, "stock": 10}
+        return ask("ask", item, name="$price")
 
     async def use(ws):
-        assert await read(ws, prompts(tmp_path)) == '{"name": "$price", "price": "$5"}'
+        ask = prompts(tmp_path)
+        assert await read(ws, ask) == '{"name": "$price", "price": "$5"}'
+        with pytest.raises(ValueError, match="missing values for price"):
+            ask("ask", {"name": "apple"})
 
     await world.in_step(use)
 
@@ -36,7 +40,7 @@ def test_a_bad_placeholder_or_value_names_the_prompt(tmp_path, text, values, pro
 async def test_pack_fills_only_the_template_and_keeps_the_values_intact(world, tmp_path):
     template = tmp_path / "template"
     write_files(template, {"instruction.md": "$request", "task.toml": 'name = "tasks/$name"\n'})
-    value = 'Say "$name" 👋\nwith {braces} and a \\'
+    value = 'Say "$name" 👋\x7f\nwith {braces} and a \\'
 
     async def use(ws):
         await pack(ws, template, "task", fill={"request": value, "name": value})
