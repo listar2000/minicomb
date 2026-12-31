@@ -533,8 +533,8 @@ def _judges_in(file: Path) -> Sequence[tuple[str, Usage]]:
         json.loads(file.read_text(), object_hook=lambda part: parts.append(part) or part)
     except (OSError, ValueError, RecursionError):
         return []
-    judges = [(part["judge"], part.get("usage")) for part in parts if isinstance(part.get("judge"), dict)]
-    return [(str(judge.get("model") or ""), _judge_usage(spent)) for judge, spent in judges]
+    judges = [part for part in parts if isinstance(part.get("judge"), dict) and "model" in part["judge"]]
+    return [(str(part["judge"]["model"] or ""), _judge_usage(part.get("usage"))) for part in judges]
 
 
 def _judge_usage(spent: Any) -> Usage:

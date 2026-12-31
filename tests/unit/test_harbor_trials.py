@@ -410,7 +410,7 @@ async def test_a_trial_says_what_the_judges_in_its_tests_spent(run, tmp_path):
     tone = {"judge": {"model": "jev"}, "usage": {"input_tokens": 9, "output_tokens": -3, "cost_usd": 0.0}}
     parts = [{"name": "tone", "detail": tone}, {"name": "more", "detail": {"judge": {"model": None}}}]
     (tmp_path / "own.json").write_text(json.dumps({"style": style}))
-    details = json.dumps({"style": style, "again": style, "all": {"kind": "group", "components": parts}})
+    details = json.dumps({"judge": style, "again": style, "all": {"kind": "group", "components": parts}})
     script = f"""{result({"reward": 1})}
 for trial in folder.glob("task__*"):
     (trial / "verifier").mkdir()
