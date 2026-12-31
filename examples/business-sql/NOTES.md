@@ -11,9 +11,17 @@ An item is a blueprint: 13 values, such as the sector, the SQL technique, the fl
 3. **Five judges** score the request, the query, the database, the cleaning of the data and the use of the implied knowledge. One score of the 15 below 3 of 4 rejects the item. Nothing is repaired.
 4. **What the result looks like.** The author names the columns and the order of the rows, and settles what the request leaves open. What the solver is there to infer is only pointed at, as in "last year as our budgets count it". Code compares this with the query. It refuses a name from the database, and a date that is in neither the request nor the query.
 5. **A second copy of the database,** with more rows, and three to six wrong queries, each of which misses one rule. Code checks that each returns wrong rows on this copy. The author has three drafts for this step and three for the one before.
-6. **The task.** Code puts it together, without the headers that name the distractor tables and with the tables sorted by name. Harbor checks that the right query passes, and that a missing one and a wrong one do not. Then a solver tries it four times, for information only.
+6. **The task.** Code puts it together, without the headers that name the distractor tables and with the tables sorted by name. Harbor checks that the right query passes, and that a missing one and a wrong one do not. By default a solver then tries it four times, for information only.
 
 The task's tests compare the rows of the solver's query and of the right one on both copies, so a query of any shape can pass.
+
+## Revising a task
+
+With `pipeline.rounds` above 1, [`harden`](../../docs/pipelines.md#revising-a-task) keeps the first task that the solver sometimes passes and sometimes fails, provided the investigator blames every failure on the solver's work. If no round qualifies, the item is rejected. Set `pipeline.tries` to at least 2.
+
+Each round pays for the solver's trials and, if any fail, an investigator who reads them. Between rounds the [reviser](prompts/harder.md) reads the trials and adjusts the request, database and query. Each attempt faces the same checks and five judges as a new draft. The author and Harbor then repeat steps 4 to 6 before the next trials.
+
+`record.json` gives the request, scores and solver result for the chosen task. It also lists the passes, valid trials and causes of failure in each round. The investigator's reasons could give away the solution, so they stay out of this file.
 
 ## Where we differ from the source
 

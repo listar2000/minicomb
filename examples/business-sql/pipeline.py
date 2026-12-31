@@ -17,7 +17,7 @@ from grade import run
 
 from minicomb import LLM, Agent, Reject, Rubric, step, verify
 from minicomb.components import pack, prompts
-from minicomb.components.harbor import proven
+from minicomb.components.harbor import harden, proven
 from minicomb.harbor import solve
 
 HERE = Path(__file__).parent
@@ -25,37 +25,77 @@ JUDGES = tomllib.loads((HERE / "judges.toml").read_text())
 SCHEMAS = json.loads((HERE / "schemas.json").read_text())
 
 author, judge, solver = LLM("author"), LLM("judge"), Agent("solver")
+investigator, reviser = Agent("investigator"), Agent("reviser")
 ask = prompts(HERE / "prompts")
 
 
 @step(input="./", writes=["task/", "record.json"])
-async def make_task(ws, tries=4) -> dict:
+async def make_task(ws, tries=4, rounds=1) -> dict:
     # Stages 2 to 5 of the recipe. Like the recipe, they drop what is not good enough and repair nothing.
     await request(ws)
     await database(ws)
     (await verify(ws, [database_keeps_the_rules])).require()
     await query(ws)
-    scores = await verify(ws, [query_runs, judges(await ws.json("blueprint.json"))])
-    scores.require()
+    report = await verify(ws, [query_runs, judges(await ws.json("blueprint.json"))])
+    report.require()
+    await finish_task(ws)
 
-    # From here on it is ours: a task whose tests run the query. These drafts may be corrected.
+    scores = points(report)
+    end = None
+    if rounds == 1:
+        trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
+        asked = await ws.read("request.txt")
+    else:
+        await ws.write_json("scores.json", scores)
+        end = await harden(ws, solver, revise, judge=investigator, times=tries, rounds=rounds)
+        trials = end.trials
+        asked = await end.task.read("request.txt")
+        scores = await end.task.json("scores.json")
+
+    record = {
+        "blueprint": await ws.json("blueprint.json"),
+        "request": asked,
+        "scores": scores,
+        "solver": {"passed": trials.passes, "of": trials.valid},
+    }
+    if end:
+        record["rounds"] = history(end)
+    await ws.write_json("record.json", record)
+    return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
+
+
+async def revise(ws, reminder, now):
+    blueprint = await ws.json("blueprint.json")
+    work = await reviser.work(
+        ws,
+        ask("harder", blueprint, reminder=reminder),
+        sees="deliverable.json",
+        writes=["request.txt", "database.sql", "query.sql"],
+        reading={"trials": now.trials.logs},
+        until=[database_keeps_the_rules, query_runs, judges(blueprint)],
+    )
+    await finish_task(ws)
+    await ws.write_json("scores.json", points(work.report))
+
+
+async def finish_task(ws):
     await until(deliverable, ws, deliverable_fits)
     await until(second_copy, ws, second_copy_tells_right_from_wrong)
     await build_task(ws)
     (await verify(ws, proven("task", wrong="wrong"))).require()
-    trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
 
-    asked = await ws.read("request.txt")
-    await ws.write_json(
-        "record.json",
-        {
-            "blueprint": await ws.json("blueprint.json"),
-            "request": asked,
-            "scores": {result.name: result.scores for result in scores.results if result.scores},
-            "solver": {"passed": trials.passes, "of": trials.valid},
-        },
-    )
-    return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
+
+def points(report):
+    return {result.name: result.scores for result in report.results if result.scores}
+
+
+def history(now):
+    rounds = []
+    while now:
+        causes = {name: reason["cause"] for name, reason in (now.why or {}).items()}
+        rounds.append({"number": now.number, "passed": now.trials.passes, "of": now.trials.valid, "causes": causes})
+        now = now.before
+    return rounds[::-1]
 
 
 @step(writes="request.txt")
