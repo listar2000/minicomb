@@ -10,7 +10,7 @@ image = "python:3.12"
 
 It needs the extra `modal`, so write `minicomb[modal]` in the [install command](../../README.md#a-first-run). It also needs a token. Put the token in `.env` as `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, or run `uvx modal token new`. A sandbox can live for up to 24 hours.
 
-With `network = false`, an agent's sandbox still reaches the service of its model over HTTPS, and nothing else.
+With `network = false`, an item's machine still reaches the provider of each agent in the settings over HTTPS, except those that only Harbor has, and nothing else. All agents of the item share the machine, so each reaches the providers of the others too.
 
 Each reply, and each command of a check, leaves about four processes on the machine that have ended, because nothing at Modal collects them. They do nothing, and those of 1,000 replies take about 50 MB of memory. Only an item with more than 15,000 replies and commands would come to the limit of its machine, 65,536 processes.
 
