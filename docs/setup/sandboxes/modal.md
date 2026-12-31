@@ -1,6 +1,6 @@
 # Modal
 
-The sandbox provider `modal` runs each sandbox as a virtual machine in your account at [Modal](https://modal.com), so many items can run at once without filling up your machine.
+The sandbox provider `modal` runs each sandbox as a virtual machine in your account at [Modal](https://modal.com), so many items can run at once without filling up your machine. In `minicomb.toml`:
 
 ```toml
 [sandbox.default]

@@ -39,6 +39,12 @@ No more items start, because several in a row failed like this: https://plans.ex
 
 The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. An item that another command has taken doesn't count.
 
+### Trying a pipeline
+
+`--dry` finds mistakes in the settings and the items. Then run a single item, with a cheap model for each agent, such as `--set agent.writer.model=vercel:anthropic/claude-haiku-5.5`.
+
+`minicomb show` has what the models cost, for the run, each item and each attempt. What Modal or Sail charges for the sandboxes is not in it.
+
 ### The input file
 
 It lists the items of a run:

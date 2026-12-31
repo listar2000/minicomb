@@ -1,6 +1,6 @@
 # Sandboxes
 
-A sandbox is an isolated machine in which an agent works, or a check runs commands. You choose who provides it in the settings:
+A sandbox is an isolated machine in which an agent works, or a check runs commands. You choose who provides it in your `minicomb.toml`:
 
 ```toml
 [sandbox.default]

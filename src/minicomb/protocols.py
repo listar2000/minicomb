@@ -110,7 +110,8 @@ class SandboxSpec:
     and make networks and control groups. A sandbox with only `saved` is to read the save, maybe while the machine that
     made it still runs."""
     privileged: bool = False
-    """Whether an agent in it is to have all rights on it, so that Docker works there. Only given to `check`."""
+    """Whether an agent in it is to have all rights on it, so that Docker works there. Only given to
+    `SandboxProvider.check`."""
 
 
 @dataclass(frozen=True)

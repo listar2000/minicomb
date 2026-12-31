@@ -13,7 +13,7 @@ Minicomb is a Python framework for pipelines in which AI agents do the work and 
 In this one, an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. It cost us less than a cent. You need
 
 - Linux or macOS, with Git and [uv](https://docs.astral.sh/uv/);
-- [Docker](docs/setup/sandboxes/docker.md), on Linux 6.8 or newer. It gives the container in which agents work some extra rights;
+- [Docker](docs/setup/sandboxes/docker.md), on Linux 6.8 or newer. It gives the container in which agents work some extra rights. Without Docker, they can work in your account at [Modal or Sail](docs/setup/sandboxes/README.md);
 - a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), or for [another service that runs models](docs/setup/providers/README.md).
 
 **1. Install the `minicomb` command.** It is on GitHub only.
@@ -91,7 +91,7 @@ cat plans/*/plan.md
 minicomb show
 ```
 
-`show` has a row for the item, under a [name](docs/run/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts. If there was a second one, a check did its job. Only changes to `plan.md` are kept: if the agent edits `trip.json`, minicomb puts it back.
+`show` has a row for the item, under a [name](docs/run/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts, and with a `1` at the end what happened in the first one. If there was a second, a check did its job. Only changes to `plan.md` are kept: if the agent edits `trip.json`, minicomb puts it back.
 
 For several trips at once, type `trips/*.json`.
 

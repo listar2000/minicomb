@@ -17,9 +17,9 @@ If you are new, start with [a first run](../README.md#a-first-run) and then read
 
 | Page | What it covers |
 | --- | --- |
-| [Command line](run/cli.md) | `run`, `resume`, `pause`, `show`, `export` and `providers`, and how to read their pages. |
-| [Settings](run/settings.md) | `minicomb.toml`, and what overrides what. |
-| [Record](run/record.md) | What a run saves, and the exact rules of resuming. |
+| [Command line](run/cli.md) | All commands, how to [try a pipeline cheaply](run/cli.md#trying-a-pipeline), and how to read what `show` prints. |
+| [Settings](run/settings.md) | `minicomb.toml`: models, limits and keys, also a key for an agent. |
+| [Record](run/record.md) | Where the results are, how a run goes on after a stop, and how to give a rejected item another chance. |
 
 ## Choose what it runs on, or write your own
 

@@ -96,7 +96,10 @@ PASSING = (
 )
 """What Docker says, in lowercase, when the same call may work later or in a new sandbox."""
 
-NO_DOCKER = "there is no `docker` command; install Docker, or set `use` to another sandbox provider"
+NO_DOCKER = (
+    "there is no `docker` command; install Docker, or set `use` in `[sandbox.default]` to another provider, such as "
+    "`modal` or `sail`"
+)
 
 STEP_FAILED = ("did not complete successfully", "returned a non-zero code")
 """What Docker's two builders say when a command in the Dockerfile fails."""
