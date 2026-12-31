@@ -27,7 +27,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 - **Inputs.** An input is one `blueprint.json`, and two are here. `python draw.py more-items 20 7` draws 20 more, and another number than 7 draws others.
 - **Tries of the solver.** `--set pipeline.tries=8`.
 - **Rounds.** `--set pipeline.rounds=3` gives the task up to three [rounds](NOTES.md#revising-a-task) to prove hard but fair. The default is one, for measurement only.
-- **Where the trials run.** On Sail by default. For Docker or Modal, change `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have tried Docker here, and not Modal.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have tried Docker here, and not Modal.
 
 ## Run it
 

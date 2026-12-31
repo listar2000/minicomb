@@ -15,7 +15,7 @@ from checks import (
 )
 from grade import run
 
-from minicomb import LLM, Agent, Reject, Rubric, step, verify
+from minicomb import LLM, Agent, Reject, Rubric, SettingsError, step, verify
 from minicomb.components import pack, prompts
 from minicomb.components.harbor import harden, proven
 from minicomb.harbor import solve
@@ -31,6 +31,11 @@ ask = prompts(HERE / "prompts")
 
 @step(input="./", writes=["task/", "record.json"])
 async def make_task(ws, tries=4, rounds=1) -> dict:
+    if rounds < 1:
+        raise SettingsError("Set pipeline.rounds to at least 1 to try the task")
+    if rounds > 1 and tries < 2:
+        raise SettingsError("Set pipeline.tries to at least 2 so a round can have both a pass and a failure")
+
     # Stages 2 to 5 of the recipe. Like the recipe, they drop what is not good enough and repair nothing.
     await request(ws)
     await database(ws)
@@ -70,17 +75,20 @@ async def revise(ws, reminder, now):
         ws,
         ask("harder", blueprint, reminder=reminder),
         sees="deliverable.json",
-        writes=["request.txt", "database.sql", "query.sql"],
+        writes=["request.txt", "database.sql", "query.sql", "to_find.txt"],
         reading={"trials": now.trials.logs},
         until=[database_keeps_the_rules, query_runs, judges(blueprint)],
     )
-    await finish_task(ws)
+    await ws.write("request.txt", (await ws.read("request.txt")).strip())
+    faults = {trial: reason["why"] for trial, reason in (now.why or {}).items() if reason["cause"] == "task"}
+    await finish_task(ws, faults)
     await ws.write_json("scores.json", points(work.report))
 
 
-async def finish_task(ws):
-    await until(deliverable, ws, deliverable_fits)
-    await until(second_copy, ws, second_copy_tells_right_from_wrong)
+async def finish_task(ws, faults=None):
+    problems = faults or []
+    await until(deliverable, ws, deliverable_fits, problems)
+    await until(second_copy, ws, second_copy_tells_right_from_wrong, problems)
     await build_task(ws)
     (await verify(ws, proven("task", wrong="wrong"))).require()
 
@@ -129,9 +137,8 @@ def judges(blueprint) -> tuple[Rubric, ...]:
     )
 
 
-async def until(draft, ws, check, drafts=3):
+async def until(draft, ws, check, problems, drafts=3):
     """Have `draft` make its file, and make it again with what `check` finds."""
-    problems = []
     for _ in range(drafts):
         await draft(ws, problems)
         report = await verify(ws, [check])
@@ -183,14 +190,29 @@ async def build_task(ws):
 async def prompt(ws, name, *files, **more) -> str:
     """`prompts/<name>.md` with the blueprint, and with files of the workspace under their names without the ending."""
     texts = {Path(file).stem: await ws.read(file) for file in files}
-    return ask(name, await ws.json("blueprint.json"), **texts, **more)
+    text = ask(name, await ws.json("blueprint.json"), **texts, **more)
+    if name in ("deliverable", "second_copy") and await ws.exists("to_find.txt"):
+        text += "\n" + ask(f"{name}_revision", to_find=await ws.read("to_find.txt"))
+    return text
 
 
-async def correction(ws, name, problems) -> str:
+async def correction(ws, name, problems: dict[str, str] | list[str]) -> str:
     if not problems:
         return ""
-    listed = "\n".join(f"- {problem}" for problem in problems)
     draft = await ws.read(name)
+    if isinstance(problems, dict):
+        faults = "\n".join(f"- {trial}: {why}" for trial, why in problems.items())
+        return f"""
+
+Here is {name} from before the revision.
+{draft}
+
+The judge found these faults in the previous task.
+{faults}
+
+Write a fresh draft for the revised task above. Fix any of these faults that still apply here.
+Keep the solution and the judge's reasons out of the analyst's instructions."""
+    listed = "\n".join(f"- {problem}" for problem in problems)
     return f"\n\nYour last draft was:\n{draft}\n\nIt has these problems:\n{listed}\n\nGive it again, corrected."
 
 

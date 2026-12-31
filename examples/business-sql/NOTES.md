@@ -19,9 +19,15 @@ The task's tests compare the rows of the solver's query and of the right one on 
 
 With `pipeline.rounds` above 1, [`harden`](../../docs/pipelines.md#revising-a-task) keeps the first task that the solver sometimes passes and sometimes fails, provided the investigator blames every failure on the solver's work. If no round qualifies, the item is rejected. Set `pipeline.tries` to at least 2.
 
-Each round pays for the solver's trials and, if any fail, an investigator who reads them. Between rounds the [reviser](prompts/harder.md) reads the trials and adjusts the request, database and query. Each attempt faces the same checks and five judges as a new draft. The author and Harbor then repeat steps 4 to 6 before the next trials.
+Each round pays for the solver's trials and, if any fail, an investigator who reads them. Between rounds the [reviser](prompts/harder.md) reads the trials and adjusts the request, database and query. Each attempt faces the same checks and five judges as a new draft.
+
+In `to_find.txt` the reviser lists what the analyst has to work out and where to find it. The author gets this list and any faults the investigator found in the task. It repeats steps 4 and 5, leaving these inferences to the analyst and writing queries that miss them. Harbor checks the task again before the next trials. The solver never sees the list.
 
 `record.json` gives the request, scores and solver result for the chosen task. It also lists the passes, valid trials and causes of failure in each round. The investigator's reasons could give away the solution, so they stay out of this file.
+
+**Three rounds on `6-course-enrollment` produced no hard task.** The solver passed 4 of 4 trials, then 4 of 4, then 3 of 4. Six sentences in the result description spelled out nearly the whole query. The one failure came from returning course names as stored. The tests expected surrounding spaces removed, but the description said only “Course name.” The investigator blamed the task and the item was rejected.
+
+The run took 18½ minutes and cost about $2.84. The five judges cost $1.50 for four drafts, the investigator $0.61 for one failed trial, the reviser $0.32 for three attempts and the author $0.32. The solver reported only tokens. At the model's public price its 12 trials cost about $0.09.
 
 ## Where we differ from the source
 
@@ -41,7 +47,7 @@ NVIDIA explains the process in [a post](https://docs.nvidia.com/nemo/datadesigne
 
 All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol as the judge and DeepSeek V4.1 Flash as the solver, for $6.69. Five of the eight were done, two of them only after we had corrected two sentences for the judge. Items 2 and 8 were rejected because the request leaves too much open, and item 7 because the work of its query grows faster than the rows.
 
-With the default models, we ran only item 6, twice, for about $0.60 and $0.55. The solver passed 1 of 4 tries on the first task and all 4 on the second.
+With the default models and one round, we ran item 6 twice, for about $0.60 and $0.55. The solver passed 1 of 4 tries on the first task and all 4 on the second.
 
 - **The tasks are valid, and easy.** The solver passed all 20 tries on the five tasks, with queries of other shapes than ours.
 - **The outcome is not steady.** Only judges rejected an item, and an earlier run rejected item 1 and kept item 2. NVIDIA kept 32% of 300,000.
