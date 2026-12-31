@@ -10,6 +10,7 @@ import pytest
 
 from minicomb import Agent, MinicombError, Reject, SettingsError, TransientError, harbor, step, verify
 from minicomb.components.harbor import explain_failures, harden, proven
+from minicomb.engine.parts import Parts
 from minicomb.engine.record import Record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
@@ -437,6 +438,8 @@ async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeyp
         assert (await world.run_one(pipeline, TASK)).status == status
         assert (world.state.tokens, world.state.cost_usd) == (704, 1.5), "with the judges in the tests"
         assert not world.state.some_cost_unknown, "the task's own solution costs nothing"
+    spent_by = Parts("item", Record(world.out).events()).spent_by
+    assert {name: spent.cost_usd for name, spent in spent_by.items()} == {"solver": 1.0, "harbor": 0.5}
 
 
 async def test_trials_that_were_counted_before_an_interruption_add_no_cost(world, monkeypatch):

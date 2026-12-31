@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import json
-import math
 import os
 import re
 import secrets
@@ -522,25 +521,35 @@ def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
 
 def _judged(trial: Path) -> tuple[tuple[str, Usage], ...]:
     """What Harbor's rewardkit says about each judge. The tests write its file, so anything can be in there."""
-    parts, judges = [], []
-    for file in (*trial.glob("verifier/reward-details.json"), *trial.glob("steps/*/verifier/reward-details.json")):
-        with suppress(OSError, ValueError, RecursionError):
-            json.loads(file.read_text(), object_hook=lambda part: parts.append(part) or part)
-    for part in parts:
-        match part:
-            case {"judge": _, "usage": {"models": {**models}}}:
-                judges += [(model, _judge_usage(spent)) for model, spent in models.items() if isinstance(spent, dict)]
-    return tuple(judges)
+    files = (*trial.glob("verifier/reward-details.json"), *trial.glob("steps/*/verifier/reward-details.json"))
+    # With `auto_mounting`, the tests can leave a link there to any file of this machine.
+    own = (file for file in files if file.is_file() and file.resolve().is_relative_to(trial.resolve()))
+    return tuple(judge for file in own for judge in _judges_in(file))
 
 
-def _judge_usage(spent: Mapping[str, Any]) -> Usage:
-    names = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-    read, written, cached, stored = (n if isinstance(n := spent.get(name), int) else 0 for name in names)
-    cost = spent.get("cost_usd")
-    # It says 0 for a model without a price, and otherwise looks up what the company that made the model asks.
-    known = cost if isinstance(cost, float) and 0 < cost < math.inf else None
+def _judges_in(file: Path) -> Sequence[tuple[str, Usage]]:
+    parts: list[Mapping[str, Any]] = []
+    try:
+        json.loads(file.read_text(), object_hook=lambda part: parts.append(part) or part)
+    except (OSError, ValueError, RecursionError):
+        return []
+    judges = [(part["judge"], part.get("usage")) for part in parts if isinstance(part.get("judge"), dict)]
+    return [(str(judge.get("model") or ""), _judge_usage(spent)) for judge, spent in judges]
+
+
+def _judge_usage(spent: Any) -> Usage:
+    def number(name: str) -> Any:
+        told = spent.get(name) if isinstance(spent, dict) else 0
+        return told if type(told) in (int, float) and 0 <= told < 1e12 else 0
+
     return Usage(
-        read, written, known, is_estimate=known is not None, cache_read_tokens=cached, cache_write_tokens=stored
+        number("input_tokens"),
+        number("output_tokens"),
+        cost_usd=number("cost_usd") or None,  # It says 0 for a model without a price.
+        is_estimate=True,  # Mostly it looks up what the company that made the model asks.
+        cache_read_tokens=number("cache_read_input_tokens"),
+        cache_write_tokens=number("cache_creation_input_tokens"),
+        is_sum=True,
     )
 
 
