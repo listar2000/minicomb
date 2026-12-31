@@ -295,17 +295,18 @@ def emit(kind: EventKind, **data: Any) -> None:
     current_call().emit(kind, data)
 
 
-def emit_usage(agent: ModelSettings, usage: Usage) -> None:
+def emit_usage(of: ModelSettings | str, usage: Usage, service: str = "") -> None:
     """Add a `usage` event for what an agent, LLM, decider or solver spent, with an estimate when nobody
-    said what it cost."""
+    said what it cost. A `service` that spent something without an agent says of which model."""
+    name, model = (service, of) if isinstance(of, str) else (of.name, of.model)
     cost_usd, is_estimate = usage.cost_usd, usage.is_estimate
     if cost_usd is None:
-        cost_usd = price_of(usage, agent.model, settings().provider(agent.provider).service)
+        cost_usd = price_of(usage, model, "" if isinstance(of, str) else settings().provider(of.provider).service)
         is_estimate = cost_usd is not None
     emit(
         "usage",
-        agent=agent.name,
-        model=agent.model,
+        agent=name,
+        model=model,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cache_read_tokens,

@@ -33,6 +33,6 @@ Check their names, because Claude Code ignores one that it does not know. The re
 
 ## Limits
 
-- What subagents spent is known only when a reply ends. If the service does not say what a request cost, that holds for all tokens and the whole cost.
+- What subagents spent is known only when a reply ends.
 - The key is a variable in the sandbox, and a command that the agent runs sees it too.
 - Claude Code may send a failed request up to three more times before the reply fails. The page of the run does not show that.

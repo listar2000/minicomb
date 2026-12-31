@@ -11,7 +11,7 @@ from typing import Any
 from minicomb.cli.output import Phase, kept_of
 from minicomb.cli.text import MARKS
 from minicomb.engine.events import ItemState, RunState
-from minicomb.engine.parts import Part, Parts, spent_by_agent
+from minicomb.engine.parts import Part, Parts
 from minicomb.engine.record import Record
 from minicomb.engine.shortfall import Shortfall
 from minicomb.engine.stages import Stage, Stages
@@ -48,7 +48,7 @@ def item_data(record: Record, item: ItemState, now: float) -> dict[str, Any]:
 def history_data(record: Record, item: ItemState, history: Parts, now: float) -> dict[str, Any]:
     """An item with all that happened to it."""
     more = {
-        "spent_by": spent_by_agent(history.parts),
+        "spent_by": history.spent_by,
         "put_back": history.put_back,
         "history": history.parts,
         "versions": history.versions,

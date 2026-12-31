@@ -50,7 +50,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`FileProblem(reason, ...)`](pipelines.md#class-fileproblem) | A workspace file is missing or unreadable, a Dockerfile in it does not build, or a sandbox lacks a folder to download. |
 | [`Job`](pipelines.md#class-job) | One call of a service, for the class that does the work. |
 | [`job.model(agent)`](pipelines.md#jobmodel) | What an agent's table says, and the address and key of its model, for a program that runs the agent. |
-| [`job.spent(agent, *usages)`](pipelines.md#jobspent) | Add to the cost of the run what an agent spent since one `model`. |
+| [`job.spent(*usages, ...)`](pipelines.md#jobspent) | Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. |
 | [`job.tell(line)`](pipelines.md#jobtell) | Show a line about how it goes, in place of the last one. |
 | [`job.retrying(part)`](pipelines.md#jobretrying) | Repeat only this part after a `TransientError`, and not what was done and paid for before it. |
 | [`json_matches(name, schema)`](pipelines.md#json_matches) | A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. |

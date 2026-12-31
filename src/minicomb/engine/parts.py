@@ -4,7 +4,7 @@ stand now."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from math import inf
 from typing import Any, Literal
@@ -133,6 +133,8 @@ class Parts:
         self.put_back: dict[str, Mapping[str, Any]] = {}
         """For each step that changed files of the step around it which it does not write, their names. These changes
         ended with it."""
+        self.spent_by: dict[str, Spent] = {}
+        """What each agent, LLM, decider and service spent. What a solver spent is not part of its service."""
         self._versions: dict[str, ItemVersion] = {}
         self._parts: list[Part] = []
         self._run = 0
@@ -241,7 +243,7 @@ class Parts:
             case "service_told" if reply:
                 reply.told = data["text"]
             case "usage":
-                for spent in filter(None, (part, reply)):
+                for spent in filter(None, (part, reply, self.spent_by.setdefault(data["agent"], Spent()))):
                     spent.add(spent_in(data))
             case "reply_ended" | "service_ended" if reply:
                 del self._replies[step, event.reply]
@@ -355,12 +357,3 @@ def _add(reply: Reply, event: Event) -> None:
             reply.did.append(Did(event.kind, event.data["text"], event.at))
         case "retry_started":
             reply.did.append(Did("retry", event.data["error"], event.at))
-
-
-def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
-    """What each agent, LLM, decider and solver of an item spent, over all its runs. The task's own solution uses no
-    model."""
-    spent: dict[str, Spent] = {}
-    for reply in (reply for part in parts for reply in part.replies):
-        spent.setdefault(reply.agent, Spent()).add(reply)
-    return {agent: each for agent, each in spent.items() if each != Spent()}

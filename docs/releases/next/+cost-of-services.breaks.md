@@ -1,0 +1,1 @@
+**A service says what it spent with `job.spent(Usage(cost_usd=0.02))`,** also when no agent spent it. For an agent, that is `job.spent(usage, of=settings)`, with the agent behind the usages. [Write a service](/docs/services.md#what-it-costs) says more.

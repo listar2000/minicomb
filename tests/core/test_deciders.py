@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from minicomb import Choice, Decider, MinicombError, Score, YesNo, step
-from minicomb.engine.parts import Parts, spent_by_agent
+from minicomb.engine.parts import Parts
 from minicomb.engine.record import Record
 from tests.support.world import KEY
 
@@ -106,10 +106,10 @@ async def test_all_that_a_decider_answers_in_a_step_is_one_part_with_its_whole_c
         await asyncio.gather(*(Decider("triage").ask(f"Thread {n}", QUESTIONS) for n in range(200)))
 
     await world.run_one(pipeline)
-    parts = Parts("item", Record(world.out).events()).parts
-    [part] = [part for part in parts if part.number]
+    history = Parts("item", Record(world.out).events())
+    [part] = [part for part in history.parts if part.number]
     assert (part.agent, len(part.replies[0].did)) == ("triage", 200)
-    assert spent_by_agent(parts)["triage"].cost_usd == pytest.approx(0.0008)
+    assert history.spent_by["triage"].cost_usd == pytest.approx(0.0008)
     assert world.state.cost_usd == pytest.approx(0.0008)
 
 
