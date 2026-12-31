@@ -24,7 +24,15 @@ If you may not write to GitHub, hand the review to whoever started you, who post
 
 CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. If whoever leads the work, and did not write the change, tells you after some rounds to let it pass although something blocking is open, list that under Minor with the reason they gave. Never do so for a finding about security. Do not set the status yourself, do not change the branch, and do not merge.
 
-When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base. Before you change a verdict that passed, have the author turn off auto-merge.
+When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Post a new review for the new SHA or base. Before you change a verdict that passed, have the author turn off auto-merge.
+
+After a rebase, a merge of the base, or a change of base, first compare the files themselves, then and now. `OLD_BASE` is the merge base that your last review names, or with `main`, `git merge-base origin/main OLD_SHA`. `NEW_BASE` is `git merge-base origin/BASE SHA`. Write out all four as full SHAs:
+
+```sh
+diff <(git diff --raw --no-abbrev --no-renames OLD_BASE OLD_SHA) <(git diff --raw --no-abbrev --no-renames NEW_BASE SHA) && echo same
+```
+
+In either case, also look at what changed below, with `git diff --stat OLD_BASE NEW_BASE`, and read what the change uses of it, above all a repair that you asked for there. If it says `same`, every file of the change is as you reviewed it, and nothing else has to be read. If nothing speaks against it then, your verdict stays, so post it for the new SHA at once. If it does not say `same`, also read what changed in the files that it lists. If git printed an error, the comparison means nothing: get the missing commit first.
 
 When the pull request is [a release](../../../docs/dev/review.md#a-release), make it again yourself, without running anything from it. In a new worktree of the latest `origin/main`, run `scripts/release.sh VERSION` and then `git diff --cached --exit-code SHA`. Any difference is blocking. Beyond that, only see whether the number fits what the notes say.
 
