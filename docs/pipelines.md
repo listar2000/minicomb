@@ -26,7 +26,7 @@ def answer(ws, number):
     return reader.work(ws, ask, sees=["text.md", "question.md"], writes=f"answers/{number}.txt")
 
 
-@step(writes=["question.md", "answers/"])
+@step(writes=["question.md", "answers/"], input="text.md")
 async def quiz(ws):
     ask = "Write a question about text.md whose answer is a number, in question.md."
     await author.work(ws, ask, writes="question.md")

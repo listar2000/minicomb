@@ -597,7 +597,7 @@ def make_item(folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Sec
     if to := _with_copy(entry, folder).path:
         assert entry.path
         if not entry.path.exists():
-            raise SettingsError(f"{entry.path} is gone, so the record cannot get a copy of it")
+            raise SettingsError(secrets.clean(f"{entry.path} is gone, so the record cannot get a copy of it"))
         with aside() as copy:  # A process that is killed leaves no key in the record.
             if entry.folder:
                 copy_folder(entry.folder, copy)

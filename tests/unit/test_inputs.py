@@ -9,6 +9,7 @@ from minicomb import SettingsError, step
 from minicomb.engine.inputs import Entry, Needs, input_file, read_entries
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import How, resume, run_pipeline
+from tests.support.world import KEY
 
 ANY = Needs("draw", "optional")
 PROMPT = Needs("draw", "needed")
@@ -72,6 +73,16 @@ def test_a_path_in_an_input_file_starts_at_the_folder_of_that_file(here):
                 'item 2: "prompt" has to be a string',
                 'item 3: it has to be an object, such as {"prompt": "a cat image"}',
                 'item 4: "file" is empty',
+            ],
+        ),
+        (
+            [{"file": "a.pdf/"}, {"file": "a.pdf/."}, {"file": "a\0/b.pdf"}, {"output": "é" * 128}],
+            ANY,
+            [
+                'item 1: "file" ends with a slash, as only a folder can',
+                'item 2: "file" ends with a slash, as only a folder can',
+                'item 3: "file" has a NUL character in it',
+                'item 4: "output" is longer than 255 bytes, so no folder can have that name',
             ],
         ),
         (
@@ -142,6 +153,8 @@ def test_all_mistakes_in_an_input_file_are_named_at_once(items, needs, problems)
         ('{"items": [{}], "name": "june"}', 'there is no field "name"'),
         ('{"items": {}}', "a list with at least one entry"),
         ('{"items": []}', "a list with at least one entry"),
+        ('{"items": [{}], "items": [{}]}', 'inputs.json has "items" more than once'),
+        ('{"items": [{}, {"file": "a.pdf", "file": "b.pdf"}]}', 'json, item 2: it has "file" more than once'),
         (None, 'inputs.json: there is no such file; did you mean "input.json"?'),
     ],
 )
@@ -241,10 +254,10 @@ async def test_an_item_goes_on_only_with_a_pipeline_that_takes_its_input(world):
         ("csvq", "csvq-2", "CSVQ-3"), "RuntimeError: a fox"
     )
 
-    @step(input="repo/")
+    @step(input=f"{KEY}/")
     async def draw_folder(ws):
         pass
 
     hows = dict.fromkeys(open_record(world.out).ids(), How(draw_folder, world.settings))
-    with pytest.raises(SettingsError, match="CSVQ-3: draw_folder needs a folder, for repo/"):
+    with pytest.raises(SettingsError, match=r"CSVQ-3: draw_folder needs a folder, for \[secret\]/"):
         await resume(world.out, hows)

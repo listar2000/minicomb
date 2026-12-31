@@ -380,6 +380,10 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
     for command, advice in (
         (["run"], "Missing argument 'PIPELINE'.\n\n  minicomb run --help"),
         (["run", "birds.py:pipe"], "--out runs/june"),
+        (["run", "birds.py:pipe", "-i", "a.json", "-i", "b.json", "--dry"], "put all items into one"),
+        (["run", "birds.py:pipe", "-p", "--dry", "--out", "runs/july"], "its prompt is missing"),
+        (["run", "birds.py:pipe", "-p", "--set=run.attempts=1", "--out", "runs/july"], "its prompt is missing"),
+        (["run", "birds.py:pipe", "-p", "--help", "--out", "runs/july"], "its prompt is missing"),
         ([*run, "--set", "run.attempts"], "--set run.attempts=5"),
         (["resume", "runs/june", "olw"], 'did you mean "owl"?'),
         (["resume", "runs/june/items/owl"], "\n  minicomb resume runs/june owl\n"),

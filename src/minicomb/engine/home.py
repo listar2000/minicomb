@@ -408,6 +408,7 @@ class History:
         if files:
             taken = self._take_in(files.resolve())  # So its contents are here in any case.
             trees.put(new, place, taken if files.is_dir() else taken["file"])
+            self._check(new)  # The place has a name too.
         if self._first.exists():
             if self._store.tree(before := self._first.read_text()) == new:
                 return before

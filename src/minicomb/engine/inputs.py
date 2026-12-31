@@ -17,6 +17,8 @@ _ALIKE = "all items of a run need the same"
 
 type _Kind = Literal["file", "folder"]
 _KINDS = ("file", "folder")
+_LONGEST = 255
+"""So long can the name of a folder be, on Linux and on a Mac."""
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,19 @@ def input_file(entries: Iterable[Entry]) -> dict[str, Any]:
     return {"items": [entry.as_json() for entry in entries]}
 
 
+@dataclass(frozen=True)
+class _Repeats:
+    """An object in an input file that has a field more than once. JSON would keep only the last."""
+
+    field: str
+
+
+def _object(pairs: Sequence[tuple[str, Any]]) -> dict[str, Any] | _Repeats:
+    names = [name for name, _ in pairs]
+    repeated = next((name for name in names if names.count(name) > 1), None)
+    return dict(pairs) if repeated is None else _Repeats(repeated)
+
+
 def _typed(prompts: Sequence[str], paths: Sequence[str]) -> tuple[dict[int, Entry], list[str]]:
     """The entries by their numbers, with the paths as they were typed, and a problem for each path that has none."""
     if not paths:
@@ -135,13 +150,15 @@ def _in_file(file: Path) -> tuple[dict[int, Entry], list[str]]:
 
 def _items_in(file: Path) -> list[Any]:
     try:
-        content = json.loads(file.read_bytes())
+        content = json.loads(file.read_bytes(), object_pairs_hook=_object)
     except FileNotFoundError:
         raise SettingsError(f"{file}: there is no such file{nearest(file, file.parent.glob('*.json'))}") from None
     except OSError as error:
         raise SettingsError(f"{file}: {error.strerror}") from error
     except ValueError as error:  # Not JSON, or not even text.
         raise SettingsError(f"{file}: this is not valid JSON: {error}") from error
+    if isinstance(content, _Repeats):
+        raise SettingsError(f'{file} has "{content.field}" more than once')
     others = [name for name in content if name != "items"] if isinstance(content, dict) else []
     if not isinstance(content, dict) or "items" not in content:
         if slip := next((name for name in others if misspelling_of(name, ["items"])), None):
@@ -156,6 +173,9 @@ def _items_in(file: Path) -> list[Any]:
 
 
 def _wrong_fields(item: object) -> Iterator[str]:
+    if isinstance(item, _Repeats):
+        yield f'it has "{item.field}" more than once'
+        return
     if not isinstance(item, dict):
         yield 'it has to be an object, such as {"prompt": "a cat image"}'
         return
@@ -167,6 +187,12 @@ def _wrong_fields(item: object) -> Iterator[str]:
             yield f'"{name}" has to be a string'
         elif not value and name in _KINDS:  # It would be the folder of the input file.
             yield f'"{name}" is empty'
+        elif "\0" in value:
+            yield f'"{name}" has a NUL character in it'
+        elif name == "file" and value.endswith(("/", "/.")):  # `Path` would forget that.
+            yield '"file" ends with a slash, as only a folder can'
+        elif name == "output" and len(value.encode(errors="replace")) > _LONGEST:
+            yield f'"output" is longer than {_LONGEST} bytes, so no folder can have that name'
 
 
 def _problems(entries: Mapping[int, Entry], folder: Path, needs: Needs, file: Path | None) -> Iterator[str]:

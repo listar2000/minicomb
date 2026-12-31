@@ -12,7 +12,7 @@ import re
 import shlex
 import shutil
 import sys
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -78,12 +78,14 @@ async def check_run(pipeline: Step, items: Sequence[Entry], settings: Settings, 
     yet."""
     if out:
         check_unused(out)
-        for entry in items:
-            if entry.folder and out.resolve().is_relative_to(entry.folder.resolve()):
-                raise SettingsError(f"{out} is in {entry.folder}, and gets a copy of it; choose another --out")
-    for entry in items:
-        _check_input(pipeline, entry)
     plugins = _plugins_for(pipeline, settings)
+    secrets = secrets_of([plugins])
+    for entry in items:
+        _check_input(pipeline, entry, secrets)
+        if out and entry.folder and out.resolve().is_relative_to(entry.folder.resolve()):
+            told = f"{out} is in {entry.folder}, and gets a copy of it; choose another --out"
+            raise SettingsError(secrets.clean(told))
+    await in_thread(check_names, items, secrets)
     await check_settings(plugins)
     return plugins
 
@@ -169,18 +171,19 @@ async def run_pipeline(
     someone typed to start this.
 
     Raise `SettingsError` before anything starts when `out` is not empty, when an item is not what the pipeline needs,
-    when the name of a file holds a key, when the disk is too small for the copies, when the settings' `pipeline` table
-    does not fit the pipeline's arguments, when the key of a provider or a variable in a `pass_env` is not set, when a
-    provider or the service of a sandbox cannot be made, or when the settings cannot work together.
+    when the name of a file or the ID of an item holds a key, when the disk is too small for the copies, when the
+    settings' `pipeline` table does not fit the pipeline's arguments, when the key of a provider or a variable in a
+    `pass_env` is not set, when a provider or the service of a sandbox cannot be made, or when the settings cannot work
+    together.
     """
     plugins = await check_run(pipeline, items, settings, out)
     entries = dict(zip(_ids_for(items), items, strict=True))
     how = How(pipeline, settings, command)
-    secrets = _secrets_of([plugins])
+    secrets = secrets_of([plugins])
     asked = asked_for(pipeline.name, settings, command, secrets)
     queued = []
     with new_items(out) as new:
-        await in_thread(_check_copies, items, new, secrets)
+        await in_thread(_check_space, items, new)
         for id, entry in entries.items():  # One at a time, so that a cancellation comes through after each.
             queued.append(await in_thread(make_item, new / id, entry, asked, secrets))
         await in_thread(write_input_file, new, entries, secrets)
@@ -213,12 +216,13 @@ async def resume(
     """
     state, plan = await in_thread(_plan, out, item, rejected, redo)
     plan = replace(plan, items=[id for id in plan.items if id in hows])
-    for id in plan.items:  # The pipeline may have changed.
-        _check_input(hows[id].pipeline, await in_thread(Record(out).entry, id), f"{id}: ")
     different = _different(hows[id] for id in plan.items)
     plugins = [_plugins_for(how.pipeline, how.settings) for how in different]
     whose = [[id for id in plan.items if hows[id] is how] for how in different]
     _check_same_keys(out, zip(plugins, whose, strict=True))
+    secrets = secrets_of(plugins)
+    for id in plan.items:  # The pipeline may have changed.
+        _check_input(hows[id].pipeline, await in_thread(Record(out).entry, id), secrets, f"{id}: ")
     for each in plugins:
         await check_settings(each)
     return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
@@ -251,7 +255,7 @@ async def _go_on(
     redo: Collection[str] = (),
 ) -> RunState:
     """Run the items of the `plan`. `plugins` are those of each different one of their `hows`."""
-    secrets = _secrets_of(plugins)
+    secrets = secrets_of(plugins)
     record = RecordWriter(out, secrets, state)
     made = {
         id(how): _Way(
@@ -395,7 +399,7 @@ def _plugins_for(pipeline: Step, settings: Settings) -> Plugins:
     return plugins
 
 
-def _secrets_of(plugins: Iterable[Plugins]) -> Secrets:
+def secrets_of(plugins: Iterable[Plugins]) -> Secrets:
     """The keys of all their settings."""
     keys = [key_of(provider) for each in plugins for provider in each.settings.providers.values()]
     return Secrets(key for key in (*keys, *(key for each in plugins for key in each.passed.values())) if key)
@@ -406,7 +410,7 @@ def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> N
     so an item would get those of another one."""
     alike: dict[tuple[str, ...], list[str]] = {}
     for plugins, ids in items:
-        alike.setdefault(tuple(sorted(_secrets_of([plugins]).forms)), []).extend(ids)
+        alike.setdefault(tuple(sorted(secrets_of([plugins]).forms)), []).extend(ids)
     if len(alike) > 1:
         few = min(alike.values(), key=len)
         raise SettingsError(
@@ -415,32 +419,48 @@ def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> N
         )
 
 
-def _check_input(pipeline: Step, entry: Entry, of: str = "") -> None:
+def _check_input(pipeline: Step, entry: Entry, secrets: Secrets, of: str = "") -> None:
     if unmet := [*pipeline.needs.unmet(entry)]:
-        raise SettingsError(of + unmet[0])
+        raise SettingsError(of + secrets.clean(unmet[0]))
 
 
 def _ids_for(items: Iterable[Entry]) -> Iterator[str]:
     """For each item the name of its folder, or of its file without the ending. A second one of a name gets a number."""
     taken: set[str] = set()
+    numbers = defaultdict[str, Iterator[int]](lambda: itertools.count(2))
     for entry in items:
         # A name that starts with a dot is unfinished work in a record.
         name = (entry.path.stem if entry.file else entry.path.name).lstrip(".") if entry.path else ""
-        name = name or "item"
-        id = next(id for n in itertools.count(1) if (id := f"{name}-{n}" if n > 1 else name).casefold() not in taken)
+        id = name = name or "item"
+        while id.casefold() in taken:
+            id = f"{name}-{next(numbers[name.casefold()])}"
         taken.add(id.casefold())
         yield id
 
 
-def _check_copies(items: Iterable[Entry], to: Path, secrets: Secrets) -> None:
+def check_names(items: Sequence[Entry], secrets: Secrets) -> None:
     """Raise `SettingsError` when the name of a file of these items holds a key, because the history of an item refuses
-    such a file, and when the disk of `to` is too small for a copy of all of them."""
-    size = 0
+    such a file, when the ID or the output of an item would, or when an output is called like another item."""
     for path in filter(None, (entry.path for entry in items)):
         for name in ("", *files_and_links(path)):
             if secrets.are_in_name(name or path.name):
                 raise SettingsError(f"{secrets.clean(str(path / name))} cannot be kept, because its name holds a key")
-            size += (path / name).lstat().st_size if name else path.stat().st_size
+    outputs: set[str] = set()
+    for id, entry in zip(_ids_for(items), items, strict=True):  # With the numbers that they got.
+        if secrets.are_in_name(id):
+            raise SettingsError(f"no item can be called {secrets.clean(id)}, because it holds a key; rename its input")
+        if secrets.are_in_name(output := entry.output or id):
+            raise SettingsError(f'no output can have the name "{secrets.clean(output)}", because it holds a key')
+        if output.casefold() in outputs:
+            raise SettingsError(f'two items have the output "{output}"; without one, an item\'s output has its ID')
+        outputs.add(output.casefold())
+
+
+def _check_space(items: Iterable[Entry], to: Path) -> None:
+    """Raise `SettingsError` when the disk of `to` is too small for a copy of all inputs of these items."""
+    size = 0
+    for path in filter(None, (entry.path for entry in items)):
+        size += path.stat().st_size + sum((path / name).lstat().st_size for name in files_and_links(path))
     if (missing := size - shutil.disk_usage(to).free) > 0:
         raise SettingsError(
             f"the record gets a copy of every input, and its disk has {math.ceil(missing / 1e6)} MB too little for that"

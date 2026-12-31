@@ -172,7 +172,17 @@ async def pipe(ws, prompt):
     capsys.readouterr()
     assert minicomb("run", pipe, *typed, "--dry") == 0
     planned = json.loads(capsys.readouterr().out)
-    assert planned == {"items": [{"prompt": f"Two days, {KEY}", "file": str(Path("trips/lisbon.txt").absolute())}]}
+    assert planned == {"items": [{"prompt": "Two days, [secret]", "file": str(Path("trips/lisbon.txt").absolute())}]}
+    Path(f"trips/{KEY}.txt").touch()
+    for given, told in (
+        ([f"{KEY}.txt"], "there is no file or folder [secret].txt"),
+        ([f"trips/{KEY}.txt"], "cannot be kept"),
+        (["-i", f"{KEY}.json", "-i", "inputs.json"], "more than once"),
+    ):
+        assert minicomb("run", pipe, "-p", "Two days", *given, "--dry") == 2
+        said = capsys.readouterr()
+        assert told in said.err
+        assert KEY not in said.out + said.err
 
     def returned(record: str) -> list[object]:
         return [item.ended["value"] for item in open_record(Path(record)).state().items.values()]

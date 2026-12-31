@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,13 +19,15 @@ import pytest
 
 from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, plugin, retrying
+from minicomb.engine.inputs import Entry
 from minicomb.engine.record import ItemWriter, open_record
-from minicomb.engine.runner import How, resume
+from minicomb.engine.runner import How, resume, run_pipeline
+from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.waiting import in_thread
-from tests.support.world import KEY, write_files
+from tests.support.world import KEY, KEY_ENV, write_files
 
 
 @dataclass
@@ -385,6 +387,19 @@ async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, mo
     items[KEY] = {}
     await refused(r"\[secret\] cannot be kept")
     del items[KEY]
+    with monkeypatch.context() as patch:
+        patch.setenv(KEY_ENV, "owl-and-wren-2")
+        twice = [Entry(folder=world.items / "owl-and-wren")] * 2
+        write_files(twice[0].folder, {})
+        with pytest.raises(SettingsError, match=r"can be called \[secret\]"):
+            await run_pipeline(pipeline, twice, world.out, world.settings)
+    for output, says in ((KEY, r'the name "\[secret\]"'), ("OWL-and-wren", 'two items have the output "OWL-and-wren"')):
+        with pytest.raises(SettingsError, match=says):
+            await run_pipeline(pipeline, [twice[0], replace(twice[0], output=output)], world.out, world.settings)
+    inside = Entry(folder=world.items / KEY / "owl")
+    write_files(inside.folder, {})
+    with pytest.raises(SettingsError, match=r"\[secret\]/owl, and gets a copy"):
+        await run_pipeline(pipeline, [inside], inside.folder / "june", world.settings)
 
     write_files(world.out / ".items/owl", {"bird.md": "Someone's own"})
     for items_in_it in (items, None):
@@ -396,6 +411,32 @@ async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, mo
     assert [outcomes[id].value for id in items] == ["An owl", "key = [secret]"]
     copy = world.out / "items/wren/input"
     assert ((copy / "bird.md").read_text(), str((copy / "link").readlink())) == ("key = [secret]", "/[secret]")
+
+
+async def test_a_start_that_is_killed_leaves_no_key_in_the_record(world, monkeypatch):
+    @step
+    async def pipeline(ws): ...
+
+    def look_and_clean(secrets, folder):
+        written.append([path for path in world.out.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()])
+        clean(secrets, folder)
+
+    written, clean = [], Secrets.clean_files
+    monkeypatch.setattr(Secrets, "clean_files", look_and_clean)
+    write_files(world.items, {"owl.md": KEY, "wren/bird.md": KEY})
+    given = [Entry(file=world.items / "owl.md"), Entry(folder=world.items / "wren")]
+    await run_pipeline(pipeline, given, world.out, world.settings)
+    assert written[:2] == [[], []]
+
+
+async def test_the_place_of_an_input_cannot_hold_a_key(world):
+    @step(input=f"{KEY}/")
+    async def pipeline(ws):
+        pass
+
+    item = await world.run_one(pipeline, {"bird.md": "An owl"})
+    assert (item.status, item.files) == ("rejected", {})
+    assert item.reason.startswith("[secret]/bird.md cannot be kept")
 
 
 async def test_redo_makes_a_step_again_that_a_check_calls(world):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import os
+import re
 import signal
 import sys
 import threading
@@ -44,8 +45,18 @@ from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.fetch import fetch
 from minicomb.engine.inputs import input_file, read_entries
 from minicomb.engine.parts import Parts
+from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import Command, Record, check_unused, is_record, open_record
-from minicomb.engine.runner import How, check_run, items_to_resume, load_pipeline, resume, run_pipeline
+from minicomb.engine.runner import (
+    How,
+    check_names,
+    check_run,
+    items_to_resume,
+    load_pipeline,
+    resume,
+    run_pipeline,
+    secrets_of,
+)
 from minicomb.engine.secrets import SECRET
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, told_by
@@ -111,7 +122,7 @@ _AT_ONCE = click.option("--at-once", metavar="N", type=click.IntRange(1), help="
 @click.argument("name", metavar="PIPELINE")
 @click.argument("paths", metavar="[PATH...]", nargs=-1)
 @click.option("-p", "prompts", metavar="PROMPT", multiple=True, help="An item with this prompt. *")
-@click.option("-i", "inputs", metavar="FILE", type=Path, help="Take the items from this input file.")
+@click.option("-i", "inputs", metavar="FILE", type=Path, multiple=True, help="Take the items from this input file.")
 @click.option("--out", metavar="RECORD", type=Path, help="A new folder that keeps everything the run does.")
 @click.option("--settings", "file", metavar="FILE", help="Read these settings instead of minicomb.toml.")
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
@@ -121,7 +132,7 @@ def _run(
     name: str,
     paths: Sequence[str],
     prompts: Sequence[str],
-    inputs: Path | None,
+    inputs: Sequence[Path],
     out: Path | None,
     file: str | None,
     changes: Sequence[str],
@@ -135,7 +146,7 @@ def _run(
 
     \b
     For example:
-      minicomb run trips.py:day_plan -p "Two days in Lisbon" --out runs/june
+      minicomb run pictures.py:draw -p "A cat" -p "A fox" --out runs/june
       minicomb run trips.py:day_plan trips/*.json --out runs/june
       minicomb run trips.py:day_plan -i inputs.json --out runs/june
 
@@ -144,20 +155,32 @@ def _run(
     """
     if not out and not dry:
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
+    if len(inputs) > 1:  # Click would take the last.
+        raise SettingsError("-i is there more than once, and a run has one input file; put all items into one")
+    # As after an empty variable of the shell. Before the keys are known, an error says nothing of what was typed.
+    if any(re.match(r"--?([a-z]|$)", prompt, re.IGNORECASE) for prompt in prompts):
+        raise SettingsError(
+            "an option follows -p, so its prompt is missing; one that begins like that goes into a file for -i"
+        )
     settings = file or ("minicomb.toml" if Path("minicomb.toml").exists() else None)
     command = _changed(Command(os.getcwd(), name, settings), changes)
     how = _load(command, at_once)
-    items = read_entries(prompts, paths, inputs, how.pipeline.needs)
+    secrets = secrets_of([Plugins(how.settings)])
+    try:
+        items = read_entries(prompts, paths, next(iter(inputs), None), how.pipeline.needs)
+    except SettingsError as error:
+        raise SettingsError(secrets.clean(str(error))) from None
     if dry:
         _until_stopped(check_run(how.pipeline, items, how.settings, out))
         # Beside the input file, so that that can be saved.
         print_all(*describe_plan(how.pipeline.name, len(items), how.settings), Text(), stderr=True)
         for doubt in _doubts(how):
             print_note(doubt)
-        print_json(input_file(items))
+        print_json(secrets.clean(input_file(items)))
         return 0
     assert out
-    check_unused(out)  # Before the notes, which ask services.
+    check_unused(out)  # These two before the notes, which ask services.
+    check_names(items, secrets)
     for doubt in _doubts(how):
         print_note(doubt)
     run = functools.partial(run_pipeline, how.pipeline, items, out, how.settings, command=how.command)

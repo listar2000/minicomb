@@ -13,7 +13,7 @@ Starts a run. `PIPELINE` is `file.py:name` or `package.module:name`. `RECORD` is
 | `--settings FILE` | Use this settings file. |
 | `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
-| `--dry` | Check the items and [the settings](settings.md#what-is-checked-before-a-run-starts), print the input file, and start nothing. The settings and notes go to the standard error output, so `--dry > inputs.json` saves the input file. |
+| `--dry` | Check the items and [the settings](settings.md#what-is-checked-before-a-run-starts), print the input file with the keys in it replaced, and start nothing. The settings and notes go to the standard error output, so `--dry > inputs.json` saves the input file. |
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.
 
@@ -58,6 +58,8 @@ Minicomb checks all entries before anything starts, and names every wrong one. I
 | nothing | `{"items": [{}]}` |
 
 Each path is one item, so `repos/` is one item, and `repos/*/` is one for each folder in it. One prompt with one path is one item. For several items with a prompt and a path each, write an input file.
+
+A prompt that begins like an option, such as `--dry`, goes into an input file too. A path that begins with a dash comes last, after two dashes: `minicomb run pipeline.py:draw --out runs/june -- -plan.md`.
 
 ## `minicomb resume RECORD [ITEM]`
 
