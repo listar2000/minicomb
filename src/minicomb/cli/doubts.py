@@ -21,8 +21,8 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
     """Names in the settings that look like a misspelt one of the pipeline, and tables that the pipeline will miss when
     it comes to them. `file` is where the settings are, if it exists.
 
-    Which agents a run comes to shows only when it does, so these are the ones that the pipeline's file names. A service
-    is known as soon as the file is imported.
+    Only the run can tell which agents it reaches. We look for names in the pipeline and the modules it imports
+    from the same folder, directly or indirectly. Services are known as soon as the pipeline is imported.
     """
     found = [f"--set makes a new table {new}; did you mean {meant}?" for new, meant in misspelt(file, overrides)]
     tables: dict[str, Mapping[str, Any]] = {
@@ -37,25 +37,26 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
         names = [name for known, name in needed if known == kind and name not in tables[kind]]
         for name in tables[kind]:
             if (kind, name) not in needed and (meant := misspelling_of(name, names)):
-                found.append(f'the settings have {kind} "{name}", but {source.name} has "{meant}"')
+                found.append(f'the settings have {kind} "{name}", but {needed[kind, meant]} has "{meant}"')
 
     for name in settings.services.keys() - services.keys():
         meant = misspelling_of(name, services.keys() - settings.services.keys())
         has = f'"{meant}"' if meant else "none of that name"
         found.append(f'the settings have service "{name}", but {source.name} has {has}')
 
-    missing: dict[str, None] = {}
-    for kind, name in needed:
+    missing: dict[str, list[str]] = {}
+    for (kind, name), filename in needed.items():
         if name not in tables[kind] and DEFAULT not in tables[kind]:
-            missing[f"[{kind}.{name}]"] = None
+            missing.setdefault(filename, []).append(f"[{kind}.{name}]")
     for name in services.keys() - settings.services.keys():
         try:
             services[name].in_run({}, {}).check()
         except SettingsError:  # It has an option or a key that it cannot do without.
-            missing[f"[service.{name}]"] = None
+            missing.setdefault(source.name, []).append(f"[service.{name}]")
     if missing:
+        uses = " and ".join(f"{filename} uses {', '.join(names)}" for filename, names in missing.items())
         where = "" if file.exists() else f"; there is no {file} here"
-        found.append(f"{source.name} uses {', '.join(missing)}, which the settings do not have{where}")
+        found.append(f"{uses}, which the settings do not have{where}")
     return found
 
 
@@ -94,15 +95,29 @@ def doubts_about_saves(settings: Settings, items: Mapping[str, ItemState]) -> li
     ]
 
 
-def _names_in(source: Path) -> list[tuple[str, str]]:
-    """The agents, LLMs and deciders that a file makes, as far as their names are written there."""
-    found: dict[tuple[str, str], None] = {}
-    for node in ast.walk(ast.parse(source.read_bytes())):
-        match node:
-            case ast.Call(
-                func=ast.Name(id=("Agent" | "LLM" | "Decider") as kind)
-                | ast.Attribute(attr=("Agent" | "LLM" | "Decider") as kind),
-                args=[ast.Constant(value=str(name)), *_],
-            ):
-                found[kind.lower(), name] = None
-    return [*found]
+def _names_in(source: Path) -> dict[tuple[str, str], str]:
+    """The file that first names each agent, LLM or decider."""
+    found: dict[tuple[str, str], str] = {}
+    seen, todo = set(), [source.name]
+    while todo:
+        file = todo.pop()
+        if file in seen:
+            continue
+        seen.add(file)
+        try:
+            tree = ast.parse((source.parent / file).read_bytes())
+        except (OSError, SyntaxError, ValueError, RecursionError):
+            continue
+        for node in ast.walk(tree):
+            match node:
+                case ast.Import(names=modules) | ast.ImportFrom(level=1, module=None, names=modules):
+                    todo.extend(f"{module.name}.py" for module in modules)
+                case ast.ImportFrom(level=0 | 1, module=str(module)):
+                    todo.append(f"{module}.py")
+                case ast.Call(
+                    func=ast.Name(id=("Agent" | "LLM" | "Decider") as kind)
+                    | ast.Attribute(attr=("Agent" | "LLM" | "Decider") as kind),
+                    args=[ast.Constant(value=str(name)), *_],
+                ):
+                    found.setdefault((kind.lower(), name), file)
+    return found

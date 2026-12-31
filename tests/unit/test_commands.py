@@ -552,9 +552,9 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
 
 
 def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(capsys):
-    imports = "from minicomb import Agent, LLM, step\n"
-    agents = 'writer, judge = Agent("writer"), LLM("judge")\n'
-    Path("misses.py").write_text(f"{imports}{agents}\n@step\nasync def pipe(ws):\n    pass\n")
+    Path("judges.py").write_text('from minicomb import LLM\njudge = LLM("judge")\n')
+    Path("reviews.py").write_text("from judges import judge\n")
+    write("misses", '    import reviews\n    from minicomb import Agent\n    writer = Agent("writer")\n')
 
     def told(settings: str | None) -> list[str]:
         if settings is not None:
@@ -562,14 +562,18 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
         assert main(["run", "misses.py:pipe", "--dry"]) == 0
         return [line for line in capsys.readouterr().err.splitlines() if line.startswith("note: ")]
 
-    lacks = "note: misses.py uses {}, which the settings do not have"
-    assert told(None) == [lacks.format("[agent.writer], [llm.judge]") + "; there is no minicomb.toml here"]
+    lacks = "judges.py uses [llm.judge], which the settings do not have"
+    assert told(None) == [f"note: misses.py uses [agent.writer] and {lacks}; there is no minicomb.toml here"]
     writer, judge = '[agent.writer]\nmodel = "bird:a/b"\n', '[llm.judge]\nmodel = "bird:a/b"\n'
     provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
     assert told(writer + judge + provider) == []
     default = writer.replace("writer", "default")
     misspelt = 'note: the settings have agent "writter", but misses.py has "writer"'
     assert told(writer.replace("writer", "writter") + default + judge + provider) == [misspelt]
+    assert told(writer + judge.replace("judge", "jugde") + provider) == [
+        'note: the settings have llm "jugde", but judges.py has "judge"',
+        f"note: {lacks}",
+    ]
 
 
 def test_a_service_that_does_not_answer_holds_up_only_a_run_that_has_something_to_do(world, capsys):
