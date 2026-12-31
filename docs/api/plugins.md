@@ -251,7 +251,7 @@ from minicomb.protocols import Harness
 
 A program that lets a model work inside a sandbox, such as Claude Code.
 
-A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider, adds the key and the company of the session, and notes what the answer cost.
+A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider, adds the key, keeps the session with one company, and notes what the answer cost.
 
 All sessions of a run use the same object, so it must not remember anything about one of them.
 

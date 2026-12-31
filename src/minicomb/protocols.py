@@ -423,7 +423,7 @@ class Harness(Protocol):
     prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
     program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes
     the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider,
-    adds the key and the company of the session, and notes what the answer cost.
+    adds the key, keeps the session with one company, and notes what the answer cost.
 
     All sessions of a run use the same object, so it must not remember anything about one of them.
     """

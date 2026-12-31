@@ -548,7 +548,7 @@ class _OpenLLM:
                 ),
                 on_text=lambda text: shown.add(ReplyEvent("text", text)),
             )
-            self._company = ended.company
+            self._company = self._company or ended.company
             shown.add(ReplyEvent("usage", usage=ended.usage))
             shown.unfinished = "The reply reached the output limit, so it was cut off." if ended.cut else ""
         exchange = _exchange(message, ended.text)

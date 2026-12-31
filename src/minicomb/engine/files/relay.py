@@ -132,10 +132,12 @@ class _Request(BaseHTTPRequestHandler):
         """Let the other requests go on, all to `company` if this one found it."""
         if model := self.model:
             self.model = ""
-            if company:
-                self.server.companies[model] = company
-                self.server.on_company(model, company)
-            self.server.choosing[model].release()
+            try:
+                if company:
+                    self.server.companies[model] = company
+                    self.server.on_company(model, company)
+            finally:
+                self.server.choosing[model].release()
 
     def _answer(self, body: bytes) -> None:
         relay = self.server
