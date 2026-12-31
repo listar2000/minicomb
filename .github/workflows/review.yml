@@ -3,7 +3,8 @@ name: Review
 # Passes when the newest review of a pull request is about its latest commit and found nothing blocking. The reviewer
 # posts it with GitHub's reviews, and only its first line is read here. docs/dev/review.md says who reviews, and how.
 #
-# It cannot tell the reviewer from the author, because all agents use the maintainer's account.
+# It guards against mistakes, not against intent. All agents use the maintainer's account, so it cannot tell the reviewer
+# from the author. And like all of CI, it runs in the version that the pull request brings.
 
 on:
   # A plain comment does not start this. GitHub runs its workflows for `main`, not for the pull request.
@@ -14,7 +15,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: review-${{ github.event.pull_request.number }}
+  group: review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 
 defaults:
@@ -32,11 +33,12 @@ jobs:
           REVIEWS: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews?per_page=100
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          # Anyone can review a public pull request, so only reviews from the maintainer's account count.
+          # Anyone can review a public pull request, so only reviews from the maintainer's account count. A comment on a
+          # line of the code arrives as a review without a text.
           newest=$(gh api --paginate "$REVIEWS" --jq '.[]
-            | select(.author_association == "OWNER") | .body | split("\n")[0] | select(startswith("**Review of "))' |
+            | select(.author_association == "OWNER" and .body != "") | "\(.commit_id) \(.body | split("\n")[0])"' |
             tail -n 1)
           echo "Latest commit: $HEAD"
           echo "Newest review: ${newest:-none}"
-          [[ "$newest" =~ ^"**Review of "([0-9a-f]{7,40})": no blocking findings**" ]]
+          [[ "$newest" =~ ^"$HEAD **Review of "([0-9a-f]{7,40})": no blocking findings**"$'\r'?$ ]]
           [[ "$HEAD" == "${BASH_REMATCH[1]}"* ]]

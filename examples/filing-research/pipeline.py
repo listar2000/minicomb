@@ -1,7 +1,7 @@
 """Turn a company's SEC filings into a research task that leads from this company to a second one.
 
 The stages, prompts and numbers are those of the data generator behind Chroma's search model Context-1. NOTES.md says
-what is the same and what is not.
+where we differ.
 """
 
 import random

@@ -20,7 +20,8 @@ author, judge, solver = Agent("author"), Agent("judge"), Agent("solver")
 
 WRITE = """
 Write a Harbor task for the idea below, and make up the program and the data that it needs.
-Put task.toml at the top of your folder. Leave the task's network on.
+Your working folder is the task: task.toml goes straight into it, not into a folder of its own.
+Leave the task's network on.
 """
 HARDEN = "All four solvers passed. See how, and add a fair difficulty that they would miss."
 
@@ -168,22 +169,35 @@ minicomb show runs/june lisbon
 
 If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. When you add more folders and run again, minicomb does only what is new.
 
-To run the pipeline at the top, see [Harbor](docs/harbor.md). It says what to install, and shows all the settings.
+To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
 
 ## Documentation
 
+**Write a pipeline.** After your first run, read [Under the hood](docs/under-the-hood.md). It takes less than ten minutes.
+
 | Guide | What it covers |
 | --- | --- |
-| [Pipelines](docs/pipelines.md) | Writing steps, loops, checks and rubrics. |
-| [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
-| [Command line](docs/cli.md) | `run`, `watch`, `show`, `fetch` and `providers`, what their pages say, and JSON. |
-| [Record](docs/record.md) | What a run saves, and how resuming works. |
-| [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
-| [Harnesses](docs/harnesses/README.md) | Pi, Claude Code, or your own. |
-| [Providers](docs/providers/README.md) | Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy: the services that have the models. |
-| [Sandboxes](docs/sandboxes/README.md) | Docker, Modal, Sail, or your own. |
-| [Plug-ins](docs/plugins.md) | What all of these have in common, and how minicomb finds yours. |
+| [Under the hood](docs/under-the-hood.md) | What happens while a pipeline runs: where the files are, what an agent remembers, what survives a crash. And what that means for how you write one. |
+| [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and the rules of each call. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
 | [Glossary](docs/glossary.md) | The one name we use for each concept. |
+
+**Run it, and look at what came out.**
+
+| Guide | What it covers |
+| --- | --- |
+| [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
+| [Command line](docs/cli.md) | `run`, `watch`, `show`, `fetch` and `providers`, and how to read their pages. |
+| [Record](docs/record.md) | What a run saves, and the exact rules of resuming. |
+| [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
+
+**Choose what it runs on, or write your own.**
+
+| Guide | What it covers |
+| --- | --- |
+| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
+| [Harnesses](docs/harnesses/README.md) | The programs that agents work with: Pi or Claude Code. |
+| [Sandboxes](docs/sandboxes/README.md) | Where agents work: Docker, Modal or Sail. |
+| [Plug-ins](docs/plugins.md) | How minicomb finds one of your own. |
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents. Minicomb is open source, under the [Apache License 2.0](LICENSE).

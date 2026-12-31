@@ -22,18 +22,18 @@ gh api "repos/{owner}/{repo}/pulls/N/reviews" -f event=COMMENT -f commit_id=SHA 
 
 If you may not write to GitHub, hand the review to whoever started you, who posts it unchanged.
 
-CI reads its first line and sets the status `review`, so keep to the form there. Do not set the status yourself, do not change the branch, and do not merge.
+CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. Do not set the status yourself, do not change the branch, and do not merge.
 
-When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Post a new review for the new SHA.
+When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base.
 
-When the pull request brings a branch of many reviewed pull requests to `main`, do not review those again. List the commits with `git log --first-parent origin/main..SHA`. Check that each has the number of a pull request whose newest review is of its last commit and found nothing blocking. Review what does not. For each merge of `main`, `git show --remerge-diff` shows how a conflict was solved.
+When the pull request brings a branch of many reviewed pull requests to `main`, do not review those again. List the commits with `git log --first-parent origin/main..SHA`. Skip a commit only if it is the `merge_commit_sha` of a pull request whose newest review, from the maintainer's account, is of its last commit and found nothing blocking. Skip a squash only if the merge base recorded in its review is an ancestor of the squash's parent. Skip a merge only if it has exactly two parents and the second is on `main`, and review all that `git show --remerge-diff` shows of it. Review everything else.
 
 ## The review
 
 ```markdown
-**Review of <short SHA>: no blocking findings** (or: **2 blocking findings**)
+**Review of <short SHA>: no blocking findings**
 
-One or two sentences: what the change does, and whether it does it.
+Against `<base branch>`. One or two sentences: what the change does, and whether it does it.
 
 Reviewed by <model>, which did not write this change.
 
@@ -46,4 +46,4 @@ Reviewed by <model>, which did not write this change.
 Checked: the commands you ran and their results. Not checked: what you could not.
 ```
 
-Leave out empty sections.
+Leave out empty sections. For a base other than `main`, write "Against `<base branch>` at merge base `<SHA>`."
