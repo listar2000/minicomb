@@ -16,6 +16,10 @@ from rich.text import Text
 
 from minicomb.engine.events import ItemState, Spent, Status
 from minicomb.engine.shortfall import Shortfall
+from minicomb.settings import SOURCE
+
+REPOSITORY = f"https://github.com/listar2000/minicomb/blob/{SOURCE}"
+"""The files as they were in this version."""
 
 MARKS: dict[Status, tuple[str, str]] = {
     "done": ("✓", "green"),

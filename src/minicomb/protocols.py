@@ -12,6 +12,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
+__all__ = [
+    "MEMORY",
+    "READING",
+    "WORKSPACE",
+    "Completion",
+    "CompletionRequest",
+    "Endpoint",
+    "ExecResult",
+    "Harness",
+    "Message",
+    "ReplyEvent",
+    "Sandbox",
+    "SandboxProvider",
+    "SandboxSpec",
+    "Usage",
+]
+
 WORKSPACE = "/workspace"
 """Where an agent's sandbox holds the workspace. It is the agent's working folder."""
 
