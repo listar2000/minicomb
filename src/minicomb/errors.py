@@ -69,7 +69,7 @@ class SettingsError(MinicombError):
     """The settings, the pipeline reference or the command line is wrong. Raised before any item starts.
 
     Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not
-    exist, a `build` that does not build, and what `docs/settings.md` lists.
+    exist, a `build` that does not build, and what `docs/run/settings.md` lists.
     """
 
 

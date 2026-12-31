@@ -1,4 +1,4 @@
-"""The rules of docs/dev/history.md on dictionaries: a commit is the name of each file and link, and what it is.
+"""The rules of contributing/history.md on dictionaries: a commit is the name of each file and link, and what it is.
 
 It is written from the rules alone, and slowly on purpose. The tests do everything twice, in a real history and here,
 and compare. So it shares no code with `src/minicomb`, and has patterns of its own.

@@ -1,4 +1,4 @@
-<img src="docs/images/header.svg" alt="Minicomb" width="100%">
+<img src=".github/images/header.svg" alt="Minicomb" width="100%">
 
 **Turn ideas into RL environments, benchmarks and datasets, automatically and at scale.**
 
@@ -52,7 +52,7 @@ async def environment(ws):
 
 In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles. This is how it went, as `minicomb show` prints it:
 
-![The page of the item clever-amber-owl, which is done after 6:21, for $0.057, with a pass rate of 1.0. The author passed at once, and so did 4 of 4 trials of the solver. To make the task harder, the author took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](docs/images/show.svg)
+![The page of the item clever-amber-owl, which is done after 6:21, for $0.057, with a pass rate of 1.0. The author passed at once, and so did 4 of 4 trials of the solver. To make the task harder, the author took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](.github/images/show.svg)
 
 All four solvers passed the first version, so the author added a trap with very large amounts. The judge sent it back twice: first the tests checked something that the instruction did not ask for, and then the instruction gave the trap away. The author reported that the solvers' approach would now fail, but all four passed again. So the task is sound and still too easy, and you know that because the pipeline measured it.
 
@@ -71,15 +71,15 @@ The [catalog of examples](examples/README.md) has whole pipelines that you can c
 You could write one. For hundreds of inputs, you would then also have to build what minicomb already has:
 
 - **Your checks have the last word.** They are code, a judge that has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
-- **Finished work is kept.** After a crash or Ctrl-C, [`minicomb resume` goes on from there](docs/record.md#resuming).
-- **It runs at scale.** Agents work in sandboxes, in [Docker](docs/sandboxes/docker.md) on your machine or at [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md). In a test at Sail, 100 agents worked at once.
-- **Nothing is hidden.** The [record](docs/record.md) of a run has the versions of the files and what the checks found. For `agent.work`, it can also have the thoughts and commands of the latest session, as the [harness](docs/harnesses/README.md) reports them.
-- **Any model.** You choose the model, its provider and the harness in a settings file, without touching the pipeline. A role can also run on your own [subscription plan](docs/providers/plans.md), such as ChatGPT.
+- **Finished work is kept.** After a crash or Ctrl-C, [`minicomb resume` goes on from there](docs/run/record.md#resuming).
+- **It runs at scale.** Agents work in sandboxes, in [Docker](docs/setup/sandboxes/docker.md) on your machine or at [Modal](docs/setup/sandboxes/modal.md) or [Sail](docs/setup/sandboxes/sail.md). In a test at Sail, 100 agents worked at once.
+- **Nothing is hidden.** The [record](docs/run/record.md) of a run has the versions of the files and what the checks found. For `agent.work`, it can also have the thoughts and commands of the latest session, as the [harness](docs/setup/harnesses/README.md) reports them.
+- **Any model.** You choose the model, its provider and the harness in a settings file, without touching the pipeline. A role can also run on your own [subscription plan](docs/setup/providers/plans.md), such as ChatGPT.
 - **It is still plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
 
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and [Docker](docs/sandboxes/docker.md), which needs Linux 6.8 or newer and gives the container of an item some extra rights, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/providers/README.md).
+Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and [Docker](docs/setup/sandboxes/docker.md), which needs Linux 6.8 or newer and gives the container of an item some extra rights, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/setup/providers/README.md).
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
@@ -138,7 +138,7 @@ model = "vercel:anthropic/claude-haiku-5.5"
 minicomb providers add vercel
 ```
 
-Each name can use another model and another [provider](docs/providers/README.md), such as Amazon Bedrock or a proxy. The agent works in Docker on your machine. To run many at once, use [Modal](docs/sandboxes/modal.md) or [Sail](docs/sandboxes/sail.md).
+Each name can use another model and another [provider](docs/setup/providers/README.md), such as Amazon Bedrock or a proxy. The agent works in Docker on your machine. To run many at once, use [Modal](docs/setup/sandboxes/modal.md) or [Sail](docs/setup/sandboxes/sail.md).
 
 **4. Write an input, and run.** The pipeline takes a file and finds it as `trip.json`. Each file that you give is an item:
 
@@ -155,40 +155,12 @@ cat records/runs/*/*/output/plan.md  # of every run so far
 minicomb show
 ```
 
-`show` has a row for the item, under a [name](docs/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts, and the folder of its own `output/`. If there was a second one, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For several trips at once, type `trips/*.json`. An input can also be [a prompt or a folder](docs/cli.md#the-input-file).
+`show` has a row for the item, under a [name](docs/run/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts, and the folder of its own `output/`. If there was a second one, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For several trips at once, type `trips/*.json`. An input can also be [a prompt or a folder](docs/run/cli.md#the-input-file).
 
-To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
+To run the pipeline at the top, follow [Your first task](docs/write/harbor.md#your-first-task). It has an item, the settings and the command.
 
 ## Documentation
 
-**Write a pipeline.** After your first run, read [Under the hood](docs/under-the-hood.md). It takes less than ten minutes.
-
-| Guide | What it covers |
-| --- | --- |
-| [Under the hood](docs/under-the-hood.md) | What happens while a pipeline runs: where the files are, what an agent remembers, what survives a crash. And what that means for how you write one. |
-| [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and how they work together. |
-| [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
-| [API reference](docs/api/README.md) | Every call: what it takes, what it costs and when it raises an error. |
-| [Deciders](docs/deciders.md) | Cheap, fast answers to fixed questions, for sorting and filtering many texts. |
-| [Services](docs/services.md) | Work outside the sandboxes that you connect yourself, such as a renderer. |
-| [Glossary](docs/glossary.md) | The one name we use for each concept. |
-
-**Run it, and look at what came out.**
-
-| Guide | What it covers |
-| --- | --- |
-| [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
-| [Command line](docs/cli.md) | `run`, `resume`, `pause`, `show`, `export` and `providers`, and how to read their pages. |
-| [Record](docs/record.md) | What a run saves, and the exact rules of resuming. |
-| [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
-
-**Choose what it runs on, or write your own.**
-
-| Guide | What it covers |
-| --- | --- |
-| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, OpenRouter, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
-| [Harnesses](docs/harnesses/README.md) | The programs that agents work with: Pi or Claude Code. |
-| [Sandboxes](docs/sandboxes/README.md) | Where agents work: Docker, Modal or Sail. |
-| [Plug-ins](docs/plugins.md) | How minicomb finds one of your own. |
+After your first run, read [Under the hood](docs/write/under-the-hood.md). It takes less than ten minutes, and says what happens while a pipeline runs. [The index](docs/README.md) has all guides: how to write a pipeline, how to run it, and what it can run on. The [catalog of examples](examples/README.md) has whole pipelines.
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents. Minicomb is open source, under the [Apache License 2.0](LICENSE).

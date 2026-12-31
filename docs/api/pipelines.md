@@ -232,7 +232,7 @@ Other files that it makes are scratch, and end with it. Its own code may not cha
 
 `input` counts only for a pipeline. It says where the item's own file or folder is in the workspace. Each item then needs a folder if the name ends with a slash, as in `repo/`, and a file otherwise. `./` puts what is in the folder at the top of the workspace. Without `input`, an item may have either or neither, and it is in `input/`.
 
-Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no [`agent.work`](pipelines.md#agentwork), no [`verify`](pipelines.md#verify), no service and no other step. Otherwise it runs again, and reuses those calls. So put an expensive question or session in a step of its own. [docs/record.md](../record.md) has the rules.
+Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no [`agent.work`](pipelines.md#agentwork), no [`verify`](pipelines.md#verify), no service and no other step. Otherwise it runs again, and reuses those calls. So put an expensive question or session in a step of its own. [docs/run/record.md](../run/record.md) has the rules.
 
 ```python
 @step(writes="page.md")
@@ -306,7 +306,7 @@ Open a session. The agent finds `ws` as it is at each message, and after each re
 
 `sees`, `writes` and `reading` are those of [`work`](pipelines.md#agentwork), but a name in `writes` need not exist after a reply. With `writes=()`, nothing is kept.
 
-When a step with a session in it was interrupted, it runs again from its top. [docs/record.md](../record.md) says when the agent can go on in its session then. Your code has to send the same messages, so put no time and no random number in them.
+When a step with a session in it was interrupted, it runs again from its top. [docs/run/record.md](../run/record.md) says when the agent can go on in its session then. Your code has to send the same messages, so put no time and no random number in them.
 
 ```python
 async with writer.session(ws, writes="plan.md") as session:
@@ -926,7 +926,7 @@ SettingsError(text: str, /)
 
 The settings, the pipeline reference or the command line is wrong. Raised before any item starts.
 
-Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not exist, a `build` that does not build, and what [docs/settings.md](../settings.md) lists.
+Some mistakes are found later, when an item first uses what they are about: an agent, LLM or sandbox that does not exist, a `build` that does not build, and what [docs/run/settings.md](../run/settings.md) lists.
 
 It is a kind of [`MinicombError`](pipelines.md#class-minicomberror).
 

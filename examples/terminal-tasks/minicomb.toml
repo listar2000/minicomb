@@ -1,4 +1,4 @@
-# Everything runs at Sail. docs/sandboxes and docs/harbor.md say how to use Docker or Modal instead.
+# Everything runs at Sail. docs/setup/sandboxes and docs/write/harbor.md say how to use Docker or Modal instead.
 
 [run]
 at_once = 3

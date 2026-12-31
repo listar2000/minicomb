@@ -1,0 +1,33 @@
+# Plug-ins
+
+Minicomb reaches everything outside it through plug-ins, and you choose them in the [settings](../run/settings.md). This page says what they have in common, and how to use one of your own.
+
+| Kind | What it does | Built in | Write your own |
+| --- | --- | --- | --- |
+| [Harness](harnesses/README.md) | Lets a model work in a sandbox. | [`pi`](harnesses/pi.md), [`claude-code`](harnesses/claude-code.md) | [Guide](harnesses/custom.md) |
+| [Endpoint](providers/README.md) | Sends the requests of LLMs and deciders to a provider. | One for any OpenAI-compatible API, which serves [every kind of provider](providers/README.md) | [Guide](providers/custom.md) |
+| [Sandbox provider](sandboxes/README.md) | Creates sandboxes that run commands and copy folders. | [`docker`](sandboxes/docker.md), [`modal`](sandboxes/modal.md), [`sail`](sandboxes/sail.md) | [Guide](sandboxes/custom.md) |
+
+A pipeline never names a plug-in, and the rest of minicomb works the same with each. What is special about one is on its own page.
+
+A [service](../write/services.md), such as [`harbor`](../write/harbor.md), is something else: work outside the sandboxes that a pipeline calls by its name, because each service returns something of its own.
+
+## Use your own
+
+A plug-in is a class with the attributes and methods of its protocol, which [the reference](../api/plugins.md) describes. It has no base class and is registered nowhere. You name it in the settings as `module:Class`, and minicomb itself stays as it is. The module can be a file next to the pipeline's, or in any package that is installed beside minicomb.
+
+| Kind | Where you name it | What minicomb calls it with |
+| --- | --- | --- |
+| Harness | `harness` in `[agent.<name>]` | Nothing. An agent's `options` are for the program that the harness runs, and its script gets them. |
+| Endpoint | `use` in `[provider.<name>]` | `url`, `key` and the table's `options`. It has to keep `url` and `key` as attributes, because an agent's harness gets them. |
+| Sandbox provider | `use` in `[sandbox.<name>]` | The table's `options`. |
+
+For example, `use = "my_plugins:Machines"` with `options = { size = "small" }` becomes `Machines(size="small")`, once in each run. Without a `url` in the settings, an endpoint of your own gets an empty one, and without a `key_env`, its `key` is None.
+
+`minicomb run --dry` finds a mistake in the name of a sandbox provider, but not in that of your own endpoint or harness. That shows only when the first item needs it. The same goes for settings that your plug-in cannot work with: raise `minicomb.SettingsError` for them.
+
+## Errors and retries
+
+Raise `minicomb.TransientError` for a fault that may go away, and minicomb retries. Do not retry inside a plug-in, because the page of the run could not show it. Minicomb retries creating a sandbox, copying folders, a reply, a completion, a service and a whole [`ws.run`](../write/pipelines.md#running-commands), so a command may run twice when its machine or the connection failed. It never repeats a single `exec`.
+
+There is one exception, because minicomb can only repeat the whole. A harness that runs someone else's program may let that program repeat a single request a few times. Minicomb would start the program again and send the whole message once more.

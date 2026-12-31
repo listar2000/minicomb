@@ -1,4 +1,4 @@
-# The machines run at Sail. docs/sandboxes says how to use Docker or Modal instead.
+# The machines run at Sail. docs/setup/sandboxes says how to use Docker or Modal instead.
 
 [run]
 at_once = 20  # threads

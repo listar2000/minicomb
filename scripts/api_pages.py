@@ -72,8 +72,8 @@ def _index(sections: Mapping[str, Iterable[Entry]], places: Mapping[Entry, str])
         "# API reference",
         MADE,
         "Every public call of minicomb, with what it takes, what it costs and when it raises an error. To learn how "
-        "the calls work together, read [Pipelines](../pipelines.md). `minicomb api` shows the same in a terminal, and "
-        "`minicomb api copy` shows one call.",
+        "the calls work together, read [Pipelines](../write/pipelines.md). `minicomb api` shows the same in a "
+        "terminal, and `minicomb api copy` shows one call.",
     ]
     for section, entries in sections.items():
         rows = [

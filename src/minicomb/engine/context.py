@@ -122,7 +122,7 @@ async def saved_call[T](
     writes: Sequence[Patterns] = (),
     reuse: Callable[[T], Reuse] | None = None,
 ) -> T:
-    """Make a call and save it, or reuse the saved one. docs/record.md says when a saved call is reused.
+    """Make a call and save it, or reuse the saved one. docs/run/record.md says when a saved call is reused.
 
     `name` is its name in the record, such as `writer.work`. `arguments` holds everything that the result depends on
     besides the files. Leave out the settings that `agent_settings` and the like take care of, but not the

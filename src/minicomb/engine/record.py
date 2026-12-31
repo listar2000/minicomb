@@ -1,4 +1,4 @@
-"""The record: the folder that holds everything a run did. See docs/record.md.
+"""The record: the folder that holds everything a run did. See docs/run/record.md.
 
 `Record` reads one, also while commands write into it. `new_run` and `make_item` begin one, and `RecordWriter` is for
 `runner` and `context`. Whoever writes into the folder of an item has the lock on its events, so that several

@@ -297,9 +297,9 @@ class Agent:
         `sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With
         `writes=()`, nothing is kept.
 
-        When a step with a session in it was interrupted, it runs again from its top. docs/record.md says when the agent
-        can go on in its session then. Your code has to send the same messages, so put no time and no random number in
-        them.
+        When a step with a session in it was interrupted, it runs again from its top. docs/run/record.md says when the
+        agent can go on in its session then. Your code has to send the same messages, so put no time and no random
+        number in them.
 
         ```python
         async with writer.session(ws, writes="plan.md") as session:

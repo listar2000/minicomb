@@ -54,7 +54,7 @@ async def _check_tables(plugins: Plugins) -> None:
             provider = settings.provider(decider.provider)
             if not provider.decisions_url and not _is_own(provider.use):
                 raise SettingsError(
-                    f"decider.{decider.name}: {provider.use} has no decision models; docs/deciders.md says which "
+                    f"decider.{decider.name}: {provider.use} has no decision models; docs/write/deciders.md says which "
                     "providers have them"
                 )
 
@@ -117,7 +117,7 @@ def _check_provider(name: str, plugins: Plugins) -> None:
     if absent := [each for each in ("create", "stop", "forget") if not hasattr(provider, each)]:
         use = plugins.settings.sandbox(name).use
         raise SettingsError(
-            f"sandbox.{name}: {use} has no `{absent[0]}`; docs/sandboxes/custom.md says what a provider needs"
+            f"sandbox.{name}: {use} has no `{absent[0]}`; docs/setup/sandboxes/custom.md says what a provider needs"
         )
 
 

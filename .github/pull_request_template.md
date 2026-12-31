@@ -3,7 +3,7 @@ Title: `<area>: <summary>`, such as `agent: stop a loop when the same problems r
 lowercase verb in the imperative, leave out the final period, and stay under 70 characters.
 
 The title and this text become the commit on main. Keep every section, use the glossary's words, and delete these
-comments. See docs/dev/writing.md.
+comments. See contributing/writing.md.
 -->
 
 ## Why
@@ -22,11 +22,11 @@ comments. See docs/dev/writing.md.
 | --- | --- |
 |  |  |
 
-<!-- Only if they apply. See docs/dev/testing.md.
+<!-- Only if they apply. See contributing/testing.md.
 - `test_name`: what would break without this new test, for each, if there are more new ones than removed ones
 Tests grew: why, if they grew by more than 100 lines and by more than the code
 No release note: <why>, if `src` changed and nobody who uses minicomb will notice. Otherwise, add a note to
-docs/releases/next/
+releases/next/
 Real run: which item ran and how it ended, or why none was needed, if an example or the code that runs agents changed
 -->
 

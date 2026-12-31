@@ -87,7 +87,7 @@ def _runner_class() -> type[HarborRunner]:
 
 
 class Harbor(Service[dict[str, Any]]):
-    """The options are Harbor's own job configuration. docs/harbor.md says more."""
+    """The options are Harbor's own job configuration. docs/write/harbor.md says more."""
 
     name = "harbor"
     resumes = True
@@ -107,7 +107,7 @@ class Harbor(Service[dict[str, Any]]):
     ) -> Trials:
         """Have `solver` try the task `times` times, each in a new sandbox. None runs the task's own solution instead.
 
-        A solver never gets `solution/` or `tests/`. docs/settings.md says what a solver's settings mean.
+        A solver never gets `solution/` or `tests/`. docs/run/settings.md says what a solver's settings mean.
 
         An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there
         are still fewer than `times` valid trials, raise `MinicombError`, or return what there is with `allow_fewer`.

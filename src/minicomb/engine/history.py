@@ -1,5 +1,5 @@
-"""What the history of an item is given, and what it needs of its views. docs/dev/history.md has the rules, `home.py`
-the history, and `layers.py` the views."""
+"""What the history of an item is given, and what it needs of its views. contributing/history.md has the rules,
+`home.py` the history, and `layers.py` the views."""
 
 from __future__ import annotations
 

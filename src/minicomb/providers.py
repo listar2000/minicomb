@@ -1,4 +1,4 @@
-"""The providers: what the alias in front of a model stands for. See docs/providers/README.md."""
+"""The providers: what the alias in front of a model stands for. See docs/setup/providers/README.md."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ _SERVICES = {
     ),
 }
 """To add one, a line here is enough. If the program of a harness knows the service too, its `run` can say so. If
-several companies run its models, look whether a session stays with one of them, as docs/dev/testing.md says."""
+several companies run its models, look whether a session stays with one of them, as contributing/testing.md says."""
 
 BUILT_IN = tuple(_SERVICES)
 """The aliases that every machine has."""
