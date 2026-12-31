@@ -468,9 +468,9 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
     for name, told, by in (("items/item/item.json", of_later, "7.8.9"), ("run.json", of_v0_1_1, "0.1.1")):
         Path("june", name).write_text(json.dumps(told))
         before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
-        fetch = ["fetch", "june", "item", "3f2a91c", "--to", "before"]
+        export = ["export", "june", "item", "--to", "guides"]
         redo = ["resume", "june", "--redo", "pipe"]
-        for command in (["show", "june"], ["watch", "june"], fetch, ["resume", "june"], redo):
+        for command in (["show", "june"], ["watch", "june"], export, ["resume", "june"], redo):
             assert main(command) == 2
             shown = capsys.readouterr()
             assert shown.out == ""

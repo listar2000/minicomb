@@ -42,7 +42,7 @@ from minicomb.cli.output import (
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
 from minicomb.cli.text import REPOSITORY, as_argument, path_here
 from minicomb.engine.events import Event, ItemState, RunState, fold
-from minicomb.engine.fetch import fetch
+from minicomb.engine.export import export
 from minicomb.engine.inputs import input_file, read_entries
 from minicomb.engine.parts import Parts
 from minicomb.engine.plugins import Plugins
@@ -577,32 +577,47 @@ def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_j
     return 0
 
 
-@_cli.command("fetch", options_metavar="--to FOLDER", epilog=_MORE)
+@_cli.command("export", options_metavar="--to FOLDER [OPTIONS]", epilog=_MORE)
 @_RECORD
-@click.argument("item")
-@click.argument("version")
-@click.option("--to", metavar="FOLDER", type=Path, required=True, help="A new folder, or an empty one.")
-def _fetch(record: Path, item: str, version: str, to: Path) -> int:
-    """Bring back the files of an item as they were.
+@_ITEM
+@click.option("--to", metavar="FOLDER", type=Path, required=True, help="Where each item gets a folder of its own.")
+@click.option("--version", metavar="VERSION", help="Copy all files that the ITEM had at this version instead.")
+def _export(record: Path, item: str | None, to: Path, version: str | None) -> int:
+    """Copy the output of a run or an item to a folder.
+
+    Every item that is done gets a folder in FOLDER, with the name that the input file gives its output, or its ID.
+    Nothing that is there already is changed. If one of the folders is there, nothing is copied.
 
     VERSION is an ID on the page of the ITEM, or the beginning of it. If the sandbox provider keeps the files, a sandbox
     starts for this and is stopped afterwards.
 
     \b
     For example:
-      minicomb fetch runs/june heron 3f2a91c --to heron-before
+      minicomb export runs/june --to guides
+      minicomb export runs/june heron --to guides
+      minicomb export runs/june heron --version 3f2a91c --to before
 
-    The exit code is 0, or 2 if there is no such version or its files are gone.
+    The exit code is 0, or 2 if there is nothing to copy, a folder is there already, or the files of a version are gone.
     """
-    opened, id = _open("fetch", record, item), _id(item)
-    opened.item(id)  # Raises an error for an unknown one.
-    if begun := opened.command(id):  # The key of the sandbox provider is where the run found it.
-        load_keys(_settings_of(begun).parent)
-    load_keys(Path())
-
-    left = _until_stopped(fetch(opened, id, version, to))
-    print_all(f"The files of {id} are in {path_here(to)}/")
-    for sandbox in left:
+    opened, item = _open("export", record, item), item and _id(item)
+    if version is not None:
+        if not item:
+            raise SettingsError("--version goes with an ITEM, because each version belongs to one")
+        opened.item(item)  # Raises an error for an unknown one.
+        if begun := opened.command(item):  # The key of the sandbox provider is where the run found it.
+            load_keys(_settings_of(begun).parent)
+        load_keys(Path())
+    done = _until_stopped(export(opened, to, item, version))
+    if item:
+        what = f"The output of {item} is" if version is None else f"The files of {item} are"
+        print_all(f"{what} in {path_here(done.folders[item])}/")
+    else:
+        count = len(done.folders)
+        what = f"{count} outputs are" if count > 1 else "1 output is"
+        print_all(f"{what} in {path_here(to)}/, each in a folder of its own.")
+    for status, count in done.without.items():
+        print_all(f"{count} {status} {'items have' if count > 1 else 'item has'} none.")
+    for sandbox in done.left:
         print_note(f"the sandbox {sandbox} could not be stopped; it stops by itself within an hour")
     return 0
 

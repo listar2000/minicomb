@@ -205,7 +205,7 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
 
 @pytest.mark.alone
 async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_it():
-    """`minicomb fetch` may come in the middle of a run. What the first container has may not change under it."""
+    """`minicomb export` may come in the middle of a run. What the first container has may not change under it."""
     before = containers(), volumes()
     provider, spec = DockerProvider(), SandboxSpec(image=IMAGE, lifetime_s=300, kept="/mc")
     show = "cd /mc; cat safe.json data/*; ls"
@@ -221,7 +221,7 @@ async def test_a_save_can_be_read_during_a_run_and_only_one_container_writes_to_
         assert said == ["safe", "wren", "robin", "commits", "data", "safe.json", "until"]
         assert (await second.exec("rm /mc/data/bird")).exit_code, "it could change what the first one has"
         await first.stop()
-        first = await provider.create(replace(spec, saved=saved))  # A `fetch` holds up no run.
+        first = await provider.create(replace(spec, saved=saved))  # An `export` holds up no run.
         assert "robin" in (await first.exec(show)).stdout
         await second.stop()
     finally:

@@ -41,7 +41,7 @@ It lists the items of a run, and all of them have the same shape. This is one of
 | `prompt` | Text, written here | The item has no prompt |
 | `file` | A path to one file | No file |
 | `folder` | A path to one folder | No folder |
-| `output` | A name for the item's output, for whoever takes it out of the record | The ID of the item |
+| `output` | The name of its folder when you [export](#minicomb-export-record-item---to-folder) it | The ID of the item |
 
 A path starts at the folder of the input file, or is absolute. An entry has a file or a folder, not both. `{}` is an item without input. Two equal entries are two items. What each entry needs is up to [the pipeline](pipelines.md#inputs).
 
@@ -88,11 +88,26 @@ Follows a run from another terminal until no command works on it any more, with 
 
 Shows the [page of a run](#the-page-of-a-run), also [as a graph](#a-run-as-a-graph), the [page of an item](#the-page-of-an-item), or all that happened in [one attempt](#the-page-of-an-attempt). With `--json`, it prints the same [for a script](#as-json). It also works while the run goes on. The exit code is 0, or 2 if there is no such record, item or attempt.
 
-## `minicomb fetch RECORD ITEM VERSION --to FOLDER`
+## `minicomb export RECORD [ITEM] --to FOLDER`
 
-Puts the files of one [version](glossary.md#version) of an item into a new or empty folder. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough.
+Copies the [output](glossary.md#output) of an item to a folder of its own in `FOLDER`, or without an `ITEM`, that of every item that is done:
 
-`fetch` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the key of the sandbox provider if it has one, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet. The exit code is 0, or 2 if there is no such version or its files are gone.
+```text
+$ minicomb export runs/june --to guides
+5 outputs are in guides/, each in a folder of its own.
+1 rejected item has none.
+
+$ ls guides
+heron  kestrel  osprey  owl  puffin
+```
+
+The folder has the name that the [input file](#the-input-file) gives as `output`, or else the ID of the item. All of them appear together, once everything is copied. If one of them is there already, or you press Ctrl-C, nothing is copied. An item that a command is working on counts as running.
+
+With an `ITEM`, `--version VERSION` copies all files that it had at one [version](glossary.md#version), in the same way. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough. This also works for an item that is not done.
+
+For a version, `export` starts a small sandbox from the item's last [save](glossary.md#save) and stops it again. That usually takes a few seconds, needs the key of the sandbox provider if it has one, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet.
+
+The exit code is 0, also if some items have no output. It is 2 if there is nothing to copy, if a folder is there already, or if there is no such version or its files are gone.
 
 ## `minicomb api [NAME]`
 

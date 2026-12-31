@@ -6,7 +6,7 @@ import os
 import pytest
 
 from minicomb import Agent, MinicombError, Reject, check, step
-from minicomb.engine.fetch import fetch
+from minicomb.engine.export import export
 from minicomb.engine.record import open_record
 from tests.support.world import read_files
 
@@ -126,27 +126,27 @@ async def test_the_files_of_every_version_can_be_brought_back_when_the_run_is_ov
     *_, last = record.item("item").kept.calls.values()
     assert last.replies[-1].commit == attempts[-1].id, "a finished call says which version it left"
     for number, version in enumerate([first, command, *attempts]):
-        assert await fetch(record, "item", version.id[:8], tmp_path / str(number)) == []
+        assert (await export(record, tmp_path / str(number), "item", version.id[:8])).left == []
     assert world.open_sandboxes == 0, "one that is started for this is stopped"
 
     before = {"topic.md": "Weather"}
     after = {**before, "link": "Weather", "run.sh": "echo hi\n"}
-    assert [read_files(tmp_path / str(number)) for number in range(4)] == [
+    assert [read_files(tmp_path / str(number) / "item") for number in range(4)] == [
         before,
         after,
         {**after, "draft.md": "Start 1"},
         {**after, "draft.md": "Start 2"},
     ]
-    assert os.readlink(tmp_path / "1/link") == "topic.md"
-    assert os.access(tmp_path / "1/run.sh", os.X_OK)
-    assert not os.access(tmp_path / "1/topic.md", os.X_OK)
+    assert os.readlink(tmp_path / "1/item/link") == "topic.md"
+    assert os.access(tmp_path / "1/item/run.sh", os.X_OK)
+    assert not os.access(tmp_path / "1/item/topic.md", os.X_OK)
 
-    with pytest.raises(MinicombError, match="is not an empty folder"):
-        await fetch(record, "item", first.id, tmp_path / "0")
+    with pytest.raises(MinicombError, match="0/item is there already"):
+        await export(record, tmp_path / "0", "item", first.id)
     with pytest.raises(MinicombError, match='no version "nothing"'):
-        await fetch(record, "item", "nothing", tmp_path / "new")
+        await export(record, tmp_path / "new", "item", "nothing")
     with pytest.raises(MinicombError, match='no item "nobody"'):
-        await fetch(record, "nobody", first.id, tmp_path / "new")
+        await export(record, tmp_path / "new", "nobody", first.id)
     assert not (tmp_path / "new").exists()
 
 

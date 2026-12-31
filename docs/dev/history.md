@@ -113,7 +113,7 @@ The view of an agent has a name, and a memo: the replies of its session, each wi
 - **F6.** Asking for an operation again with the same ID gives the same answer and does it once.
 - **F7.** Contents that were made on this computer stay in the record at least until a save holds them.
 - **F8.** When the output and the record of an item are here, it is done, whatever becomes of its last save.
-- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten. Who only reads a save, as `minicomb fetch` does, changes nothing in it, because with Docker the machine that made it may still work there.
+- **F9.** If the settings of the machine changed since the save, the history moves to a machine with the new ones. The record names every machine that is not yet stopped, so that none is forgotten. Who only reads a save, as `minicomb export` does, changes nothing in it, because with Docker the machine that made it may still work there.
 
 ## What the interface never assumes
 

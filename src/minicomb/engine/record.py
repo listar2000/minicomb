@@ -67,6 +67,17 @@ class Record:
         told = _read_item(self.path, id)["command"]
         return told and Command(told["folder"], told["pipeline"], told["settings"], tuple(told["changes"]))
 
+    def output_name(self, id: str) -> str:
+        """The name of the folder that an item's output gets outside of the record."""
+        return _read_item(self.path, id)["output"]
+
+    @contextmanager
+    def held(self, id: str) -> Iterator[bool]:
+        """Keep every command from changing an item during the block, for someone who only reads it. False if one has it
+        now."""
+        with (self.folder(id) / _EVENTS).open("rb") as file:
+            yield _lock(file, fcntl.LOCK_SH)
+
     def entry(self, id: str) -> Entry:
         """What an item starts from, with the paths that were given, and not those of the copies."""
         return _entry_in(_read_item(self.path, id))
