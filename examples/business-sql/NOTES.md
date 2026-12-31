@@ -25,9 +25,25 @@ In `to_find.txt` the reviser lists what the analyst has to work out and where to
 
 `record.json` gives the request, scores and solver result for the chosen task. It also lists the passes, valid trials and causes of failure in each round. The investigator's reasons could give away the solution, so they stay out of this file.
 
-**Three rounds on `6-course-enrollment` produced no hard task.** The solver passed 4 of 4 trials, then 4 of 4, then 3 of 4. Six sentences in the result description spelled out nearly the whole query. The one failure came from returning course names as stored. The tests expected surrounding spaces removed, but the description said only “Course name.” The investigator blamed the task and the item was rejected.
+**More rules alone did not make this solver fail.** Both items were rejected after three rounds.
 
-The run took 18½ minutes and cost about $2.84. The five judges cost $1.50 for four drafts, the investigator $0.61 for one failed trial, the reviser $0.32 for three attempts and the author $0.32. The solver reported only tokens. At the model's public price its 12 trials cost about $0.09.
+| | `6-course-enrollment` | `13-portfolio-management` |
+| --- | --- | --- |
+| Prompts | Without the list | With the list |
+| Trials passed by round | 4/4, 4/4, 3/4 | 4/4, 4/4, 4/4 |
+| Time | 18½ minutes | 14 minutes |
+| Five judges | $1.50 for four drafts | $1.11 |
+| Author | $0.32 | $0.33 |
+| Reviser | $0.32 for three attempts | $0.29 |
+| Investigator | $0.61 for one failure | No failures |
+| Solver | $0.09 | $0.08 |
+| Estimated total | $2.84 | $1.81 |
+
+We estimated the solver's cost from its tokens at the model's public price.
+
+For course enrollment, six sentences in the result description spelled out nearly the whole query. The solver failed once by returning course names as stored. The tests expected surrounding spaces removed, but the description said only “Course name.” The investigator blamed the task.
+
+We drew item 13 with the same seed, 2026. Its blueprint called for Advanced SQL with frame clauses. Each revision added work, from a reporting calendar per portfolio to revised returns with a cutoff and then a rolling average across the year boundary. We found nothing unfair in the three tasks. The result description settled no rules in round 2 and five in round 3, most of them on the list. The task stayed too easy.
 
 ## Where we differ from the source
 
