@@ -22,13 +22,26 @@ from minicomb.errors import SettingsError, closest
 SECTIONS: Mapping[str, Sequence[str]] = {
     "Writing a pipeline": ["minicomb"],
     "Harbor tasks": ["minicomb.harbor"],
+    "Components": ["minicomb.components", "minicomb.components.harbor"],
     "Writing a plug-in": ["minicomb.protocols", "minicomb.errors:SandboxEnded,SaveGone", "minicomb.shell:ShellSandbox"],
 }
 """Where the public names are: all that a module lists in `__all__`, or the ones named here."""
 
 _FIRST = ("Workspace", "step", "Agent", "LLM", "check", "verify", "Rubric", "Sandbox", "SandboxProvider", "solve")
 """What a reader needs first. The rest of a section follows by name."""
-_MADE_BY_MINICOMB = {"Workspace", "Version", "Session", "Work", "Step", "Check", "Report", "Job", "Trial", "Trials"}
+_MADE_BY_MINICOMB = {
+    "Workspace",
+    "Version",
+    "Session",
+    "Work",
+    "Step",
+    "Check",
+    "Report",
+    "Job",
+    "Trial",
+    "Trials",
+    "Round",
+}
 """What a pipeline only gets, so nobody has to know how to make one."""
 _CALLED_BY_MINICOMB = {"Check.judge", "Rubric.judge", "Service.in_run"}
 """Methods that are no use to anyone else. A `judge` that a pipeline called would also see files that it must not."""
@@ -227,6 +240,9 @@ def _parameters(function: Any, leave_out: int, cls: type | None = None) -> list[
         default = made.get(each.name, each.default)
         value = json.dumps(default) if isinstance(default, str) else repr(default)
         value = f"{type(default).__name__}()" if dataclasses.is_dataclass(default) else value
+        # A long default has a name of its own.
+        public = {id(function.__globals__[name]): name for name in function.__globals__.get("__all__", ())}
+        value = public.get(id(default), value) if not isinstance(default, bool | int | None) else value
         told.append(f"{star}{each.name}{kind}" + ("" if default is each.empty else f" = {value}"))
     return told
 
@@ -268,13 +284,16 @@ def _values_in(body: Iterable[ast.stmt]) -> dict[str, tuple[str, str]]:
 
 
 def look_up(asked: str) -> list[Entry]:
-    """The entries that `asked` can mean: a full name, or only its last part, as in `copy`."""
+    """The entries that `asked` can mean: a full name, only its last part, as in `copy`, or all names of a module."""
     asked = re.sub(r"^(await |async with |@)*|\(.*$", "", asked.strip())
     entries = [entry for section in reference().values() for entry in section]
     full = asked if asked.startswith("minicomb.") else f"minicomb.{asked}"
-    name, module = asked, ".".join(full.split(".")[:2])
-    if module not in {entry.module for entry in entries} and full == asked:
-        module = "minicomb"
+    modules = {entry.module for entry in entries if f"{full}.".startswith(f"{entry.module}.")}
+    name, module = asked, max(modules, key=len, default="")
+    if full in modules:
+        return [entry for entry in entries if f"{entry.module}.".startswith(f"{full}.")]
+    if module == "minicomb" and full != asked:  # `solve` can be in any module.
+        module = ""
     elsewhere = {f"minicomb.{each}": f"{entry.module}.{each}" for entry in entries for each in entry.names}
     if chosen := [entry for entry in entries if entry.module == module]:
         entries, asked = chosen, full.removeprefix(f"{module}.")

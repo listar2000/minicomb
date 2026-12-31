@@ -1,5 +1,7 @@
 """Fill in prompts and put together task files. Copy a function into your pipeline if you need to change it."""
 
+from __future__ import annotations
+
 import json
 import posixpath
 import tomllib

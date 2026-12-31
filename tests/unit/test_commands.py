@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import minicomb.components.harbor
 import minicomb.harbor
 import minicomb.protocols
 from minicomb.cli import main
@@ -404,7 +405,7 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
 def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_lists_them(capsys):
     main(["api"])
     index = capsys.readouterr().out
-    for module in (minicomb, minicomb.harbor, minicomb.protocols):
+    for module in (minicomb, minicomb.harbor, minicomb.components, minicomb.components.harbor, minicomb.protocols):
         for name in module.__all__:
             assert re.search(rf"^@?{name}\b", index, re.MULTILINE), name
             assert main(["api", name]) == 0
@@ -422,6 +423,11 @@ def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_li
     assert main(["api", "Rubric.judge"]) == 2
     assert main(["api", "minicomb.solve"]) == 2
     assert 'did you mean "minicomb.harbor.solve"?' in capsys.readouterr().err
+
+    main(["api", "components.harbor.explain"])
+    assert "question: str = QUESTION," in capsys.readouterr().out
+    main(["api", "components"])
+    assert {"pack", "proven"} <= {*re.findall(r"^\w+", capsys.readouterr().out, re.MULTILINE)}
 
     main(["api", "copy"])
     assert "await ws.copy(" in capsys.readouterr().out

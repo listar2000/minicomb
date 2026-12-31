@@ -12,7 +12,12 @@ from pathlib import Path
 from minicomb.cli.api_page import LINK, Code, Entry, blocks, reference
 
 FOLDER = Path(__file__).parents[1] / "docs/api"
-FILES = {"Writing a pipeline": "pipelines.md", "Harbor tasks": "harbor.md", "Writing a plug-in": "plugins.md"}
+FILES = {
+    "Writing a pipeline": "pipelines.md",
+    "Harbor tasks": "harbor.md",
+    "Components": "components.md",
+    "Writing a plug-in": "plugins.md",
+}
 QUOTES = "'\""
 MADE = "<!-- scripts/api_pages.py makes this page from the docstrings in src/minicomb. Change them, not the page. -->"
 

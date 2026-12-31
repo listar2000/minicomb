@@ -28,7 +28,7 @@ def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | 
     ]
 
 
-QUESTION = """\
+QUESTION: str = """\
 Why did each trial fail? Judge each trial on its own, from its files and the task.
 Draw no conclusions from how many trials failed.
 
@@ -40,14 +40,16 @@ Compare what the solver did with what each failed test demands. Where could a ca
 requirement? Don't blame the task if reading the instruction or looking around the machine would have settled it.
 Check whether the machine worked as promised and whether the test would reject work that is right on a fair reading
 of the instruction. The task's own solution knows the tests. A test can be wrong even if that solution passes it."""
+"""What `explain` asks if you give it no `question`."""
 
-CAUSES = {
+CAUSES: Mapping[str, str] = {
     "work": "The solver could have known what was asked, but got it wrong or did not finish.",
     "task": (
         "The instruction, the environment or the tests are at fault. "
         "Work that is right on a fair reading of the instruction would fail too."
     ),
 }
+"""The causes that `explain` lets the judge choose from if you give it none: `work` and `task`, with their meanings."""
 
 
 def _failed(trials: Trials) -> list[str]:
@@ -131,6 +133,7 @@ class Round:
 
     @property
     def is_last(self) -> bool:
+        """Whether no other round follows, whatever `until` says."""
         return self.number == self.of
 
 
