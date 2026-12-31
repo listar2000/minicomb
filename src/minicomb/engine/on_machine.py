@@ -99,6 +99,30 @@ REFUSED = {
     ],
 }
 """What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK`, the ports of the machine."""
+NEW_USER = {"index": 0, "value": 1 << 28, "valueTwo": 1 << 28, "op": "SCMP_CMP_MASKED_EQ"}
+"""`CLONE_NEWUSER` among the first argument."""
+SHARED = {
+    **REFUSED,
+    "syscalls": [
+        *REFUSED["syscalls"],
+        {
+            "names": [
+                *("unshare", "setns", "mount", "umount", "umount2", "pivot_root", "open_tree", "move_mount", "fsopen"),
+                *("fsconfig", "fsmount", "fspick", "mount_setattr", "open_by_handle_at", "init_module", "finit_module"),
+                *("delete_module", "kexec_load", "kexec_file_load", "bpf", "perf_event_open", "userfaultfd"),
+                *("io_uring_setup", "io_uring_enter", "io_uring_register"),
+            ],
+            "action": "SCMP_ACT_ERRNO",
+        },
+        {"names": ["clone"], "action": "SCMP_ACT_ERRNO", "args": [NEW_USER]},
+        # Nobody can look into its arguments. After this answer, programs take `clone`.
+        {"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": errno.ENOSYS},
+    ],
+}
+"""And on a machine that is a container, which has its Linux from somebody's computer: the calls through which most ways
+out of a container led, and which Docker refuses too. Docker's own list is longer, because it says what is allowed."""
+WHOLE = 0xEFFFFFFC
+"""The number that Linux gives to the first namespace of processes, which only a whole machine has."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
@@ -121,13 +145,20 @@ class Problem(Exception):
 # The machine
 
 
-def prepare(views: bool) -> dict[str, Any]:
+def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
     """Make the machine ready, before anything else is asked of it, and say which commits it has. If it was made from a
     save, those are the ones that were complete when the save began. Of its views, those stay that have a `memo` and
-    need no other commit. With `views` false, nobody will open one."""
-    safe = _load(SAFE) or []
-    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
+    need no other commit. With `views` false, nobody will open one. A save that lacks something stays as it is."""
+    safe = _load(SAFE)
+    if is_saved and safe is None:
+        raise Problem("damaged", "the save does not say what it has")
+    safe = safe or []
     known = {f"{COMMITS}/{id}.json" for id in safe}
+    if gone := known - {*_paths(COMMITS)}:
+        raise Problem("damaged", f"the save lacks {len(gone)} of its commits")
+    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
+    if gone := used - {*_paths(DATA)}:
+        raise Problem("damaged", f"the save lacks {len(gone)} of its contents")
     stay = {path: view for path in _paths(VIEWS) if views and (view := _saved_view(path, safe))}
     others = {*_paths(DATA), *_paths(COMMITS), *_paths(VIEWS)} - used - known - stay.keys()
     for path in (RUN, WORK, UPLOADS, *others):  # They may not be whole.
@@ -560,7 +591,7 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
                 "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": is_free, "access": "rwm"}],
             },
-            "seccomp": None if is_free else REFUSED,
+            "seccomp": None if is_free else REFUSED if os.stat("/proc/self/ns/pid").st_ino == WHOLE else SHARED,
             "maskedPaths": [] if is_free else MASKED,
             "readonlyPaths": [] if is_free else READ_ONLY,
         },

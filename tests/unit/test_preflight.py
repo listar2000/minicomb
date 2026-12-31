@@ -56,6 +56,7 @@ def project(tmp_path, monkeypatch) -> None:
             f"{FAR}{WRITER}privileged = true\n[sandbox.default]\noptions = {{ volume = true }}",
             "agent.writer: docker cannot give an agent .* `privileged`",
         ),
+        ('[sandbox.default]\noptions = { volume = "false" }', "`volume` is true or false, and not 'false'"),
         (
             PLAIN + WRITER + "env = { A = 'b' }\n" + CLOSED + 'use = "sail"',
             "`network = false` in sandbox.default, it reaches its model only over HTTPS",

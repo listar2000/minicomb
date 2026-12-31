@@ -301,7 +301,7 @@ class Layers:
             machine = _Machine(sandbox)
             try:
                 self._on_machine(sandbox.id, True)
-                return machine, await machine.prepare(bool(views))
+                return machine, await machine.prepare(bool(views), bool(saved))
             except BaseException:
                 await to_the_end(self._stop(machine))
                 raise
@@ -566,7 +566,7 @@ class _Machine:
         finally:
             self._no_save.set()
 
-    async def prepare(self, views: bool) -> list[CommitId]:
+    async def prepare(self, views: bool, is_saved: bool) -> list[CommitId]:
         """Bring the helper there, and let it make the machine ready, for `views` too. Return the commits it has."""
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
             raise _unfit("has no Python 3.9 or newer")
@@ -577,7 +577,7 @@ class _Machine:
             for package in ("minicomb", "minicomb/engine"):
                 (Path(folder) / package / "__init__.py").touch()
             await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
-        return (await self.ask("prepare", views=views))["commits"]
+        return (await self.ask("prepare", views=views, is_saved=is_saved))["commits"]
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Asking again is always fine."""

@@ -65,12 +65,16 @@ async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs
     assert gone.data["count"] == 4
 
 
-async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silently(world):
+async def test_the_files_of_an_item_at_another_provider_are_not_given_up_silently(world, monkeypatch):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    change_save(world, use="elsewhere")
+    change_save(world, use="elsewhere", options={"volume": True})
 
-    with pytest.raises(SettingsError, match=r'elsewhere has the files of item.*go on with `use = "elsewhere"`'):
+    with pytest.raises(SettingsError, match=r'elsewhere has .* item.*with `use = "elsewhere"` and `volume = true`'):
+        await world.run_one(two_pages)
+    monkeypatch.setattr(ThisMachine, "saves", False)
+    change_save(world, use="tests.support.this_machine:WorldMachines")
+    with pytest.raises(SettingsError, match="WorldMachines has the files of item"):
         await world.run_one(two_pages)
     assert len(world.replies("writer")) == 2
 
@@ -104,6 +108,34 @@ async def test_the_next_run_stops_what_a_killed_one_left_and_names_what_it_canno
     assert json.loads(capsys.readouterr().out)["sandboxes_left"] == {"item": {"stuck": use}}
     assert main(["show", str(world.out)]) == 0
     assert "may still run: stuck" in " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize("how", ["never answers", "is cancelled"])
+async def test_a_machine_that_does_not_stop_keeps_no_other_item_waiting(world, monkeypatch, how):
+    world.limits["at_once"] = 1
+    ended = []
+
+    @step
+    async def pipeline(ws):
+        ended.append(await ws.read("id"))
+        if len(ended) <= 2:
+            raise ValueError("a bug in the first run")
+
+    items = {id: {"id": id} for id in ("item", "other")}
+    await world.run(pipeline, items)
+    add_event(world.out, "machine_runs", id="left", use="tests.support.this_machine:WorldMachines", options={})
+
+    async def stop(self, id):
+        if how == "is cancelled":
+            raise asyncio.CancelledError
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(WorldMachines, "stop", stop)
+    monkeypatch.setattr(item, "_STOP_LIMIT_S", 0.5)
+    assert [item.status for item in (await world.run(pipeline, items)).values()] == ["done", "done"]
+    assert open_record(world.out).state().machines.keys() == {"item"}, "nobody knows whether it still runs"
+    if how == "never answers":
+        assert ended[2:] == ["other", "item"]
 
 
 async def test_a_provider_of_someones_own_that_lacks_something_is_refused(world, monkeypatch):

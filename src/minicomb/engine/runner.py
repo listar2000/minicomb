@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import json
 import re
 import sys
 from collections import deque
@@ -65,7 +66,7 @@ async def check_run(
         record.check(pipeline.name)
         state = _state(out, redo)
         plan = _plan(state, folders, again, redo)
-        _check_saves(state, plan.items, settings)
+        _check_saves(state, plan.items, plugins)
     if plan.items:
         await check_settings(plugins)
     return plan
@@ -109,14 +110,17 @@ def _is_changed(item: ItemState, folder: Path) -> bool:
         return True
 
 
-def _check_saves(state: RunState, items: Iterable[str], settings: Settings) -> None:
-    """Raise `SettingsError` when another sandbox provider has the files of an item that is about to run."""
-    use = settings.sandbox(DEFAULT).use
+def _check_saves(state: RunState, items: Iterable[str], plugins: Plugins) -> None:
+    """Raise `SettingsError` when the sandbox provider cannot read the save of an item that is about to run."""
+    use = plugins.settings.sandbox(DEFAULT).use
     for id in items:
-        if id in state.items and (save := state.items[id].kept.save) and save.machine.use != use:
+        if id not in state.items or not (save := state.items[id].kept.save):
+            continue
+        if save.machine.use != use or not plugins.get("sandbox", DEFAULT).saves:
+            options = "".join(f" and `{name} = {json.dumps(it)}`" for name, it in save.machine.options.items())
             raise SettingsError(
-                f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says `{use}` now; go on with "
-                f'`use = "{save.machine.use}"`, or choose another --out to start from nothing'
+                f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says something else now; go on with "
+                f'`use = "{save.machine.use}"`{options}, or choose another --out to start from nothing'
             )
 
 
@@ -164,7 +168,7 @@ async def run_pipeline(
     record = RecordWriter(out, Secrets(key for key in (*keys, *plugins.passed.values()) if key))
     before = await in_thread(_state, out, redo)
     if chosen := [id for id in folders if _has_to_run(before, id, again, redo)]:
-        _check_saves(before, chosen, settings)
+        _check_saves(before, chosen, plugins)
         await check_settings(plugins)
     run = Run(settings, plugins, record, on_event)
     at_once = asyncio.Semaphore(settings.run.at_once)
@@ -174,12 +178,12 @@ async def run_pipeline(
         stopping: dict[str, asyncio.Task[None]] = {}
 
         async def run_one(id: str) -> None:
+            if id in stopping:  # Its next machine may need what the one before still has.
+                await asyncio.wait({stopping[id]})
             async with at_once:
                 left.discard(id)
                 if record.state.no_more:
                     return
-                if id in stopping:  # Its next machine may need what the one before still has.
-                    await stopping[id]
                 await run_item(run, id, pipeline, folders[id])
                 item = record.state.items[id]
                 # Without its numbers, such as the time until a service answers again.

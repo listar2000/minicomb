@@ -176,6 +176,12 @@ async def test_each_view_in_a_container_has_its_own_limits_and_the_network_of_it
         assert (await other.exec("kill $(cat /tmp/other)")).exit_code == 0
         reached = await other.exec("timeout 10 bash -c '</dev/tcp/pypi.org/443'")
         assert (reached.exit_code == 0) is network, reached.stderr
+        if not network:
+            assert (await other.exec("timeout 5 bash -c '</dev/tcp/1.1.1.1/443'")).exit_code, "it needs no name"
+        writable = await other.exec("awk '$3 ~ /^cgroup/ && $4 !~ /^ro/' /proc/mounts")
+        assert (writable.exit_code, writable.stdout) == (0, ""), "it could change its own limits"
+        groups = await history.views.machine.exec("cut -d : -f 3 /proc/1/cgroup")
+        assert {*groups.stdout.split()} <= {"/", "/first"}, "it would see the control groups of this computer"
         await history.close()
     finally:
         await machines.stop_all()

@@ -36,10 +36,13 @@ MACHINE = (
     *("--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--cap-add", "SYS_RESOURCE", "--cap-add", "SYS_PTRACE"),
     *("--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"),
     *("--sysctl", "net.ipv4.ip_forward=1", "--pids-limit", str(8 * PROCESSES)),
+    *("--cgroupns", "private", "--no-healthcheck"),
 )
 """What a container may do that is the machine of an item: mount file systems, make networks and control groups, set
 limits and enter boxes. Without `SYS_PTRACE`, one command in a hundred cannot enter its box. Docker's seccomp would
-refuse `pivot_root`, and its AppArmor the mounts. The views get none of these rights."""
+refuse `pivot_root`, and its AppArmor the mounts. The views get none of these rights, and `on_machine.py` refuses them
+the calls to Linux that Docker's seccomp is there for. With the private namespace, the control groups of others cannot
+be reached, also not with a mount."""
 
 ANSWER_S = 30
 """How long Docker may take to answer before a run starts, when nothing else would end the wait."""
@@ -147,6 +150,8 @@ class DockerProvider:
     def __init__(self, volume: bool = False) -> None:
         """With `volume`, an item has one container for all its views, which keeps its files in a volume. The volume is
         also the save, because it stays when the container is gone."""
+        if type(volume) is not bool:
+            raise SettingsError(f"`volume` is true or false, and not {volume!r}")
         self.mounts = self.saves = volume
         self._cpus: int | SettingsError | None = None
         """How many CPUs Docker has, or why it does not say. It is asked only once, because a run must not stand still
@@ -219,7 +224,7 @@ class DockerSandbox:
     async def _run(self, image: str, *options: str) -> None:
         spec, ends_at = self._spec, math.ceil(time.time() + self._spec.lifetime_s)
         await _checked(
-            *("run", "--detach", "--rm", "--init", "--no-healthcheck", "--pull", "never"),
+            *("run", "--detach", "--rm", "--init", "--pull", "never"),
             *("--name", self._name, "--user", "0"),
             *("--cpus", f"{spec.cpus:g}", "--memory", f"{spec.memory_mb}m", "--pids-limit", str(PROCESSES)),
             *(() if spec.network else ("--network", "none")),
@@ -375,7 +380,7 @@ def _volume(save: str) -> str:
 async def _check_volume(name: str) -> None:
     found = await _docker("volume", "inspect", name)
     if found.exit_code:
-        if "no such volume" in found.stderr.lower():
+        if f"get {name}: no such volume" in found.stderr:
             raise SaveGone(f"docker has no volume {name}")
         raise _error(_said(found))
 
