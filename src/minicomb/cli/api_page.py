@@ -287,7 +287,7 @@ def look_up(asked: str) -> list[Entry]:
     """The entries that `asked` can mean: a full name, only its last part, as in `copy`, or all names of a module."""
     asked = re.sub(r"^(await |async with |@)*|\(.*$", "", asked.strip())
     entries = [entry for section in reference().values() for entry in section]
-    full = asked if asked.startswith("minicomb.") else f"minicomb.{asked}"
+    full = asked if f"{asked}.".startswith("minicomb.") else f"minicomb.{asked}"
     modules = {entry.module for entry in entries if f"{full}.".startswith(f"{entry.module}.")}
     name, module = asked, max(modules, key=len, default="")
     if full in modules:

@@ -426,8 +426,9 @@ def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_li
 
     main(["api", "components.harbor.explain"])
     assert "question: str = QUESTION," in capsys.readouterr().out
-    main(["api", "components"])
-    assert {"pack", "proven"} <= {*re.findall(r"^\w+", capsys.readouterr().out, re.MULTILINE)}
+    for module, names in (("components", {"pack", "proven"}), ("minicomb", {"step", "pack"})):
+        main(["api", module])
+        assert names <= {*re.findall(r"^@?(\w+)", capsys.readouterr().out, re.MULTILINE)}
 
     main(["api", "copy"])
     assert "await ws.copy(" in capsys.readouterr().out

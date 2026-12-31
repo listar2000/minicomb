@@ -46,6 +46,8 @@ hard_but_fair(now: Round) -> bool
 
 Some valid trials passed and some failed. The judge explained every failure and blamed none on the task.
 
+Only the cause `task` counts as a fault of the task. If your judge has `causes` of its own, keep that name for every such fault, or give [`harden`](components.md#harden) your own `until` and `remind`. Otherwise it accepts a task that the judge found unfair.
+
 ## harden
 
 ```python
@@ -72,6 +74,8 @@ All rounds share one fork of `ws`. For an agent, `times` sets the number of tria
 
 An agent as `judge` explains failures with [`explain`](components.md#explain). A function `judge(fork, now)` runs even when all trials passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds, `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
 
+Raise `ValueError` before the first trial if `rounds` is less than 1, or if an agent as solver has `times` below 1, or below 2 with [`hard_but_fair`](components.md#hard_but_fair). The same goes for [`hard_but_fair`](components.md#hard_but_fair) without a judge, and for more than one round when `revise` is None and `judge` is not a function.
+
 `until(now)` must return a bool or the call raises `TypeError`. Call `otherwise(now)` only if `until` returns False on the last round. It chooses that round or an earlier one. Without it, raise [`Reject`](pipelines.md#class-reject) with the last reminder and the version that was tried. If anything raises, `ws` stays as it was.
 
 ## pack
@@ -95,7 +99,7 @@ Fill `$name` from `fill` in the template's `instruction.md` and `task.toml`. Eit
 
 Each key of `files` names a place in the task. Copy its file or folder unchanged from the workspace (a string) or this computer (a `Path`), without filling in placeholders. A missing source raises [`FileProblem`](pipelines.md#class-fileproblem).
 
-Give the task a subfolder of its own. If `task` is the workspace itself or overlaps a source in the workspace, raise `ValueError` before changing anything.
+Give the task a subfolder of its own. If `task` is the workspace itself or overlaps a source in the workspace, raise `ValueError` before changing anything. Links are not followed for this, so give no source that leads into `task` through a link: it is gone when it would be copied.
 
 ## prompts
 
@@ -165,3 +169,5 @@ what_was_wrong(now: Round) -> str
 ```
 
 Tell the author what to repair, or how to change the difficulty if the task needs no repair.
+
+As in [`hard_but_fair`](components.md#hard_but_fair), only failures with the cause `task` are faults to repair.
