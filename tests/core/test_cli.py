@@ -226,7 +226,7 @@ async def pipe(ws, tone="plain"):
         ((*run, "--set", "provider.other.key_env=NO_SUCH_KEY"), "NO_SUCH_KEY"),
         ((*run, "--sett", "run.attempts=5"), "--sett"),
         (("resume", "no-such-run"), "no-such-run"),
-        (("watch", "no-such-run"), "no-such-run"),
+        (("show", "no-such-run", "--follow"), "no-such-run"),
         (("show", "no-such-run"), "no-such-run"),
     ):
         assert minicomb(*arguments) == 2, arguments
@@ -271,7 +271,7 @@ async def pipe(ws):
     assert minicomb("resume") == 0, "only the items that it goes on with count"
     assert minicomb("resume") == 0, "and there is none left"
     assert calls() == ["bad", "broken", "broken", "broken", "good"]
-    assert minicomb("watch") == 1, "one item is still rejected"
+    assert minicomb("show", "--follow") == 1, "one item is still rejected"
 
     assert minicomb("resume", "--rejected") == 0
     assert calls() == ["bad", "bad", "broken", "broken", "broken", "good"]
@@ -460,33 +460,33 @@ async def pipe(ws):
 """
 
 
-def test_watch_follows_a_run_from_another_terminal_until_it_ends():
+def test_show_follows_a_run_from_another_terminal_until_it_ends():
     given = items("otter")
     run = start("run", pipeline(WAITING), *given)
     try:
         wait_for_start(run)
-        watch = start("watch")
+        page = start("show", "--follow")
         try:
-            assert watch.stdout
+            assert page.stdout
             shown = ""
             while name_of("otter") not in shown:
-                line = watch.stdout.readline()
-                assert line, f"watch ended before the run did:\n{shown}"
+                line = page.stdout.readline()
+                assert line, f"it ended before the run did:\n{shown}"
                 shown += line
             Path("go-on").touch()
-            shown += watch.communicate(timeout=10)[0]
-            assert watch.returncode == 0
+            shown += page.communicate(timeout=10)[0]
+            assert page.returncode == 0
             assert re.search(r"\bdone\b", shown)
         finally:
-            watch.kill()
+            page.kill()
         assert run.wait(timeout=10) == 0
     finally:
         run.kill()
 
 
-def test_watch_waits_for_an_item_that_is_in_line(monkeypatch):
+def test_show_waits_for_an_item_that_is_in_line(monkeypatch):
     def rest(seconds):
-        Path("go-on").touch()  # Not before `watch` has looked and found that there is more to come.
+        Path("go-on").touch()  # Not before `show` has looked and found that there is more to come.
         time.sleep(seconds)
 
     given = items("a", "b", "c")
@@ -494,7 +494,7 @@ def test_watch_waits_for_an_item_that_is_in_line(monkeypatch):
     run = start("run", pipeline(WAITING), *given, "--at-once", "1")
     try:
         wait_for_start(run)
-        assert minicomb("watch", name_of("c")) == 0
+        assert minicomb("show", name_of("c"), "--follow") == 0
         assert run.wait(timeout=10) == 0
     finally:
         run.kill()
@@ -609,7 +609,7 @@ async def pipe(ws):
     for part in ("rejected", "draft", "page.md is not about a bird", f"/{otter}/workspace"):
         assert part in rejected
 
-    assert minicomb("watch") == 1, "the run has ended, and one item is not done"
+    assert minicomb("show", "--follow") == 1, "the run has ended, and one item is not done"
     capsys.readouterr()
     assert minicomb("show", heron + "s") == 2
     captured = capsys.readouterr()

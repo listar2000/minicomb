@@ -31,6 +31,7 @@ from minicomb.cli.output import (
     describe_part,
     describe_plan,
     describe_run,
+    describe_runs,
     numbered,
     print_all,
     print_bug,
@@ -502,26 +503,74 @@ def _find(records: Path, name: str | None, *, graph: bool = False) -> tuple[Reco
     return Record(run), item
 
 
-@_cli.command("watch", epilog=_MORE)
+@_cli.command("show", epilog=_MORE)
 @_NAME
+@click.argument("attempt", required=False)
+@click.option("--follow", is_flag=True, help="Keep up with a run or an item until it ends.")
+@click.option("--all", "every", is_flag=True, help="List all runs.")
 @_GRAPH
 @_RECORDS
-def _watch(name: str | None, graph: bool, records: Path) -> int:
-    """Follow a run or an item as it goes.
+@click.option("--json", "as_json", is_flag=True, help="Print all of it as JSON, for a program.")
+def _show(
+    name: str | None, attempt: str | None, follow: bool, every: bool, graph: bool, records: Path, as_json: bool
+) -> int:
+    """See how a run, an item or an attempt went.
 
-    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last. It
-    works from another terminal, until the run ends. With an item, you see what its agents do. Ctrl-C stops the
-    watching, not the run.
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
+
+    With an item, you see each of its attempts, what stopped it, what it returned and where its files are. With an
+    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found, or how the
+    trials of a solver ended and where their files are.
+
+    With --follow, it works from another terminal until the run or the item ends. Of an item, you see what its agents
+    do. Ctrl-C stops only the page.
 
     \b
     For example:
-      minicomb watch
-      minicomb watch brave-silver-otter --graph
-      minicomb watch happy-winter
+      minicomb show
+      minicomb show --all
+      minicomb show brave-silver-otter --follow
+      minicomb show brave-silver-otter --graph
+      minicomb show happy-winter
+      minicomb show happy-winter 2
+      minicomb show --json
 
-    The exit code is that of the run. With an item, it is 0 if that is done and 1 if not.
+    The exit code is 0, or 2 if there is no such run, item or attempt. With --follow, it is 1 if an item is not done.
     """
+    if every:
+        if name or follow or graph or as_json:
+            raise SettingsError("--all lists the runs, and goes only with --records")
+        print_all(*describe_runs(records))
+        return 0
+    if follow and (attempt or as_json):
+        raise SettingsError(f"--follow draws the page of a run or an item, and goes without {attempt or '--json'}")
     record, item = _find(records, name, graph=graph)
+    if attempt and not item:
+        raise SettingsError(f"{record.path.name} is a run, and only an item has attempts")
+    if follow:
+        return _follow_to_the_end(record, item, graph)
+    phase, events, state = _read(record, item)
+    history = Parts(item, events) if item else None
+    if as_json:
+        now = time.time()
+        if history and attempt:
+            data = attempt_data(record, history, numbered(history, attempt))
+        elif history:
+            data = history_data(record, state.items[history.id], history, now)
+        else:
+            data = run_data(record, phase, state, Stages(events), now)
+        print_json(data)
+    elif history and attempt:
+        print_all(*describe_part(record, state, history, attempt))
+    elif history:
+        print_all(*describe_item(record, state, history))
+    else:
+        print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
+    return 0
+
+
+def _follow_to_the_end(record: Record, item: str | None, graph: bool) -> int:
+    """Show how a run or an item goes on in another command, and then how it went. Return its exit code."""
     reader = record.follow(item)
     events = reader.look()
     state = fold(events)
@@ -545,54 +594,6 @@ def _watch(name: str | None, graph: bool, records: Path) -> int:
             _say("The run goes on.")
             raise
     return _finish(record, item, graph=graph)
-
-
-@_cli.command("show", epilog=_MORE)
-@_NAME
-@click.argument("attempt", required=False)
-@_GRAPH
-@_RECORDS
-@click.option("--json", "as_json", is_flag=True, help="Print all of it as JSON, for a program.")
-def _show(name: str | None, attempt: str | None, graph: bool, records: Path, as_json: bool) -> int:
-    """See how a run, an item or an attempt went.
-
-    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
-
-    With an item, you see each of its attempts, what stopped it, what it returned and where its files are. With an
-    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found, or how the
-    trials of a solver ended and where their files are.
-
-    \b
-    For example:
-      minicomb show
-      minicomb show brave-silver-otter --graph
-      minicomb show happy-winter
-      minicomb show happy-winter 2
-      minicomb show --json
-
-    The exit code is 0, or 2 if there is no such run, item or attempt.
-    """
-    record, item = _find(records, name, graph=graph)
-    if attempt and not item:
-        raise SettingsError(f"{record.path.name} is a run, and only an item has attempts")
-    phase, events, state = _read(record, item)
-    history = Parts(item, events) if item else None
-    if as_json:
-        now = time.time()
-        if history and attempt:
-            data = attempt_data(record, history, numbered(history, attempt))
-        elif history:
-            data = history_data(record, state.items[history.id], history, now)
-        else:
-            data = run_data(record, phase, state, Stages(events), now)
-        print_json(data)
-    elif history and attempt:
-        print_all(*describe_part(record, state, history, attempt))
-    elif history:
-        print_all(*describe_item(record, state, history))
-    else:
-        print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
-    return 0
 
 
 @_cli.command("export", options_metavar="--to FOLDER [OPTIONS]", epilog=_MORE)

@@ -57,9 +57,9 @@ def find(records: Path, name: str | None = None) -> tuple[Path, str | None]:
     a beginning that only one name has. Without a name, it is the run that was started last.
 
     Raise `SettingsError` if nothing or more than one thing has it, or if several runs were started last."""
-    runs = [run for run in _folders((records / RUNS).absolute()) if run.name[0] != "."]
+    runs = _runs(records)
     if name is None:
-        started = {run: _started_at(run) for run in runs if (run / INPUT_FILE).exists()}
+        started = when_started(records)
         if not started:
             raise SettingsError(f"there is no run in {records}")
         latest = max(started.values())
@@ -83,6 +83,15 @@ def find(records: Path, name: str | None = None) -> tuple[Path, str | None]:
         told = [*fits[:9], f"{len(fits) - 9} more"] if len(fits) > 10 else fits
         raise SettingsError(f'"{name}" fits {", ".join(told[:-1])} and {told[-1]}')
     return found[0][1:]
+
+
+def when_started(records: Path) -> dict[Path, float]:
+    """The folder of each run, and when that was started."""
+    return {run: _started_at(run) for run in _runs(records) if (run / INPUT_FILE).exists()}
+
+
+def _runs(records: Path) -> list[Path]:
+    return [run for run in _folders((records / RUNS).absolute()) if run.name[0] != "."]
 
 
 def _started_at(run: Path) -> float:

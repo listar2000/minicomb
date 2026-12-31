@@ -17,7 +17,7 @@ from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import files_in_short, item_page, made_by, part_page, short_ids
-from minicomb.cli.run_page import IN_ORDER, final_page, left_alone, no_more
+from minicomb.cli.run_page import IN_ORDER, all_runs_page, final_page, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
     READABLE,
@@ -35,11 +35,11 @@ from minicomb.cli.text import (
 )
 from minicomb.engine.events import RunState
 from minicomb.engine.kept import Machine
-from minicomb.engine.names import to_paste
+from minicomb.engine.names import to_paste, when_started
 from minicomb.engine.parts import Part, Parts
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
 from minicomb.engine.stages import Stages
-from minicomb.errors import MinicombError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.settings import SandboxSettings, Settings
 
 type Phase = Literal["live", "ended", "died"]
@@ -163,6 +163,21 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
     return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
 
 
+def describe_runs(records: Path) -> list[Text]:
+    """All runs in this folder of records, the last one first."""
+    started = when_started(records)
+    if not started:
+        raise SettingsError(f"there is no run in {records}")
+    runs: list[tuple[str, float, RunState | None]] = []
+    for run in sorted(started, key=lambda run: started[run], reverse=True):
+        try:
+            state = Record(run).totals()
+        except SettingsError:  # Another version wrote it.
+            state = None
+        runs.append((run.name, started[run], state))
+    return [Text(), *all_runs_page(runs, time.time(), width_here())]
+
+
 def _more(what: str, record: Record, *of_it: str) -> Text:
     """How to get from a page to one that has more about a part of it. No page offers any other command."""
     return Text(f"{what}:  {to_paste('show', record.path, *of_it)}", "dim")
@@ -188,6 +203,8 @@ def describe_item(record: Record, state: RunState, history: Parts, *, taken: boo
     id, parts = history.id, history.parts
     item, folders = state.items[id], {} if taken else record.folders(id)
     facts: list[tuple[str, str | Text]] = [("run", record.path.name)]
+    if item.input:
+        facts.append(("input", clean(item.input)))
     if (value := item.ended.get("value")) is not None:
         pairs = value.items() if isinstance(value, dict) else ()
         told = ", ".join(f"{clean(str(name))}: {as_json(each)}" for name, each in pairs)

@@ -126,6 +126,21 @@ class Record:
     def ids(self) -> list[str]:
         return sorted(path.parent.name for path in self.path.glob(f"*/{_EVENTS}"))
 
+    def totals(self) -> RunState:
+        """How its items stand and what they spent, without what happened in them. It is fast, because it reads the
+        events only of those that have not ended."""
+        state = RunState()
+        for id in self.ids():
+            told = _read_item(self.path, id)
+            if "status" not in told:
+                state.items |= fold(self.follow(id).look()).items
+                continue
+            ran = tuple((each["from"], each["to"]) for each in told["ran"])
+            item = ItemState(id, told["status"], pipeline=told["pipeline"], ran_before=ran, cost_usd=told["cost"])
+            item.some_cost_unknown, item.some_cost_estimated = told["some_cost_unknown"], told["some_cost_estimated"]
+            state.items[id] = item
+        return state
+
     def folder(self, id: str) -> Path:
         """The folder of an item, with all that belongs to it."""
         return self.path / id
@@ -609,7 +624,8 @@ def make_item(
     output = given.pop("output", folder.name)
     names = {"name": folder.name, "run": folder.parent.name.removeprefix(STARTING)}
     _write_json(folder / _ITEM, {**asked, **names, "input": given, "output": output})
-    data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
+    about = {"pipeline": asked["pipeline"], "input": Entry.of(given).in_short()}
+    data = {"by": "", **about, "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)
     (folder / _EVENTS).write_bytes(_to_bytes(vars(queued)) + b"\n")
     return queued
