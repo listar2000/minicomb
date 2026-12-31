@@ -126,7 +126,7 @@ class SandboxSpec:
     made it still runs."""
     privileged: bool = False
     """Whether an agent in it is to have all rights on it, so that Docker works there. Only given to
-    `check(...)`, which built-in providers have, before a run starts."""
+    `check(...)`, a method that some built-in providers have."""
 
 
 @dataclass(frozen=True)
