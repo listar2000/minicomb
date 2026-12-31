@@ -1,1 +1,1 @@
-The modules of `minicomb.engine` are in the folders `files`, `record` and `run`. A script that exports a run imports `minicomb.engine.run.export` and `minicomb.engine.record.record`.
+The modules of `minicomb.engine` are in the folders `files`, `record` and `run`. A script that exports a run imports `minicomb.engine.run.export` and `minicomb.engine.record.record`. If you resume a run of an earlier version, a call that takes or returns something from these modules, such as an entry of `Record.versions()`, is made and paid for again.

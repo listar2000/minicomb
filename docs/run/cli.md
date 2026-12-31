@@ -41,7 +41,7 @@ The exit code is 0 when every item is done, 1 when one is not or you stopped the
 
 ### Trying a pipeline
 
-`--dry` finds mistakes in the items and [the settings](settings.md#what-is-checked-before-a-run-starts), for the price of a short question at most to each model. Then run a single item with cheap models, as with `--set agent.writer.model=vercel:anthropic/claude-haiku-5.5` and `--set llm.editor.model=…`.
+`--dry` finds mistakes in the items and [the settings](settings.md#what-is-checked-before-a-run-starts), for at most one short question to each LLM and decider. Then run a single item with cheap models, as with `--set agent.writer.model=vercel:anthropic/claude-haiku-5.5` and `--set llm.editor.model=…`.
 
 `minicomb show` has [what the models cost](#the-page-of-a-run) for the run and each item, and `minicomb show ITEM` for each attempt. What Modal or Sail charges for the sandboxes is not in it.
 
