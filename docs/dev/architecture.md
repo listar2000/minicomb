@@ -18,7 +18,7 @@ Ten files are shared by everything else: `archive.py`, `errors.py`, `folders.py`
 | Where | What it holds | What it may import |
 | --- | --- | --- |
 | `cli/` | The command line. | `engine/` and the shared files. `api_page.py`, which looks up the public names, also two of those |
-| `components/` | Functions to fill in prompts, put together tasks, check them and revise them. | `__init__.py` uses only the public names of `minicomb`. `components/harbor.py` may also import `Trials`, `solve` and the checks from `minicomb.harbor`. |
+| `components/` | Functions to fill in prompts, put together tasks, check them and revise them. | `__init__.py` uses only the public names of `minicomb`. `components/harbor.py` and `components/quality.py` may also import `Trials`, `solve` and the checks from `minicomb.harbor`. |
 | `harbor.py` | What a pipeline uses for Harbor tasks. | The public names of `minicomb`, three types of the shared files, and its own runner in `plugins/trials/` |
 | `pipeline/` | What any pipeline is written with. | `engine/` and the shared files |
 | `engine/` | Running a pipeline, and saving and resuming its calls. | The shared files |
@@ -51,7 +51,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **Only `layers.py` and `on_machine.py` know where the views are.** Everything else uses the [history](history.md) and its rules.
 - **Only `engine/names.py` knows what a name means.** Every command gives it what was typed and gets the folder of a run, and the item if there is one. It reads only the names of folders, and in `input.json` when a run was started.
 - **Only `engine/record.py` reads or writes inside a record.** Its layout has one owner. There are two exceptions: a folder that it makes for a service or another program, such as Harbor, and the folder of an item's history, which belongs to `engine/home.py`.
-- **Harbor stays in `harbor.py`, `components/harbor.py` and `plugins/trials/harbor.py`.** Importing `minicomb.components` alone must not register the Harbor service. `harbor.py` is a [service](../services.md) like any user's, so it uses only the public names of `minicomb` and three types of settings and cost.
+- **Harbor stays in `harbor.py`, `components/harbor.py`, `components/quality.py` and `plugins/trials/harbor.py`.** Importing `minicomb.components` alone must not register the Harbor service. `harbor.py` is a [service](../services.md) like any user's, so it uses only the public names of `minicomb` and three types of settings and cost.
 - **Only `engine/item.py` decides an item's status,** from the exception that reached it.
 - **Retrying happens in one place,** `engine/context.py`. A plug-in raises `TransientError` and does not repeat a reply or a call itself, so that every such retry is seen and counted. Two exceptions run someone else's program. A harness may let its program repeat a single request, a bounded number of times, because the reply would otherwise break off. And Harbor repeats a trial that the platform spoiled, if the settings tell it to, because it can repeat just that one.
 

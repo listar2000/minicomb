@@ -19,13 +19,14 @@ EVENTS = "(events|parts|shortfall|stages)"
 NEEDED = r"protocols\.Usage|providers\.ProviderSettings|settings\.AgentSettings"
 """What a service that runs agents needs beside the public names. So `harbor.py` uses nothing that others can't."""
 PLUGINS = r"(archive|errors|protocols|shell|waiting)\b|(providers|settings)\.\w*Settings$"
+HARBOR = rf"({PUBLIC}|harbor\.(Trials|solve|valid|oracle_passes|noop_fails|solution_fails))$"
 PAGES = ("display", "run_page", "graph_page", "item_page")
 MAY_IMPORT = {
     **{f"{name}.py": rf"({SHARED})\b" for name in SHARED.split("|")},
     "engine": rf"({SHARED}|engine)\b",
     "pipeline": rf"({SHARED}|engine|pipeline)\b",
     "components/__init__.py": rf"({PUBLIC})$",
-    "components/harbor.py": rf"({PUBLIC}|harbor\.(Trials|solve|valid|oracle_passes|noop_fails|solution_fails))$",
+    **{f"components/{name}.py": HARBOR for name in ("harbor", "quality")},
     "harbor.py": rf"({PUBLIC}|{NEEDED}|plugins\.trials\.harbor\.HarborRunner)$",
     "cli": rf"({SHARED}|engine|cli)\b",
     "cli/api_page.py": rf"({SHARED}|Check|Service|cli)\b",
