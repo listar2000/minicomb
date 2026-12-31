@@ -6,7 +6,6 @@ copies out the words that prove it, and code looks whether they are there. It al
 
 import asyncio
 import re
-import string
 from pathlib import Path
 
 import corpus
@@ -14,8 +13,10 @@ import grade
 from tool.try_draft import found_at_once, plain, states
 
 from minicomb import LLM, Workspace, check
+from minicomb.components import prompts
 
-HERE = Path(__file__).parent
+ask = prompts(Path(__file__).parent / "prompts")
+
 TRIES = 3
 """How often the verifier may quote wrongly before the chunk counts as failed, as published."""
 
@@ -53,11 +54,6 @@ def clues_schema(chunks: int) -> dict:
         "required": ["clues", "question", "truth", "supporting_items"],
         "additionalProperties": False,
     }
-
-
-def ask(name: str, **values: object) -> str:
-    """A prompt from prompts/, with its `$names` filled in."""
-    return string.Template((HERE / "prompts" / f"{name}.md").read_text()).substitute(values)
 
 
 def contains(text: str, quote: str) -> bool:
