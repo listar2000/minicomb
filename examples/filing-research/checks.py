@@ -1,8 +1,4 @@
-"""What code decides about a task, and the quotes that a second model has to find for it.
-
-A model that is only asked whether a chunk supports a clue likes to say yes. So, as in Chroma's report, the verifier
-copies out the words that prove it, and code looks whether they are there. It also copies out what speaks against it.
-"""
+"""Checks that send a draft back to its author."""
 
 import asyncio
 import re
@@ -10,38 +6,14 @@ from pathlib import Path
 
 import corpus
 import grade
-from tool.try_draft import found_at_once, plain, states
+from evidence import CHUNK, HopFiles, prompt, quoted
+from tool.try_draft import found_at_once, states
 
 from minicomb import LLM, Workspace, check
-from minicomb.components import prompts
 
-prompt = prompts(Path(__file__).parent / "prompts")
-
-TRIES = 3
-"""How often the verifier may quote wrongly before the chunk counts as failed, as published."""
-
-CHUNK = {
-    "type": "object",
-    "properties": {"chunk_id": {"type": "string"}, "reasoning": {"type": "string"}},
-    "required": ["chunk_id", "reasoning"],
-    "additionalProperties": False,
-}
 BRIDGE = CHUNK | {
     "properties": {"clue": {"type": "string", "minLength": 20}, **CHUNK["properties"]},
     "required": ["clue", *CHUNK["required"]],
-}
-ALSO = {"type": "array", "items": CHUNK}
-QUOTES = {
-    "type": "object",
-    "properties": {
-        "clue_quotes": {"type": "array", "items": {"type": "string"}},
-        "chunk_quotes": {"type": "array", "items": {"type": "string"}},
-        "truth_quotes": {"type": "array", "items": {"type": "string"}},
-        "contradicts": {"type": "array", "items": {"type": "string"}},
-        "reasoning": {"type": "string"},
-    },
-    "required": ["clue_quotes", "chunk_quotes", "truth_quotes", "contradicts", "reasoning"],
-    "additionalProperties": False,
 }
 
 
@@ -54,11 +26,6 @@ def clues_schema(chunks: int) -> dict:
         "required": ["clues", "question", "truth", "supporting_items"],
         "additionalProperties": False,
     }
-
-
-def contains(text: str, quote: str) -> bool:
-    """Like Chroma's comparison without its loosest steps. It overlooks case, white space, and most signs."""
-    return bool(plain(quote)) and plain(quote) in plain(text)
 
 
 def gives_away(text: str, answer: str) -> bool:
@@ -106,9 +73,8 @@ def bridge_can_be_used(ws, file: str, tickers: list[str], solved: tuple[str, ...
         yield f"{file}: {bridge['chunk_id']} is not a chunk; copy the ID as the search command prints it"
     elif company in tickers:
         yield f"{file}: {bridge['chunk_id']} is a filing of {company}, but the bridge has to lead to another company"
-    yield from _tells_too_much(
-        f"{file}: clue", bridge["clue"], [*tickers, *([company] if company else [])], solved, years=False
-    )
+    companies = [*tickers, company] if company else tickers
+    yield from _tells_too_much(f"{file}: clue", bridge["clue"], companies, solved, years=False)
 
 
 def _tells_too_much(where: str, text: str, tickers: list[str], answers: tuple[str, ...], *, years: bool = True):
@@ -129,7 +95,7 @@ def one_search_is_not_enough(ws, file: str):
         yield f"{file}: {found}; say it with other words and without figures, or choose another fact"
 
 
-@check(writes="*/quotes.json")
+@check(writes=HopFiles("*").quotes)
 async def quotes_are_found(ws: Workspace, file: str, verifier: LLM, before: str = ""):
     """Chroma's verification: each chunk supports a clue, and one states the truth. `before` is the bridge's clue."""
     task = await ws.json(file)
@@ -140,7 +106,7 @@ async def quotes_are_found(ws: Workspace, file: str, verifier: LLM, before: str 
             yield f"{file}: chunk {item['chunk_id']} {quotes['fault']}. The verifier says: {quotes['reasoning']}"
     if not any(quotes["truth_quotes"] for quotes in found):
         yield f"{file}: the verifier did not find the truth {task['truth']!r} stated in any supporting chunk"
-    await ws.write_json(f"{Path(file).parent}/quotes.json", found)
+    await ws.write_json(HopFiles(Path(file).parent).quotes, found)
 
 
 async def _verify(verifier: LLM, clues: str, task: dict, item: dict) -> dict:
@@ -149,7 +115,7 @@ async def _verify(verifier: LLM, clues: str, task: dict, item: dict) -> dict:
     return await quoted(verifier, message, clues, chunk)
 
 
-@check(writes="*/bridge-quotes.json")
+@check(writes=HopFiles("*").bridge_quotes)
 async def bridge_quotes_are_found(ws: Workspace, file: str, verifier: LLM, earlier: str, truth_chunk: str):
     """The same for the bridge. `earlier` shows the clues, question and truth before it, and `truth_chunk` proves it."""
     bridge = await ws.json(file)
@@ -159,35 +125,4 @@ async def bridge_quotes_are_found(ws: Workspace, file: str, verifier: LLM, earli
     if quotes["fault"]:
         yield f"{file}: chunk {bridge['chunk_id']} {quotes['fault']}. The verifier says: {quotes['reasoning']}"
     # Nothing in this chunk may count as proof of the answer to come, also if the verifier says so.
-    await ws.write_json(f"{Path(file).parent}/bridge-quotes.json", quotes | {"truth_quotes": []})
-
-
-async def quoted(verifier: LLM, message: str, clues: str, chunk: str, needs_truth: bool = False) -> dict:
-    """What the verifier copied out, and as `fault` what is wrong with the chunk, or nothing.
-
-    Two thirds of the quotes have to be found in the clues and in the chunk, and all those of the truth. Words that
-    speak against the clue have to be in the chunk too, or the verifier is asked again.
-    """
-    quotes: dict = {}
-    for _ in range(TRIES):
-        quotes = await verifier.ask(message, schema=QUOTES)
-        if quotes["contradicts"]:
-            if all(contains(chunk, quote) for quote in quotes["contradicts"]):
-                return quotes | {"fault": f"contradicts the clue with the words {quotes['contradicts']}"}
-            continue
-        if not quotes["chunk_quotes"] or not quotes["clue_quotes"]:
-            return quotes | {"fault": "does not support any clue"}
-        if needs_truth and not quotes["truth_quotes"]:
-            return quotes | {"fault": "does not state the truth"}
-        if (
-            _two_thirds(quotes["clue_quotes"], clues)
-            and _two_thirds(quotes["chunk_quotes"], chunk)
-            and all(contains(chunk, quote) for quote in quotes["truth_quotes"])
-        ):
-            return quotes | {"fault": ""}
-    wrong = f"has no words that prove a clue: {TRIES} times, the quotes were not in the text"
-    return quotes | {"contradicts": [], "fault": wrong}
-
-
-def _two_thirds(quotes: list[str], text: str) -> bool:
-    return 3 * sum(contains(text, quote) for quote in quotes) >= 2 * len(quotes)
+    await ws.write_json(HopFiles(Path(file).parent).bridge_quotes, quotes | {"truth_quotes": []})
