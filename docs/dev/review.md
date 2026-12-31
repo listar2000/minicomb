@@ -31,9 +31,11 @@ Answer each finding with a fix, or with a reason not to. Push fixes as new commi
 
 ## Go on while you wait
 
-A review or a CI run is no reason to stop. Ask for it, and begin the next step at once, on a branch from this one if the step needs it. When the review comes, repair what is blocking first, because the next step stands on it. Wait only when a finding could make the next step pointless.
+A review or a CI run is no reason to stop. Ask for it, and meanwhile do work that does not need this change, on a branch from `main`. When the review comes, repair what is blocking first.
 
-Open the next pull request early too, with the branch below as its base. It is reviewed for its own change while the lower one is still open, and they go in from the bottom up. Until yours has `main` as its base, keep it a draft, without auto-merge, or it would merge into the lower branch. Take what changes below with a rebase, not a merge, because the command here drops merge commits and what you settled in them. When the lower one is merged, GitHub makes `main` the base of yours. Then take your own commits there, where `LOWER` is the last commit of the lower branch that yours has:
+Build on a pull request only after its first review, because that is the one that most often finds something to do over. You need not wait for the repairs or the merge. Never have more than two open pull requests on top of each other.
+
+Open the upper pull request early too, with the branch below as its base. It is reviewed for its own change while the lower one is still open, and they go in from the bottom up. Until yours has `main` as its base, keep it a draft, without auto-merge, or it would merge into the lower branch. Take what changes below with a rebase, not a merge, because the command here drops merge commits and what you settled in them. When the lower one is merged, GitHub makes `main` the base of yours. Then take your own commits there, where `LOWER` is the last commit of the lower branch that yours has:
 
 ```sh
 git fetch origin main
