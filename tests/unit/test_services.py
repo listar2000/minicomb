@@ -517,7 +517,7 @@ async def test_a_call_with_what_a_service_made_for_another_item_is_refused_befor
     async def pipeline(ws):
         await writes(ws, "Newts.", found[0])
 
-    assert "made for another item" in (await world.run(pipeline, {"c": {}}))["c"].reason
+    assert "made for another item" in (await world.run(pipeline, None, redo=["pipeline"]))["b"].reason
     assert MADE == ["Otters.", "Herons."]
 
 

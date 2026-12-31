@@ -167,7 +167,7 @@ cat runs/june/items/lisbon/output/plan.md
 minicomb show runs/june lisbon
 ```
 
-If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. When you add more folders and run again, minicomb does only what is new.
+If there was a second attempt, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For more trips, put their folders into another folder and start a new run.
 
 To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
 

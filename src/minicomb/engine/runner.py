@@ -190,12 +190,15 @@ async def resume(
     another one has chosen since then. The state that this returns is without those items.
 
     Raise `SettingsError` before anything starts when `redo` names something unknown, when other commands have all the
-    items that are left, and as `run_pipeline` for the settings. On cancellation, save the history of each item, stop
-    every sandbox, and tell each service to stop.
+    items that are left, when the items have different keys, and as `run_pipeline` for the settings. On cancellation,
+    save the history of each item, stop every sandbox, and tell each service to stop.
     """
     state, plan = await in_thread(_plan, out, item, rejected, redo)
     plan = replace(plan, items=[id for id in plan.items if id in hows])
-    plugins = [_plugins_for(how.pipeline, how.settings) for how in _different(hows[id] for id in plan.items)]
+    different = _different(hows[id] for id in plan.items)
+    plugins = [_plugins_for(how.pipeline, how.settings) for how in different]
+    whose = [[id for id in plan.items if hows[id] is how] for how in different]
+    _check_same_keys(out, zip(plugins, whose, strict=True))
     for each in plugins:
         await check_settings(each)
     return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
@@ -376,6 +379,20 @@ def _secrets_of(plugins: Iterable[Plugins]) -> Secrets:
     """The keys of all their settings."""
     keys = [key_of(provider) for each in plugins for provider in each.settings.providers.values()]
     return Secrets(key for key in (*keys, *(key for each in plugins for key in each.passed.values())) if key)
+
+
+def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> None:
+    """Raise `SettingsError` when these items have different keys. A command has one set of them, for all that it runs,
+    so an item would get those of another one."""
+    alike: dict[tuple[str, ...], list[str]] = {}
+    for plugins, ids in items:
+        alike.setdefault(tuple(sorted(_secrets_of([plugins]).forms)), []).extend(ids)
+    if len(alike) > 1:
+        few = min(alike.values(), key=len)
+        raise SettingsError(
+            f"{', '.join(few)}: with other keys than the rest, and items of one command share them. Go on with each of "
+            f"these by itself, such as:\n\n  {shlex.join(['minicomb', 'resume', str(out), few[0]])}"
+        )
 
 
 def _check_copies(folders: Mapping[str, Path | None], to: Path, secrets: Secrets) -> None:

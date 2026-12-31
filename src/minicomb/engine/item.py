@@ -29,7 +29,7 @@ from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
 from minicomb.engine.trees import committed, kinds_of, new_id
-from minicomb.errors import Reject, told_by
+from minicomb.errors import MinicombError, Reject, told_by
 from minicomb.folders import copy_folder, new_folder, scratch
 from minicomb.protocols import SandboxProvider
 from minicomb.settings import DEFAULT, load_plugin
@@ -228,7 +228,11 @@ class _Item:
                 self._run.publish("calls_gone", self._item.id, commits=gone, count=count)
             self._found[-1] = worth(kept.calls.values())
             await in_thread(self._item.start)
-            first = await history.begin(self._item.input, new_id())
+            first = await history.begin(self._item.input, new := new_id())
+            if first == new and any(there):  # Its commits are there, and it began with other files.
+                raise MinicombError(
+                    f"{self._item.input} is not what the item started from; if the record was copied, copy it again"
+                )
             files = {file.name: file for file in await history.files(first)}
             begun = committed(first, kinds_of({*files}, {}, files))
             self._run.publish("committed", self._item.id, **asdict(begun))

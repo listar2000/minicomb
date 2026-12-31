@@ -26,6 +26,7 @@ from typing import Any, BinaryIO
 from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
+from minicomb.engine.home import aside
 from minicomb.engine.kept import Kept
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
@@ -498,7 +499,7 @@ _OLD = "run.json"
 """Up to format 8, a record had this file, and one list of events for all items."""
 
 
-def _lock(file: BinaryIO | int, kind: int) -> bool:
+def _lock(file: BinaryIO, kind: int) -> bool:
     """Lock an open file, unless another process, or this one, has it. The lock ends when the file is closed."""
     try:
         fcntl.flock(file, kind | fcntl.LOCK_NB)
@@ -512,48 +513,55 @@ def _size(file: BinaryIO) -> int:
 
 
 def check_unused(path: Path) -> None:
-    """Raise `SettingsError` unless a new record can go there. A start that was killed may have left something."""
+    """Raise `SettingsError` unless a new record can go there: nothing, or an empty folder."""
     if is_record(path):
         resume = shlex.join(["minicomb", "resume", str(path)])
         raise SettingsError(f"{path} has a run already. To go on with it:\n\n  {resume}")
-    if path.exists() and not (path.is_dir() and {each.name for each in path.iterdir()} <= {_UNFINISHED}):
-        raise SettingsError(f"{path} is not empty and holds no record; choose another --out")
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        begun = ", and another command is starting a run in it, or was killed when it did"
+        why = begun if (path / _UNFINISHED).is_dir() else " and holds no record"
+        raise SettingsError(f"{path} is not empty{why}; choose another --out")
 
 
 @contextmanager
 def new_items(path: Path) -> Iterator[Path]:
     """A folder in which to make every item of a new record. At the end of the block, all of them appear in the record
-    at once, and without an end nothing is left. Raise `SettingsError` as `check_unused`, or when another command is
-    starting a run there."""
+    at once, and without an end nothing is left. A process that is killed leaves the unfinished folder, and nobody
+    deletes it, because it could be someone's own. Raise `SettingsError` as `check_unused`."""
+    check_unused(path)
     was_there = path.exists()
     path.mkdir(parents=True, exist_ok=True)
     # The dot folder is in the record and not beside it, because the record may be on a disk of its own.
-    new, folder = path / _UNFINISHED, os.open(path, os.O_RDONLY)
+    new = path / _UNFINISHED
     try:
-        if not _lock(folder, fcntl.LOCK_EX):
-            raise SettingsError(f"another command is starting a run in {path}; choose another --out")
+        new.mkdir()
+    except FileExistsError:
         check_unused(path)
-        try:
-            shutil.rmtree(new, ignore_errors=True)
-            new.mkdir()
-            yield new
-            new.rename(path / "items")
-        except BaseException:
-            shutil.rmtree(new, ignore_errors=True)
-            if not was_there:
+        raise
+    try:
+        if (path / "items").exists():  # Another command was faster.
+            check_unused(path)
+        yield new
+        new.rename(path / "items")
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        if not was_there:
+            with suppress(OSError):  # Something else may be in it by now.
                 path.rmdir()
-            raise
-    finally:
-        os.close(folder)
+        raise
 
 
 def make_item(folder: Path, source: Path | None, asked: Mapping[str, Any], secrets: Secrets) -> None:
     """Make the folder of a new item, with a copy of its `source` and what was `asked` for, as `asked_for` gives it. The
-    copy has no keys, as the item's history would have none."""
+    copy has no keys, as the item's history would have none. Raise `SettingsError` when `source` is gone."""
     folder.mkdir()
     if source:
-        copy_folder(source, folder / _INPUT)
-        secrets.clean_files(folder / _INPUT)
+        if not source.is_dir():
+            raise SettingsError(f"{source} is gone, so the record cannot get a copy of it")
+        with aside() as copy:
+            copy_folder(source, copy)
+            secrets.clean_files(copy)
+            copy_folder(copy, folder / _INPUT)
     _write_json(folder / _ITEM, asked)
     data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)

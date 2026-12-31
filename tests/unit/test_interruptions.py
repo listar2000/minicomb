@@ -87,7 +87,7 @@ def die():
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-def killed(world, moment):
+def killed(world, moment, files):
     """Run the pipeline in a process that dies when it writes to the record for the `moment`-th time. Return whether it
     got that far."""
     writes = itertools.count(1)
@@ -99,23 +99,26 @@ def killed(world, moment):
 
     def run():
         sys.addaudithook(watch)
-        asyncio.run(world.run_one(pipeline_in(world)))
+        asyncio.run(world.run_one(pipeline_in(world), files))
 
     return in_a_process(run) == -signal.SIGKILL
 
 
 @pytest.mark.timeout(200)
 def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
+    given = {"given.md": KEY}
     for moment in itertools.count(1):
         world = World(world.folder.parent / f"killed at {moment}")
         world.folder.mkdir()
-        if not killed(world, moment):
+        if not killed(world, moment, given):
             break
         assert not [path for path in world.out.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()]
 
-        item = asyncio.run(world.run_one(pipeline_in(world)))
+        if not is_record(world.out):  # Nobody deletes what a killed start left, because it could be someone's own.
+            world.out = world.folder / "another record"
+        item = asyncio.run(world.run_one(pipeline_in(world), given))
 
-        assert item.files == {"page.md": "The key is [secret]."}
+        assert item.files == {"page.md": "The key is [secret].", "given.md": "[secret]"}
         assert len({*item.value}) == 2 and all(draft.endswith(", twice") for draft in item.value), (moment, item)
         calls = [call.name for call in open_record(world.out).item("item").kept.calls.values()]
         assert calls == ["writer.work", "writer.work", "publish"]

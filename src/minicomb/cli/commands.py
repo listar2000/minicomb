@@ -189,11 +189,17 @@ def _resume(
     commands = {id: command for id in state.items if (command := opened.command(id))}
     if commands.keys() != state.items.keys():
         raise SettingsError(f"{record} was not started from the command line, so nothing says how to go on with it")
-    for gone in {each.folder for each in commands.values() if not Path(each.folder).is_dir()}:
-        # A project can be moved with its records.
-        print_note(f"{gone} is gone, so the pipeline and the settings are read from {Path.cwd()}")
-        here = {id: replace(each, folder=os.getcwd()) for id, each in commands.items() if each.folder == gone}
-        commands |= here
+    # A project can be moved with its records.
+    gone = {each.folder for each in commands.values() if not Path(each.folder).is_dir()}
+    commands = {id: replace(each, folder=os.getcwd()) if each.folder in gone else each for id, each in commands.items()}
+    if len(folders := sorted({each.folder for each in commands.values()})) > 1:  # Python imports a module only once.
+        raise SettingsError(
+            f"the items of {record} belong to different folders, and a command can use the pipeline and the settings "
+            f"of only one: {', '.join(folders)}. Go on from the folder where the project is now, or with one item at a "
+            "time"
+        )
+    for folder in sorted(gone):
+        print_note(f"{folder} is gone, so the pipeline and the settings are read from {folders[0]}")
     for folder in {_settings_of(command).parent for command in commands.values()}:
         load_keys(folder)  # Also for a sandbox that an item left which does not go on.
 
@@ -222,7 +228,7 @@ def _changed(command: Command, changes: Sequence[str]) -> Command:
     gone = {*new}
     for key in new:
         table, _, last = key.rpartition(".")
-        if table.startswith("sandbox.") and last in ("image", "build"):
+        if table.startswith("sandbox.") and table.count(".") == 1 and last in ("image", "build"):
             gone.add(f"{table}.{'build' if last == 'image' else 'image'}")
     kept = [change for change in command.changes if _override(change)[0] not in gone]
     if lost := next((change for change in kept if SECRET in change), None):

@@ -4,7 +4,7 @@ For anyone running a pipeline. `--help` after a command shows what it takes. Thi
 
 ## `minicomb run PIPELINE [ITEMS] --out RECORD`
 
-Starts a run: a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace. `RECORD` is a new folder.
+Starts a run: a pipeline for each folder in `ITEMS`, except hidden ones such as `.git`. It ignores plain files beside them. `PIPELINE` is `file.py:name` or `package.module:name`. Without `ITEMS`, it runs once with an empty workspace. `RECORD` is a new folder, or an empty one.
 
 | Option | What it does |
 | --- | --- |
@@ -34,7 +34,9 @@ Goes on with a run, or with one item of it, from the record alone. It takes each
 | `--set KEY=VALUE` | Override a setting, on top of what `run` was given. It stays so for these items when you resume them again. It can be repeated. |
 | `--at-once N` | Work on this many items at the same time. This holds for one command only. |
 
-**The pipeline and the settings are read again,** from the files that `run` used, in the folder where you typed it. So you can repair them first. If one of the files is gone, nothing starts. If that whole folder is gone, because you moved your project, the folder where you are counts. Code of a pipeline that opens a file by a relative path always looks where you are, so begin such a path with `Path(__file__).parent`.
+**The pipeline and the settings are read again,** from the files that `run` used, in the folder where you typed it. So you can repair them first. If one of the files is gone, nothing starts. If that whole folder is gone, because you moved your project, the folder where you are counts. One command uses one folder: after a move, go on from the new one. Code of a pipeline that opens a file by a relative path always looks where you are, so begin such a path with `Path(__file__).parent`.
+
+**Items with different keys don't go on together,** such as when you gave one of them another variable in `pass_env` with `--set`. Minicomb starts nothing then, and names the items that you have to resume by themselves.
 
 **[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing, and the exit code is 2.
 

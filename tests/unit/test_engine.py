@@ -20,6 +20,7 @@ import pytest
 from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, plugin, retrying
 from minicomb.engine.record import ItemWriter, open_record
+from minicomb.engine.runner import How, resume
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
@@ -307,6 +308,49 @@ async def test_an_item_whose_input_is_gone_does_not_run_on_an_empty_workspace(wo
     assert "items/owl/input is gone" in after["owl"].reason
 
 
+async def test_an_item_does_not_go_on_with_half_of_its_input(world):
+    """As when a record was copied, and not all of it arrived. Its saved calls would not fit, so all would be paid
+    again."""
+    calls = []
+
+    @step
+    async def draft(ws):
+        calls.append(await ws.files())
+        await ws.write("draft.md", "")
+
+    @step
+    async def pipeline(ws):
+        await draft(ws)
+        assert len(calls) > 1
+
+    given = {"a.md": "", "b.md": ""}
+    assert (await world.run_one(pipeline, given)).status == "failed"
+    (world.out / "items/item/input/b.md").unlink()
+    item = await world.run_one(pipeline, given)
+    assert "items/item/input is not what the item started from" in item.reason
+    assert len(calls) == 1
+
+
+async def test_items_with_different_keys_do_not_go_on_together(world, monkeypatch):
+    """The keys of a command are in the machines of all its items."""
+
+    @step
+    async def pipeline(ws): ...
+
+    await world.run(pipeline, {"owl": {}, "wren": {}, "crow": {}})
+    before = {path: path.read_bytes() for path in world.out.rglob("*") if path.is_file()}
+    monkeypatch.setenv("BIRD_KEY", "sk-bird-0123456789")
+    plain = How(pipeline, world.settings)
+    world.agent("writer", pass_env=["BIRD_KEY"])
+    hows = {"owl": plain, "wren": How(pipeline, world.settings), "crow": plain}
+    with pytest.raises(
+        SettingsError, match=r"wren: with other keys than the rest.*\n\n  minicomb resume .*record wren$"
+    ):
+        await resume(world.out, hows, redo=["pipeline"])
+    assert {path: path.read_bytes() for path in world.out.rglob("*") if path.is_file()} == before
+    assert (await resume(world.out, hows, "wren", redo=["pipeline"])).items["wren"].status == "done"
+
+
 async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, monkeypatch):
     """Whatever breaks the copying off, nothing is left that looks like a run, and the same command starts it."""
 
@@ -330,7 +374,12 @@ async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, mo
     await refused(r"owl/\[secret\].md cannot be kept")
     del items["owl"][f"{KEY}.md"]
 
-    write_files(world.out / ".items/owl", {"input/bird.md": "What a killed start had copied"})
+    write_files(world.out / ".items/owl", {"bird.md": "Someone's own"})
+    for items_in_it in (items, None):
+        with pytest.raises(SettingsError, match="is not empty, and another command is starting a run in it, or was"):
+            await world.run(pipeline, items_in_it)
+    assert (world.out / ".items/owl/bird.md").read_text() == "Someone's own"
+    shutil.rmtree(world.out / ".items")
     outcomes = await world.run(pipeline, items)
     assert [outcomes[id].value for id in items] == ["An owl", "key = [secret]"]
     copy = world.out / "items/wren/input"

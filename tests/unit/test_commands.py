@@ -289,21 +289,57 @@ def test_resume_reads_the_pipeline_and_the_settings_where_the_run_was_started(ca
     )
 
 
+def test_a_moved_run_uses_the_code_and_the_settings_of_one_folder(capsys, monkeypatch, tmp_path):
+    for name in ("project", "other"):
+        (tmp_path / name).mkdir()
+        monkeypatch.chdir(tmp_path / name)
+        write("moved_away", "    raise Reject('no')\n")
+    monkeypatch.chdir(tmp_path / "project")
+    for id in "ab":
+        Path("items", id).mkdir(parents=True)
+    assert main(["run", "moved_away.py:pipe", "items", "--out", "june"]) == 1
+    project = (tmp_path / "project").rename(tmp_path / "moved")
+    sys.modules.pop("moved_away")
+    monkeypatch.chdir(project)
+    assert main(["resume", "june", "a", "--rejected"]) == 1
+
+    monkeypatch.chdir(tmp_path / "other")
+    capsys.readouterr()
+    assert main(["resume", str(project / "june"), "--rejected"]) == 2
+    assert f"only one: {project}, {tmp_path / 'other'}. Go on from" in " ".join(capsys.readouterr().err.split())
+    monkeypatch.chdir(project)
+    assert main(["resume", "june", "--rejected"]) == 1
+
+
 def test_a_set_that_replaces_another_or_held_a_key(capsys, monkeypatch):
     write("sets_twice", "    pass\n")
     monkeypatch.setenv("BIRD_KEY", "sk-bird-0123456789")
     fake = 'use = "tests.support.fakes:Fake'
     provider = f'[provider.bird]\n{fake}Endpoint"\nkey_env = "BIRD_KEY"\n[agent.writer]\nmodel = "bird:small"\n'
     Path("minicomb.toml").write_text(f'{provider}[sandbox.default]\n{fake}SandboxProvider"\n')
-    given = ["--set", "sandbox.default.image=old", "--set", "agent.writer.env.TOKEN=sk-bird-0123456789"]
+    given = [
+        "--set",
+        "sandbox.default.options.build=mine",
+        "--set",
+        "sandbox.default.image=old",
+        "--set",
+        "agent.writer.env.TOKEN=sk-bird-0123456789",
+    ]
     assert main(["run", "sets_twice.py:pipe", *given, "--out", "june"]) == 0
     capsys.readouterr()
-    again = ["resume", "june", "--redo", "pipe", "--set", "sandbox.default.build=image"]
+    again = ["resume", "june", "--redo", "pipe"]
+    again += ["--set", "sandbox.default.build=image", "--set", "sandbox.default.options.image=mine"]
     assert main(again) == 2
     assert "add --set agent.writer.env.TOKEN=VALUE" in capsys.readouterr().err
     assert main([*again, "--set", "agent.writer.env.TOKEN=other"]) == 0
     command = open_record(Path("june")).command("item")
-    assert command and command.changes == ("sandbox.default.build=image", "agent.writer.env.TOKEN=other")
+    own = [f"sandbox.default.options.{name}=mine" for name in ("build", "image")]  # Those of a plug-in.
+    assert command and command.changes == (
+        own[0],
+        "sandbox.default.build=image",
+        own[1],
+        "agent.writer.env.TOKEN=other",
+    )
 
 
 @pytest.mark.parametrize("width", [10, 50])
