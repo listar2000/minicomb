@@ -41,12 +41,16 @@ QUOTES = {
 
 
 class HopFiles:
+    """One hop gives clues and asks a question about one company. Each hop after the first also has a bridge
+    from the previous answer to this company.
+    """
+
     def __init__(self, folder: str | Path):
-        self.clues = f"{folder}/clues.json"
-        self.bridge = f"{folder}/bridge.json"
-        self.quotes = f"{folder}/quotes.json"
-        self.bridge_quotes = f"{folder}/bridge-quotes.json"
-        self.also = f"{folder}/also.json"
+        self.clues = f"{folder}/clues.json"  # The explorer writes the clues, question, answer and supporting chunk IDs.
+        self.bridge = f"{folder}/bridge.json"  # The bridger writes the connecting clue and its chunk ID.
+        self.quotes = f"{folder}/quotes.json"  # `quotes_are_found` saves the verifier's quotes for each chunk.
+        self.bridge_quotes = f"{folder}/bridge-quotes.json"  # `bridge_quotes_are_found` saves the bridge's quotes.
+        self.also = f"{folder}/also.json"  # `collect` saves the verifier's findings for other chunks, by fact.
 
 
 def hop_files(hop: int) -> HopFiles:
@@ -102,6 +106,7 @@ async def collect_one(ws, hop: int, ticker: str, fact: dict) -> list[dict]:
 
 
 async def ask_collector(ws, ticker: str, fact: dict, about: dict) -> set[str]:
+    """Return the IDs of chunks the collector thinks support or contradict this clue."""
     file, text = "also.json", corpus.shown([fact["chunk_id"]])
     rule = "The original also states the truth, so a chunk is relevant only if it states the truth too."
     await collector.work(
@@ -115,6 +120,7 @@ async def ask_collector(ws, ticker: str, fact: dict, about: dict) -> set[str]:
 
 
 def other_chunks(ticker: str, fact: dict, task: dict, suggested: set[str]) -> list[str]:
+    """Return the sorted IDs of other chunks to check, including hits for the truth if the original states it."""
     chunks = corpus.chunks(ticker)
     candidates = suggested & chunks.keys()
     if fact["truth_quotes"]:  # The agent may have missed one, and a solver who cites it is right.
@@ -125,6 +131,7 @@ def other_chunks(ticker: str, fact: dict, task: dict, suggested: set[str]) -> li
 
 
 async def verify_collected(chunk_id: str, fact: dict, about: dict) -> dict:
+    """Return the chunk ID, the verifier's quotes and any reason the chunk fails to support the clue."""
     chunk, needs_truth = corpus.text_of(chunk_id), bool(fact["truth_quotes"])
     rule = "the words that state the truth itself." if needs_truth else "leave this list empty."
     message = prompt("verify-collected", about, chunk_id=chunk_id, chunk=chunk, truth_rule=rule)

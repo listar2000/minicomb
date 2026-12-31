@@ -20,6 +20,7 @@ KINDS = ("location", "number", "date")
 ROUNDS = 3
 """How often a hop may be written, if the filings turn out to contradict it."""
 
+# The collector and verifier are in evidence.py.
 explorer, bridger, solver = Agent("explorer"), Agent("bridger"), Agent("solver")
 
 

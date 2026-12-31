@@ -4,9 +4,9 @@ For a reader who wants more than [the overview](README.md): each step, where we 
 
 ## The steps
 
-1. **[Explore](pipeline.py).** Code draws what kind of answer is wanted, and up to fourteen random chunks of the company's filings. An agent starts from these, searches on, and writes three clues, a question and its answer, with one chunk of the filings for each clue.
-2. **[Search](checks.py).** Code searches all filings, as the solver will, with the question and with each sentence of the clues. If this finds the answer or the clue's own chunk among the first ten hits, the agent hears which sentence did it and tries again. It can run the same test itself.
-3. **[Verify](evidence.py).** For each chunk, a model of another family copies out the words that prove a clue, those that state the answer, and those that contradict a clue. Code looks whether these words are really there.
+1. **Explore.** Code draws what kind of answer is wanted, and up to fourteen random chunks of the company's filings. An agent starts from these, searches on, and writes three clues, a question and its answer, with one chunk of the filings for each clue.
+2. **Search.** Code searches all filings, as the solver will, with the question and with each sentence of the clues. If this finds the answer or the clue's own chunk among the first ten hits, the agent hears which sentence did it and tries again. It can run the same test itself.
+3. **Verify.** For each chunk, a model of another family copies out the words that prove a clue, those that state the answer, and those that contradict a clue. Code looks whether these words are really there.
 4. **Collect.** The same fact often stands in several filings. In [`collect_one`](evidence.py), an agent looks for other chunks that state it. If the original states the answer, code also searches for its words. The verifier checks what both found. A solver may cite any of them. If one contradicts a clue, for example because the fact changed later in the year, the clues are written again.
 5. **Bridge.** An agent searches the other companies for a fact that connects to the answer, such as the same date or the same state.
 6. **Extend.** An agent writes two more clues and a new question about the company that the bridge leads to. The same checks and search for evidence apply to both. If a filing contradicts the bridge, [`add_hop`](pipeline.py) asks for a new bridge and new clues, since the bridge might lead to a different company.

@@ -8,7 +8,7 @@ One of the tasks that it made asks: "On what date was Company B's newly recruite
 
 ![From a company to a Harbor task: one agent writes clues, code and a verifier check them, other agents find the second company, Harbor tries the right and the halfway answer, and a solver tries the task](flow.svg)
 
-Follow a company through [the pipeline](pipeline.py). At each hop, [the checks](checks.py) send back clues that one search would solve. Then [the collector and verifier](evidence.py) look for other filings that support or contradict the draft.
+Code searches the reports with each sentence, as a solver would. If one search is enough to find the place, the clues are too direct.
 
 ## Roles and models
 
