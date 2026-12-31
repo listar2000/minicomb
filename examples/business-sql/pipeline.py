@@ -1,8 +1,6 @@
 """Make a business request, a messy database and the right query from a blueprint, and turn them into a Harbor task."""
 
-import hashlib
 import json
-import re
 import tomllib
 from pathlib import Path
 
@@ -18,7 +16,7 @@ from checks import (
 from grade import run
 
 from minicomb import LLM, Agent, Reject, Rubric, step, verify
-from minicomb.components import pack, prompts
+from minicomb.components import name_task, pack, prompts
 from minicomb.components.harbor import proven
 from minicomb.harbor import solve
 
@@ -49,7 +47,7 @@ async def make_task(ws, tries=4) -> dict:
     trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
 
     asked = await ws.read("request.txt")
-    await ws.copy("task", await folder_name(ws, blueprint["topic"]))
+    await ws.copy("task", await name_task(ws, blueprint["topic"]))
     record = {
         "blueprint": blueprint,
         "request": asked,
@@ -58,13 +56,6 @@ async def make_task(ws, tries=4) -> dict:
     }
     await ws.write_json("record.json", record)
     return {"request": asked, "solver": f"{trials.passes} of {trials.valid}"}
-
-
-async def folder_name(ws, title: str) -> str:
-    """The name of the finished task in `task/`. Its end comes from the files, so equal titles do not clash."""
-    words = re.findall(r"[a-z0-9]+", title.lower())
-    files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
-    return "-".join(["task", *words])[:50].rstrip("-") + "-" + hashlib.sha256(files.encode()).hexdigest()[:8]
 
 
 @step(writes="request.txt")

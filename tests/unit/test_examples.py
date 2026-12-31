@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from harbor.models.task.config import TaskConfig
 
-from minicomb import step
+from minicomb.components import name_task
 from minicomb.engine.inputs import read_entries
 from minicomb.engine.step import needs_of
 from minicomb.patterns import covers
@@ -26,29 +26,31 @@ def test_the_command_in_the_readme_of_an_example_fits_its_inputs(name, load_exam
     assert read_entries([], [], EXAMPLES / name / "inputs.json", needs_of(getattr(load_example(name), pipeline)))
 
 
-@pytest.mark.parametrize("title", ["Course Enrollment", "Заказы", "P/L " * 100])
 @pytest.mark.parametrize(
-    ("name", "pipeline"),
+    ("name", "pipeline", "title", "prefix"),
     [
-        ("business-apps", "build_app"),
-        ("business-sql", "make_task"),
-        ("feature-rebuilding", "rebuild_feature"),
-        ("office-work", "office_work"),
+        ("business-apps", "build_app", "03-Pay Claim", "task-03-pay-claim"),
+        ("business-sql", "make_task", "Course Enrollment", "task-course-enrollment"),
+        ("feature-rebuilding", "rebuild_feature", "Заказы", "task"),
+        ("filing-research", "research", "filings", "task-filings"),
+        ("office-work", "office_work", "A" * 44 + " B", "task-" + "a" * 44),
+        ("terminal-tasks", "terminal_task", "terminal", "task-terminal"),
     ],
 )
-async def test_each_task_of_an_example_is_delivered_under_a_name_of_its_own(world, load_example, name, pipeline, title):
-    module, names = load_example(name), []
+async def test_the_examples_keep_tasks_with_the_same_title_apart(world, load_example, name, pipeline, title, prefix):
+    writes = getattr(load_example(name), pipeline).writes
 
-    @step
     async def two_tasks(ws):
+        names = set()
         for instruction in ("Count the students.", "Count the teachers."):
             await ws.write("task/instruction.md", instruction)
-            names.append(await module.folder_name(ws, title))
+            folder = await name_task(ws, title)
+            assert re.fullmatch(rf"{prefix}-[0-9a-f]{{8}}", folder)
+            assert covers(writes, f"{folder}/task.toml")
+            names.add(folder)
+        assert len(names) == 2
 
-    await world.run_one(two_tasks)
-
-    assert len(set(names)) == 2
-    assert all(len(name) < 60 and covers(getattr(module, pipeline).writes, f"{name}/task.toml") for name in names)
+    await world.in_step(two_tasks)
 
 
 @each_example

@@ -1,6 +1,5 @@
 """Turn a thread from Server Fault into a terminal task, in the variant that a solver finds hardest."""
 
-import hashlib
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,7 +18,7 @@ from checks import (
 )
 
 from minicomb import Agent, Reject, Version, Work, Workspace, step, verify
-from minicomb.components import prompts
+from minicomb.components import name_task, prompts
 from minicomb.harbor import noop_fails, oracle_passes, solve, valid
 
 HERE = Path(__file__).parent
@@ -54,8 +53,7 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
             raise Reject("difficulty: solvers failed at each variant because of a flaw in its wording")
         if difficulty["pass_rate"] < 1:
             # A solver may see the name of its task, and the title of the thread can name the cause.
-            files = json.dumps(await ws.at("task").hashes(), sort_keys=True)
-            await ws.copy("task", f"task-terminal-{hashlib.sha256(files.encode()).hexdigest()[:8]}")
+            await ws.copy("task", await name_task(ws, "terminal"))
             return difficulty
         if round_number < rounds:
             await make_harder(ws, logs, remarks(evolved.report))
