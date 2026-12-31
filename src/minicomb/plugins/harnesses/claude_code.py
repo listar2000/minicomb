@@ -73,7 +73,8 @@ for name in FABLE OPUS SONNET HAIKU; do  # A subagent may ask for one of these.
     export "ANTHROPIC_DEFAULT_${{name}}_MODEL=$MODEL"
 done
 
-answers=$(mktemp -d)
+answers=${{TMPDIR:-/tmp}}/claude-code-answers
+rm -rf "$answers" && mkdir "$answers"  # A reply that was killed left it.
 trap 'rm -rf "$answers"' EXIT
 export CLAUDE_CODE_ENABLE_TELEMETRY=1 "OTEL_LOG_RAW_API_BODIES=file:$answers"  # Only into this folder.
 

@@ -131,7 +131,8 @@ async def test_the_service_is_asked_for_a_cost_that_the_program_left_out(world, 
         await Agent("writer").session(ws).say("Write.")
 
     monkeypatch.setattr(FakeHarness, "read", read)
-    monkeypatch.setattr("minicomb.engine.prices._WAITS_S", (0, 0, 0))
+    monkeypatch.setattr("minicomb.engine.prices._AGAIN_S", 0.01)
+    monkeypatch.setattr("minicomb.engine.prices._ENOUGH_S", 1)
     world.agent("writer", model=f"writer/{KNOWN}")
     async with await asyncio.start_server(service, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]

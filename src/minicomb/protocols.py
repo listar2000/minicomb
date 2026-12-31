@@ -63,7 +63,8 @@ class Usage:
     is_sum: bool = False
     """Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one."""
     answers: tuple[str, ...] = ()
-    """The IDs of all answers in it, if only the service can say what they cost. Minicomb then asks it."""
+    """The IDs of all answers in it, if a harness knows no cost. With Vercel AI Gateway and OpenRouter, minicomb asks
+    what they cost, and estimates it if the service does not say it for each."""
 
 
 def cost_in(answer: Mapping[str, Any]) -> float | None:

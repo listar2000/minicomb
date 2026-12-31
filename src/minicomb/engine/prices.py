@@ -28,8 +28,8 @@ missing, because other models have it in their own name."""
 _SHORT = 1_000_000
 """A sum is priced as if each of its requests were this many times smaller, so that none counts as a long one."""
 
-_WAITS_S = (0, 2, 4, 8, 16)
-"""Before each try to ask what an answer cost. Vercel and OpenRouter know it about 12 seconds after its end."""
+_AGAIN_S, _ENOUGH_S = 3, 30
+"""When to ask again what an answer cost, and when to stop. Vercel and OpenRouter know it 12 seconds after its end."""
 
 _REGION = re.compile(r"^(regional|global|us|us-gov|eu|apac|au|ca|jp|in)\.")
 _VERSION = re.compile(r"-v?\d+:\d+$|-v\d+$")
@@ -39,21 +39,20 @@ _SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct))+$"
 
 
 async def charged(answers: Collection[str], url: str, key: str | None) -> float | None:
-    """What a service took for all `answers`, which are IDs, or None if it does not say it for each. `url` is what
-    `ProviderSettings.costs_url` says."""
+    """What a service took for all `answers`, which are IDs, or None if it does not say it for each in time. `url` is
+    what `ProviderSettings.costs_url` says."""
 
-    async def one(answer: str) -> float | None:
-        for wait_s in _WAITS_S:
-            await asyncio.sleep(wait_s)
+    async def one(answer: str) -> float:
+        while True:
             with suppress(httpx.HTTPError, ValueError, LookupError, TypeError):
                 found = await client.get(url, params={"id": answer})
                 return float(found.raise_for_status().json()["data"]["total_cost"])
-        return None
+            await asyncio.sleep(_AGAIN_S)
 
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {key}"}, timeout=30) as client:
-        costs = await asyncio.gather(*map(one, answers))
-    known = [cost for cost in costs if cost is not None]
-    return sum(known) if len(known) == len(costs) else None
+    with suppress(TimeoutError):
+        async with asyncio.timeout(_ENOUGH_S), httpx.AsyncClient(headers={"Authorization": f"Bearer {key}"}) as client:
+            return sum(await asyncio.gather(*map(one, answers)))
+    return None
 
 
 def price_of(usage: Usage, model: str, service: str = "") -> float | None:
