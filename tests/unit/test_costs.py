@@ -110,7 +110,7 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
 
 def test_an_estimate_follows_what_the_provider_asked_so_far():
     prices, unsaid = Prices(), Usage(1_000_000, 100_000, is_sum=True)
-    small, large = Usage(10_000, 1_000), Usage(30_000, 3_000)
+    small, large = (Usage(10_000 * n, 1_000 * n, cache_read_tokens=500 * n) for n in (1, 3))  # Mostly new.
     public, one = price_of(unsaid, KNOWN), price_of(small, KNOWN)
     assert public and one
     assert prices.settled(unsaid, KNOWN, "vercel") == replace(unsaid, cost_usd=public, is_estimate=True)
