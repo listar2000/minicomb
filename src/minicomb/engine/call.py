@@ -35,6 +35,7 @@ from minicomb.engine.line import (
     version_at,
 )
 from minicomb.engine.plugins import Plugins
+from minicomb.engine.prices import Prices
 from minicomb.engine.record import ItemWriter, KeptSession, OwnPath, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
@@ -58,6 +59,7 @@ class Run:
     plugins: Plugins
     record: RecordWriter
     on_event: Callable[[Event], None] | None
+    prices: Prices = field(default_factory=Prices)
     replies: Iterator[int] = field(default_factory=lambda: count(1))
     """The numbers for `Event.reply`."""
 
