@@ -518,7 +518,10 @@ async def readings(
 
     `by` compares up to `most` of the trials and the task's own solution, and lists the points that nothing settles.
     `second` answers the same questions without knowing what anybody did. A point is agreed if `second` finds it open
-    too, or settles it the other way than the task's own solution. No one learns a reward.
+    too, or if `second` or most solvers settle it the other way than the task's own solution. No one learns a reward.
+
+    What happened weighs more than what `by` thinks. A point is minor if nobody took one of its sides, and serious if
+    everybody who took one side failed while somebody passed with the other.
     """
     failed = [each for each in trials if not each.passed]
     passed = [each for each in trials if each.passed]
@@ -542,8 +545,13 @@ async def readings(
             for side, took in sides.items()
         )
         why = f"{point['question']} {counts}. Asked without knowing this, another judge says {answer['answer']}: "
-        verdict = Verdict("open", why + answer["why"], point["open_because"], point["matters"], "ordinary")
-        agreed = answer["answer"] == "open" or (own is not None and answer["answer"] != own)
+        used = [side for side in _SIDES if sides[side] or side == own]
+        passes = [any(each.passed for each in took) for took in sides.values() if took]
+        lost = len(passes) == 2 and passes[0] != passes[1]
+        matters = "minor" if len(used) < 2 else "serious" if lost else point["matters"]
+        verdict = Verdict("open", why + answer["why"], point["open_because"], matters, "ordinary")
+        crowd = max(_SIDES, key=lambda side: (len(sides[side]), side == own))
+        agreed = answer["answer"] == "open" or (own is not None and {answer["answer"], crowd} != {own})
         met = [each.reward for took in sides.values() for each in took if each.reward is not None]
         findings.append(Finding("unsettled", f"readings/{number}", min(met, default=0.0), verdict, None, agreed))
     return findings
