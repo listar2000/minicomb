@@ -24,7 +24,7 @@ from minicomb.harbor import noop_fails, oracle_passes, solve, valid
 
 HERE = Path(__file__).parent
 VARIANTS = (1, 2, 3)  # from the most hints to the fewest
-VERDICTS = ["flaw_in_task", "flaw_in_wording", "hard"]  # See prompts/why_it_failed.md.
+VERDICTS = ["flaw_in_task", "flaw_in_wording", "hard"]  # why a variant failed, as prompts/why_it_failed.md explains
 VERDICT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -35,7 +35,6 @@ VERDICT_SCHEMA = {
 author = Agent("author")
 solver = Agent("solver")
 investigator = Agent("investigator")
-
 prompt = prompts(HERE / "prompts")
 
 
@@ -44,7 +43,6 @@ async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
     await rewrite(ws)
-    # We use our own steps to judge each variant's trials together and rebuild from a harder specification.
     for round_number in range(1, rounds + 1):
         tiers = await verify(ws, [in_the_top_two_tiers])
         tiers.require()
@@ -147,12 +145,14 @@ async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Versio
 
 @step
 async def why_it_failed(ws: Workspace, logs: Version) -> dict:
+    """One verdict per variant. Hard or a flaw in the task or wording? `explain_failures` gives one per failed trial."""
     session = investigator.session(ws, writes=(), reading={"trials": logs})
     return await session.say(prompt("why_it_failed"), schema=VERDICT_SCHEMA)
 
 
 @step(writes="spec.md")
 async def make_harder(ws: Workspace, logs: Version, feedback: str) -> None:
+    """All solvers passed. The author makes the spec harder for a full rebuild. The shared `harden` revises the task."""
     until = [is_rewritten.bind(before=await ws.read("spec.md"))]
     await author.work(ws, prompt("make_harder") + feedback, writes="spec.md", until=until, reading={"trials": logs})
 
