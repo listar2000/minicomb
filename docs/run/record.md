@@ -92,7 +92,7 @@ A `Path` in a result or a rejection counts among the files that the call made, i
 
 **Give equal calls something that tells them apart.** The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts. Which is which goes by the order in which they start in their step. Steps with the same name, folder and arguments are told apart by their order too, even when they see different files. So if a later run has more of them, fewer, or another order, if the files of one changed, or if one failed before it began, a call can get the result of another, or work is made and paid for again. An argument of its own for each step avoids this, such as `"prices"` in `chapter(ws, "prices")`.
 
-A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, the agent goes on and has the attempts that were left.
+A loop that was cut off continues from the last reply that the agent finished. Those files are checked first, so a judge is asked and paid for them again. If the checks refuse them, the agent goes on and has the attempts that were left.
 
 An agent whose session was open [goes on in it](#sessions-that-go-on).
 

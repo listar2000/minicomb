@@ -1,6 +1,6 @@
 # Sail
 
-The sandbox provider `sail` runs each sandbox as a virtual machine in your account at [Sail](https://docs.sailresearch.com/sailboxes), so many items can run at once without filling up your machine.
+The sandbox provider `sail` runs each sandbox as a virtual machine in your account at [Sail](https://docs.sailresearch.com/sailboxes), so many items can run at once without filling up your machine. In `minicomb.toml`:
 
 ```toml
 [sandbox.default]

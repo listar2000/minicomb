@@ -83,7 +83,7 @@ environment = { type = "modal", kwargs = { sandbox_idle_timeout_secs = 1800 } }
 retry = { max_retries = 2, min_wait_sec = 10 }
 ```
 
-The extra `harbor` includes what Modal needs. Also save your token once with `uvx modal token set`, because Harbor looks for it in your home folder, or name its two variables in [`pass_env`](#keys). [Other services](#keys) need a key.
+The extra `harbor` includes what Modal needs. Also save your token once with `uvx modal token new`, because Harbor looks for it in your home folder and not in `.env`. Or name its two variables in [`pass_env`](#keys). [Other services](#keys) need a key.
 
 ## Options
 
@@ -112,7 +112,7 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 Such a service also needs Harbor's own extra for it: add `--with "harbor[daytona]"` when you install minicomb. The values of the variables come from the [same places](../run/settings.md#keys) as other keys, and a run does not start while one is missing, or while Harbor says that it cannot use the service.
 
-**A task can read a variable that `pass_env` names,** for example with `${NAME}` in its `task.toml`. A [grader](#tasks-that-a-model-grades) may need that, but no task needs the key of the service where the trials run. So when the `type` of the environment is `sail`, `modal` or `daytona`, minicomb refuses a task whose `task.toml` or Compose file asks for one that begins with `SAIL_`, `MODAL_` or `DAYTONA_`, and the trial's `error` says so. With any other `type` or an `import_path`, assume that a task can read the key of the service. Your own files in `extra_docker_compose` are not checked. Name only what Harbor needs, and choose a key with few rights that is easy to revoke. When trials run in `docker`, a `docker-compose.yaml` of the task can also mount a folder of your machine. You can also name `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, but a task cannot read the token that `modal token set` saved.
+**A task can read a variable that `pass_env` names,** for example with `${NAME}` in its `task.toml`. A [grader](#tasks-that-a-model-grades) may need that, but no task needs the key of the service where the trials run. So when the `type` of the environment is `sail`, `modal` or `daytona`, minicomb refuses a task whose `task.toml` or Compose file asks for one that begins with `SAIL_`, `MODAL_` or `DAYTONA_`, and the trial's `error` says so. With any other `type` or an `import_path`, assume that a task can read the key of the service. Your own files in `extra_docker_compose` are not checked. Name only what Harbor needs, and choose a key with few rights that is easy to revoke. When trials run in `docker`, a `docker-compose.yaml` of the task can also mount a folder of your machine. You can also name `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, but a task cannot read the token that `modal token new` saved.
 
 Minicomb [replaces the values](../run/settings.md#keys-for-an-agent) of these variables in all files that it saves. So set anything that is not a secret, such as a region, under `environment.kwargs`.
 

@@ -27,7 +27,7 @@ class Machine(ShellSandbox):
     async def stop(self): ...
 ```
 
-`run` runs a script in `bash`, and [`ShellSandbox`](../../../src/minicomb/shell.py) makes the rest from it: commands, uploads and downloads. The built-in `sail` and `modal` work like this. If your platform has a better way, write `exec`, `upload` and `download` yourself, as `docker` does. The reference of [`SandboxProvider`](../../api/plugins.md#class-sandboxprovider), [`SandboxSpec`](../../api/plugins.md#class-sandboxspec) and [`Sandbox`](../../api/plugins.md#class-sandbox) has every rule.
+`run` runs a script in `bash`, and [`ShellSandbox`](../../api/plugins.md#class-shellsandbox) makes the rest from it: commands, uploads and downloads. The built-in `sail` and `modal` work like this. If your platform has a better way, write `exec`, `upload` and `download` yourself, as `docker` does. The reference of [`SandboxProvider`](../../api/plugins.md#class-sandboxprovider), [`SandboxSpec`](../../api/plugins.md#class-sandboxspec) and [`Sandbox`](../../api/plugins.md#class-sandbox) has every rule.
 
 ```toml
 [sandbox.default]

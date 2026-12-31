@@ -67,11 +67,11 @@ So the writer of the prices, when it is sent back, still knows what it tried. Th
 
 ## What survives a crash
 
-When a call has finished, the record has its result. If the run stops or you [pause](../run/record.md#pausing) it, `minicomb resume` goes on: your steps run again from the top, and each call that had finished gives its saved result at once, without paying again.
+When a call has finished, the record has its result, unless it is a `solve` with fewer valid trials than you asked for. If the run stops or you [pause](../run/record.md#pausing) it, `minicomb resume` goes on: your steps run again from the top, and each saved call gives its result at once, without paying again.
 
 | What was going on | When the run goes on |
 | --- | --- |
-| A `work`, `verify`, `solve` or [service](services.md) that had finished, or a `ws.run` that had succeeded | It is reused. |
+| A `work`, `verify`, `solve` or [service](services.md) that was saved, or a `ws.run` that had succeeded | It is reused. |
 | A loop, after some attempts | It goes on with the files of the last one. |
 | An agent in the middle of a reply | It [goes on in its session](../run/record.md#sessions-that-go-on) as the last save has it. |
 | A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. A `solve` runs only the trials that are missing. |
