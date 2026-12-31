@@ -13,6 +13,7 @@ from minicomb import Agent, step
 from minicomb.cli import main
 from minicomb.cli.doubts import doubts_about_saves
 from minicomb.engine import item, layers
+from minicomb.engine.home import History
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError, TransientError
@@ -282,9 +283,9 @@ async def test_an_item_that_loses_its_machine_on_the_way_home_still_has_its_limi
         world.lose_machines()
         await fetch(*given)
 
-    fetch = item._fetch
+    fetch = History._fetch
     monkeypatch.setattr(loop, "time", lambda: clock() + passed)
-    monkeypatch.setattr(item, "_fetch", lose_and_fetch)
+    monkeypatch.setattr(History, "_fetch", lose_and_fetch)
     world.may_save.clear()
     world.limits["item_timeout_s"] = 1000
     world.agent("writer", slow_the_second_time)

@@ -2,13 +2,15 @@
 
 import asyncio
 import json
+import os
+from pathlib import Path
 
 import pytest
 
 from minicomb import LLM, Agent, MinicombError, Reject, Rubric, SettingsError, check, step, verify
 from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
-from tests.support.world import KEY, read_files, score
+from tests.support.world import KEY, KEY_ENV, read_files, score
 
 
 async def test_items_run_at_the_same_time_up_to_the_limit(world):
@@ -129,6 +131,136 @@ async def test_a_link_in_what_a_run_delivers_becomes_the_file(world):
     output = world.out / "items/item/output"
     assert [path.name for path in output.rglob("*")] == ["site", "style.css"], "a link to a folder is left out"
     assert (output / "site/style.css").read_text() == "h1 {}"
+
+
+async def test_each_folder_that_a_pattern_delivers_stands_alone(world, tmp_path):
+    (tmp_path / "secret.txt").write_text("secret")
+    links = {
+        "tasks/a/same": "data.txt",
+        "tasks/a/file": "../b/run.sh",
+        "tasks/a/folder": "../b",
+        "tasks/a/tool": "folder/run.sh",
+        "tasks/a/draft": "../../draft",
+        "tasks/a/all": "../..",
+        "tasks/a/outside": str(tmp_path / "secret.txt"),
+        "tasks/a/above": "../../../secret.txt",
+        "tasks/a/first": "second",
+        "tasks/a/second": "../b/deep",
+        "tasks/b/back": "../a",
+        "tasks/b/deep/up": "..",
+        "tasks/b/round": "round",
+    }
+
+    @step(writes=["tasks/*/", "!tasks/b/notes.md"])
+    async def pipeline(ws):
+        await ws.run(
+            "chmod +x tasks/b/run.sh; " + "; ".join(f"ln -s {to} {name}" for name, to in links.items()), writes=None
+        )
+
+    files = {"tasks/a/data.txt": "A", "tasks/b/run.sh": "B", "tasks/b/deep/one.txt": "One", "tasks/b/notes.md": "Notes"}
+    item = await world.run_one(pipeline, {**files, "draft/two.txt": "Two"})
+
+    assert item.status == "done", item.reason
+    tasks = world.out / "items/item/output/tasks"
+    for name in "a", "b":  # What each has when it is the only one.
+        (tasks / name).rename(tmp_path / name)
+    a, b = tmp_path / "a", tmp_path / "b"
+    assert os.readlink(a / "same") == "data.txt"
+    assert os.readlink(a / "first") == "second"
+    assert os.readlink(a / "tool") == "folder/run.sh", "a program may look for its files beside where it really is"
+    assert not (a / "file").is_symlink()
+    assert os.access(a / "file", os.X_OK)
+    assert not (a / "folder").is_symlink()
+    names = {"data.txt", "same", "file", "folder", "tool", "draft", "first", "second"}
+    assert {path.name for path in a.iterdir()} == names
+    assert (a / "folder/run.sh").read_text() == "B"
+    assert (a / "folder/deep/one.txt").read_text() == "One"
+    assert (a / "folder/back/data.txt").read_text() == "A"
+    assert (a / "first/one.txt").read_text() == "One"
+    assert (a / "draft/two.txt").read_text() == "Two"
+    assert {path.name for path in (a / "folder").iterdir()} == {"run.sh", "deep", "back"}
+    assert (b / "back/data.txt").read_text() == "A"
+    assert os.readlink(b / "deep/up") == ".."
+    for path in (path for task in (a, b) for path in task.rglob("*")):
+        assert path.resolve(strict=True).is_relative_to(tmp_path / path.relative_to(tmp_path).parts[0])
+
+
+@pytest.mark.parametrize(
+    ("writes", "command", "files", "delivered"),
+    [
+        (
+            ["tasks/*/", "tasks/*/cases/*/"],
+            "true",
+            {"tasks/a/data/one": "1", "tasks/a/cases/b/input": Path("../../data")},
+            {"tasks/a/data/one": "1", "tasks/a/cases/b/input/one": "1"},
+        ),
+        (
+            ["tasks/*/", "lib/one", "!**/private"],
+            "true",
+            {"tasks/a/lib": Path("../../lib"), "lib/one": "1", "lib/two": "2", "lib/private": "3"},
+            {"tasks/a/lib/one": "1", "tasks/a/lib/two": "2", "lib/one": "1"},
+        ),
+        (
+            ["*/", "!input/"],
+            "true",
+            {"a/one": Path("../input/one"), "a/all": Path("../input"), "input/one": "1"},
+            {"a/one": "1", "a/all/one": "1"},
+        ),
+        (
+            ["tasks/*/"],
+            "true",
+            {"tasks/a/link": Path("../b/data/.."), "tasks/a/one": "1", "tasks/b/data": "2"},
+            {"tasks/a/one": "1", "tasks/b/data": "2"},
+        ),
+        (
+            ["tasks/*/"],
+            "rm old && echo -n new > old",
+            {"tasks/a/first": Path("second"), "tasks/a/second": Path("../../old"), "old": Path("/nowhere")},
+            {"tasks/a/first": "new", "tasks/a/second": "new"},
+        ),
+    ],
+    ids=[
+        "one in another",
+        "without what is left out",
+        "right to what is left out",
+        "through a file",
+        "changed late",
+    ],
+)
+async def test_a_folder_that_stands_alone_gets_what_its_links_lead_to(world, writes, command, files, delivered):
+    @step(writes=writes)
+    async def pipeline(ws):
+        await ws.run(command, writes=None)
+
+    item = await world.run_one(pipeline, files)
+
+    assert item.status == "done", item.reason
+    assert item.files == delivered
+
+
+async def test_an_item_is_not_done_when_links_would_fill_the_disk_or_give_a_file_the_name_of_a_key(world, monkeypatch):
+    monkeypatch.setenv(KEY_ENV, "sk-fake/0123456789")
+
+    @step(writes="tasks/*/")
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write.")
+
+    world.agent("writer", lambda reply: "Done.")
+    chain = {f"tasks/{n}/next": Path(f"../{n + 1}") for n in range(70)}
+    items = await world.run(
+        pipeline,
+        {
+            "disk": {**chain, "tasks/70/one": "1"},
+            "key": {"tasks/a/sk-fake": Path("../../lib"), "lib/0123456789": "1"},
+        },
+    )
+
+    disk, key = items["disk"], items["key"]
+    assert disk.status == "failed", "so that a plain resume takes it"
+    assert "links add more than 64 copies of folders in each other to tasks/0" in disk.reason
+    assert disk.files["tasks/70/one"] == "1", "its workspace is kept"
+    assert (key.status, key.files["lib/0123456789"]) == ("rejected", "1")
+    assert "[secret]" in key.reason
 
 
 async def test_an_item_that_takes_too_long_fails(world):

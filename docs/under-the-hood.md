@@ -92,7 +92,13 @@ We once ended a machine on purpose while 20 agents worked on it. Eight had finis
 
 ## What comes to your computer
 
-When the item is done, the files that the pipeline's own step `writes` are copied to the item's `output/` in the record, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files. So if you want to pass on a single folder of them, let a check refuse links that lead out of it. For a Harbor task, `valid` does that.
+When the item is done, the files that the pipeline's own step `writes` are copied to the item's `output/` in the record, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files.
+
+To pass on single folders, deliver them by a pattern with `*` and a slash at its end, such as `writes="tasks/*/"`. Then each folder that it matches stands alone, also one inside another. A link stays as it is if it works within its folder, because installed programs need them. A link to a file or folder outside becomes a copy, and a second link to the same folder another one. In a copy, a link back to the copied folder leads to the copy, so a circle of links ends. Without such a pattern, as with `writes=["one/", "two/"]`, a link from one folder to the other stays a link.
+
+A copy of a folder goes without what a pattern with `!` leaves out. A link right to such a file or folder does bring it, so with `!input/` a folder still gets the one file of `input/` that it links to.
+
+A link out of the workspace is left out, and so is one to the whole workspace from a folder that stands alone. An item fails if links add more than 200,000 files to one such folder, or more than 64 copies of folders in each other, because folders full of links to each other could fill your disk.
 
 The record also has a list of the files of every version. The provider keeps the last save for 30 days. `minicomb fetch` gets the versions still available. For `agent.work`, the record can also have the thoughts and commands of the latest session, as the harness reports them.
 

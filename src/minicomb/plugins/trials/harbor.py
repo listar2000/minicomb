@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -126,7 +125,7 @@ class HarborRunner:
         on_ended: Callable[[int], None] = lambda _: None,
     ) -> Sequence[Trial]:
         """Run the trials, or go on with those that an earlier start of the same call left in `out`. If they cannot be
-        used, `forget` has to remove `out` and all that came after it."""
+        used, `forget` has to remove `out` and all that came after it. That start has to have had the same keys."""
         out = out.resolve()  # Harbor's own folder for the job, so that `harbor view` can show it.
         for log in out.parent.glob("*/harbor.log"):
             await _let_end(log)
@@ -144,16 +143,13 @@ class HarborRunner:
             "tasks": [{"path": str(copy)}],
         }
         written = json.dumps(job, indent=2)
-        keys = json.dumps([endpoint and endpoint.key, sorted(self._env.items())])
         # Harbor goes on with all that the old job says. So with another address, that would get the key of the new one.
-        # And only the keys of now are replaced in what the trials leave.
-        goes_on = _job_before(out) == json.loads(written) and await in_thread(partial(_had_keys, out, keys))
+        goes_on = _job_before(out) == json.loads(written)
         if goes_on:
             await in_thread(partial(_drop_half_results, out))
         else:
             await in_thread(forget)
             out.mkdir(parents=True)
-            await in_thread(partial(_note_keys, out, keys))
             (out / "job.json").write_text(written)
         await in_thread(partial(shutil.rmtree, copy, ignore_errors=True))
         await in_thread(partial(shutil.copytree, task, copy, symlinks=True))
@@ -188,7 +184,7 @@ class HarborRunner:
         if code < 0:
             raise TransientError(f"Harbor stopped with exit code {code}: {printed}")
         if code and goes_on:
-            (out / "keys").unlink()  # So the next try starts anew.
+            (out / "job.json").unlink()  # So the next try starts anew.
             raise TransientError(f"Harbor could not go on with the trials of an earlier start: {printed}")
         # Harbor makes this file when it has accepted everything but the task, and what a service needs installed.
         if code and (not (out / "job.log").exists() or "MissingExtraError" in printed):
@@ -281,24 +277,6 @@ def _drop_half_results(out: Path) -> None:
             json.loads(result.read_bytes())
         except ValueError:
             shutil.rmtree(result.parent)
-
-
-def _note_keys(out: Path, keys: str) -> None:
-    """Leave a trace of the keys that a job has. It can only be compared: a random salt and a slow hash."""
-    salt = secrets.token_bytes(16)
-    (out / "keys").write_text(f"{salt.hex()} {_hash(keys, salt)}")
-
-
-def _had_keys(out: Path, keys: str) -> bool:
-    try:
-        salt, noted = (out / "keys").read_text().split()
-        return secrets.compare_digest(noted, _hash(keys, bytes.fromhex(salt)))
-    except (OSError, ValueError):
-        return False
-
-
-def _hash(keys: str, salt: bytes) -> str:
-    return hashlib.scrypt(keys.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 async def _let_end(log: Path) -> None:
