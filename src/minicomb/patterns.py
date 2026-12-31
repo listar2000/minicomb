@@ -77,12 +77,10 @@ def within(inner: Patterns, outer: Patterns) -> str | None:
         return None
     if inner is None:
         return _ANY
-    folders = tuple(limit for limit in _positive(outer) if limit.endswith("/"))
     kept_out = [pattern[1:] for pattern in outer if pattern.startswith("!")]
     for pattern in _positive(inner):
-        # Someone who names a file that a pattern covers does not mean a folder of that name, and the other way round.
-        name = pattern.rstrip("/")
-        is_named = "*" not in pattern and (covers(outer, name) or covers(folders, f"{name}/"))
+        # Someone who names a file that a pattern covers does not mean a folder of that name.
+        is_named = "*" not in pattern and covers(outer, pattern.rstrip("/"))
         if not is_named and not any(_is_within(pattern, limit) for limit in _positive(outer)):
             return pattern
         left_out = {pattern[1:] for pattern in inner if pattern.startswith("!")}
@@ -120,6 +118,8 @@ def _is_within(pattern: str, limit: str) -> bool:
     if limit == _ANY or pattern == limit:
         return True
     if "*" in limit:  # Only one that goes on for ever covers what may be in a folder of that name.
+        if limit.startswith("!"):  # Here it belongs to a name, and `covers` would leave out what follows.
+            return False
         return "*" not in pattern and limit.endswith(("/", _ANY)) and covers((limit,), pattern.rstrip("/"))
     return f"{pattern.rstrip('/')}/".startswith(f"{limit.rstrip('/')}/")
 

@@ -43,8 +43,9 @@ def test_patterns_mean_what_the_rules_say():
         assert {name for name in NAMES if patterns.covers(outside, f"x/a/{name}")} == ours, one
         assert not any(patterns.covers(outside, name) for name in ("y", "x/b", "x/ab", "y/x/a/b")), one
         if patterns.within(one, other) is None:
-            # Who names a file that a pattern covers does not mean a folder of that name, and the other way round.
-            files = {name for name in patterns.names_in(one) if model.covers(other, name)}
-            folders = {name for name in patterns.names_in(one) if model.covers(other, f"{name}/x")}
-            beyond = {name for name in ours - theirs - folders if not files & {*model.around(name)}}
+            # Who names a file that a pattern covers does not mean a folder of that name.
+            plain = {name for name in patterns.names_in(one) if model.covers(other, name)}
+            beyond = {name for name in ours - theirs if not plain & {*model.around(name)}}
             assert not beyond, f"{one} is not within {other}, because of {beyond}"
+    # The first `!` leaves out the folders whose names begin with the second one, and `x` is none of them.
+    assert patterns.overlap(("x",), ("!!*/",)), "P6"

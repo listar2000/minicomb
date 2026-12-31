@@ -25,7 +25,7 @@ A pipeline's author meets only the workspace, `sees`, `writes`, and versions. Th
 `sees` and `writes` are patterns, one or several. `patterns.py` is the one place that knows what they mean.
 
 - **P1.** A name, with or without `/` at its end, covers what has that name and, if that is a folder, everything in it.
-- **P2.** A pattern with `*` covers the files and links whose whole name it matches. `*` stays within one part of the path, and `**` crosses parts, or none: `**/a.md` covers `a.md` too. With `/` at its end, it covers everything in the folders that it matches, and no file or link of such a name: `*/` leaves out a loose `a.md`.
+- **P2.** A pattern with `*` covers the files and links whose whole name it matches. `*` stays within one part of the path, and `**` crosses parts, or none: `**/a.md` covers `a.md` too. With `/` at its end, it covers a file or link only if it matches a folder that this is in: `*/` covers `a/b.md`, and not a loose `a.md`.
 - **P3.** `!` before a pattern leaves out what it covers, wherever it stands in the list. If all patterns begin with `!`, everything else is covered.
 - **P4.** None covers everything, and an empty list nothing.
 - **P5.** A pattern is relative to the workspace that it is given to, also to one that `at` made, and never leads out of it.
