@@ -36,4 +36,4 @@ From GPT-5.4 on, [OpenAI's own chat completions](https://developers.openai.com/a
 
 ## Cost
 
-If the proxy says what a request cost, minicomb shows that for an LLM. CLIProxyAPI does not, because a request on a plan has no price. Then, and for every agent, the cost is [an estimate](README.md#what-it-costs): what the same tokens would cost through an API. It helps to compare models and roles, and is not what you pay for the plan.
+If the proxy says what a request cost, minicomb shows that. CLIProxyAPI does not, because a request on a plan has no price. Then the cost is [an estimate](README.md#what-it-costs): what the same tokens would cost through an API. It helps to compare models and roles, and is not what you pay for the plan.

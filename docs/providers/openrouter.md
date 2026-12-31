@@ -35,9 +35,7 @@ An LLM with a Claude model reads [nothing from a cache](README.md#one-company-fo
 
 ## Cost
 
-The cost of an LLM is what OpenRouter took from your account for each request. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
-
-The cost of an agent is what [its harness works out](../harnesses/README.md) from its own list of prices. It is an estimate, because the companies that run a model may ask different prices. For GLM 5.3 in Claude Code, minicomb estimated about twice what OpenRouter took.
+OpenRouter says with each answer what it took from your account, and minicomb shows that. Some requests of an agent have only [an estimate](../harnesses/README.md#cost), which can be far off, because the companies that run a model ask different prices. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
 
 ## If you had it as a proxy
 
