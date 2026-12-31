@@ -15,6 +15,7 @@ from minicomb.cli.text import (
     ENDLESS,
     MARKS,
     WRITING,
+    about_plus,
     clean,
     cost,
     costs,
@@ -82,7 +83,7 @@ def _head(item: ItemState, now: float, width: int) -> list[Text]:
     parts += [Text(duration(item.seconds(now))), Text(cost(item))]
     if item.machines_lost:
         parts.append(Text(f"{many(item.machines_lost, 'machine')} lost", "yellow"))
-    head = flow(parts, width)
+    head = [*flow(parts, width), *about_plus(item, item.without_price, width)]
     if item.status == "running":
         parts = [Text(at_work(item)), quiet_for(item, now), Text(starts_a_sandbox(item), "dim")]
         head += [Text("  ") + line for line in flow([*filter(None, parts)], width - 2)]

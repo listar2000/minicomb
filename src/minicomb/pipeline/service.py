@@ -21,6 +21,7 @@ from minicomb.engine.context import (
     agent_settings,
     emit,
     emit_usage,
+    has_returned,
     kept_folder,
     outlives_machine,
     plugin,
@@ -222,7 +223,7 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
         nonlocal reusable
         folder = await kept_version(copy).fetch()  # `run` may have changed the last one.
         group, who = f"services/{name}", agent.name if agent else "call"
-        before = keys = None
+        before = keys = left = None
         if does.resumes:
             endpoint = plugin("provider", settings.provider) if settings else None
             keys = json.dumps([endpoint and endpoint.key, sorted(does.env.items())])
@@ -230,9 +231,11 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             if isinstance(left, tuple) and await in_thread(is_trace_of, left[1], keys):
                 before = left[0].source.path
         async with kept_folder(group, who, before) as out:
-            emit("service_files", folder=f"{group}/{out.name}")
             if keys is not None and not before:
                 await save_start((kept_version(out), await in_thread(trace_of, keys)))
+                if left:
+                    emit("service_told", text=f"a key has changed, so it starts anew in {out.name}")
+            emit("service_files", folder=f"{group}/{out.name}", resumes=started() is not None)
             job = Job(folder, out, name, agent)
             is_over = True
             try:
@@ -245,7 +248,8 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
                 job._settle()
                 if is_over:  # The next start would only find again what was not good enough.
                     await save_start(None)
-            reusable = job.reusable
+            if reusable := job.reusable:
+                has_returned(result)
             return result
 
     async def body(*_: object) -> Any:

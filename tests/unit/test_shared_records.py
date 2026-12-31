@@ -258,7 +258,10 @@ def test_what_a_killed_command_left_is_paused_and_its_machines_stop(world, monke
     capsys.readouterr()
     assert main(["pause", "item", "--records", str(world.records)]) == 1
     told = capsys.readouterr()
-    assert told.out == "item is paused.\n"
+    assert told.out.splitlines() == [
+        "item is paused.",
+        "The command that ran item had died, so it goes on from the last save before that.",
+    ]
     note = " ".join(told.err.split())
     assert "may still run: stuck of item" in note
     assert f"`minicomb pause item --records {world.records}` stops them" in note

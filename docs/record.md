@@ -88,7 +88,7 @@ A pause is a crash that you make yourself, without its losses. `minicomb pause`,
 - **The next item starts** in the place of one that you paused, up to `at_once`. If you pause a run, none does.
 - **An item that had not begun** does not begin after `minicomb pause`. After Ctrl-C, it is `waiting`. Resuming takes both.
 - **The time limit stands still.** `item_timeout_s` counts the time in which the pipeline worked on the item, over all pauses. A last save and the time after a crash do not count. Only an item that ended, such as one that took too long, has all of it again.
-- **What a killed command left** can be paused too. That stops its sandboxes. The item goes on from the save before.
+- **What a killed command left** can be paused too. That stops its sandboxes, but no program that a [service](services.md) had started, such as Harbor. The item goes on from the save before.
 - **An item that is paused already** can be paused again. That stops the sandboxes that are left, and a `resume` that is still reading the settings leaves the item paused.
 
 ### When a machine is lost

@@ -96,7 +96,7 @@ The exit code is 0 when every item that it went on with is done, also if there w
 
 The command waits until that has happened, which takes up to two minutes for a last save, or longer if something hangs. After five minutes, or when you press Ctrl-C, it stops waiting and says which items are not paused yet. The commands that run them have been asked and still do it, unless they die before. Ctrl-C can take up to two minutes if the sandboxes that a killed command left do not stop.
 
-The exit code is 0, 1 if something of this did not work, and 2 for a mistake, or if there is nothing to pause. With 1, a `note:` says what: a last save failed, a command died before its last save, a sandbox may still run, another command has gone on with an item meanwhile, or an item is not paused yet.
+The exit code is 0, 1 if something of this did not work, and 2 for a mistake, or if there is nothing to pause. With 1, a `note:` says what: a last save failed, a command died before its last save, a sandbox may still run, a service of a killed command may still be working, another command has gone on with an item meanwhile, or an item is not paused yet.
 
 ## `minicomb show [NAME [ATTEMPT]]`
 
@@ -175,7 +175,7 @@ Stopped
 - **`quiet`** beside an item means that [nothing has happened in it for five minutes](glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends. With too many items for the screen, those that are quiet or being retried come first.
 - **An item that stopped** says why in a few words. `honest` is a criterion of a [rubric](pipelines.md#rubrics) that lacked points, or a check that found something.
 - **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#when-a-machine-is-lost) on another one, and `1 item not saved` that its last save failed.
-- **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and `$ ?` means that none is known.
+- **A cost** such as `≈$0.30` is [an estimate](providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and the page names the models without a price. `$ ?` means that none is known.
 
 When the run has ended, the items are grouped by how they did:
 

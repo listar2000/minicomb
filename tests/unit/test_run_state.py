@@ -78,13 +78,32 @@ def test_what_an_item_shows_belongs_to_one_of_the_replies_that_go_on_in_a_step()
             [of("solve#2", 5, "service_started", agent="newt"), tells("solve#2", 5, "1 ended")],
             ("newt", 0, "", None, "1 ended"),
         ),
-        ([tells("solve", 4, "3 ended")], ("lynx", 0, "", None, "3 ended")),
+        # Both, or it would go back to 1 when the other one says something next.
+        ([tells("solve", 4, "3 ended")], ("lynx", 0, "", None, "lynx: 3 ended, newt: 1 ended")),
         ([event("call_stopped", "a", "pipe", call="solve", name="solve")], ("newt", 0, "", None, "1 ended")),
         ([event("step_ended", "a", "pipe")], ("", 0, "", None, "")),
     ]:
         for each in events:
             state.apply(each)
         assert (item.agent, item.attempt, item.text, item.retrying, item.told) == shown
+
+
+def test_a_service_may_still_work_after_its_command_died_until_a_later_one_has_seen_its_end():
+    works = [event("service_started", "a", "pipe", agent="solver")]
+    works += [event("service_files", "a", "pipe", folder="services/lab/solver-1", resumes=True)]
+    ends = event("service_ended", "a", "pipe")
+    died, stopped = (event("item_stopped", "a", how=how) for how in ("died", "paused"))
+    state = fold([*started("a"), *works, ends, died])
+    assert not state.items["a"].services
+    for events, left in [
+        ([*started("a"), *works, event("item_stopping", "a"), ends, stopped], False),
+        ([*started("a"), *works, died], True),
+        ([*started("a"), *works, event("item_stopping", "a"), ends, stopped], True),  # It only waited for that one.
+        ([*started("a"), *works, ends], False),
+    ]:
+        for each in events:
+            state.apply(each)
+        assert state.items["a"].services == ({"services/lab/solver-1": True} if left else {})
 
 
 async def test_a_real_loop_says_who_works_also_while_a_reply_is_retried(world):

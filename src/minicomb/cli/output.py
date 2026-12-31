@@ -161,8 +161,9 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
         notes.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and state.no_more:
         notes += [Text(line, "yellow") for line in paragraphs(no_more(state), width)]
-    if phase != "live" and state.machines:
-        notes += [Text(line) for note in _left_behind(record, state.items) for line in paragraphs(note, width)]
+    if phase != "live":
+        left = [*_still_at_work(record, state.items), *_left_behind(record, state.items)]
+        notes += [Text(line) for note in left for line in paragraphs(note, width)]
     first = next((item.id for status in IN_ORDER for item in state.items.values() if item.status == status), "")
     lines = [Text(), *page, *([Text(), *notes] if notes else [])]
     return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
@@ -207,6 +208,23 @@ def _left_behind(record: Record, items: Mapping[str, ItemState]) -> list[str]:
     return notes
 
 
+def _still_at_work(record: Record, items: Mapping[str, ItemState]) -> list[str]:
+    """The services that a command had started when it was killed."""
+    found: dict[tuple[str, bool], dict[str, None]] = {}
+    for id, item in items.items():
+        for folder, resumes in {} if item.ended else item.services.items():
+            found.setdefault((folder.split("/")[1], resumes), {})[id] = None
+    notes = []
+    for (name, resumes), ids in found.items():
+        resume = to_paste("resume", record.path, next(iter(ids)) if len(ids) == 1 else record.path.name)
+        notes.append(
+            f"The service {name} may still be working for {listed({'first': [*ids], 'count': len(ids)}, 10)}, because "
+            "the command that started it was killed. That costs money until it has ended by itself. "
+            f"`{resume}` {'uses its results' if resumes else 'starts that work again'}."
+        )
+    return notes
+
+
 def describe_pause(record: Record, paused: Pause) -> tuple[list[Text], list[str]]:
     """What a pause did, and what of it did not work."""
 
@@ -216,16 +234,21 @@ def describe_pause(record: Record, paused: Pause) -> tuple[list[Text], list[str]
     at_rest = {id: item for id, item in paused.items.items() if item.status == "paused"}
     unsaved = {id: item.unsaved for id, item in paused.items.items() if item.unsaved}
     died = [id for id, item in at_rest.items() if id in paused.ran and item.died]
-    not_saved = {*unsaved, *died, *(id for id, item in at_rest.items() if item.kept.machines)}
+    not_saved = {*unsaved, *died, *(id for id, item in at_rest.items() if item.kept.machines or item.services)}
     saved = [id for id in at_rest if id in paused.ran and id not in not_saved]
     others = [id for id in at_rest if id not in saved]
 
     lines, notes = [], []
     if saved:
-        have = "is saved, and its machine has" if len(saved) == 1 else "are saved, and their machines have"
-        lines.append(Text(f"{who(saved)} {have} stopped."))
+        has = "is saved, and no sandbox of it" if len(saved) == 1 else "are saved, and no sandbox of them"
+        lines.append(Text(f"{who(saved)} {has} runs."))
     if others:
         lines.append(Text(f"{who(others)} {'is' if len(others) == 1 else 'are'} paused."))
+    if cut_off := [id for id, item in at_rest.items() if item.died and id not in paused.ran]:
+        go_on = "it goes" if len(cut_off) == 1 else "they go"
+        lines.append(
+            Text(f"The command that ran {who(cut_off)} had died, so {go_on} on from the last save before that.")
+        )
     for status in ENDED:
         if ended := [id for id, item in paused.items.items() if item.status == status]:
             lines.append(Text(f"{who(ended)} ended before that: {status}."))
@@ -241,7 +264,7 @@ def describe_pause(record: Record, paused: Pause) -> tuple[list[Text], list[str]
     for why in dict.fromkeys(unsaved.values()):
         ids = [id for id, told in unsaved.items() if told == why]
         notes.append(f"the last save of {who(ids)} failed, so what came after the one before is lost: {why}")
-    return lines, notes + _left_behind(record, paused.items)
+    return lines, notes + _still_at_work(record, paused.items) + _left_behind(record, paused.items)
 
 
 def describe_item(record: Record, state: RunState, history: Parts, *, taken: bool = False) -> list[Text]:

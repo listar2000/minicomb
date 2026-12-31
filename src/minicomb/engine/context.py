@@ -196,6 +196,11 @@ async def save_start(value: Any) -> None:
     await current_call().save_start(value)
 
 
+def has_returned(value: Any) -> None:
+    """Say that the current call has its value, so that it is saved also if it is cancelled from here on."""
+    current_call().returned = (value,)
+
+
 def started() -> Any:
     """What `save_start` saved last in the current call, or None."""
     return current_call().started()

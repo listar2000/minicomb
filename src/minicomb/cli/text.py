@@ -84,6 +84,15 @@ def cost(spent: Spent) -> str:
     return f"{about}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
 
 
+def about_plus(spent: Spent, without_price: Sequence[str], width: int) -> list[Text]:
+    """What the plus of a `cost` stands for, if it has one."""
+    if not cost(spent).endswith("+"):
+        return []
+    models = listed({"first": without_price, "count": len(without_price)})
+    why = f"no price is known for {models}" if models else "the cost of a part was not reported"
+    return [Text(line, "dim") for line in paragraphs(f"The + means that more was spent: {why}.", width)]
+
+
 def costs(column: Iterable[Spent]) -> list[str]:
     """The cells of a column, with the decimal points below each other. What spent nothing is empty."""
     told = [cost(each) if each.tokens or each.cost_usd or each.some_cost_unknown else "" for each in column]

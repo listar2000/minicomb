@@ -165,6 +165,8 @@ class Call:
     """The call in this one that started last, for each name."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
+    returned: tuple[Any, ...] = ()
+    """The value, as soon as only cleaning up is left to do."""
     replies: list[SavedReply] = field(default_factory=list)
     """Those of a loop, also from earlier runs."""
     has_calls: bool = False
@@ -283,7 +285,7 @@ class Call:
                     self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
-        before = self._given_now()
+        before, stopped = self._given_now(), None
         try:
             async with self.running():
                 value = await body(mine, start)
@@ -294,6 +296,10 @@ class Call:
                 if (saved := await self._save_rejection(rejection, left)) is not rejection:
                     raise saved from rejection
             raise
+        except asyncio.CancelledError as error:
+            if not self.returned or error.__cause__:  # The cause is why it could not clean up.
+                raise
+            [value], stopped = self.returned, error
         finally:
             if mine:
                 await end(mine)
@@ -302,6 +308,8 @@ class Call:
             changed = commits(mine) if mine else None
             if await self._save("done", value, changed=changed, until_again=how_long == "until_again"):
                 value = self._as_saved(value)
+        if stopped:
+            raise stopped
         if mine:
             self.emit_commit(await land(mine, ws, only=only))
         return value

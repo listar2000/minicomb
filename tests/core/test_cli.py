@@ -577,7 +577,7 @@ def test_pause_stops_the_work_of_another_terminal_until_it_is_resumed(capsys):
         wait_for_start(run)
         [first] = [id for id, item in last_run().state().items.items() if item.status == "running"]
         assert minicomb("pause", first) == 0
-        assert f"{first} is saved, and its machine has stopped." in capsys.readouterr().out
+        assert f"{first} is saved, and no sandbox of it runs." in capsys.readouterr().out
         wait_for_calls(run, ["started"] * 2)
         assert minicomb("pause") == 0
         output = run.communicate(timeout=10)[0]
