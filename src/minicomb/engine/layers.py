@@ -354,7 +354,7 @@ class Layers:
                 asked = self._asked
                 safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
                 try:
-                    saved, seconds = await self.home.repeat(machine.save)
+                    saved, seconds = await self.home.repeat(partial(machine.save, self.home.lost))
                 except SandboxEnded:
                     raise
                 except MinicombError as error:  # The save before is still there, and whoever asks next tries again.
@@ -547,12 +547,15 @@ class _Machine:
         async with self._copying():
             await self.sandbox.download(f"{PLACE}/work/{name}", target)
 
-    async def save(self) -> tuple[str, float]:
+    async def save(self, lost: asyncio.Event) -> tuple[str, float]:
         """Save the history, and say how many seconds that took. No folder is on its way meanwhile, because at Sail a
-        save cuts it off."""
+        save cuts it off. After a loss, none begins: a machine with a full disk still answers, but its save must not
+        replace the last good one (F2)."""
         self._no_save.clear()
         try:
             await self._no_copy.wait()
+            if lost.is_set():
+                raise SandboxEnded("it was lost before this save began")
             started = time.monotonic()
             async with asyncio.timeout(SAVE_LIMIT_S):
                 return await self.sandbox.save(PLACE, KEPT_S), time.monotonic() - started
