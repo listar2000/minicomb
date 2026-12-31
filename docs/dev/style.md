@@ -47,6 +47,7 @@ People read it in a terminal, and agents read it through a pipe. [Command line](
 - **Colours and marks only repeat what the text says,** or what the order of the rows does.
 - **`show --json` has what the pages say.** A new fact goes into both.
 - **Look at it** before you ask for a review: in a real terminal, at 80 and at 200 columns, with one item and with a hundred, and through a pipe.
+- **The README shows the page of an item as a picture.** When a change alters that page, `scripts/show_picture.py` draws it again, at the latest before the commit. Look at it, and at what the README says below it.
 
 ## Async
 
