@@ -38,7 +38,11 @@ minicomb show
 minicomb export --to tasks
 ```
 
-`tasks/` then has a folder for each item: the task in `task/`, and how it ended in `record.json`. A run with one round took us 15 minutes and about $1, and one with three rounds 41 minutes and about $2.50.
+`tasks/` then has a folder for each item: the task in `task/`, and how it ended in `record.json`.
+
+On 2026-12-31, a run in Docker accepted the task after one round. It took 90 minutes and cost about $8. The solver's three trials ran together and took 60 of those minutes. We used Claude Opus 5.5 through Vercel AI Gateway for the author and the steward, and DeepSeek V3.2 on Amazon Bedrock for the solver.
+
+In earlier runs at Sail and Modal with other models, one round took 15 minutes and cost about $1. A run with three rounds took 41 minutes and cost about $2.50.
 
 ## Source
 
@@ -46,6 +50,6 @@ Ours.
 
 ## Good to know
 
+- **By default, the pipeline calls Claude directly on Amazon Bedrock.** We have only tried Claude through a gateway.
 - **A task is kept however it ended.** Use only those whose `status` is `accepted`. [The notes](NOTES.md#how-a-task-can-end) explain the others.
 - **Hard means hard for this solver.** A stronger one may pass every try.
-- **We have not run this version with Claude,** and on Docker only with scripted agents. Our last runs were at Sail and at Modal, with other models.
