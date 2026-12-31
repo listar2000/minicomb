@@ -1,6 +1,6 @@
 """Write docs/api/ from the docstrings, as `minicomb api` shows them: `uv run python scripts/api_pages.py`.
 
-Exit with 1 if a file has changed, so that a commit and CI stop at a page that was out of date.
+Exit with 1 if a file has changed or has to go, so that a commit and CI stop at a page that was out of date.
 """
 
 import re
@@ -33,21 +33,22 @@ def main() -> int:
         pages[FILES[section]] = _page(section, entries, links)
 
     FOLDER.mkdir(exist_ok=True)
+    old = [
+        file.name
+        for file in FOLDER.glob("*.md")
+        if file.name not in pages and file.is_file() and MADE in file.read_text(encoding="utf-8")
+    ]
     changed = []
-    for file in FOLDER.glob("*.md"):
-        if file.name not in pages and MADE in file.read_text(
-            encoding="utf-8"
-        ):  # Not a file that someone else put here.
-            file.unlink()
-            changed.append(file.name)
     for name, text in pages.items():
         file = FOLDER / name
         if not file.exists() or file.read_text(encoding="utf-8") != text:
             file.write_text(text, encoding="utf-8")
             changed.append(name)
     if changed:
-        print(f"docs/api/ was out of date. Written again or removed: {', '.join(changed)}")
-    return 1 if changed else 0
+        print(f"docs/api/ was out of date. Written again: {', '.join(changed)}")
+    if old:
+        print(f"docs/api/ has pages that nothing makes any more. Remove them: {', '.join(old)}")
+    return 1 if changed or old else 0
 
 
 def _title(entry: Entry) -> str:

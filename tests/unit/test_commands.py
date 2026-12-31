@@ -419,7 +419,7 @@ def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_li
     # `verify` gives a judge only the files that it may see.
     assert main(["api", "Rubric.judge"]) == 2
     assert main(["api", "minicomb.solve"]) == 2
-    capsys.readouterr()
+    assert 'did you mean "minicomb.harbor.solve"?' in capsys.readouterr().err
 
     main(["api", "copy"])
     assert "await ws.copy(" in capsys.readouterr().out

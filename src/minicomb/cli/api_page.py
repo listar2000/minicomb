@@ -272,9 +272,10 @@ def look_up(asked: str) -> list[Entry]:
     asked = re.sub(r"^(await |async with |@)*|\(.*$", "", asked.strip())
     entries = [entry for section in reference().values() for entry in section]
     full = asked if asked.startswith("minicomb.") else f"minicomb.{asked}"
-    module = ".".join(full.split(".")[:2])
+    name, module = asked, ".".join(full.split(".")[:2])
     if module not in {entry.module for entry in entries} and full == asked:
         module = "minicomb"
+    elsewhere = {f"minicomb.{each}": f"{entry.module}.{each}" for entry in entries for each in entry.names}
     if chosen := [entry for entry in entries if entry.module == module]:
         entries, asked = chosen, full.removeprefix(f"{module}.")
     everything = [each for entry in entries for each in (entry, *entry.parts)]
@@ -285,10 +286,9 @@ def look_up(asked: str) -> list[Entry]:
             if found := [each for each in everything if same(asked) in map(same, wanted(each))]:
                 return found
     known = dict.fromkeys(name for entry in everything for name in entry.names)
-    meant = closest(asked, known)
+    meant = elsewhere.get(name) or closest(asked, known)
     raise SettingsError(
-        f"minicomb has no public name {asked}; "
-        + (f'did you mean "{meant}"?' if meant else "`minicomb api` lists them")
+        f"minicomb has no public name {name}; " + (f'did you mean "{meant}"?' if meant else "`minicomb api` lists them")
     )
 
 
