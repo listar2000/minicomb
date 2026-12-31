@@ -16,8 +16,8 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
@@ -26,9 +26,9 @@ from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.home import aside
-from minicomb.engine.inputs import Entry, input_file, is_name
+from minicomb.engine.inputs import STARTED_AT, Entry, input_file, is_name
 from minicomb.engine.kept import Kept
-from minicomb.engine.names import INPUT_FILE, RUNS, new_names, to_paste
+from minicomb.engine.names import INPUT_FILE, RUNS, STARTING, new_names, to_paste
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead
@@ -535,29 +535,28 @@ def _size(file: BinaryIO) -> int:
 def new_run(records: Path, count: int) -> Iterator[tuple[Path, list[str]]]:
     """The folder of a new run, and the names of its items. Each has an empty folder in it, for `make_item`.
 
-    At the end of the block, the run gets its own name and appears as a whole, so `write_input_file` before that.
-    Without an end, nothing is left. Raise `SettingsError` when another command keeps the names in `records` to itself
-    for a minute."""
+    At the end of the block, the run gets its own name and appears as a whole, so `write_input_file` before that. This
+    is when it was started. Without an end, nothing is left. Raise `SettingsError` when another command keeps the names
+    in `records` to itself for a minute."""
     runs = records / RUNS
     runs.mkdir(parents=True, exist_ok=True)
-    with _alone_in(runs):  # Not for longer, so that nobody waits while the inputs of another run are copied.
-        _delete_unfinished(runs)
-        run, *items = new_names(runs, 1 + count)
-        new = runs / f".{run}"
-        new.mkdir()
-        making = os.open(new, os.O_RDONLY)
-        _lock(making, fcntl.LOCK_EX)
-        for item in items:
-            (new / item).mkdir()
-    try:
+    with ExitStack() as at_the_end:
+        with _alone_in(runs):  # Not for longer, so that nobody waits while the inputs of another run are copied.
+            _delete_unfinished(runs)
+            run, *items = new_names(runs, 1 + count)
+            new = runs / f"{STARTING}{run}"
+            new.mkdir()
+            making = os.open(new, os.O_RDONLY)
+            at_the_end.callback(os.close, making)
+            at_the_end.callback(shutil.rmtree, new, ignore_errors=True)  # Unless it has its own name by then.
+            _lock(making, fcntl.LOCK_EX)
+            for item in items:
+                (new / item).mkdir()
         yield new, items
         with _alone_in(runs):  # Whoever lists the names has to see it, under the one name or the other.
+            file = new / INPUT_FILE
+            _write_json(file, {**_from_json(file.read_bytes(), file), STARTED_AT: time.time()})
             new.rename(runs / run)
-    except BaseException:
-        shutil.rmtree(new, ignore_errors=True)
-        raise
-    finally:
-        os.close(making)
 
 
 @contextmanager
@@ -575,39 +574,40 @@ def _alone_in(runs: Path) -> Iterator[None]:
 def _delete_unfinished(runs: Path) -> None:
     """Delete what starts left that were killed. One that goes on has a lock on its folder."""
     for folder in runs.iterdir():
-        if re.fullmatch(r"\.[a-z]+-[a-z]+-[a-z]+", folder.name) and folder.is_dir():  # Not a `.git`.
+        if folder.name.startswith(STARTING) and folder.is_dir():
             lock = os.open(folder, os.O_RDONLY)
             if _lock(lock, fcntl.LOCK_EX):
                 shutil.rmtree(folder, ignore_errors=True)
             os.close(lock)
 
 
-def runs_in(folder: Path, records: Path) -> str | None:
-    """Where in `folder` the runs of `records` are, if they are there. They are no part of an input, because a run would
-    get a copy of itself and of all others."""
-    runs, folder = (records / RUNS).resolve(), folder.resolve()
-    return runs.relative_to(folder).as_posix() if runs.is_relative_to(folder) else None
+def places_in(folder: Path, private: Iterable[Path]) -> set[str]:
+    """Where in `folder` these files and folders are, and what they lead to if they are links."""
+    folder = folder.resolve()
+    places = {place for path in private for place in (path.parent.resolve() / path.name, path.resolve())}
+    return {place.relative_to(folder).as_posix() for place in places if place.is_relative_to(folder)}
 
 
-def make_item(folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Secrets) -> Event:
+def make_item(
+    folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Secrets, private: Collection[Path]
+) -> Event:
     """Fill the folder of a new item with a copy of its file or folder and what was `asked` for, as `asked_for` gives
-    it. Neither has keys, as the item's history would have none. Return the first event of that history. Raise
-    `SettingsError` when its input is gone."""
-    run = folder.parent
+    it. Neither has keys, as the item's history would have none, and the copy has nothing that is `private`.
+    Return the first event of that history. Raise `SettingsError` when its input is gone."""
     if to := _with_copy(entry, folder).path:
         assert entry.path
         if not entry.path.exists():
             raise SettingsError(secrets.clean(f"{entry.path} is gone, so the record cannot get a copy of it"))
         with aside() as copy:  # A process that is killed leaves no key in the record.
             if entry.folder:
-                copy_folder(entry.folder, copy, without=runs_in(entry.folder, run.parents[1]))
+                copy_folder(entry.folder, copy, without=places_in(entry.folder, private))
             else:
                 shutil.copy2(entry.path, copy / to.name)
             secrets.clean_files(copy)
             copy_folder(copy, folder / _INPUT)
     given = secrets.clean(entry.as_json())
     output = given.pop("output", folder.name)
-    names = {"name": folder.name, "run": run.name.removeprefix(".")}
+    names = {"name": folder.name, "run": folder.parent.name.removeprefix(STARTING)}
     _write_json(folder / _ITEM, {**asked, **names, "input": given, "output": output})
     data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)

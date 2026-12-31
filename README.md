@@ -151,11 +151,11 @@ minicomb run trips.py:day_plan trips/lisbon.json
 **5. Look at what came out.**
 
 ```sh
-cat records/runs/*/*/output/plan.md
+cat records/runs/*/*/output/plan.md  # of every run so far
 minicomb show
 ```
 
-`show` has a row for the item, under a [name](docs/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts. If there was a second one, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For several trips at once, type `trips/*.json`. An input can also be [a prompt or a folder](docs/cli.md#the-input-file).
+`show` has a row for the item, under a [name](docs/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts, and the folder of its own `output/`. If there was a second one, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For several trips at once, type `trips/*.json`. An input can also be [a prompt or a folder](docs/cli.md#the-input-file).
 
 To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-first-task). It has an item, the settings and the command.
 

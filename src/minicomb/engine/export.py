@@ -49,8 +49,8 @@ async def export(record: Record, to: Path, item: str | None = None, version: str
     items = [record.item(item, state)] if item else [*state.items.values()]
     without = Counter[Status](each.status for each in items if version is None and each.status != "done")
     names = {each.id: record.output_name(each.id) for each in items if version is not None or each.status == "done"}
-    if to.resolve().is_relative_to(record.path.resolve()):
-        raise SettingsError(f"{to} is in the record; choose another --to")
+    if to.resolve().is_relative_to(record.path.parent.resolve()):  # The names in there would mean two things.
+        raise SettingsError(f"{to} is where the runs are; choose another --to")
     if to.exists() and not to.is_dir():
         raise SettingsError(f"{to} is not a folder; choose another --to")
     for id, name in [*names.items()]:

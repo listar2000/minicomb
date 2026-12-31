@@ -13,7 +13,7 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import NamedTuple
@@ -71,16 +71,16 @@ def pieces_of(path: str | Path) -> Iterator[bytes]:
             yield piece
 
 
-def files_and_links(folder: Path, *, without: str | None = None) -> list[str]:
-    """The names of all files and links below `folder`, sorted, whatever the links lead to. `without` is the name of a
-    folder in it to leave out."""
+def files_and_links(folder: Path, *, without: Collection[str] = ()) -> list[str]:
+    """The names of all files and links below `folder`, sorted, whatever the links lead to. `without` has
+    the names of files and folders in it to leave out."""
     return sorted(name for name, entry in _walk(folder, without) if _is_file_or_link(entry))
 
 
-def copy_folder(source: Path, target: Path, *, without: str | None = None) -> None:
+def copy_folder(source: Path, target: Path, *, without: Collection[str] = ()) -> None:
     """Copy what is in the folder `source` to the folder `target`, which is new or empty. Files keep whether they can be
-    executed, and their times. Links stay links, wherever they lead. Empty folders are copied too. `without` is the
-    name of a folder in `source` to leave out."""
+    executed, and their times. Links stay links, wherever they lead. Empty folders are copied too. `without` has
+    the names of files and folders in `source` to leave out."""
     target.mkdir(exist_ok=True)
     for name, entry in _walk(source, without):
         if _is_file_or_link(entry):
@@ -121,8 +121,8 @@ def _is_file_or_link(entry: os.DirEntry[str]) -> bool:
     return entry.is_symlink() or entry.is_file()
 
 
-def _walk(folder: Path, without: str | None = None) -> list[tuple[str, os.DirEntry[str]]]:
-    """Everything below `folder` but the folder `without`, by name, each folder before what is in it. No link is
+def _walk(folder: Path, without: Collection[str] = ()) -> list[tuple[str, os.DirEntry[str]]]:
+    """Everything below `folder` but what is in `without`, by name, each folder before what is in it. No link is
     followed."""
     found = []
     waiting = [""] if folder.is_dir() else []
@@ -130,7 +130,7 @@ def _walk(folder: Path, without: str | None = None) -> list[tuple[str, os.DirEnt
         top = waiting.pop()
         with os.scandir(folder / top) as entries:
             for entry in entries:
-                if top + entry.name == without:
+                if top + entry.name in without:
                     continue
                 found.append((top + entry.name, entry))
                 if entry.is_dir(follow_symlinks=False):

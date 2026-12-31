@@ -20,7 +20,7 @@ import pytest
 from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, plugin, retrying
 from minicomb.engine.inputs import Entry
-from minicomb.engine.record import ItemWriter, Record, new_run
+from minicomb.engine.record import ItemWriter, Record, new_run, write_input_file
 from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError
@@ -484,18 +484,27 @@ async def test_a_folder_with_the_records_in_it_is_an_input_without_their_runs(wo
 
 def test_starts_at_the_same_time_share_no_name_and_only_a_killed_one_is_cleaned_up(tmp_path, monkeypatch):
     names = iter(["calm-red-owl", "calm-red-newt", "calm-red-owl", "calm-red-newt", "big-red-owl", "big-red-newt"])
+    start = ".minicomb-start-"
     monkeypatch.setattr("minicomb.engine.names.draw", lambda: next(names))
     runs = tmp_path / "runs"
-    write_files(runs, {".old-red-owl/old-red-newt/events.jsonl": "", ".git/HEAD": ""})
+    write_files(runs, {f"{start}old-red-owl/old-red-newt/events.jsonl": "", ".new-red-owl/input.json": ""})
     with new_run(tmp_path, 1) as (first, items), new_run(tmp_path, 1) as (second, others):
         assert [first.name, *items, second.name, *others] == [
-            ".calm-red-owl",
+            f"{start}calm-red-owl",
             "calm-red-newt",
-            ".big-red-owl",
+            f"{start}big-red-owl",
             "big-red-newt",
         ]
-        assert {path.name for path in runs.iterdir()} == {".git", first.name, second.name}
-    assert {path.name for path in runs.iterdir()} == {".git", "calm-red-owl", "big-red-owl"}
+        assert {path.name for path in runs.iterdir()} == {".new-red-owl", first.name, second.name}
+        for new in (first, second):
+            write_input_file(new, {}, Secrets([]))
+    there = {".new-red-owl", "calm-red-owl", "big-red-owl"}
+    assert {path.name for path in runs.iterdir()} == there, "a run that someone has hidden stays"
+
+    names = iter(["tiny-red-owl", "no/folder"])  # As when the disk is full by then.
+    with pytest.raises(FileNotFoundError), new_run(tmp_path, 1):
+        pass
+    assert {path.name for path in runs.iterdir()} == there
 
 
 async def test_a_damaged_file_of_the_record_is_named(world):

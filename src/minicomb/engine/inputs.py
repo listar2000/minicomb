@@ -17,6 +17,8 @@ _ALIKE = "all items of a run need the same"
 
 type _Kind = Literal["file", "folder"]
 _KINDS = ("file", "folder")
+STARTED_AT = "started_at"
+"""The field in which the input file of a run says when that was started. A new run from it takes no notice of that."""
 _LONGEST = 255
 """So long can the name of a folder be, on Linux and on a Mac."""
 
@@ -159,7 +161,7 @@ def _items_in(file: Path) -> list[Any]:
         raise SettingsError(f"{file}: this is not valid JSON: {error}") from error
     if isinstance(content, _Repeats):
         raise SettingsError(f'{file} has "{content.field}" more than once')
-    others = [name for name in content if name != "items"] if isinstance(content, dict) else []
+    others = [name for name in content if name not in ("items", STARTED_AT)] if isinstance(content, dict) else []
     if not isinstance(content, dict) or "items" not in content:
         if slip := next((name for name in others if misspelling_of(name, ["items"])), None):
             raise SettingsError(f'{file}: there is no field "{slip}"; did you mean "items"?')

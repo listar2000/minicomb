@@ -86,7 +86,8 @@ def _draw(
         with lock:
             now = time.time()
             room = height - 2  # Above it is an empty line, and below it the cursor.
-            if history and history.id not in state.items:  # Not queued yet, or another command has taken it.
+            # `Live` draws before the first event too, when a new run has no name yet. Or another command took the item.
+            if not state.items or (history and history.id not in state.items):
                 lines = []
             elif history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)

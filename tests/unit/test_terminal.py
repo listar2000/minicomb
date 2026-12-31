@@ -126,7 +126,9 @@ def test_the_page_never_gets_wider_than_the_terminal(width):
     """A line that is too wide takes two, and then the page is higher than the screen."""
     screen = console(width, terminal=True)
     names = ["a" * 90 + "z", "b" * 90 + "z"]
-    with _draw(screen, name=lambda: "june") as show:
+    made: list[str] = []
+    with _draw(screen, name=lambda: made[0]) as show:
+        made.append("june")  # `Live` may not ask for it before the first event, because a new run has none yet.
         for each in queued(*names, at=0):
             show(each)
         show(Event("item_started", 1, names[0]))

@@ -20,7 +20,7 @@ from minicomb.engine.call import Run, unwrapped
 from minicomb.engine.events import Event, ItemState, Plan, RunState, fold
 from minicomb.engine.inputs import Entry
 from minicomb.engine.item import run_item, stop_left_machines
-from minicomb.engine.names import RUNS, to_paste
+from minicomb.engine.names import RUNS, STARTING, to_paste
 from minicomb.engine.plugins import Plugins, key_of
 from minicomb.engine.preflight import check_settings
 from minicomb.engine.record import (
@@ -30,7 +30,7 @@ from minicomb.engine.record import (
     asked_for,
     make_item,
     new_run,
-    runs_in,
+    places_in,
     write_input_file,
 )
 from minicomb.engine.secrets import Secrets
@@ -73,7 +73,13 @@ class How:
 
 
 async def check_run(
-    pipeline: Step, items: Sequence[Entry], records: Path, settings: Settings, *, may_start: bool = False
+    pipeline: Step,
+    items: Sequence[Entry],
+    records: Path,
+    settings: Settings,
+    *,
+    key_files: Sequence[Path] = (),
+    may_start: bool = False,
 ) -> Plugins:
     """Raise `SettingsError` for what `run_pipeline` would. Without `may_start`, start nothing, so what only a try shows
     stays open."""
@@ -81,12 +87,20 @@ async def check_run(
     secrets = secrets_of([plugins])
     for entry in items:
         _check_input(pipeline, entry, secrets)
-        if entry.folder and runs_in(entry.folder, records) in (".", RUNS):  # Without its runs, it would be empty.
+        if entry.folder and places_in(entry.folder, [records / RUNS]) & {".", RUNS}:  # Without its runs, it is empty.
             told = f"{entry.folder} is where the runs are, so it cannot be an input; choose another --records"
             raise SettingsError(secrets.clean(told))
-    await in_thread(check_names, items, records, secrets)
+        if entry.file and entry.file.resolve() in [file.resolve() for file in key_files]:
+            raise SettingsError(secrets.clean(f"{entry.file} has your keys, so it cannot be an input"))
+    await in_thread(check_names, items, private_files(records, key_files), secrets)
     await check_settings([plugins], may_start=may_start)
     return plugins
+
+
+def private_files(records: Path, key_files: Iterable[Path]) -> list[Path]:
+    """What no copy of an input gets: the runs, because a run would get a copy of itself and of all others, and the
+    files with the keys of whoever started it."""
+    return [records / RUNS, *key_files]
 
 
 def items_to_resume(
@@ -161,6 +175,7 @@ async def run_pipeline(
     records: Path,
     settings: Settings,
     *,
+    key_files: Sequence[Path] = (),
     on_run: Callable[[Path], None] | None = None,
     on_event: Callable[[Event], None] | None = None,
     command: Command | None = None,
@@ -169,30 +184,32 @@ async def run_pipeline(
     its file or folder. Tell `on_run` the folder of the run. Then do for each item what `resume` does.
 
     What the `items` name is never changed, and not needed any more once the first item has started. If a folder of
-    theirs has `records` in it, the copy is without the runs there. `command` is what someone typed to start this.
+    theirs has `records` in it, the copy is without the runs there. It is also without the `key_files`, which have the
+    keys of whoever starts this. `command` is what someone typed to start it.
 
-    Raise `SettingsError` before anything starts when an item is not what the pipeline needs or is `records` itself,
-    when the name of a file, an output or one that was drawn holds a key, when two items have the same output, when the
-    disk is too small for the copies, when the settings' `pipeline` table does not fit the pipeline's arguments, when
-    the key of a provider or a variable in a `pass_env` is not set, when a provider or the service of a sandbox cannot
-    be made, or when the settings cannot work together.
+    Raise `SettingsError` before anything starts when an item is not what the pipeline needs, or is `records` or a key
+    file itself, when the name of a file, an output or one that was drawn holds a key, when two items have the same
+    output, when the disk is too small for the copies, when the settings' `pipeline` table does not fit the pipeline's
+    arguments, when the key of a provider or a variable in a `pass_env` is not set, when a provider or the service of a
+    sandbox cannot be made, or when the settings cannot work together.
     """
     records = records.absolute()  # A step may change the current folder.
-    plugins = await check_run(pipeline, items, records, settings, may_start=True)
+    plugins = await check_run(pipeline, items, records, settings, key_files=key_files, may_start=True)
     how = How(pipeline, settings, command)
     secrets = secrets_of([plugins])
     asked = asked_for(pipeline.name, settings, command, secrets)
+    private = private_files(records, key_files)
     queued = []
     with new_run(records, len(items)) as (new, names):
         entries = dict(zip(names, items, strict=True))
-        await in_thread(_check_space, items, records)
+        out = new.with_name(new.name.removeprefix(STARTING))
+        await in_thread(_check_space, items, records, private)
         outputs = {entry.output.casefold() for entry in items if entry.output}  # The name of an item is one too.
-        if not outputs.isdisjoint(names) or any(map(secrets.are_in_name, (new.name, *names))):
+        if not outputs.isdisjoint(names) or any(map(secrets.are_in_name, (out.name, *names))):
             raise SettingsError("a name was drawn that holds a key or is an output already; start the run again")
         for id, entry in entries.items():  # One at a time, so that a cancellation comes through after each.
-            queued.append(await in_thread(make_item, new / id, entry, asked, secrets))
+            queued.append(await in_thread(make_item, new / id, entry, asked, secrets, private))
         await in_thread(write_input_file, new, entries, secrets)
-    out = new.with_name(new.name.removeprefix("."))
     if on_run:
         on_run(out)
     # Not read from the record, where another command may have run an item by now.
@@ -444,11 +461,11 @@ def _check_input(pipeline: Step, entry: Entry, secrets: Secrets, of: str = "") -
         raise SettingsError(secrets.clean(f"{of}the name in `input=` of {pipeline.name} holds a key"))
 
 
-def check_names(items: Iterable[Entry], records: Path, secrets: Secrets) -> None:
+def check_names(items: Iterable[Entry], private: Collection[Path], secrets: Secrets) -> None:
     """Raise `SettingsError` when the name of a file of these items or of an output holds a key, because the history of
     an item refuses such a file, or when two items have the same output."""
     for path in filter(None, (entry.path for entry in items)):
-        for name in ("", *_inside(path, records)):
+        for name in ("", *_inside(path, private)):
             if secrets.are_in_name(name or path.name):
                 raise SettingsError(f"{secrets.clean(str(path / name))} cannot be kept, because its name holds a key")
     outputs: set[str] = set()
@@ -460,16 +477,16 @@ def check_names(items: Iterable[Entry], records: Path, secrets: Secrets) -> None
         outputs.add(output.casefold())
 
 
-def _inside(path: Path, records: Path) -> Iterable[str]:
+def _inside(path: Path, private: Collection[Path]) -> Iterable[str]:
     """What a copy of this input will have in it."""
-    return files_and_links(path, without=runs_in(path, records))
+    return files_and_links(path, without=places_in(path, private))
 
 
-def _check_space(items: Iterable[Entry], records: Path) -> None:
+def _check_space(items: Iterable[Entry], records: Path, private: Collection[Path]) -> None:
     """Raise `SettingsError` when the disk of `records` is too small for a copy of all inputs of these items."""
     size = 0
     for path in filter(None, (entry.path for entry in items)):
-        size += path.stat().st_size + sum((path / name).lstat().st_size for name in _inside(path, records))
+        size += path.stat().st_size + sum((path / name).lstat().st_size for name in _inside(path, private))
     if (missing := size - shutil.disk_usage(records).free) > 0:
         raise SettingsError(
             f"the record gets a copy of every input, and its disk has {math.ceil(missing / 1e6)} MB too little for that"

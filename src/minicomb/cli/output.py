@@ -157,7 +157,7 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
     elif phase == "ended" and state.no_more:
         notes += [Text(line, "yellow") for line in paragraphs(no_more(state), width)]
     if phase != "live" and state.machines:
-        notes += map(Text, paragraphs(_left_behind(state.machines), width))
+        notes += map(Text, paragraphs(_left_behind(record, state.machines), width))
     first = next((item.id for status in IN_ORDER for item in state.items.values() if item.status == status), "")
     lines = [Text(), *page, *([Text(), *notes] if notes else [])]
     return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
@@ -168,13 +168,15 @@ def _more(what: str, record: Record, *of_it: str) -> Text:
     return Text(f"{what}:  {to_paste('show', record.path, *of_it)}", "dim")
 
 
-def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
+def _left_behind(record: Record, machines: Mapping[str, Mapping[str, Machine]]) -> str:
     """The sandboxes that nobody has stopped, so that a person can do it."""
     told = [f"{id} of {clean(item)}, at {m.use}" for item, some in machines.items() for id, m in some.items()]
-    more = f"; and {len(told) - 10} more, which `minicomb show --json` names" if told[10:] else ""
+    show = to_paste("show", record.path, record.path.name, "--json")
+    resume = to_paste("resume", record.path, record.path.name)
+    more = f"; and {len(told) - 10} more, which `{show}` names" if told[10:] else ""
     hours = SandboxSettings.lifetime_s / 3600
     return (
-        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `minicomb resume` stops them. "
+        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `{resume}` stops them. "
         "Otherwise each stops by itself when its `lifetime_s` is over, which is "
         f"{hours:g} hours if the settings do not say otherwise."
     )

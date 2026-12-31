@@ -178,7 +178,8 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     assert main(["watch"]) == 1
     shown = capsys.readouterr().out
     assert "died" in shown
-    assert f"These sandboxes may still run: box-1 of {name}, at docker." in shown
+    told = f"These sandboxes may still run: box-1 of {name}, at docker. `minicomb resume {last_run().path.name}` stops"
+    assert told in " ".join(shown.split()), "and not whichever run is the last"
     assert main(["show", name]) == 0
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
@@ -219,7 +220,9 @@ async def tick(ws):
 def test_a_step_may_change_the_current_folder(capsys):
     write("moves", "    import os\n    os.chdir('/')\n")
     assert main(["run", "moves.py:pipe"]) == 0
-    assert "1 of 1 done" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "1 of 1 done" in shown
+    assert shown.endswith(f"minicomb show {last_run().ids()[0]}\n"), "it is pasted where the run was started"
 
 
 def test_resume_says_first_what_it_goes_on_with(capsys):
@@ -249,9 +252,8 @@ def test_a_name_finds_its_run_or_item_and_no_name_the_run_that_was_started_last(
     write_files(
         Path("birds/runs"), {f"{item}/events.jsonl": "" for item in ("calm-red-owl/happy-tan-hen", "calm-big-emu/shy")}
     )
-    for at, run in enumerate(("calm-red-owl", "calm-big-emu", ".calm-new-gnu")):
-        write_files(Path("birds/runs", run), {"input.json": ""})
-        os.utime(f"birds/runs/{run}/input.json", (at, at))
+    for at, run in ((2, "calm-big-emu"), (3, ".minicomb-start-calm-new-gnu"), (1, "calm-red-owl")):
+        write_files(Path("birds/runs", run), {"input.json": json.dumps({"items": [{}], "started_at": at})})
     here = Path("birds/runs").absolute()
 
     def finds(name: str | None) -> str:
@@ -269,6 +271,9 @@ def test_a_name_finds_its_run_or_item_and_no_name_the_run_that_was_started_last(
     assert finds("") == 'there is no run or item "" in birds', "as of a variable that is not set"
     shutil.copytree(here / "calm-red-owl", here / "copy")
     assert finds("happy-tan-hen") == '"happy-tan-hen" fits calm-red-owl/happy-tan-hen and copy/happy-tan-hen'
+    assert finds(None) == "calm-big-emu, None", "a copy is not newer than what it was made of"
+    shutil.copytree(here / "calm-big-emu", here / "second")
+    assert "calm-big-emu and second were started at the same time" in finds(None)
 
 
 def test_resume_reads_the_pipeline_and_the_settings_where_the_run_was_started(capsys, monkeypatch, tmp_path):
@@ -407,6 +412,8 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
         (["run", "bird.py:pipe", "--dry"], 'did you mean "birds.py"?'),
         (["show", june, "2"], f"{june} is a run, and only an item has attempts"),
         (["export", june, "--version", "3f2a91c", "--to", "files"], f"{june} is a run, and only an item has versions"),
+        (["run", "birds.py:pipe", "--records", "--dry"], "--records has no folder after it"),
+        (["export", "--to", "files", "--records", ""], "--records has no folder after it"),
         (["watch", heron, "--graph"], f"{heron} is an item"),
     ):
         assert main(command) == 2

@@ -339,7 +339,7 @@ async def pipe(ws):
     assert minicomb("export", "--to", "out/all") == 0
     assert read_files(Path("out")) == {f"all/{name}": text for name, text in whole.items()}
     assert capsys.readouterr().out.splitlines() == [
-        "2 outputs are in out/all/, each in a folder of its own.",
+        f"2 outputs of {run} are in out/all/, each in a folder of its own.",
         "1 rejected item has none.",
     ]
 
@@ -351,7 +351,7 @@ async def pipe(ws):
     for command, problem in (
         ([run, "--to", "mine"], f"mine/{own} is there already; choose another --to"),
         ([wren, "--to", "new"], f"{wren} is rejected, and only an item that is done has an output"),
-        ([run, "--to", f"records/runs/{run}/all"], f"{run}/all is in the record"),
+        ([run, "--to", "records/runs"], "records/runs is where the runs are"),
         (["--version", "3f2a91c", "--to", "new"], f"{run} is a run, and only an item has versions"),
     ):
         assert minicomb("export", *command) == 2
@@ -637,3 +637,25 @@ async def pipe(ws):
     assert item.ended["value"] == ["Yes.", "No."]
     given = {endpoint.key: endpoint.options for endpoint in world.endpoints}
     assert given == {"from-the-file": {}, "from-the-environment": {"region": "eu"}}
+
+
+def test_the_env_file_that_minicomb_reads_gets_into_no_item(monkeypatch, capsys):
+    monkeypatch.setenv("SAIL_API_KEY", "")  # So that reading the file changes nothing for other tests.
+    pipe = pipeline("""
+@step(writes="input/")
+async def pipe(ws):
+    return await ws.files()
+""")
+    write_files(Path("conf"), {"minicomb.toml": SETTINGS, "keys": "SAIL_API_KEY=sail-0123456789"})
+    Path("conf/.env").symlink_to("keys")
+    write_files(Path(), {"app/.env": "COLOUR=red"})
+    settings = ("--settings", "conf/minicomb.toml")
+
+    assert minicomb("run", pipe, ".", *settings) == 0
+    [item] = last_run().state().items.values()
+    assert "input/conf/minicomb.toml" in item.ended["value"]
+    assert [name for name in item.ended["value"] if name.endswith((".env", "/keys"))] == ["input/app/.env"]
+    assert not [name for name, text in read_files(last_run().path).items() if "sail-0123456789" in text]
+
+    assert minicomb("run", pipe, "conf/keys", *settings, "--dry") == 2
+    assert "conf/keys has your keys, so it cannot be an input" in capsys.readouterr().err

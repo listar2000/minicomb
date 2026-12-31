@@ -39,7 +39,7 @@ from minicomb.cli.output import (
     print_note,
     width_here,
 )
-from minicomb.cli.providers import add_provider, describe_providers, load_keys
+from minicomb.cli.providers import add_provider, describe_providers, key_files, load_keys
 from minicomb.cli.text import REPOSITORY, path_here
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.export import export
@@ -55,6 +55,7 @@ from minicomb.engine.runner import (
     check_run,
     items_to_resume,
     load_pipeline,
+    private_files,
     resume,
     run_pipeline,
     secrets_of,
@@ -65,9 +66,20 @@ from minicomb.engine.step import needs_of
 from minicomb.errors import MinicombError, SettingsError, told_by
 from minicomb.settings import load_settings
 
+
+def _folder_of_records(text: str) -> Path:
+    if not text or text.startswith("-"):  # Click took the next option for it, as after an empty variable of the shell.
+        raise SettingsError("--records has no folder after it; one whose name begins with a dash is ./-folder")
+    return Path(text)
+
+
 _NAME = click.argument("name", required=False)
 _RECORDS = click.option(
-    "--records", metavar="FOLDER", type=Path, default=RECORDS, help="The folder that has all records, if not records/."
+    "--records",
+    metavar="FOLDER",
+    type=_folder_of_records,
+    default=str(RECORDS),
+    help="The folder that has all records, if not records/.",
 )
 _GRAPH = click.option(
     "--graph", is_flag=True, help="Draw the stages of the pipeline, how its items stand in each and how they moved."
@@ -176,8 +188,9 @@ def _run(
         items = read_entries(prompts, paths, next(map(Path, inputs), None), needs_of(how.pipeline))
     except SettingsError as error:
         raise SettingsError(secrets.clean(str(error))) from None
+    keys = key_files(_settings_of(command).parent)
     if dry:
-        _until_stopped(check_run(how.pipeline, items, records, how.settings))
+        _until_stopped(check_run(how.pipeline, items, records, how.settings, key_files=keys))
         # Beside the input file, so that that can be saved.
         print_all(*describe_plan(how.pipeline.name, len(items), how.settings), Text(), stderr=True)
         for doubt in _doubts(how):
@@ -188,12 +201,14 @@ def _run(
             )
         print_json(secrets.clean(input_file(items)))
         return 0
-    check_names(items, records, secrets)  # Before the notes, which ask services.
+    check_names(items, private_files(records, keys), secrets)  # Before the notes, which ask services.
     for doubt in _doubts(how):
         print_note(doubt)
     _tell_of_trying([how])
     made: list[Path] = []
-    run = functools.partial(run_pipeline, how.pipeline, items, records, how.settings, command=how.command)
+    run = functools.partial(
+        run_pipeline, how.pipeline, items, records, how.settings, key_files=keys, command=how.command
+    )
     return _work(functools.partial(run, on_run=made.append), lambda: Record(made[0]))
 
 
@@ -338,9 +353,14 @@ def _work(
 ) -> int:
     """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that. From its first
     event on, `find_record` gives what it works in."""
+    here = os.getcwd()
     try:
         with display(earlier, name=lambda: find_record().path.name, item=item) as show:
-            state = _follow(run, show)
+            try:
+                state = _follow(run, show)
+            finally:
+                # A step may have changed it, and what is printed from now on has paths that begin here. No item runs.
+                os.chdir(here)  # noqa: TID251
     except _Stopped:
         _finish(find_record(), item)
         return 1
@@ -606,8 +626,8 @@ def _export(name: str | None, to: Path, version: str | None, records: Path) -> i
         print_all(f"{what} in {path_here(done.folders[item])}/")
     else:
         count = len(done.folders)
-        what = f"{count} outputs are" if count > 1 else "1 output is"
-        print_all(f"{what} in {path_here(to)}/, each in a folder of its own.")
+        what, are = ("outputs", "are") if count > 1 else ("output", "is")
+        print_all(f"{count} {what} of {record.path.name} {are} in {path_here(to)}/, each in a folder of its own.")
     for status, count in done.without.items():
         print_all(f"{count} {status} {'items have' if count > 1 else 'item has'} none.")
     for sandbox in done.left:

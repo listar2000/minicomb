@@ -17,7 +17,7 @@ Starts a run, and shows its [name](#names) as soon as it is there. `PIPELINE` is
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.
 
-**The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. If a folder has your records in it, as with `minicomb run pipeline.py:check .`, the copy is without `records/runs/`. The folder of your records itself can't be an input. In the copy and in prompts, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
+**The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. If a folder has your records in it, as with `minicomb run pipeline.py:check .`, the copy is without `records/runs/`. The folder of your records itself can't be an input. The copy is also without the [`.env` files](settings.md#what-overrides-what) that minicomb itself reads, beside your settings and in `~/.minicomb/`. Any other `.env` in the folder is copied. In the copy and in prompts, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
 
 **Ctrl-C is safe.** It stops the sandboxes and keeps the record, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
 
@@ -66,10 +66,10 @@ A prompt that begins like an option, such as `--dry`, goes into an input file to
 Each run and each item gets a name of three words, such as `brave-silver-otter`, drawn at random. A name means one thing in a folder of records, so a command needs nothing else to find a run or an item.
 
 - **The beginning is enough** if only one name has it: `minicomb show happy-winter`. If several do, the command names them and does nothing. In a script, write the whole name, because a later run may get one that begins in the same way.
-- **Without a name,** `resume`, `watch`, `show` and `export` take the run that was started last.
+- **Without a name,** `resume`, `watch`, `show` and `export` take the run that was started last, and name it.
 - **The records are in `records/`** in the folder where you are. `--records FOLDER` names another one, for each command.
 
-`minicomb show` lists the names of the items. To see what an item started from, look at its `input` in [`item.json`](record.md#record).
+`minicomb show` lists the names of the items, and `minicomb show --json` also those that a page with more than 20 of them only counts. To see what an item started from, look at its `input` in [`item.json`](record.md#record).
 
 ## `minicomb resume [NAME]`
 
@@ -104,7 +104,7 @@ Copies the [output](glossary.md#output) of an item to a folder of its own in `FO
 
 ```text
 $ minicomb export --to guides
-5 outputs are in guides/, each in a folder of its own.
+5 outputs of brave-silver-otter are in guides/, each in a folder of its own.
 1 rejected item has none.
 
 $ ls guides
