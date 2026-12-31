@@ -78,9 +78,11 @@ def live_page(state: RunState, name: str, now: float, width: int, height: int) -
         running.sort(key=lambda item: item.last_at or now if item.retrying or quiet_s(item, now) else math.inf)
     page, for_id = above, max(width // 4, 10)
     if running:
-        for for_place in (width, max(width // 8, 8)):  # What an item waits for matters more than a long step.
+        narrow = max(width // 8, 8)
+        # What an item waits for matters more than a long step, and more than its input.
+        for for_place, for_input in ((width, width), (narrow, narrow), (narrow, 0)):
             rows = in_columns(
-                *(_running(item, now, for_id, for_place) for item in running[: max(room, 0)]),
+                *(_running(item, now, for_id, for_place, for_input) for item in running[: max(room, 0)]),
                 names=["  running", "input", "step", "agent", "attempt", "time", ""],
                 right=(4, 5),
                 width=width * 10,  # Each stays on its line, which is cut below.
@@ -109,17 +111,17 @@ def _beginning(item: ItemState, width: int, mark: tuple[str, str] | None = None)
 
 
 def _input(item: ItemState, width: int = _INPUT) -> Text:
-    return cut(clean(item.input), min(width, _INPUT)) if item.input else Text()
+    return cut(clean(item.input), min(width, _INPUT)) if item.input and width else Text()
 
 
-def _running(item: ItemState, now: float, for_id: int, for_place: int) -> list[Text | str]:
+def _running(item: ItemState, now: float, for_id: int, for_place: int, for_input: int) -> list[Text | str]:
     mark = _RETRY if item.retrying else _QUIET if quiet_s(item, now) else (_SPINNER[int(now * 10) % 10], "cyan")
     step, agent = place_of(item)
     attempt = f"{item.attempt}/{item.attempts}" if item.attempt else ""
     note = Text(retry_or_told(item), _RETRY[1] if item.retrying else "dim")
     return [
         _beginning(item, for_id, mark),
-        _input(item, for_place),
+        _input(item, for_input),
         cut(step, for_place),
         cut(agent, for_place),
         attempt,
@@ -169,11 +171,12 @@ def final_page(state: RunState, name: str, now: float, width: int) -> list[Text]
     return [*head(state, name, now, width), *in_columns(*rows, right=(2, 3), width=width)]
 
 
-def all_runs_page(runs: Sequence[tuple[str, float, RunState | None]], now: float, width: int) -> list[Text]:
+def all_runs_page(runs: Sequence[tuple[str, float | None, RunState | None]], now: float, width: int) -> list[Text]:
     """A line for each run, with its name and when it was started. Without a state, another version wrote it."""
     rows, spent = [], costs(state.spent if state else Spent() for _, _, state in runs)
     for (name, started, state), cell in zip(runs, spent, strict=True):
-        row = [whole(clean(name)), time.strftime("%Y-%m-%d %H:%M", time.localtime(started))]
+        when = "unknown" if started is None else time.strftime("%Y-%m-%d %H:%M", time.localtime(started))
+        row = [whole(clean(name)), when]
         if state is None:
             rows.append([*row, "", "", "", Text("from another version", "dim")])
             continue

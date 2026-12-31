@@ -94,7 +94,11 @@ def print_bug(error: Exception) -> None:
 
 
 def _console(*, stderr: bool = False) -> Console:
-    return Console(stderr=stderr, highlight=False, markup=False, emoji=False)
+    # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
+    in_terminal = (sys.stderr if stderr else sys.stdout).isatty()
+    return Console(
+        stderr=stderr, highlight=False, markup=False, emoji=False, force_terminal=None if in_terminal else False
+    )
 
 
 def width_here() -> int:
@@ -168,8 +172,8 @@ def describe_runs(records: Path) -> list[Text]:
     started = when_started(records)
     if not started:
         raise SettingsError(f"there is no run in {records}")
-    runs: list[tuple[str, float, RunState | None]] = []
-    for run in sorted(started, key=lambda run: started[run], reverse=True):
+    runs: list[tuple[str, float | None, RunState | None]] = []
+    for run in sorted(started, key=lambda run: started[run] or 0, reverse=True):
         try:
             state = Record(run).totals()
         except SettingsError:  # Another version wrote it.

@@ -423,7 +423,8 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
         assert advice in capsys.readouterr().err
 
 
-def test_runs_and_items_are_told_apart_by_what_they_started_from(capsys):
+def test_runs_and_items_are_told_apart_by_what_they_started_from(capsys, monkeypatch):
+    monkeypatch.setenv("FORCE_COLOR", "1")  # As many CI systems set it. What goes to a file is plain all the same.
     write("poems", "    if 'fox' in prompt:\n        raise Reject('too sly')\n")
     Path("poems.py").write_text(Path("poems.py").read_text().replace("pipe(ws)", "pipe(ws, prompt)"))
     write_files(Path(), {"sea/tide.txt": "", "one.json": json.dumps({"items": [{"prompt": "A cat", "folder": "sea"}]})})
@@ -450,6 +451,9 @@ def test_runs_and_items_are_told_apart_by_what_they_started_from(capsys):
     old.write_text(json.dumps(json.loads(old.read_text()) | {"format": 1}))
     assert main(["show", "--all"]) == 0, "one run of another version hides no other"
     assert "from another version" in capsys.readouterr().out.strip().splitlines()[-1]
+    (second.path / "input.json").write_text("{}")
+    assert main(["show", "--all"]) == 0, "nor does one that does not say when it was started"
+    assert re.match(rf"{second.path.name} +unknown ", capsys.readouterr().out.strip().splitlines()[-1])
 
 
 def test_a_redo_does_not_undo_what_another_one_did_while_it_checked_the_settings(monkeypatch):

@@ -42,6 +42,8 @@ def plain(lines: list[Text]) -> list[str]:
 @pytest.mark.parametrize("height", [12, 24, 60])
 def test_more_items_than_lines_still_fit_and_the_rest_is_counted(width, height):
     items = [running(f"running-{n}", text="A long line. " * 30, last_at=1 + n % 3 * 499) for n in range(30)]
+    for item in items[::2]:
+        item.input = "A picture book for children, about an otter"
     items += [ItemState(f"failed-{n}", "failed", reason=f"Endpoint {n} stayed down. " * 9) for n in range(30)]
 
     lines = live_page(run_of(*items), "june", 1000, width, height)
@@ -59,6 +61,8 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     items.insert(20, running("retried", last_at=980, retrying="endpoint overloaded", retry=1))
     items.insert(30, running("quiet", text="→ bash: python tool.py --forever", last_at=700))
     items.insert(40, running("quieter", text="→ bash: make world", last_at=400))
+    for item in items:
+        item.input = "A picture book about an otter"
     items.append(running("in-trials", told="2 of 5 trials ended", waits_outside=True, last_at=100))
     items += [ItemState(f"done-{n}", "done") for n in range(50)]
 
@@ -71,6 +75,8 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     assert "busy-0" in shown[first + 3]
     assert "1 retrying   ◷ 2 quiet" in shown[-1]
     assert not any("done-" in line for line in shown), "they are only counted"
+    [narrow] = [line for line in plain(live_page(run_of(*items), "june", 1000, 50, 24)) if "retried" in line]
+    assert "retry 1" in narrow, "the input gives way first"
 
 
 @pytest.mark.parametrize(

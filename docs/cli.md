@@ -96,8 +96,8 @@ Shows the [page of a run](#the-page-of-a-run), the [page of an item](#the-page-o
 
 | Option | What it does |
 | --- | --- |
-| `--follow` | Keeps up with a run from another terminal, as `run` does, until no command works on it any more. With an item, it follows that one and shows what its agent does. Ctrl-C stops only the page. |
-| `--all` | Lists all runs in the folder of records, the last one first: when each was started, its time and cost, and how its items stand. |
+| `--follow` | Keeps up with a run from another terminal, as `run` does, until no command works on it any more. With an item, it follows that one and shows what its agent does. Ctrl-C stops only the page. Does not go with an attempt or `--json`. |
+| `--all` | Lists all runs in the folder of records, the last one first: when each was started, its time and cost, and how its items stand. Goes only with `--records`. |
 | `--graph` | Draws a run [as a graph](#a-run-as-a-graph), also with `--follow`. |
 | `--json` | Prints everything [for a script](#as-json). |
 
@@ -231,6 +231,7 @@ A stage appears when the first item gets there. Stages that run at the same time
 
   reason         writer left problems after attempt 3 of 3
   run            brave-silver-otter
+  input          otter/
   files          records/runs/brave-silver-otter/happy-sea-otter/workspace/
   last attempt   records/runs/brave-silver-otter/happy-sea-otter/last-attempt/
 

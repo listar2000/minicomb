@@ -11,7 +11,7 @@ import pytest
 
 from minicomb import step
 from minicomb.engine import runner
-from minicomb.engine.events import RunState, fold
+from minicomb.engine.events import Event, RunState, fold
 from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_run
 from minicomb.engine.runner import How, resume
 from minicomb.engine.secrets import Secrets
@@ -221,6 +221,9 @@ ITEMS = {"item": {}, "other": {}}
 async def test_after_any_interruption_the_files_of_an_item_say_what_its_events_do(world, break_off, ended):
     before = await world.run(pipeline, ITEMS, command=Command("/somewhere", "guide.py:pipeline"))
     await break_off(world)
+    assert Record(world.out).totals() == Record(world.out).state(), (
+        "the list of runs says what the page of the run does"
+    )
     seen = []
 
     def look(event):
@@ -283,12 +286,35 @@ async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_
     died = reader.look()[-1]
     assert (died.kind, died.data, died.at) == ("item_stopped", {"how": "died"}, latest)
     assert reader.look() == []
+    assert Record(world.out).totals() == Record(world.out).state()
 
     await world.run_one(pipeline)
     assert [event.kind for event in reader.look()][:2] == ["item_queued", "item_started"]
     assert Record(world.out).events().count(died) == 1
     told = json.loads((world.out / "item/item.json").read_text())
     assert told["ran"][0]["to"] == round(died.at, 6)
+
+
+def test_the_totals_of_a_run_have_the_last_that_happened_also_while_they_were_read(tmp_path, monkeypatch):
+    def write(*events):
+        with (tmp_path / "a/events.jsonl").open("a") as file:
+            file.writelines(json.dumps(vars(event)) + "\n" for event in events)
+
+    def read_and_end(self, *arguments, **how):
+        events = read(self, *arguments, **how)
+        if events:
+            write(Event("item_ended", 9, "a", data={"status": "done", "reason": None, "problems": []}))
+        return events
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a/item.json").write_text(json.dumps({"format": FORMAT}))
+    texts = [Event("text", at, "a", "pipe", {"text": "word "}, "1", 1) for at in (3, 4)]
+    write(*queued("a", at=1), Event("item_started", 2, "a"), *texts)
+    record, read = Record(tmp_path), _Place.read
+    assert record.totals() == record.state(), "its process died when it wrote its last word"
+
+    monkeypatch.setattr(_Place, "read", read_and_end)
+    assert record.totals().items["a"].status == "done"
 
 
 def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
