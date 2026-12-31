@@ -91,6 +91,8 @@ def test_proven_groups_all_the_solutions_after_valid(wrong):
 async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files(world):
     task = {"quiz/instruction.md": "Add.", "quiz/solution/solve.sh": "echo 4", "quiz/tests/test.sh": "check 4"}
     files = {**task, "notes.md": "Too hard.", "failures.json": "old"}
+    question = "Did the solver give an answer? If so, where did the calculation go wrong?"
+    causes = {"wrong": "Wrong answer.", "missing": "No answer."}
     answer = {
         "trial-2": {"cause": "wrong", "why": "The solver subtracted."},
         "trial-4": {"cause": "missing", "why": "The solver gave no answer."},
@@ -98,9 +100,14 @@ async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files
 
     def judge(reply):
         if reply.number == 1:
+            assert question in reply.message
+            assert all(meaning in reply.message for meaning in causes.values())
             assert read_files(reply.folder) == task
             assert read_files(reply.reading) == {"trial-2/reward.txt": "0.5", "trial-4/reward.txt": "0.0"}
             reply.write("failures.json", json.dumps({"trial-2": answer["trial-2"]}))
+        elif reply.number == 2:
+            unknown = {**answer["trial-2"], "cause": "work"}
+            reply.write("failures.json", json.dumps({**answer, "trial-2": unknown}))
         else:
             reply.write("failures.json", json.dumps(answer))
 
@@ -110,8 +117,7 @@ async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files
 
     async def use(ws):
         trials = await solve(ws.at("quiz"), Agent("solver"), times=4, allow_fewer=True)
-        causes = {"wrong": "Wrong answer.", "missing": "No answer."}
-        assert await explain(ws, trials, Agent("judge"), task="quiz", causes=causes) == answer
+        assert await explain(ws, trials, Agent("judge"), task="quiz", question=question, causes=causes) == answer
 
     assert (await world.in_step(use, files)).files == files
 
@@ -129,11 +135,12 @@ async def test_explain_skips_the_judge_when_no_valid_trial_failed(world):
     assert not world.replies("judge")
 
 
-async def test_harden_revises_an_easy_task_then_an_unfair_one(world):
+@pytest.mark.parametrize(("task", "instruction"), [("quiz", "quiz/instruction.md"), (".", "instruction.md")])
+async def test_harden_revises_an_easy_task_then_an_unfair_one(world, task, instruction):
     fault = "The tests demand a sum but the instruction asks for a product."
 
     def judge(reply):
-        if reply.read("quiz/instruction.md") == "Multiply.":
+        if reply.read(instruction) == "Multiply.":
             cause, why = "task", fault
         else:
             cause, why = "work", "The solver subtracted."
@@ -146,17 +153,17 @@ async def test_harden_revises_an_easy_task_then_an_unfair_one(world):
     async def revise(ws, reminder, now):
         if now.number == 1:
             assert now.why == {} and "2" in reminder and "3" not in reminder
-            await ws.write("quiz/instruction.md", "Multiply.")
+            await ws.write(instruction, "Multiply.")
         else:
             assert fault in reminder and "trial-2" in reminder
-            await ws.write("quiz/instruction.md", "Add the fractions.")
+            await ws.write(instruction, "Add the fractions.")
 
     async def use(ws):
-        end = await harden(ws, Agent("solver"), revise, judge=Agent("judge"), task="quiz", times=2, rounds=4)
+        end = await harden(ws, Agent("solver"), revise, judge=Agent("judge"), task=task, times=2, rounds=4)
         assert end.number == 3 and end.why["trial-2"]["cause"] == "work"
 
-    item = await world.in_step(use, {"quiz/instruction.md": "Add."})
-    assert item.files == {"quiz/instruction.md": "Add the fractions."}
+    item = await world.in_step(use, {instruction: "Add."})
+    assert item.files == {instruction: "Add the fractions."}
 
 
 async def test_relaxing_the_pass_limit_in_the_last_round_reuses_the_trials(world):

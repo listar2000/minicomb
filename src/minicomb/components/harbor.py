@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
 
 from minicomb import Agent, Check, Reject, Version, Workspace, json_matches
 from minicomb.harbor import Trials, noop_fails, oracle_passes, solution_fails, solve, valid
@@ -63,8 +64,9 @@ async def explain(
 ) -> dict[str, dict[str, str]]:
     """Ask `judge` to explain the failed trials from `solve`. Skip trials that got no reward.
 
-    The judge sees only the task in `task` and the failed trials' folders in `trials.logs`. It works on a fork of
-    `ws`. After `question` it gets the names and meanings in `causes`, the trials and how to answer.
+    The judge sees only the task in `task` and the failed trials' folders in `trials.logs`. Use `task="."` if the
+    workspace is the task. The judge works on a fork of `ws`. After `question` it gets the names and meanings in
+    `causes`, the trials and how to answer.
 
     Return a `cause` and a `why` for each trial by folder name. A `why` can give the solution away. It is for the
     author, never for a solver. With no failures, return `{}` without starting the judge. Raise `Reject` if the
@@ -83,7 +85,8 @@ async def explain(
 
 The task is in `{task}`. Write `failures.json` in this form, with one entry for each trial under `/reading`.
 For `cause`, choose one name from the list above. In `why`, explain in one or two sentences and name the test or
-quote the sentence that decides it.
+quote the sentence that decides it. If anything in the instruction speaks against your verdict, quote it too
+and say why you reached that verdict anyway.
 
 {json.dumps(form)}"""
 
@@ -104,7 +107,7 @@ quote the sentence that decides it.
     await judge.work(
         fork,
         prompt,
-        sees=task,
+        sees=None if PurePosixPath(task) == PurePosixPath(".") else task,
         writes="failures.json",
         reading={name: trials.logs.at(name) for name in failed},
         until=[json_matches("failures.json", schema)],

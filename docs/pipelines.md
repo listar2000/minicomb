@@ -288,7 +288,9 @@ async def revise(ws, reminder, now):
 end = await harden(ws, solver, revise, judge=judge)
 ```
 
-Budget for `times` trials per round, the judge and a revision between rounds. Only the task folder from the chosen round comes back. Notes outside it stay on the fork. `end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds.
+Budget for `times` trials per round, the judge and a revision between rounds. `end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds.
+
+Only the task folder from the chosen round comes back. Notes outside it stay on the fork. For both `explain` and `harden`, use `task="."` if the whole workspace is the task.
 
 | Argument | What you can change |
 | --- | --- |
