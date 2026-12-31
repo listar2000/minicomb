@@ -1,7 +1,7 @@
 schema_version = "1.4"
 
 [task]
-name = "business-apps/{name}"
+name = "business-apps/$name"
 
 [agent]
 timeout_sec = 900

@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, SettingsError, TransientError, harbor, step, verify
+from minicomb.components.harbor import proven
 from minicomb.engine.record import open_record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
@@ -71,6 +72,19 @@ async def test_valid_finds_a_link_that_leads_out_of_the_task(world, tmp_path):
 
     [problem] = item.value
     assert "environment/birds" in problem
+
+
+@pytest.mark.parametrize("wrong", ["typo.sh", ["typo.sh", "wrong/"]])
+def test_proven_groups_all_the_solutions_after_valid(wrong):
+    first, group = proven("task", wrong=wrong)
+    assert (first.name, first.sees) == ("valid", ("task/",))
+    assert isinstance(group, tuple)
+    names = ["typo.sh"] if isinstance(wrong, str) else wrong
+    assert [(check.name, check.sees) for check in group] == [
+        ("oracle_passes", ("task/",)),
+        ("noop_fails", ("task/",)),
+        *(("solution_fails", (name, "task")) for name in names),
+    ]
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):

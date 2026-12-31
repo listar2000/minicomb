@@ -256,3 +256,18 @@ await writer.work(ws, ask, writes="task/", until=checks, reading={"trials": tria
 ```
 
 `summary.md` says how each trial ended. Beside it is all that Harbor wrote, and the files that the solver made if you [ask for them](harbor.md#options).
+
+## Prompts, task files and checks
+
+Import what you need from [`minicomb.components`](../src/minicomb/components/), or copy a function into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
+
+```python
+from minicomb.components import pack, prompts
+from minicomb.components.harbor import proven
+```
+
+- With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. Write `$$` for a dollar sign. Braces in JSON need no change.
+- `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged. Give the task a folder of its own.
+- `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Once `valid` passes, the trials run at the same time. Leave out `wrong` or give several names. Put your own checks beside them, as in `until=[packaged, *proven("task")]`.
+
+Both `prompts` and `pack` refuse missing and unused values. In `task.toml`, put placeholders inside double quotes. Write `"$${API_KEY}"` in the template to leave `"${API_KEY}"` for [Harbor](harbor.md#keys). Passing the key in `fill` would write it into the task.
