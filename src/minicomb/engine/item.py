@@ -27,7 +27,7 @@ from minicomb.engine.kept import Machine, worth
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
-from minicomb.engine.step import Step
+from minicomb.engine.step import Step, needs_of
 from minicomb.engine.trees import committed, kinds_of, new_id
 from minicomb.errors import Reject, told_by
 from minicomb.folders import copy_folder, new_folder, scratch
@@ -228,7 +228,7 @@ class _Item:
                 self._run.publish("calls_gone", self._item.id, commits=gone, count=count)
             self._found[-1] = worth(kept.calls.values())
             await in_thread(self._item.start)
-            entry, needs = self._item.entry, self._pipeline.needs
+            entry, needs = self._item.entry, needs_of(self._pipeline)
             first = await history.begin(entry.path, new_id(), needs.place(entry), may_differ=False)
             files = {file.name: file for file in await history.files(first)}
             begun = committed(first, kinds_of({*files}, {}, files))

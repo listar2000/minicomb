@@ -31,7 +31,7 @@ class Step:
     name: str
     writes: Patterns
     input: str | None
-    """Where the file or folder of an item goes when this step is the pipeline, as `Needs.path` says it."""
+    """Where the file or folder of an item goes when this step is the pipeline. With None, that is `input/`."""
 
     def __init__(self, function: StepFunction, *, writes: Patterns, input: str | None = None) -> None:
         name = getattr(function, "__name__", None)
@@ -90,16 +90,6 @@ class Step:
         finally:
             call.publish("step_ended", outcome=outcome)
 
-    @property
-    def needs(self) -> Needs:
-        """What it needs of each item when it is the pipeline."""
-        arguments = [*inspect.signature(self._function).parameters.values()][1:]
-        defaults = {each.name: each.default for each in arguments}
-        if "prompt" not in defaults:
-            return Needs(self.name, "refused", self.input)
-        is_needed = defaults["prompt"] is inspect.Parameter.empty
-        return Needs(self.name, "needed" if is_needed else "optional", self.input)
-
     def _arguments(self, *args: Any, **kwargs: Any) -> Mapping[str, Any]:
         """Every argument except the workspace, by name, with the defaults."""
         bound = inspect.signature(self._function).bind(*args, **kwargs)
@@ -108,6 +98,16 @@ class Step:
         if bound.signature.parameters[name].kind is inspect.Parameter.VAR_POSITIONAL:
             others.append((name, value[1:]))
         return dict(others)
+
+
+def needs_of(pipeline: Step) -> Needs:
+    """What a pipeline needs of each item."""
+    arguments = [*inspect.signature(pipeline._function).parameters.values()][1:]
+    defaults = {each.name: each.default for each in arguments}
+    if "prompt" not in defaults:
+        return Needs(pipeline.name, "refused", pipeline.input)
+    is_needed = defaults["prompt"] is inspect.Parameter.empty
+    return Needs(pipeline.name, "needed" if is_needed else "optional", pipeline.input)
 
 
 @overload

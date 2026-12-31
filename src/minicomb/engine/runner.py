@@ -35,7 +35,7 @@ from minicomb.engine.record import (
     write_input_file,
 )
 from minicomb.engine.secrets import Secrets
-from minicomb.engine.step import Step
+from minicomb.engine.step import Step, needs_of
 from minicomb.errors import SettingsError, instead, nearest
 from minicomb.folders import files_and_links
 from minicomb.settings import DEFAULT, Settings
@@ -420,7 +420,7 @@ def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> N
 
 
 def _check_input(pipeline: Step, entry: Entry, secrets: Secrets, of: str = "") -> None:
-    if unmet := [*pipeline.needs.unmet(entry)]:
+    if unmet := [*needs_of(pipeline).unmet(entry)]:
         raise SettingsError(of + secrets.clean(unmet[0]))
 
 
@@ -478,7 +478,7 @@ def _check_arguments(pipeline: Step, given: Mapping[str, Any]) -> None:
             told = f'[pipeline]: {pipeline.name} takes no "{unknown[0]}"; {instead(unknown[0], names)}'
             raise SettingsError(f"{told} (another pipeline can have its own file: --settings FILE)")
     try:
-        signature.bind(None, **given, **({} if pipeline.needs.prompt == "refused" else {"prompt": ""}))
+        signature.bind(None, **given, **({} if needs_of(pipeline).prompt == "refused" else {"prompt": ""}))
     except TypeError as error:
         raise SettingsError(f"[pipeline] does not fit {pipeline.name}: {error}") from error
 

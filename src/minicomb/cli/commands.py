@@ -59,6 +59,7 @@ from minicomb.engine.runner import (
 )
 from minicomb.engine.secrets import SECRET
 from minicomb.engine.stages import Stages
+from minicomb.engine.step import needs_of
 from minicomb.errors import MinicombError, SettingsError, told_by
 from minicomb.settings import load_settings
 
@@ -169,7 +170,7 @@ def _run(
     how = _load(command, at_once)
     secrets = secrets_of([Plugins(how.settings)])
     try:
-        items = read_entries(prompts, paths, next(map(Path, inputs), None), how.pipeline.needs)
+        items = read_entries(prompts, paths, next(map(Path, inputs), None), needs_of(how.pipeline))
     except SettingsError as error:
         raise SettingsError(secrets.clean(str(error))) from None
     if dry:
