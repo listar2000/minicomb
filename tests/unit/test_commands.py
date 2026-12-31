@@ -15,7 +15,7 @@ import pytest
 
 import minicomb.harbor
 import minicomb.protocols
-from minicomb.cli import main
+from minicomb.cli import commands, main
 from minicomb.cli.output import print_all
 from minicomb.cli.text import in_shell_lines
 from minicomb.engine.record import open_record
@@ -401,6 +401,24 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
         assert advice in capsys.readouterr().err
 
 
+def test_a_redo_does_not_undo_what_another_one_did_while_it_checked_the_settings(monkeypatch):
+    doubts, redo = commands._doubts, ["resume", "june", "--redo", "pipe"]
+
+    def meanwhile(*arguments):
+        monkeypatch.setattr(commands, "_doubts", doubts)
+        assert main([*redo, "--set", "pipeline.tone=new"]) == 0
+        return []
+
+    write("overlap", "    with open('log', 'a') as log:\n        print(tone, file=log)\n")
+    Path("overlap.py").write_text(Path("overlap.py").read_text().replace("(ws)", "(ws, tone='old')"))
+    assert main(["run", "overlap.py:pipe", "--out", "june"]) == 0
+    monkeypatch.setattr(commands, "_doubts", meanwhile)
+    assert main(redo) == 2
+    assert Path("log").read_text().split() == ["old", "new"]
+    assert main(redo) == 0
+    assert Path("log").read_text().split() == ["old", "new", "new"], "the setting is still there"
+
+
 def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_lists_them(capsys):
     main(["api"])
     index = capsys.readouterr().out
@@ -443,7 +461,9 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
     for name, told, by in (("items/item/item.json", of_later, "7.8.9"), ("run.json", of_v0_1_1, "0.1.1")):
         Path("june", name).write_text(json.dumps(told))
         before = {file: file.read_bytes() for file in Path("june").rglob("*") if file.is_file()}
-        for command in (["show", "june"], ["watch", "june"], ["resume", "june"], ["resume", "june", "--redo", "pipe"]):
+        fetch = ["fetch", "june", "item", "3f2a91c", "--to", "before"]
+        redo = ["resume", "june", "--redo", "pipe"]
+        for command in (["show", "june"], ["watch", "june"], fetch, ["resume", "june"], redo):
             assert main(command) == 2
             shown = capsys.readouterr()
             assert shown.out == ""

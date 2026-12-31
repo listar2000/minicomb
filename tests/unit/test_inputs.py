@@ -276,4 +276,4 @@ async def test_an_item_goes_on_only_with_a_pipeline_that_takes_its_input(world):
 
     hows = dict.fromkeys(open_record(world.out).ids(), How(draw_folder, world.settings))
     with pytest.raises(SettingsError, match=r"CSVQ-3: draw_folder needs a folder, for \[secret\]/"):
-        await resume(world.out, hows)
+        await resume(world.out, hows, "CSVQ-3")

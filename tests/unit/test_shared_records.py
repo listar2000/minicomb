@@ -5,12 +5,13 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
 from minicomb import step
 from minicomb.engine import runner
-from minicomb.engine.events import RunState
+from minicomb.engine.events import RunState, fold
 from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_items, open_record
 from minicomb.engine.runner import How, resume
 from minicomb.engine.secrets import Secrets
@@ -102,6 +103,78 @@ async def test_what_another_command_did_since_the_plan_was_made_is_not_paid_agai
     with pytest.raises(SettingsError, match="b: in use by another command"):
         await redo("b")
     assert ran == (["a", "b", "a", "b"] if in_line else ["a", "b", "b"])
+
+
+@pytest.mark.parametrize("since", ["it was done", "it was running"])
+async def test_what_another_command_did_since_someone_looked_is_neither_paid_again_nor_undone(world, since):
+    ran = []
+
+    @step
+    async def pipeline(ws, tone="old"):
+        ran.append(tone)
+
+    def redo(tone, **options):
+        how = How(pipeline, replace(world.settings, pipeline={"tone": tone}))
+        return resume(world.out, {"item": how}, redo=["pipeline"], **options)
+
+    await world.run_one(pipeline)
+    seen = []
+
+    def look(event):
+        if event.kind == "step_started":
+            seen.append(open_record(world.out).state())
+
+    if since == "it was done":
+        seen.append(open_record(world.out).state())
+    await redo("new", on_event=look)
+    with pytest.raises(SettingsError, match="in use by another command"):
+        await redo("old", seen=seen[0])
+    assert ran == ["old", "new"]
+    assert json.loads((world.out / "items/item/item.json").read_text())["settings"]["pipeline"] == {"tone": "new"}
+
+
+async def test_an_item_that_someone_keeps_locked_does_not_hold_up_the_others(world, monkeypatch):
+    other = RecordWriter(world.out, Secrets([]), RunState())
+    monkeypatch.setattr(runner, "_BUSY_LIMIT_S", 0.2)
+
+    def take(event):
+        if event.kind == "items_chosen":
+            assert other.item("a").take()
+
+    world.limits["at_once"] = 1
+    await world.run(pipeline, {"a": {}, "b": {}}, on_event=take)
+    assert {id: item.status for id, item in world.state.items.items()} == {"a": "waiting", "b": "done"}
+    assert world.state.plan.in_use == [], "nobody else runs it, so this command has not done all"
+
+
+def test_only_what_a_killed_command_left_is_removed(tmp_path):
+    names = [f".running-{'a' * 32}", f".running-{'b' * 32}", ".running-my-job"]
+    for name, text in zip(names, ["", "mine", "mine"], strict=True):
+        (tmp_path / name).write_text(text)
+    going = RecordWriter(tmp_path, Secrets([]), RunState())
+    going.begin()
+    assert Record(tmp_path).commands(tidy=True) == {going.id}
+    assert {path.name for path in tmp_path.iterdir()} == {*names[1:], f".running-{going.id}"}
+
+
+async def test_an_item_goes_on_when_a_new_command_takes_it_during_a_look(world, monkeypatch):
+    await world.run_one(pipeline)
+    reader, other = open_record(world.out).follow("item"), RecordWriter(world.out, Secrets([]), RunState())
+    look = _Place.read
+
+    def take_first(*arguments, **named):
+        other.begin()
+        add_event(world.out, "item_queued", **queued("item", pipeline="pipeline", by=other.id)[0].data)
+        named["end"] = (world.out / "items/item/events.jsonl").stat().st_size
+        return look(*arguments, **named)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Place, "read", take_first)
+        state = fold(reader.look())
+    assert reader.goes_on(state)
+    other.close()
+    reader.look()
+    assert not reader.goes_on(state)
 
 
 async def killed_before_its_end(world):
@@ -253,7 +326,8 @@ async def test_an_item_that_another_command_finished_while_its_run_starts_is_not
     assert (ran, world.state.items.keys()) == (["b", "a"], {"a"})
 
 
-async def test_a_redo_that_is_killed_while_it_deletes_the_old_output_keeps_what_was_asked_for(world, monkeypatch):
+@pytest.mark.parametrize("queued", [True, False])
+async def test_a_redo_that_is_killed_before_it_starts_keeps_what_was_asked_for(world, monkeypatch, queued):
     @step
     async def pipeline(ws): ...
 
@@ -263,6 +337,9 @@ async def test_a_redo_that_is_killed_while_it_deletes_the_old_output_keeps_what_
     await world.run(pipeline, {"a": {}}, command=Command("/somewhere", "guide.py:pipeline"))
     how = How(pipeline, world.settings, Command("/somewhere", "guide.py:pipeline", changes=("pipeline.amount=1",)))
     with monkeypatch.context() as patch, pytest.raises(asyncio.CancelledError):
-        patch.setattr("minicomb.engine.record.shutil.rmtree", killed)
+        if queued:
+            patch.setattr("minicomb.engine.record.shutil.rmtree", killed)
+        else:
+            patch.setattr(ItemWriter, "clear", killed)
         await resume(world.out, {"a": how}, redo=["pipeline"])
     assert "pipeline.amount=1" in (world.out / "items/a/item.json").read_text()

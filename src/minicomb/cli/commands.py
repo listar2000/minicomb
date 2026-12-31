@@ -241,7 +241,7 @@ def _resume(
         hows |= dict.fromkeys(ids, how)
         for doubt in _doubts(how, {id: state.items[id] for id in ids}):
             print_note(doubt)
-    run = functools.partial(resume, record, hows, item, rejected=rejected, redo=redo)
+    run = functools.partial(resume, record, hows, item, rejected=rejected, redo=redo, seen=state)
     return _work(run, Record(record.absolute()), item, events)
 
 
@@ -313,25 +313,27 @@ def _work(
     run: Callable[..., Awaitable[RunState]], record: Record, item: str | None = None, earlier: Sequence[Event] = ()
 ) -> int:
     """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that."""
-    history = Parts(item, earlier) if item else None
-
-    def tell(event: Event) -> None:
-        if history:
-            history.apply(event)
-        show(event)
-
     try:
         with display(earlier, name=path_here(record.path), item=item) as show:
-            state = _follow(run, tell)
+            state = _follow(run, show)
     except _Stopped:
         _finish(record, item)
         return 1
     # Not from the record, where other commands may have run some of its items again.
-    if history:
-        print_all(*describe_item(record, state, history))
+    if item:
+        events, taken = _until_taken(record.events(item), state.items[item].queued_by)
+        print_all(*describe_item(record, state, Parts(item, events), taken=taken))
     else:
         print_all(*describe_run(record, "ended", state))
     return _exit_code(state)
+
+
+def _until_taken(events: Sequence[Event], by: str) -> tuple[Sequence[Event], bool]:
+    """The events of an item until another command took it after the one that is called `by`, and whether one did."""
+    queued = [n for n, event in enumerate(events) if event.kind == "item_queued"]
+    mine = next(n for n in queued if events[n].data["by"] == by)
+    end = next((n for n in queued if n > mine), None)
+    return events[:end], end is not None
 
 
 def _id(typed: str) -> str:

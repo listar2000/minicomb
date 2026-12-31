@@ -180,10 +180,11 @@ def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
     )
 
 
-def describe_item(record: Record, state: RunState, history: Parts) -> list[Text]:
-    """How an item went: what it returned, where its files are, and what happened in each step."""
+def describe_item(record: Record, state: RunState, history: Parts, *, taken: bool = False) -> list[Text]:
+    """How an item went: what it returned, where its files are, and what happened in each step. If another command has
+    `taken` it since then, its folders are not named, because they have what that one made."""
     id, parts = history.id, history.parts
-    item, folders = state.items[id], record.folders(id)
+    item, folders = state.items[id], {} if taken else record.folders(id)
     facts: list[tuple[str, str | Text]] = [("run", whole(path_here(record.path)))]
     if (value := item.ended.get("value")) is not None:
         pairs = value.items() if isinstance(value, dict) else ()
@@ -192,6 +193,8 @@ def describe_item(record: Record, state: RunState, history: Parts) -> list[Text]
     for name, place in (("output", OUTPUT), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT)):
         if place in folders:
             facts.append((name, whole(f"{path_here(folders[place])}/")))
+    if taken:
+        facts.append(("files", "another command has taken the item since then"))
     for step, names in history.put_back.items():
         facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
 

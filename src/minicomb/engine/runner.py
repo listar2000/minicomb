@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import sys
+import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -154,6 +155,9 @@ _ALIKE = 3
 """After so many items in a row that failed for the same reason, no more start. A service may answer nobody any more, or
 the pipeline has a bug, and each further item would cost time and money only to fail in the same way."""
 
+_BUSY_LIMIT_S = 30
+"""How long to wait for an item that another program only looks at."""
+
 
 async def run_pipeline(
     pipeline: Step,
@@ -199,6 +203,7 @@ async def resume(
     on_event: Callable[[Event], None] | None = None,
     rejected: bool = False,
     redo: Collection[str] = (),
+    seen: RunState | None = None,
 ) -> RunState:
     """Go on with the items of the record in `out`, or with one `item`. See docs/record.md for what is reused.
 
@@ -208,14 +213,17 @@ async def resume(
     a row fail in the same way, no more items start.
 
     Several of these can work in one record at the same time. Each leaves alone what another one is working on, and what
-    another one has chosen since then. The state that this returns is without those items.
+    another one has chosen since then, or since the record was as `seen`, if `hows` were made from that. The state that
+    this returns is without those items.
 
     Raise `SettingsError` before anything starts when `redo` names something unknown, when other commands have all the
     items that are left, when the items have different keys, and as `run_pipeline` for the settings and for what the
     pipeline needs. On cancellation, save the history of each item, stop every sandbox, and tell each service to stop.
     """
     state, plan = await in_thread(_plan, out, item, rejected, redo)
-    plan = replace(plan, items=[id for id in plan.items if id in hows])
+    done_since = [id for id in plan.items if seen and _progress(state, id) != _progress(seen, id)]
+    items = [id for id in plan.items if id in hows and id not in done_since]
+    plan = replace(plan, items=items, in_use=[*plan.in_use, *done_since])
     different = _different(hows[id] for id in plan.items)
     plugins = [_plugins_for(how.pipeline, how.settings) for how in different]
     whose = [[id for id in plan.items if hows[id] is how] for how in different]
@@ -278,32 +286,33 @@ async def _go_on(
     return state
 
 
+def _progress(state: RunState, id: str) -> tuple[object, ...]:
+    """Something that changes when another command queues, starts or ends an item."""
+    item = state.items[id]
+    return item.queued_by, len(item.ran(0)), item.status
+
+
 async def _queue(run: Run, ways: Mapping[str, _Way], plan: Plan, rejected: bool, redo: Collection[str]) -> Plan:
     """Write into each item that this command is going to run it, and clear it for that. Return what is left of the
     plan, because others may have taken some of the items since it was made. An item with a machine to stop stays
     locked from here on, or another command could take it for that, and then nobody would run it."""
     record = run.record
-
-    def known(id: str) -> tuple[str, int]:
-        """Who queued an item last, and how often it has started. Another command that ran it has changed one."""
-        item = record.state.items[id]
-        return item.queued_by, len(item.ran(0))
-
-    before = {id: known(id) for id in plan.items}
+    before = {id: _progress(record.state, id) for id in plan.items}
     await in_thread(record.mend)
     queued = Plan(in_use=[*plan.in_use])
     for id in plan.items:
         item = record.item(id)
-        if not await in_thread(item.take) or known(id) != before[id]:
+        if not await in_thread(item.take) or _progress(record.state, id) != before[id]:
             queued.in_use.append(id)
             item.close()
             continue
         if not queued.items:
             await in_thread(record.begin)
         pipeline = ways[id].pipeline.name
+        # Before the event, so that a kill in between loses no `--set`. After one that comes later, `take` clears it.
+        await in_thread(item.ask, ways[id].asked)
         run.publish("item_queued", id, by=record.id, pipeline=pipeline, rejected=rejected, redo=[*redo])
-        # After the event. A run that is killed in between only does it again.
-        await in_thread(item.clear, ways[id].asked)
+        await in_thread(item.clear)
         queued.items.append(id)
         if not item.kept.machines:
             item.close()
@@ -330,25 +339,36 @@ async def _run_items(run: Run, ways: Mapping[str, _Way]) -> None:
         finally:
             item.close()
 
-    async def take(id: str) -> bool:
-        """Take a queued item, unless another command has queued it since."""
+    async def take(id: str) -> bool | None:
+        """Take a queued item, unless another command has queued it since, or keeps it busy for too long."""
+        until = time.monotonic() + _BUSY_LIMIT_S
         while not await in_thread(record.item(id).take):
             newest = await in_thread(Record(record.path).state, id)
             if newest.items[id].queued_by != record.id:
                 return False
+            if time.monotonic() > until:
+                return None
             await asyncio.sleep(0.05)  # Another command only looks whether there is something to repair.
         return state.items[id].queued_by == record.id
 
     async def run_one(id: str) -> None:
         try:
+            taken = id in stopping or await take(id)
+            if taken is None:
+                return
+            if not taken:
+                return run.publish("item_left", id=id)
+            if state.no_more:  # Since it got its place.
+                return
             await run_item(ways[id].run, id, ways[id].pipeline)
             item = state.items[id]
             # Without its numbers, such as the time until a service answers again.
             last.append(re.sub(r"\d+", "", item.reason or "") if item.status == "failed" else "")
-            if waiting and last.count(last[-1]) == _ALIKE and last[-1] and not state.no_more:
+            alike = last.count(last[-1]) == _ALIKE and last[-1] and not state.no_more
+            if alike and any(each in state.items and state.items[each].status == "waiting" for each in ways):
                 run.publish("no_more_items", error=item.reason)
         finally:
-            if state.items[id].status == "running":
+            if id in state.items and state.items[id].status == "running":
                 run.publish("item_stopped", id, how="stopped")
             record.item(id).close()
             places.release()
@@ -367,12 +387,7 @@ async def _run_items(run: Run, ways: Mapping[str, _Way]) -> None:
                 if state.no_more:
                     break
                 waiting.remove(id)
-                if id in stopping or await take(id):
-                    tasks.append(group.create_task(run_one(id)))
-                else:
-                    record.item(id).close()
-                    places.release()
-                    run.publish("item_left", id=id)
+                tasks.append(group.create_task(run_one(id)))
             if tasks:
                 await asyncio.wait(tasks)
         except asyncio.CancelledError:
@@ -422,6 +437,8 @@ def _check_same_keys(out: Path, items: Iterable[tuple[Plugins, list[str]]]) -> N
 def _check_input(pipeline: Step, entry: Entry, secrets: Secrets, of: str = "") -> None:
     if unmet := [*needs_of(pipeline).unmet(entry)]:
         raise SettingsError(of + secrets.clean(unmet[0]))
+    if entry.path and secrets.are_in_name(pipeline.input or ""):
+        raise SettingsError(secrets.clean(f"{of}the name in `input=` of {pipeline.name} holds a key"))
 
 
 def _ids_for(items: Iterable[Entry]) -> Iterator[str]:
