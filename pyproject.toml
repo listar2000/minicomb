@@ -40,12 +40,15 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ANN001", "ANN002", "ANN003", "ASYNC", "TID251"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ANN001", "ANN002", "ANN003", "ASYNC", "TID251", "TID252"]
 ignore = ["ASYNC240"]  # It refuses every use of the disk, also a quick one. A reviewer has to notice the slow ones.
 
 [tool.ruff.lint.per-file-ignores]
 "examples/**" = ["ANN"]
 "tests/**" = ["ANN", "ASYNC", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "os.chdir".msg = "The current folder belongs to the whole process, so this moves every other item. Pass a path."

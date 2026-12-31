@@ -1,5 +1,6 @@
 """What the core suite leaves out about checks and trials for Harbor tasks."""
 
+import json
 import os
 import shutil
 from collections.abc import Callable
@@ -8,12 +9,12 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, SettingsError, TransientError, harbor, step, verify
-from minicomb.components.harbor import proven
+from minicomb.components.harbor import explain, proven
 from minicomb.engine.record import open_record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
 from tests.support.fakes import FakeTrialRunner
-from tests.support.world import World, write_files
+from tests.support.world import World, read_files, write_files
 
 TASK = {
     "task.toml": 'schema_version = "1.4"\n',
@@ -85,6 +86,47 @@ def test_proven_groups_all_the_solutions_after_valid(wrong):
         ("noop_fails", ("task/",)),
         *(("solution_fails", (name, "task")) for name in names),
     ]
+
+
+async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files(world):
+    task = {"quiz/instruction.md": "Add.", "quiz/solution/solve.sh": "echo 4", "quiz/tests/test.sh": "check 4"}
+    files = {**task, "notes.md": "Too hard.", "failures.json": "old"}
+    answer = {
+        "trial-2": {"cause": "wrong", "why": "The solver subtracted."},
+        "trial-4": {"cause": "missing", "why": "The solver gave no answer."},
+    }
+
+    def judge(reply):
+        if reply.number == 1:
+            assert read_files(reply.folder) == task
+            assert read_files(reply.reading) == {"trial-2/reward.txt": "0.5", "trial-4/reward.txt": "0.0"}
+            reply.write("failures.json", json.dumps({"trial-2": answer["trial-2"]}))
+        else:
+            reply.write("failures.json", json.dumps(answer))
+
+    world.agent("judge", judge)
+    world.agent("solver")
+    world.trials([1.0, 0.5, None, 0.0])
+
+    async def use(ws):
+        trials = await solve(ws.at("quiz"), Agent("solver"), times=4, allow_fewer=True)
+        causes = {"wrong": "Wrong answer.", "missing": "No answer."}
+        assert await explain(ws, trials, Agent("judge"), task="quiz", causes=causes) == answer
+
+    assert (await world.in_step(use, files)).files == files
+
+
+async def test_explain_skips_the_judge_when_no_valid_trial_failed(world):
+    world.agent("judge", lambda reply: reply.write("failures.json", "{}"))
+    world.agent("solver")
+    world.trials([None, 1.0])
+
+    async def use(ws):
+        trials = await solve(ws.at("task"), Agent("solver"), times=2, allow_fewer=True)
+        assert await explain(ws, trials, Agent("judge")) == {}
+
+    await world.in_step(use, {"task/instruction.md": "Add."})
+    assert not world.replies("judge")
 
 
 async def test_a_wrong_solution_in_a_folder_gets_no_files_of_the_real_one(world):
