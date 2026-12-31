@@ -40,7 +40,7 @@ minicomb export --to tasks
 
 In `tasks/cli53/export/` and `tasks/ssmsh/export/`, `record.json` says how the item ended. If it made a task, it is in `task/` beside it.
 
-A run with v0.3.0 in Docker took 34 minutes and cost $6.77. The pipeline accepted the `ssmsh` task with 61 tests. We used Claude Opus 5.5 through Vercel AI Gateway for all three roles.
+With v0.3.0 in Docker, `ssmsh` alone took 34 minutes and cost $6.77. The pipeline accepted the task with 61 tests. We used Claude Opus 5.5 through Vercel AI Gateway for all three roles.
 
 An earlier run at Sail took 22 minutes and cost $3. The preparer and the curator used GPT-6.2 Sol, and the judge used Claude Opus 5.5 through a gateway. The curator needed two attempts.
 
