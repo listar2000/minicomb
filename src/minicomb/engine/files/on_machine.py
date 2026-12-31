@@ -332,7 +332,8 @@ def _make_view(view: str, spec: Mapping[str, Any]) -> None:
     os.mkdir(f"{new}/docker")
     _new_network(view)
     ended = {"left": None, "put_back": [], "beside": [], "answers": {}}  # As `_sort` says it of each reply.
-    _store(f"{new}/view.json", {**spec, **ended, "is_laid_out": False, "shows": None, "over": 0, "memo": None})
+    begun = {"is_laid_out": False, "shows": None, "over": 0, "memo": None, "companies": {}}
+    _store(f"{new}/view.json", {**spec, **ended, **begun})
     os.rename(new, f"{VIEWS}/{view}")
 
 
@@ -526,9 +527,27 @@ def _relayed(view: str, env: Mapping[str, str], mark: str | None) -> Iterator[Ma
     [inner] = re.findall(r" eth0 +inet (10\.77\.\S+)", shown)
     outer, client = map(str, ipaddress.ip_interface(inner).network.hosts())
     # The ID of a view is the same in all replies of a session, also on the next machine.
-    relay = Relay(outer, client, url=env["MODEL_URL"], key=env["MODEL_KEY"], session=view, mark=mark)
+    relay = Relay(
+        outer,
+        client,
+        url=env["MODEL_URL"],
+        key=env["MODEL_KEY"],
+        session=view,
+        mark=mark,
+        service_name=env["MODEL_PROVIDER"],
+        company=env["MODEL_COMPANY"],
+        companies=_load(f"{VIEWS}/{view}/view.json")["companies"],
+        on_company=lambda model, company: _keep_company(view, model, company),
+    )
     yield {**env, "MODEL_URL": relay.url, "MODEL_KEY": NO_KEY}
     relay.finish()
+
+
+def _keep_company(view: str, model: str, company: str) -> None:
+    """Remember for all replies of the session, also on the next machine, who runs `model` for it."""
+    with _locked(view):
+        if now := _load(f"{VIEWS}/{view}/view.json"):
+            _store(f"{VIEWS}/{view}/view.json", {**now, "companies": {**now["companies"], model: company}})
 
 
 def stop(view: str, box: int) -> dict[str, Any]:

@@ -46,6 +46,10 @@ async def _check_tables(plugins: Plugins) -> None:
         for name, table in tables.items():
             if table.model and (provider := settings.provider(table.provider)).only_decides:
                 raise SettingsError(f"{kind}.{name}: {provider.use} has only decision models, for a [decider.{name}]")
+    for kind, tables in (("agent", settings.agents), ("llm", settings.llms), ("decider", settings.deciders)):
+        for name, table in tables.items():
+            if table.company and table.model:
+                _check_company(f"{kind}.{name}", kind, settings.provider(table.provider))
     for agent in settings.agents.values():
         if agent.model:
             await _check_agent(agent, plugins)
@@ -57,6 +61,14 @@ async def _check_tables(plugins: Plugins) -> None:
                     f"decider.{decider.name}: {provider.use} has no decision models; docs/write/deciders.md says which "
                     "providers have them"
                 )
+
+
+def _check_company(table: str, kind: str, provider: ProviderSettings) -> None:
+    """Raise `SettingsError` when nothing would come of the `company` in this table."""
+    if kind == "decider":
+        raise SettingsError(f"{table}.company: only agents and LLMs can have one; leave it out")
+    if not provider.has_companies and not _is_own(provider.use):
+        raise SettingsError(f"{table}.company: {provider.use} has no choice of companies; leave it out")
 
 
 async def _check_models(plugins: Plugins) -> None:
@@ -138,9 +150,10 @@ async def _check_agent(agent: AgentSettings, plugins: Plugins) -> None:
         return await check_agent(agent, provider, plugins)
     if agent.service not in services:
         raise SettingsError(f"agent.{agent.name}: this pipeline has no service {agent.service!r}")
-    if agent.env or agent.pass_env or agent.privileged:
+    if agent.env or agent.pass_env or agent.privileged or agent.company:
         raise SettingsError(
-            f"agent.{agent.name}: it cannot have `env`, `pass_env` or `privileged`, because {agent.service} runs it"
+            f"agent.{agent.name}: it cannot have `env`, `pass_env`, `privileged` or `company`, because "
+            f"{agent.service} runs it"
         )
     try:
         await plugins.get("service", agent.service).check_agent(agent, provider)

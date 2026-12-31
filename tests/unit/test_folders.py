@@ -18,7 +18,7 @@ SHARED = "archive|errors|folders|patterns|protocols|providers|settings|shell|wai
 EVENTS = r"record\.(events|parts|shortfall|stages)"
 NEEDED = r"protocols\.Usage|providers\.ProviderSettings|settings\.AgentSettings"
 """What a service that runs agents needs beside the public names. So `harbor.py` uses nothing that others can't."""
-PLUGINS = r"(archive|errors|protocols|shell|waiting)\b|(providers|settings)\.\w*Settings$"
+PLUGINS = r"(archive|errors|protocols|providers|shell|waiting)\b|settings\.\w*Settings$"
 PAGES = ("display", "run_page", "graph_page", "item_page")
 MAY_IMPORT = {
     **{f"{name}.py": rf"({SHARED})\b" for name in SHARED.split("|")},

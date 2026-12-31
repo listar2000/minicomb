@@ -1,0 +1,1 @@
+**A session never changes the company that runs its model.** Vercel AI Gateway and OpenRouter went to another one after an error or a pause, where nothing of the session was in the cache. Now all requests of an agent or an LLM go to the [company that gave the first answer](/docs/setup/providers/README.md#one-company-for-each-session), and an item fails if that one stays down.

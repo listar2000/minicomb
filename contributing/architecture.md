@@ -43,7 +43,7 @@ Ten files are shared by everything else: `archive.py`, `errors.py`, `folders.py`
 | `engine/record/` | What a run writes down, and what can be read from it. | `engine/files/`, `engine/secrets.py` and the shared files |
 | `engine/files/` | The files of an item and their history, and what runs on the item's machine. | `engine/secrets.py` and the shared files |
 | `engine/secrets.py` | Keys, and keeping them out of what is written down. | The shared files |
-| `plugins/` | The built-in plug-ins. | `protocols`, `errors`, `archive`, `shell`, `waiting` and settings types. `trials/harbor.py` also `Trial` from `minicomb.harbor` |
+| `plugins/` | The built-in plug-ins. | `protocols`, `providers`, `errors`, `archive`, `shell`, `waiting` and settings types. `trials/harbor.py` also `Trial` from `minicomb.harbor` |
 
 A unit test checks these imports, so that you can understand a folder without reading the ones that use it. Only `harbor.py` imports from `plugins/`. For all else, `settings.py` makes a plug-in from its name.
 

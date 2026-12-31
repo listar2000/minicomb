@@ -18,6 +18,8 @@ from uuid import uuid4
 PORT = 8765
 INPUT_TOKENS, OUTPUT_TOKENS, COST_USD = 1000, 100, 0.25
 """What each answer says it spent. The second request costs twice as much as the first, and so on."""
+COMPANY = "North"
+"""Which company each answer says it is from, in the way of OpenRouter."""
 
 type Answer = dict[str, Any]
 
@@ -90,7 +92,7 @@ def _chat_completion(id: str, answer: Answer, request: Mapping[str, Any], cost_u
         message, reason = {"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls"
     usage = {"prompt_tokens": INPUT_TOKENS, "completion_tokens": OUTPUT_TOKENS, "cost": cost_usd}
     choice = {"index": 0, "delta": message, "finish_reason": reason}
-    chunks = [{"id": id, "choices": [choice]}, {"id": id, "choices": [], "usage": usage}]
+    chunks = [{"id": id, "choices": [choice]}, {"id": id, "choices": [], "usage": usage, "provider": COMPANY}]
     return "".join(f"data: {line}\n\n" for line in [*map(json.dumps, chunks), "[DONE]"])
 
 
@@ -105,6 +107,7 @@ def _message(id: str, answer: Answer, request: Mapping[str, Any], cost_usd: floa
         delta = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
         reason = "tool_use"
     start = {"id": id, "type": "message", "role": "assistant", "model": request["model"], "content": []}
+    start["provider"] = COMPANY
     usage = {"input_tokens": INPUT_TOKENS, "output_tokens": OUTPUT_TOKENS, "cost": cost_usd}
     events = [
         {"type": "message_start", "message": start | {"usage": usage | {"output_tokens": 0}}},

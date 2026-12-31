@@ -108,6 +108,9 @@ class AgentSettings:
     """The ID that its provider uses."""
     provider: str = ""
     """The alias that the settings have in front of the model."""
+    company: str = ""
+    """The only one that may run the model, if the provider has several. Without it, that is whoever gives the first
+    answer of a session, for the whole session."""
     reply_timeout_s: float = field(default=3600, metadata={"above": 0})
     """A longer reply is stopped, and the checks run on the files as they are then."""
     options: Mapping[str, Any] = field(default_factory=dict)
@@ -130,6 +133,8 @@ class LLMSettings:
     name: str = DEFAULT
     model: str = ""
     provider: str = ""
+    company: str = ""
+    """As for an agent."""
     options: Mapping[str, Any] = field(default_factory=dict)
 
 

@@ -525,6 +525,8 @@ class _OpenLLM:
     def __init__(self, name: str) -> None:
         self.name = name
         self._id = uuid4().hex
+        self._company = ""
+        """Who gave the first answer. Only this company has the session in its cache."""
         self._messages: tuple[Message, ...] = ()
 
     async def send(self, message: str, schema: Mapping[str, Any] | None = None) -> _Reply:
@@ -536,9 +538,17 @@ class _OpenLLM:
         with _shown(mine, message if self._messages else "") as shown, shown.counting():
             # Not through `retrying`: this endpoint retries by itself.
             ended = await plugin("provider", mine.provider).complete(
-                CompletionRequest(mine.model, messages, schema=asked, options=mine.options, session=self._id),
+                CompletionRequest(
+                    mine.model,
+                    messages,
+                    schema=asked,
+                    options=mine.options,
+                    session=self._id,
+                    company=mine.company or self._company,
+                ),
                 on_text=lambda text: shown.add(ReplyEvent("text", text)),
             )
+            self._company = ended.company
             shown.add(ReplyEvent("usage", usage=ended.usage))
             shown.unfinished = "The reply reached the output limit, so it was cut off." if ended.cut else ""
         exchange = _exchange(message, ended.text)

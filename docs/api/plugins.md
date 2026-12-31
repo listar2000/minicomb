@@ -112,7 +112,12 @@ Delete a save. It is fine if it is gone. Newer saves stay whole.
 ```python
 from minicomb.protocols import Completion
 
-Completion(text: str, usage: Usage = Usage(), cut: bool = False)
+Completion(
+    text: str,
+    usage: Usage = Usage(),
+    cut: bool = False,
+    company: str = "",
+)
 ```
 
 What an endpoint answers.
@@ -120,6 +125,7 @@ What an endpoint answers.
 - `completion.text: str`
 - `completion.usage: Usage`
 - `completion.cut: bool`: Whether the model stopped only because it reached its output limit.
+- `completion.company: str`: Who answered, if the service has several companies behind the model.
 
 ## class CompletionRequest
 
@@ -132,6 +138,7 @@ CompletionRequest(
     schema: Mapping[str, Any] | None = None,
     options: Mapping[str, Any] = {},
     session: str = "",
+    company: str = "",
 )
 ```
 
@@ -141,7 +148,8 @@ What an endpoint is asked: the messages of a session, of which the last one want
 - `CompletionRequest.messages: tuple[Message, ...]`
 - `CompletionRequest.schema: Mapping[str, Any] | None`: A JSON Schema the reply should match, always of an object. The endpoint asks for it; minicomb checks the reply itself.
 - `CompletionRequest.options: Mapping[str, Any]`: Extra request fields from the settings, such as `temperature` or `reasoning`.
-- `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service that has several companies behind it can then keep the session on the one whose cache has it.
+- `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service can then send them all to the same cache.
+- `CompletionRequest.company: str`: The only one that may answer, if the service has several companies behind the model. It is the one that the settings name, or the one that gave the first answer of the session.
 
 ## class DecisionEndpoint
 
@@ -243,7 +251,7 @@ from minicomb.protocols import Harness
 
 A program that lets a model work inside a sandbox, such as Claude Code.
 
-A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider, adds the key, and notes what the answer cost.
+A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself writes the requests to the model, and sends them to `MODEL_URL`. From there, minicomb passes each one on to the provider, adds the key and the company of the session, and notes what the answer cost.
 
 All sessions of a run use the same object, so it must not remember anything about one of them.
 

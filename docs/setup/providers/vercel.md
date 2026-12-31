@@ -15,7 +15,7 @@ A model's ID has the company in front. [Vercel's list](https://vercel.com/ai-gat
 
 It works with every built-in [harness](../harnesses/README.md).
 
-Several companies may run the same model. The gateway chooses one for each session, which then [stays with it](README.md#one-company-for-each-session).
+Several companies may run the same model. The gateway chooses one for each session, unless you [name it](README.md#one-company-for-each-session).
 
 ## A cache for Claude models
 

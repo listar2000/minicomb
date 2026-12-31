@@ -1,8 +1,10 @@
 """The way from an agent to its model: a relay on the item's machine, outside of the box in which the agent works.
 
 It passes on each request to the address in the settings, and puts in the key and the session's ID. From the answers it
-notes what they say about tokens and costs. So a program needs no code for any of this, and never has the key. The
-relay is a part of the process that runs the program (`on_machine.run`), and ends with it.
+notes what they say about tokens and costs. If the service has several companies behind a model, the one that gives the
+session's first answer gives all of them, because by itself, a service takes another after an error or a pause. So a
+program needs no code for any of this, and never has the key. The relay is a part of the process that runs the program
+(`on_machine.run`), and ends with it.
 """
 
 from __future__ import annotations
@@ -10,15 +12,17 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from http.client import HTTPConnection, HTTPException, HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingTCPServer
-from threading import Thread
+from threading import Lock, Thread
 from typing import Any
 from urllib.parse import urlsplit
 
 from minicomb.engine.secrets import Secrets
+from minicomb.providers import SAY_COMPANY, ask_only, company_in, has_companies
 
 LAST_NOTES_S = 5
 """How long the relay waits for the end of answers when the program has ended."""
@@ -37,9 +41,28 @@ class Relay(ThreadingTCPServer):
     daemon_threads = True
     request_queue_size = 128  # The usual 5 are too few for an agent with many subagents, and the rest gets lost.
 
-    def __init__(self, address: str, client: str, *, url: str, key: str, session: str, mark: str) -> None:
+    def __init__(
+        self,
+        address: str,
+        client: str,
+        *,
+        url: str,
+        key: str,
+        session: str,
+        mark: str,
+        service_name: str = "",
+        company: str = "",
+        companies: Mapping[str, str] | None = None,
+        on_company: Callable[[str, str], None] = lambda model, company: None,
+    ) -> None:
+        """`service_name` is as in `ProviderSettings.service`. `company` is that of the settings, for all models.
+        `companies` are those that the session has already, by model, and `on_company` hears of another."""
         super().__init__((address, 0), _Request)
         self.client, self.key, self.session, self.mark = client, key, session, mark
+        self.service_name, self.company, self.companies = service_name, company, {**(companies or {})}
+        self.on_company = on_company
+        self.choosing: dict[str, Lock] = {}
+        """By model. As long as nobody knows the company, only one request goes on, or two could get two."""
         self.service = urlsplit(url)
         self.secrets = Secrets([key])
         self.waiting: set[_Request] = set()
@@ -78,18 +101,48 @@ class _Request(BaseHTTPRequestHandler):
         self.usage: dict[str, Any] = {}
         self.gateway: dict[str, Any] = {}
         self.is_answer = urlsplit(self.path).path.endswith(_ANSWERS)
+        self.model = ""
+        """The one whose company this request finds out, if it does."""
         self.server.waiting.add(self)
         try:
-            self._answer(body)
+            self._answer(self._held(body) if self.is_answer and has_companies(self.server.service_name) else body)
         finally:
             self.note()
+            self._chosen("")
 
     do_GET = do_POST = pass_on
+
+    def _held(self, body: bytes) -> bytes:
+        """The request, so that only the company of the session answers it. If there is none yet, wait until no other
+        request finds it out."""
+        relay = self.server
+        request = json.loads(body)
+        model = str(request.get("model"))
+        if not relay.company and model not in relay.companies:
+            choosing = relay.choosing.setdefault(model, Lock())
+            choosing.acquire()
+            if model not in relay.companies:
+                self.model = model
+                return body
+            choosing.release()
+        ask_only(relay.company or relay.companies[model], request, relay.service_name)
+        return json.dumps(request).encode()
+
+    def _chosen(self, company: str) -> None:
+        """Let the other requests go on, all to `company` if this one found it."""
+        if model := self.model:
+            self.model = ""
+            if company:
+                self.server.companies[model] = company
+                self.server.on_company(model, company)
+            self.server.choosing[model].release()
 
     def _answer(self, body: bytes) -> None:
         relay = self.server
         headers = {name: value for name, value in self.headers.items() if name.lower() not in _OWN}
         headers["x-session-id"] = relay.session
+        if relay.service_name == "openrouter" and "/responses" in self.path:
+            headers |= SAY_COMPANY
         if relay.key:
             headers["Authorization"] = f"Bearer {relay.key}"
         service_name = relay.service.netloc
@@ -126,13 +179,15 @@ class _Request(BaseHTTPRequestHandler):
             self.wfile.write(b"%x\r\n%b\r\n" % (len(told), told))
 
     def _read(self, part: bytes) -> None:
-        """Take in what a line of a stream, or a whole answer, says about its cost. Some of it may come at the start,
-        and at the end only the rest."""
-        if b'"usage"' not in part and b'"provider_metadata"' not in part:
+        """Take in what a line of a stream, or a whole answer, says about its cost and its company. Some of it may come
+        at the start, and at the end only the rest."""
+        if not any(name in part for name in (b'"usage"', b'"provider_metadata"', b'"provider"')):
             return
         with suppress(ValueError, TypeError, AttributeError):  # A service may write anything there.
-            said = json.loads(part.removeprefix(b"data:"))
-            said = said.get("response") or said.get("message") or said
+            line = json.loads(part.removeprefix(b"data:"))
+            said = line.get("response") or line.get("message") or line
+            if self.is_answer and (company := company_in(said) or company_in(line)):
+                self._chosen(company)
             usage = said.get("usage") or (said.get("choices") or [{}])[0].get("usage") or {}  # Moonshot has it there.
             self.usage.update({name: it for name, it in usage.items() if it or name not in self.usage})
             gateway = (said.get("provider_metadata") or {}).get("gateway") or {}

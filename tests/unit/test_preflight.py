@@ -73,6 +73,7 @@ def project(tmp_path, monkeypatch) -> None:
         (HERE + '[decider.triage]\nmodel = "proxy:some/model"', "provider.proxy: the connection to .*:9/v1 failed"),
         ('[decider.triage]\nmodel = "bedrock:some/model"', "decider.triage: bedrock has no decision models"),
         ('[llm.judge]\nmodel = "typesafe:jev-latest"', "llm.judge: typesafe has only decision models"),
+        (FAR + WRITER + 'company = "north"', "agent.writer.company: proxy has no choice of companies"),
     ],
 )
 async def test_what_cannot_work_with_the_other_settings_is_refused(text, problem):
@@ -97,7 +98,7 @@ async def test_what_cannot_work_with_the_other_settings_is_refused(text, problem
         ),
         (
             FAR + WRITER + 'service = "harbor"\nharness = "codex"\nenv = { A = "b" }',
-            "it cannot have `env`, `pass_env` or `privileged`",
+            "it cannot have `env`, `pass_env`, `privileged` or `company`",
         ),
         ("[service.harbor.options]\nn_attempt = 2", "Harbor does not accept these options: n_attempt"),
     ],

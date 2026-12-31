@@ -29,6 +29,7 @@ from minicomb.protocols import (
     YesNo,
     usage_in,
 )
+from minicomb.providers import ask_only, company_in
 from minicomb.settings import DeciderSettings, LLMSettings
 
 CHECK_S = 10
@@ -47,8 +48,9 @@ class OpenAIEndpoint:
     thinks count as something, so an answer also has an hour in all.
     """
 
-    def __init__(self, url: str, key: str | None = None, decisions_url: str = "") -> None:
-        """`decisions_url` is where its decision models are, with the whole path."""
+    def __init__(self, url: str, key: str | None = None, decisions_url: str = "", service: str = "") -> None:
+        """`decisions_url` is where its decision models are, with the whole path. `service` is one that has several
+        companies behind a model, as `ProviderSettings.service` names it."""
         try:
             address = httpx.URL(url)
         except httpx.InvalidURL:
@@ -61,6 +63,7 @@ class OpenAIEndpoint:
         self.url = url.rstrip("/")
         self.key = key
         self._decisions_url = decisions_url
+        self._service = service
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         # Making this takes long enough to hold up the event loop, so the requests share it.
         self._tls = httpx.create_ssl_context()
@@ -121,10 +124,13 @@ class OpenAIEndpoint:
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         client = httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=httpx.Timeout(STALL_S, connect=30))
+        body = _body(request)
+        if self._service and request.company:
+            ask_only(request.company, body, self._service)
         sending = client.stream(
             "POST",
             f"{self.url}/chat/completions",
-            json=_body(request),
+            json=body,
             headers={"x-session-id": request.session} if request.session else {},
         )
         try:
@@ -228,6 +234,7 @@ class _Answer:
     text: str = ""
     usage: Usage = field(default_factory=Usage)
     finish: str | None = None
+    company: str = ""
     halves: codecs.IncrementalDecoder = field(
         default_factory=lambda: codecs.getincrementaldecoder("utf-16-le")("replace")
     )
@@ -237,6 +244,7 @@ class _Answer:
         """Take in one chunk, and return the text in it."""
         if chunk.get("usage"):
             self.usage = usage_in(chunk)
+        self.company = company_in(chunk) or self.company
         text = ""
         for choice in chunk.get("choices") or ():
             self.finish = choice.get("finish_reason") or self.finish
@@ -250,7 +258,7 @@ class _Answer:
             raise TransientError("the answer ended before it was complete")
         if self.finish == "content_filter":
             raise MinicombError("the service's content filter stopped the answer")
-        return Completion(self.text, self.usage, cut=self.finish == "length")
+        return Completion(self.text, self.usage, cut=self.finish == "length", company=self.company)
 
 
 def _models_in(response: httpx.Response) -> list[str]:

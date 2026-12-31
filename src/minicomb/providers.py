@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from ipaddress import ip_address
 from pathlib import Path
@@ -30,6 +31,8 @@ class _Service:
     is_relayed: bool = True
     """Whether an agent reaches it through the relay. The programs find Amazon Bedrock and sign in there by themselves,
     and its answers are not text."""
+    company_rules: tuple[str, ...] = ()
+    """Where in a request it finds rules about the companies behind a model, if there are several."""
 
 
 _SERVICES = {
@@ -37,11 +40,13 @@ _SERVICES = {
         "https://ai-gateway.vercel.sh/v1",
         "AI_GATEWAY_API_KEY",
         decisions_url="https://ai-gateway.vercel.sh/typesafe/v1/systemone",
+        company_rules=("providerOptions", "gateway"),
     ),
     "openrouter": _Service(
         "https://openrouter.ai/api/v1",
         "OPENROUTER_API_KEY",
         decisions_url="https://openrouter.ai/api/v1/systemone",
+        company_rules=("provider",),
     ),
     "bedrock": _Service(
         "https://bedrock-runtime.{region}.amazonaws.com/openai/v1",
@@ -57,7 +62,8 @@ _SERVICES = {
     ),
 }
 """To add one, a line here is enough. If the program of a harness knows the service too, its `run` can say so. If
-several companies run its models, look whether a session stays with one of them, as contributing/testing.md says."""
+several companies run its models, `company_rules` keeps a session with one, and contributing/testing.md says how to try
+that."""
 
 BUILT_IN = tuple(_SERVICES)
 """The aliases that every machine has."""
@@ -98,6 +104,11 @@ class ProviderSettings:
         return self.use not in _SERVICES or _SERVICES[self.use].is_relayed
 
     @property
+    def has_companies(self) -> bool:
+        """Whether it has several companies behind a model, and a request can say which one may answer."""
+        return has_companies(self.service)
+
+    @property
     def only_decides(self) -> bool:
         """Whether it has only decision models, so that no agent or LLM can use it."""
         return self.use in _SERVICES and not _SERVICES[self.use].has_others
@@ -134,6 +145,34 @@ class ProviderSettings:
         region = self.region or service.region
         url = service.url.format(region=region)
         return replace(self, use=use, url=url, region=region, key_env=self.key_env or service.key_env)
+
+
+def has_companies(service: str) -> bool:
+    return service in _SERVICES and bool(_SERVICES[service].company_rules)
+
+
+def ask_only(company: str, request: dict[str, Any], service: str) -> None:
+    """Change the body of a `request` to `service` so that only this company may answer it. Its other rules stay."""
+    for name in _SERVICES[service].company_rules:
+        request[name] = {**(request.get(name) or {})}
+        request = request[name]
+    request["only"] = [company]
+
+
+SAY_COMPANY = {"X-OpenRouter-Metadata": "enabled"}
+"""Without this header, OpenRouter does not say in the Responses API who answered."""
+
+
+def company_in(said: Mapping[str, Any]) -> str:
+    """Which company gave an answer, if this part of the answer says so: a line of a stream, or all of it."""
+    choice = (said.get("choices") or [{}])[0]
+    with suppress(LookupError, TypeError):
+        told = choice.get("delta") or choice.get("message") or said
+        return told["provider_metadata"]["gateway"]["routing"]["finalProvider"]
+    with suppress(LookupError, TypeError):
+        return next(it["provider"] for it in said["openrouter_metadata"]["endpoints"]["available"] if it["selected"])
+    company = said.get("provider")
+    return company if isinstance(company, str) else ""
 
 
 def is_alias(name: str) -> bool:

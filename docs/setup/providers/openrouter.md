@@ -17,7 +17,7 @@ It works with every built-in [harness](../harnesses/README.md). For Claude Code,
 
 ## Who runs the model
 
-Several companies may run the same model, and OpenRouter chooses one for each request. For an LLM, `options` can have [its rules for that](https://openrouter.ai/docs/guides/routing/provider-selection):
+Several companies may run the same model, and OpenRouter chooses one for each session, unless you [name it](README.md#one-company-for-each-session). For an LLM, `options` can have [more rules for that](https://openrouter.ai/docs/guides/routing/provider-selection):
 
 ```toml
 [llm.judge]
@@ -26,9 +26,6 @@ options = { provider = { require_parameters = true } }
 ```
 
 This one refuses a request that nobody can answer in full. Without it, OpenRouter leaves out what a model does not know, such as the JSON schema that the judge of a [rubric](../../write/pipelines.md#rubrics) needs. For agents, set such rules in your account at OpenRouter.
-
-A session [stays with one company](README.md#one-company-for-each-session), unless your rules have an `order`.
-
 ### A cache for Claude models
 
 An LLM with a Claude model reads [nothing from a cache](README.md#one-company-for-each-session) unless its `options` have `cache_control = { type = "ephemeral" }`, as [OpenRouter's documentation](https://openrouter.ai/docs/guides/best-practices/prompt-caching) says. It pays off from the second message of a session on, because the first one costs more.

@@ -203,7 +203,7 @@ async def test_a_solver_with_what_only_an_agent_can_have_is_an_error_before_the_
 
     world.agent("solver", **setting)
 
-    with pytest.raises(SettingsError, match=r"agent\.solver: it cannot have `env`, `pass_env` or `privileged`"):
+    with pytest.raises(SettingsError, match=r"agent\.solver: it cannot have `env`, `pass_env`, `privileged` or"):
         await world.run_one(pipeline)
 
 

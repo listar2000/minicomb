@@ -1,5 +1,8 @@
 """A service that passes each request on to a real one, and notes who answered it and what came from a cache.
 
+It keeps the name of the session to itself. So the real service would soon take another company, and a session stays
+with one only if each request asks for that.
+
 It stands in front of a service that has several companies behind each model. The program of a harness does not show
 which one answered, or what it sent. `python3 relay.py <folder> <url>` writes a line for each request to
 `answers.jsonl` in that folder, and no key. It needs only Python's own library.
@@ -23,7 +26,7 @@ class _Relay(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
         service = urlsplit(self.url)
-        passed_on = {name: value for name, value in self.headers.items() if name.lower() not in _OF_THE_CONNECTION}
+        passed_on = {name: value for name, value in self.headers.items() if name.lower() not in _KEPT}
         connection = HTTPSConnection(service.netloc, timeout=300)
         connection.request("POST", service.path + self.path.removeprefix("/v1"), body, passed_on)
         answer = connection.getresponse()
@@ -37,14 +40,14 @@ class _Relay(BaseHTTPRequestHandler):
             self.wfile.flush()
         connection.close()
         with (self.folder / "answers.jsonl").open("a") as file:
-            session = self.headers.get("x-session-id") or self.headers.get("x-claude-code-session-id")
+            session = self.headers.get("x-session-id")
             print(json.dumps({"session": session, **_told(said.decode())}), file=file)
 
     def log_message(self, *_: object) -> None:
         pass
 
 
-_OF_THE_CONNECTION = ("host", "connection", "accept-encoding", "content-length")
+_KEPT = ("host", "connection", "accept-encoding", "content-length", "x-session-id", "x-claude-code-session-id")
 
 
 def _told(answer: str) -> dict[str, str | int | None]:
