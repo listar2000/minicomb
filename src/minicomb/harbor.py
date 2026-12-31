@@ -41,10 +41,12 @@ class Trial:
 
     @property
     def valid(self) -> bool:
+        """Whether it has a reward. A trial without one says nothing about the task."""
         return self.reward is not None
 
     @property
     def passed(self) -> bool:
+        """Whether it got the full reward, which is at least 1."""
         return self.reward is not None and self.reward >= 1
 
 
@@ -58,10 +60,12 @@ class Trials:
 
     @property
     def valid(self) -> int:
+        """How many trials have a reward."""
         return sum(trial.valid for trial in self.trials)
 
     @property
     def passes(self) -> int:
+        """How many trials got the full reward."""
         return sum(trial.passed for trial in self.trials)
 
     @property
@@ -152,7 +156,15 @@ class Harbor(Service[dict[str, Any]]):
 
 
 solve = Harbor()
-"""Have a solver try a Harbor task: `trials = await solve(ws.at("task"), solver, times=4)`. See `Harbor.run`."""
+"""Have a solver try a Harbor task, and get its `Trials`.
+
+```python
+trials = await solve(ws.at("task"), Agent("solver"), times=4)
+if trials.passes == 4:
+    ask = "Make task/ harder. Start with /reading/trials/summary.md."
+    await author.work(ws, ask, writes="task/", reading={"trials": trials.logs})
+```
+"""
 
 
 def _forget(out: Path, first: int) -> None:

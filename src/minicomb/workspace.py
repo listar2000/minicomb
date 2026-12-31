@@ -180,6 +180,12 @@ class Workspace:
     which stays within one part of the path, or `**`, which crosses parts. `!` before a pattern leaves out what it
     covers. Every other character stands for itself.
 
+    - `"notes/"`: all that is in this folder
+    - `"*.md"`: `a.md`, but not `notes/a.md`
+    - `"**/*.md"`: both
+    - `"*/"`: all that is in any folder, but not the files and links beside the folders
+    - `"app/", "!**/__pycache__/"`: `app/` without what Python leaves there
+
     A name that leaves the workspace, directly or through a link, raises `FileProblem`. Reading and writing follow a
     link that stays in it. A pattern takes a link for what it is, and does not look behind it.
 
@@ -189,7 +195,7 @@ class Workspace:
     the workspace, is on this computer. A content travels only when the other side needs it. The names and hashes of all
     files are always here. With Docker, everything is on this computer.
 
-    Await every call, except `at`, `fork` and `version`.
+    Await every call, except `at`, `fork` and `version`. In a check made with `def`, await none.
     """
 
     def __init__(self, line: Line, folder: str = ".") -> None:
@@ -228,7 +234,12 @@ class Workspace:
 
     @awaited
     async def files(self, *patterns: str) -> list[str]:
-        """The names of the files and links that any pattern covers, or of all, sorted. No content travels."""
+        """The names of the files and links that any pattern covers, or of all, sorted. No content travels.
+
+        ```python
+        pages = await ws.files("**/*.md", "!notes/")
+        ```
+        """
         return [*await self.line.names(self.folder, _several(patterns))]
 
     @awaited
@@ -254,8 +265,16 @@ class Workspace:
         and not at the pipeline's file. Each call reads all of it and keeps the contents on this computer. As with
         `write`, they go to the item's machine with the next agent or command.
 
-        If `to` is None, it is the name that the source has. Raise `FileProblem` when the source is missing. A link is
-        copied as a link.
+        Without `to`, a `Path` gets its last part as its name, and a `str` from `of` keeps its whole name. So
+        `copy(".", of=before)` replaces the whole workspace. A `str` without `of` needs `to`.
+
+        Raise `FileProblem` when the source is missing. A link is copied as a link.
+
+        ```python
+        await ws.copy("draft.md", "final.md")
+        await ws.copy("task", of=before)  # `before` is an earlier `ws.version`.
+        await ws.copy(Path(__file__).parent / "template", "task")
+        ```
         """
         if isinstance(source, Path):
             if of is not None:
@@ -287,8 +306,18 @@ class Workspace:
         It finds the files that `sees` or `writes` covers, or all. Only what `writes` covers comes back into the
         workspace. A nonzero exit is a result and no error, and so is 124 after `timeout_s`.
 
+        It has the programs of the image in the settings, and nothing that an agent installed or started for itself. It
+        has to make a new folder itself.
+
         It runs on the item's machine, and only the contents that are not there yet travel. With Docker, it runs in a
-        new container, which first gets a copy of all files that it finds.
+        new container, which first gets a copy of all files that it finds. When the machine or the connection fails, it
+        runs again from the start, with the files as they were, so what it does outside the sandbox may happen twice.
+
+        ```python
+        ran = await ws.run("mkdir -p data && python3 make_data.py", writes="data/", timeout_s=300)
+        if ran.exit_code:
+            raise Reject(ran.stderr)
+        ```
         """
         return await self.line.run(
             self.folder,
@@ -304,22 +333,46 @@ class Workspace:
         """A folder on this computer with a copy of all files, or of those that any pattern covers, for Python that
         needs one. It is there until the call ends that this is in, and what is changed there reaches nobody. A link
         that leads out of the workspace is left out. Contents that are not on this computer yet come from the item's
-        machine, so fetch only what you need."""
+        machine, so fetch only what you need.
+
+        Never call `os.chdir` to work there, because all items of a run share the current folder.
+
+        ```python
+        folder = await ws.fetch("data/")
+        draw_chart(folder / "data/prices.csv", folder / "chart.svg")
+        await ws.copy(folder / "chart.svg", "images/chart.svg")
+        ```
+        """
         return await self.line.fetch(self.folder, _several(patterns))
 
     def at(self, folder: str) -> Workspace:
         """The workspace that starts at `folder`, which need not be there yet. It shares its files with this one, so
-        nothing is copied."""
+        nothing is copied. For an agent, that folder is all of `/workspace`."""
         return Workspace(self.line, _place(self.folder, folder))
 
     def fork(self) -> Workspace:
         """A workspace of its own that starts with the files as they are now. Changes to either do not reach the other.
-        No content is copied, so it costs almost nothing, also with a large folder."""
+        No content is copied, so it costs almost nothing, also with a large folder.
+
+        ```python
+        part = ws.fork()
+        await writer.work(part, "Translate text.md to French, in fr.md.", writes="fr.md")
+        await ws.copy("fr.md", of=part)
+        ```
+        """
         return Workspace(self.line.fork(), self.folder)
 
     @property
     def version(self) -> Version:
-        """The workspace as it is now. It stays so. No content is copied."""
+        """The workspace as it is now. It stays so. No content is copied.
+
+        ```python
+        before = ws.version
+        await author.work(ws, "Make task/ harder.", writes="task/")
+        if not (await verify(ws, checks)).passed:
+            await ws.copy("task", of=before)
+        ```
+        """
         return Version(self.line.version(), self.folder)
 
 
@@ -333,33 +386,41 @@ class Version:
 
     @awaited
     async def read(self, name: str) -> str:
+        """As `ws.read`."""
         return _text(name, await self.source.read(self.folder, name))
 
     @awaited
     async def read_bytes(self, name: str) -> bytes:
+        """As `ws.read_bytes`."""
         return await self.source.read(self.folder, name)
 
     @awaited
     async def json(self, name: str) -> Any:
+        """As `ws.json`."""
         return _json(name, await self.source.read(self.folder, name))
 
     @awaited
     async def files(self, *patterns: str) -> list[str]:
+        """As `ws.files`."""
         return [*await self.source.names(self.folder, _several(patterns))]
 
     @awaited
     async def exists(self, pattern: str) -> bool:
+        """As `ws.exists`."""
         return bool(await self.source.names(self.folder, checked(pattern)))
 
     @awaited
     async def hashes(self, *patterns: str) -> dict[str, str]:
+        """As `ws.hashes`. If a service made the files, this reads them."""
         return {**await self.source.hashes(self.folder, _several(patterns))}
 
     @awaited
     async def fetch(self, *patterns: str) -> Path:
+        """As `ws.fetch`."""
         return await self.source.fetch(self.folder, _several(patterns))
 
     def at(self, folder: str) -> Version:
+        """This version, seen from a subfolder, as with `ws.at`."""
         return Version(self.source, _place(self.folder, folder))
 
     def fork(self) -> Workspace:

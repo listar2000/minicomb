@@ -80,7 +80,8 @@ def _entry(module: Any, name: str, values: Mapping[str, tuple[str, str]]) -> Ent
         entry = _class(name, thing)
     elif isinstance(thing, Service):
         files, run = _parameters(type(thing).__call__, 1)[0], type(thing).run
-        entry = Entry(name, inspect.getdoc(run) or "", **_calls(name, "await ", [files, *_parameters(run, 2)], run))
+        text = f"{values[name][1]}\n\n{inspect.getdoc(run)}"
+        entry = Entry(name, text, **_calls(name, "await ", [files, *_parameters(run, 2)], run))
     elif isinstance(thing, Check):
         entry = Entry(name, inspect.getdoc(inspect.unwrap(thing)) or "", kind="Check")
     elif callable(thing):

@@ -52,7 +52,7 @@ draw_chart(folder / "data/prices.csv", folder / "chart.svg")
 await ws.copy(folder / "chart.svg", "images/chart.svg")
 ```
 
-A string names something in the workspace or in a version, and a `Path` something on your computer. This is the same for `copy`, `reading`, services and `open_sandbox`. Here, `HERE = Path(__file__).parent` is the folder of your pipeline. Without it, `"template"` would be a name in the workspace:
+For `copy`, a string names something in the workspace or in a version, and a `Path` something on your computer. A `Path` means the same for `reading`, services and `open_sandbox`, which also take a workspace or a version. Here, `HERE = Path(__file__).parent` is the folder of your pipeline. Without it, `"template"` would be a name in the workspace:
 
 | Call | Where the files come from | What moves |
 | --- | --- | --- |

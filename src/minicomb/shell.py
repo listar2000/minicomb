@@ -25,7 +25,7 @@ PACK = f'cd "$1" || exit {NO_FOLDER}; tar -cf - .'
 
 
 class ShellSandbox(ABC):
-    """`exec`, `upload` and `download` of `protocols.Sandbox`, for a class that has `run`."""
+    """`exec`, `upload` and `download` of a `Sandbox`, for a class that has `run`."""
 
     @abstractmethod
     async def run(
@@ -42,7 +42,7 @@ class ShellSandbox(ABC):
         """Run `script` in bash with this argument, and with all of the file `given` as its input. Pass on its output,
         and return its exit code and standard error.
 
-        `exec` in `protocols.Sandbox` says what holds for a time limit, a cancellation and processes in the background.
+        `Sandbox.exec` says what holds for a time limit, a cancellation and processes in the background.
         If the sandbox has ended, raise `SandboxEnded`, also if the platform reports it as an exit of the script.
         """
 
@@ -56,6 +56,7 @@ class ShellSandbox(ABC):
         timeout_s: float | None = None,
         on_output: Callable[[str], None] | None = None,
     ) -> ExecResult:
+        """As `Sandbox.exec`, with `run`."""
         if "\0" in command:
             raise ValueError("A command cannot contain a NUL character.")
         pieces: list[str] = []
@@ -73,6 +74,7 @@ class ShellSandbox(ABC):
         return ExecResult(exit_code, "".join(pieces), stderr.decode(errors="replace"))
 
     async def upload(self, source: Path, target: str) -> None:
+        """As `Sandbox.upload`, with `run` and `tar`."""
         with tempfile.TemporaryFile() as archive:
             await in_thread(pack, source, archive)
             exit_code, stderr = await self.run(UNPACK, archive, lambda _: None, argument=target)
@@ -80,6 +82,7 @@ class ShellSandbox(ABC):
             raise MinicombError(f"Could not upload to {target}: {stderr.decode(errors='replace')}")
 
     async def download(self, source: str, target: Path) -> None:
+        """As `Sandbox.download`, with `run` and `tar`."""
         with tempfile.TemporaryFile() as archive:
             exit_code, stderr = await self.run(PACK, io.BytesIO(), archive.write, argument=source)
             if exit_code == NO_FOLDER:

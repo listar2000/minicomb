@@ -101,7 +101,25 @@ def step(function: StepFunction, /) -> Step: ...
 def step(*, writes: str | Sequence[str] | None = None) -> Callable[[StepFunction], Step]: ...
 def step(function=None, /, *, writes=None):
     """Turn an async function into a `Step`. `writes` are patterns for what the step delivers. Without them, that is
-    everything."""
+    everything, and with `writes=()` nothing, which suits a step that only judges.
+
+    Its first argument is the workspace. It can take more, and return a value. Both have to be made of JSON values,
+    tuples, versions, paths, dataclasses, agents, LLMs, checks or functions, because minicomb compares and saves them.
+    The class of an object that it returns, or a function, has to stand at the top of a module.
+
+    Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was
+    there before, which raises an error.
+
+    Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no
+    `agent.work`, no `verify`, no service and no other step. Otherwise it runs again, and reuses those calls. So put an
+    expensive question or session in a step of its own. docs/record.md has the rules.
+
+    ```python
+    @step(writes="page.md")
+    async def page(ws, language):
+        await writer.work(ws, f"Write page.md in {language}.", until=[has_title])
+    ```
+    """
 
     def make(function: StepFunction, /) -> Step:
         return Step(function, writes=checked(writes))

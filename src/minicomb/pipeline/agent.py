@@ -131,6 +131,7 @@ class Session:
         raise MinicombError(f"{self._partner.name} did not give a reply that matches the schema: {'; '.join(faults)}")
 
     async def close(self) -> None:
+        """End the session before its step does. A reply that has not come yet is given up."""
         await self._end(may_go_on=False)
 
     async def _end(self, may_go_on: bool) -> None:
@@ -194,7 +195,13 @@ class Agent:
         `sees` are patterns for the only files that the agent finds, besides those that it may write and the evidence of
         the checks. `writes` are patterns for what is kept of its work, and each plain name in them has to exist after a
         reply, or that is a problem. Another file that it changes is put back, and one that it adds is not kept. Without
-        `sees`, it finds everything, and without `writes`, everything is kept.
+        `sees`, it finds everything, and without `writes`, everything is kept. With `sees`, it needs `writes` too, and
+        each plain name in `sees` has to exist when it starts.
+
+        `until` is a list of checks and rubrics. They run in order after each reply, and those in a tuple at the same
+        time. The first with a problem ends the list, so put the cheap ones first. `reading` are folders to read beside
+        the workspace, by name: a `Path` on this computer, a version or a workspace. Each has to hold
+        a file. The agent finds it at `/reading/<name>`, and is told so.
 
         When the last attempt still has problems, `ws` stays as it was and the call raises `Reject`, with the
         problems and the last attempt's files. A reply that takes longer than `reply_timeout_s` is stopped, and the
@@ -202,6 +209,17 @@ class Agent:
         they are then. `patience` ends the loop early after that many attempts in a row with the same problems. In a run
         that goes on with a loop, the last attempt before counts, and none before that. With `check_first`, the checks
         run before the first reply, which is skipped if they pass and otherwise carries their problems.
+
+        ```python
+        work = await writer.work(
+            ws,
+            "Write page.md from outline.json.",
+            sees="outline.json",
+            writes="page.md",
+            until=[has_title, (links_work, spelling), quality],
+            reading={"corpus": Path("corpus")},
+        )
+        ```
         """
         for name, number in {"attempts": attempts, "patience": patience}.items():
             if number is not None and number < 1:
@@ -271,7 +289,18 @@ class Agent:
         cancel `say` yourself, or if it raises, the edits of that reply are lost.
 
         `sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With
-        `writes=()`, nothing is kept."""
+        `writes=()`, nothing is kept.
+
+        When a step with a session in it was interrupted, it runs again from its top. docs/record.md says when the agent
+        can go on in its session then. Your code has to send the same messages, so put no time and no random number in
+        them.
+
+        ```python
+        async with writer.session(ws, writes="plan.md") as session:
+            await session.say("Write a plan in plan.md.")
+            risks = await session.say("Which risks does it have?")
+        ```
+        """
         seen, written = _limits(sees, writes)
         note = "" if written is None else _kept(seen, written)
         return Session(_OpenAgent(self.name, ws, seen, written, reading=_versions(reading), note=note))
@@ -285,10 +314,17 @@ class LLM:
 
     @awaited
     async def ask(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
-        """One message and its reply, as `Session.say` gives it."""
+        """One message and its reply, as `session.say` gives it. Each call is a new session.
+
+        ```python
+        answer = await LLM("editor").ask("Name three birds.", schema={"type": "array", "items": {"type": "string"}})
+        ```
+        """
         return await self.session().say(message, schema=schema)
 
     def session(self) -> Session:
+        """Open a session, in which the LLM remembers what was said. It sees no files, so put what it needs in the
+        message."""
         return Session(_OpenLLM(self.name))
 
 

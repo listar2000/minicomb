@@ -40,7 +40,13 @@ async def open_sandbox(
     holds a Dockerfile, and replaces the image. If it does not build, raise `FileProblem` with the end of the log, so
     that a check reports it to the agent. A `build` in the settings that does not build is a `SettingsError`.
 
-    Creating it is retried, and so are its `upload` and `download`. Its `exec` is not.
+    Creating it is retried, and so are its `upload` and `download`. Its `exec` is not: if the connection breaks there, a
+    check runs again, and in a step the item fails.
+
+    ```python
+    async with open_sandbox(build=ws.at("site"), network=False) as sandbox:
+        result = await sandbox.exec("make -C /site", timeout_s=300)
+    ```
     """
     table = settings().sandbox(name)
     folder = None
