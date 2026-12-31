@@ -40,5 +40,5 @@ jobs:
             tail -n 1)
           echo "Latest commit: $HEAD"
           echo "Newest review: ${newest:-none}"
-          [[ "$newest" =~ ^"$HEAD **Review of "([0-9a-f]{7,40})": no blocking findings**" ]]
+          [[ "$newest" =~ ^"$HEAD **Review of "([0-9a-f]{7,40})": no blocking findings**"$'\r'?$ ]]
           [[ "$HEAD" == "${BASH_REMATCH[1]}"* ]]

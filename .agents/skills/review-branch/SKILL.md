@@ -24,16 +24,16 @@ If you may not write to GitHub, hand the review to whoever started you, who post
 
 CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. Do not set the status yourself, do not change the branch, and do not merge.
 
-When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Post a new review for the new SHA.
+When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. If the pull request has another base than last time, read the whole diff against the new one. Post a new review for the new SHA.
 
-When the pull request brings a branch of many reviewed pull requests to `main`, do not review those again. List the commits with `git log --first-parent origin/main..SHA`. Skip a commit only if it is the `merge_commit_sha` of a pull request whose newest review, from the maintainer's account, is of its last commit and found nothing blocking. Skip a merge only if its second parent is on `main`, and look at how a conflict was solved: `git show --remerge-diff`. Review everything else.
+When the pull request brings a branch of many reviewed pull requests to `main`, do not review those again. List the commits with `git log --first-parent origin/main..SHA`. Skip a commit only if it is the `merge_commit_sha` of a pull request whose newest review, from the maintainer's account, is of its last commit and found nothing blocking. Skip a squash only if the merge base recorded in its review is an ancestor of the squash's parent. Skip a merge only if it has exactly two parents and the second is on `main`, and review all that `git show --remerge-diff` shows of it. Review everything else.
 
 ## The review
 
 ```markdown
 **Review of <short SHA>: no blocking findings**
 
-One or two sentences: what the change does, and whether it does it.
+Against `<base branch>`. One or two sentences: what the change does, and whether it does it.
 
 Reviewed by <model>, which did not write this change.
 
@@ -46,4 +46,4 @@ Reviewed by <model>, which did not write this change.
 Checked: the commands you ran and their results. Not checked: what you could not.
 ```
 
-Leave out empty sections.
+Leave out empty sections. For a base other than `main`, write "Against `<base branch>` at merge base `<SHA>`."
