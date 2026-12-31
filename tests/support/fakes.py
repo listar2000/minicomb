@@ -355,10 +355,13 @@ cat; echo ."""
         self._world = current
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        files, model, *folders = [await anext(output) for _ in range(5)]
+        lines = [line async for line in output]
+        if len(lines) < 6:  # Something ended the program.
+            return
+        files, model, *folders = lines[:5]
         box = self._way_to(files)
         memory, workspace, reading = (Path(f"{box}{folder}") for folder in folders)
-        message = "\n".join([line async for line in output]).removesuffix("\n.").removesuffix(".")
+        message = "\n".join(lines[5:]).removesuffix("\n.").removesuffix(".")
         agent = model.split("/")[0]
         try:
             with (memory / FakeHarness.session).open("a+") as replies:

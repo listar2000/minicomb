@@ -421,7 +421,7 @@ class Harness(Protocol):
 
     def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         """Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives,
-        without its end.
+        without its end. When something kills the program, the output ends anywhere, also within a line.
 
         When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.
