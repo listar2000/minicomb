@@ -55,10 +55,4 @@ These keep the parts replaceable. The reviewer checks them.
 
 ## Where new code goes
 
-Ask in this order, and stop at the first yes.
-
-1. Can the pipeline do it in a few lines of Python? Then it belongs in the pipeline. If it seems useful to others, add it to the guide as an example.
-2. Is it about one service? Then it belongs in that plug-in, under `options`.
-3. Do several pipelines need it, and does it make each of them simpler? Then add it to the module whose job it is.
-
-A new module needs a job that no other module has. Say it in its first line.
+What a pipeline can do in a few lines of Python stays in the pipeline. Of the rest, what is about one service goes into its plug-in, under `options`, and what makes several pipelines simpler goes into the module whose job it is.

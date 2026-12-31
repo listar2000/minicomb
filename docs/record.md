@@ -69,6 +69,8 @@ With Modal and Sail, an agent whose session was open [goes on in it](#sessions-t
 
 A service that was cut off starts anew, or [goes on with what it had written](services.md#when-it-is-interrupted) if it can.
 
+A service that was cut off starts anew, or [goes on with what it had written](services.md#when-it-is-interrupted) if it can.
+
 Two options make more again:
 
 - **`--again rejected`** gives rejected items a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
