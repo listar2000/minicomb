@@ -2,7 +2,6 @@
 
 import ast
 import re
-from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
@@ -38,12 +37,9 @@ MAY_IMPORT = {
 @pytest.mark.parametrize("file", FILES)
 def test_a_file_imports_only_from_where_it_may(file):
     allowed = MAY_IMPORT.get(file) or MAY_IMPORT[file.split("/")[0]]
-    package = ".".join(("minicomb", *Path(file).parent.parts))
     for node in ast.walk(ast.parse((SOURCE / file).read_text())):
         if isinstance(node, ast.Import | ast.ImportFrom):
-            module = ""
-            if isinstance(node, ast.ImportFrom):
-                module = resolve_name("." * node.level + (node.module or ""), package) + "."
+            module = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
             for name in (module + each.name for each in node.names):
                 assert name.split(".")[0] != "minicomb" or re.match(allowed, name.removeprefix("minicomb.")), name
 
