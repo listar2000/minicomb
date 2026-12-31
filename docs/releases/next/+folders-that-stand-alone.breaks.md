@@ -1,0 +1,1 @@
+**Each folder that a pattern such as `*/` or `tasks/*/` delivers stands alone.** A link from it to a file or folder outside it becomes a copy, and an item whose links would add a huge number of files to one folder fails. See [what comes to your computer](/docs/under-the-hood.md#what-comes-to-your-computer).
