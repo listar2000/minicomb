@@ -2,7 +2,6 @@
 
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -27,18 +26,14 @@ def test_a_program_in_several_parts_is_refused(example, tmp_path):
 
 
 @pytest.mark.parametrize("reward", [1.0, 0.0])
-async def test_the_probe_keeps_the_trial_logs_and_shows_what_failed(example, world, monkeypatch, reward):
+async def test_the_probe_keeps_the_trial_logs_and_shows_what_failed(example, world, reward):
     reference = sys.modules["reference"]
     log = "Connected" if reward else "Connection refused"
     kept = "preparation-runs/1/probe"
 
     async def use(ws):
-        logs = ws.fork()
-        await logs.write("trial-1/verifier/probe.log", log)
-        trials = Trials((Trial(reward, Path("trial-1")),), logs.version)
-        monkeypatch.setattr(reference, "solve", AsyncMock(return_value=trials))
-
-        problems = await reference._probe(ws, [], kept)
+        trials = Trials((Trial(None, Path("trial-1")), Trial(reward, Path("trial-2"))), ws.version)
+        problems = await reference.keep_probe_logs(ws, trials, kept)
         assert await ws.read(f"{kept}/verifier/probe.log") == log
         if reward:
             assert problems == []
@@ -46,7 +41,7 @@ async def test_the_probe_keeps_the_trial_logs_and_shows_what_failed(example, wor
             [problem] = problems
             assert log in problem
 
-    await world.in_step(use, {"reference/program": "program", "preparation/probe.sh": "exit 0"})
+    await world.in_step(use, {"trial-1/verifier/probe.log": "Interrupted", "trial-2/verifier/probe.log": log})
 
 
 @pytest.mark.parametrize(

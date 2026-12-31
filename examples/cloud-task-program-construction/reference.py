@@ -9,7 +9,7 @@ from pathlib import Path
 import venue
 
 from minicomb import Agent, Rubric, Workspace, check, open_sandbox
-from minicomb.harbor import solve
+from minicomb.harbor import Trials, solve
 
 PROFILE = "native-elf-floci"
 BUILD_LIMIT_S = 3600
@@ -226,6 +226,11 @@ async def _probe(ws: Workspace, engines: list[str], logs: str) -> list[str]:
     await ws.copy("preparation", "probe/environment/recipes")
 
     trials = await solve(ws.at("probe"), None, times=1, replacements=2)
+    return await keep_probe_logs(ws, trials, logs)
+
+
+async def keep_probe_logs(ws: Workspace, trials: Trials, logs: str) -> list[str]:
+    """Only the last trial got a reward. Keep its logs and tell the preparer what failed."""
     folder = await trials.logs.at(trials.trials[-1].folder.name).fetch()
     await ws.copy(folder, logs)
     if trials.passes:
