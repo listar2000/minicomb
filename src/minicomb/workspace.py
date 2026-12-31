@@ -311,9 +311,9 @@ class Workspace:
         It has the programs of the image in the settings, and nothing that an agent installed or started for itself. If
         it writes into a new folder, it has to make that itself.
 
-        It runs on the item's machine, and only the contents that are not there yet travel. With Docker, it runs in a
-        new container, which first gets a copy of all files that it finds. When the machine or the connection fails, it
-        runs again from the start, with the files as they were, so what it does outside the sandbox may happen twice.
+        It runs on the item's machine, and only the contents that are not there yet travel. When the machine or
+        the connection fails, it runs again from the start, with the files as they were, so what it does outside the
+        sandbox may happen twice.
 
         ```python
         ran = await ws.run("mkdir -p data && python3 make_data.py", writes="data/", timeout_s=300)

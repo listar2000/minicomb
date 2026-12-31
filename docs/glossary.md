@@ -2,12 +2,9 @@
 
 The one name we use for each concept, in code, docs, commit messages, pull requests and conversation.
 
-An entry says what a term means and links to where it is explained. If you need a concept that has no entry, add one in the same change.
+An entry says what a term means and links to where it is explained. **Not** names another term that it is easily confused with. If you need a concept that has no entry, add one in the same change.
 
-- **Not** names another term that it is easily confused with.
-- **Proposed** says what the term would mean in a design that is not agreed yet. Until then, what stands above it holds.
-
-The ten words that everyone needs come first: a [run](#run) takes each [input](#input) through a pipeline as an [item](#item), and writes a [record](#record). A pipeline is made of [steps](#step). In a step, an agent has a [session](#session) and makes [attempts](#attempt), each of many [messages](#message), until the [checks](#check) pass. A [save](#save) keeps the files safe meanwhile.
+The words to start with come first: a [run](#run) takes each [input](#input) through a pipeline as an [item](#item), and writes a [record](#record). A pipeline is made of [steps](#step). In a step, an agent has a [session](#session) and makes [attempts](#attempt), each of many [messages](#message), until the [checks](#check) pass. A [save](#save) keeps the files safe meanwhile.
 
 ## Input
 
@@ -15,7 +12,7 @@ What an [item](#item) starts from: a prompt, a file or a folder, or a prompt wit
 
 ## Input file
 
-The JSON file that lists the [inputs](#input) of a [run](#run) ([the input file](run/cli.md#the-input-file)). Prompts and paths that are typed become one too. All its inputs have the same shape, such as a prompt and a folder each.
+The JSON file that lists the [inputs](#input) of a [run](#run) ([the input file](run/cli.md#the-input-file)). Prompts and paths that are typed become one too. All its inputs have the same shape.
 
 ## Item
 
@@ -23,7 +20,7 @@ One [input](#input) on its way through a [pipeline](#pipeline), with a [workspac
 
 ## Run
 
-What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). `minicomb resume` goes on with it, or with one of its items ([resuming](run/record.md#resuming)). Each `minicomb run` is a new run, with a new [record](#record). All that a run has of its own, such as its cost, is added up from its items.
+What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). `minicomb resume` goes on with it, or with one of its items ([resuming](run/record.md#resuming)). Each `minicomb run` is a new run, with a new [record](#record).
 
 ## Record
 
@@ -37,14 +34,7 @@ An async function over a [workspace](#workspace), marked `@step`. Steps call oth
 
 All that an [agent](#agent) or an [LLM](#llm) remembers: its [messages](#message), from the first one on. Two agents never share a session. **Not** called a chat.
 
-- Each call of `agent.work` begins a new session, and all [attempts](#attempt) of that call share it. If the pipeline calls the same agent again, it knows only its new prompt and the files.
-- A [judge](#judge) begins a new session each time it scores, so it does not know what it said about an earlier version.
-- A pipeline that wants to go on in one session opens it with `agent.session`.
-- When a session gets too long for the [model](#model), the [harness](#harness) may sum up its older part.
-- An agent remembers a [reply](#reply) that a failure broke off, as far as it got. The files that it left stay, and it gets the message again.
-- An agent whose session was cut off, for example by a crash or a [pause](#pause), [goes on in it](run/record.md#sessions-that-go-on) if the last [save](#save) has it. Otherwise it goes on with the files, in a new session.
-
-The record keeps those of agents in `sessions/`, if the [harness](#harness) can give them.
+Each call of `agent.work` begins a new one, and so does a [judge](#judge) each time that it scores ([what an agent remembers](write/under-the-hood.md#what-an-agent-remembers)). After a crash or a [pause](#pause), an agent can [go on in its session](run/record.md#sessions-that-go-on).
 
 ## Attempt
 
@@ -52,7 +42,7 @@ An [agent](#agent) works until it stops, and then the [checks](#check) run. If t
 
 ## Message
 
-One entry in a [session](#session): what the agent or LLM is told, what it writes, or a tool call with what came back. An [attempt](#attempt) usually has many. The record's `messages` are fewer: only what minicomb told an agent, and the last message of each [reply](#reply).
+One entry in a [session](#session): what the agent or LLM is told, what it writes, or a tool call with what came back. An [attempt](#attempt) usually has many.
 
 ## Check
 
@@ -168,11 +158,11 @@ Three words such as `happy-winter-horse`, drawn at random for each [run](#run) a
 
 ## Output
 
-The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it. `minicomb export` [copies it](run/cli.md#minicomb-export-name---to-folder) out of the record.
+The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). `minicomb export` [copies it](run/cli.md#minicomb-export-name---to-folder) out of the record.
 
 ## Part
 
-What gets a row on the [page of an item](run/cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve`, a [service](#service), or all that a [decider](#decider) answered in a step. They are counted through the whole item, and `minicomb show ITEM ATTEMPT` takes that number for each of them.
+What gets a row on the [page of an item](run/cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve`, a [service](#service), or all that a [decider](#decider) answered in a step.
 
 ## Pattern
 
@@ -180,7 +170,7 @@ A name, or one with `*`, that says which files a call `sees` or `writes` ([works
 
 ## Pause
 
-Stopping an [item](#item) so that it can go on later: after a last [save](#save), its [machine](#machine) stops. An item is paused by `minicomb pause` or Ctrl-C, and goes on when somebody [resumes](run/record.md#pausing) it. **Not** something that a [sandbox provider](#sandbox-provider) does with a sandbox.
+Stopping an [item](#item) with `minicomb pause` or Ctrl-C, after a last [save](#save), so that it [can go on later](run/record.md#pausing). **Not** something that a [sandbox provider](#sandbox-provider) does with a sandbox.
 
 ## Pipeline
 
@@ -276,7 +266,7 @@ The [agent](#agent) that tries a [task](#task) through the [service](#service) `
 
 ## Stage
 
-What gets a card in the [graph of a run](run/cli.md#a-run-as-a-graph): an [agent](#agent), an [LLM](#llm), a [decider](#decider) or a [solver](#solver) at work in a [step](#step), a `verify`, or a step that has none of these. Several [items](#item) can be at a stage at once.
+What gets a card in the [graph of a run](run/cli.md#a-run-as-a-graph): an [agent](#agent), an [LLM](#llm), a [decider](#decider) or a [solver](#solver) at work in a [step](#step), a `verify`, or a step that has none of these.
 
 ## Status
 

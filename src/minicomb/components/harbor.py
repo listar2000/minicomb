@@ -120,7 +120,10 @@ and say why you reached that verdict anyway.
 
 @dataclass(frozen=True)
 class Round:
-    """One round of `harden`, numbered from 1 to `of`. Follow `before` to see the earlier rounds."""
+    """One round of `harden`, numbered from 1 to `of`. Follow `before` to see the earlier rounds.
+
+    A step that takes a round runs again on resuming if you change `rounds`, because `of` is another then.
+    """
 
     number: int
     of: int
@@ -155,7 +158,8 @@ def hard_but_fair(now: Round) -> bool:
 def what_was_wrong(now: Round) -> str:
     """Tell the author what to repair, or how to change the difficulty if the task needs no repair.
 
-    As in `hard_but_fair`, only failures with the cause `task` are faults to repair.
+    As in `hard_but_fair`, only failures with the cause `task` are faults to repair. Without any, a mixed result counts
+    as too easy, so a rule with a lower limit needs a `remind` of its own.
     """
     faults = [f"- {name}: {reason['why']}" for name, reason in (now.why or {}).items() if reason["cause"] == "task"]
     if faults:

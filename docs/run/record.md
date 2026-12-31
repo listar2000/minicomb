@@ -1,6 +1,13 @@
 # Record
 
-For anyone looking into a run, or building on what it saved. [Under the hood](../write/under-the-hood.md#what-survives-a-crash) says what resuming means for how you write a pipeline. This page has the exact rules.
+What a run saves, and the exact rules of resuming. [Under the hood](../write/under-the-hood.md#what-survives-a-crash) says what resuming means for how you write a pipeline.
+
+| You want | Where it is |
+| --- | --- |
+| What an item made | `output/`, or [`minicomb export`](cli.md#minicomb-export-name---to-folder) |
+| Why one was turned down | [`minicomb show ITEM`](cli.md#the-page-of-an-item), and the files in `last-attempt/` and `workspace/` |
+| The files as they were earlier | [A version](#every-version-of-the-files) |
+| To go on after a stop | [Resuming](#resuming) |
 
 ```text
 records/runs/brave-silver-otter/      a run
@@ -17,24 +24,35 @@ records/runs/brave-silver-otter/      a run
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-Resuming reads only the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. When no command works in it, you can copy or move all of `records/`, or the folder of a run into the `records/runs/` of another place, and resuming still finds the saved calls. The [name](cli.md#names) of a run or an item is that of its folder.
+You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. When no command works in it, you can copy or move all of `records/`, or the folder of a run into the `records/runs/` of another place, and resuming still finds the saved calls. It needs the `item.json`, `events.jsonl`, `input/`, `history/` and `services/` of each item. The [name](cli.md#names) of a run or an item is that of its folder.
 
 - **`item.json`** is there before the item starts, with its `name`, that of its `run`, and what was asked for. Its `input` has the prompt, and the path of the file or folder as you gave it. `output` is the name of its folder when you export it: the one from the input file, or else its own name. It gets a `status` when the item has ended, and only then the rest. `ran` says when it began and ended each time that it ran, also after a lost machine, in seconds since the Unix epoch, and `seconds` and `cost` count all of them. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](../setup/providers/README.md#what-it-costs).
-- **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i records/runs/brave-silver-otter/input.json` starts a new run from them, also when your files are gone. Its `started_at` says when this run got its name, and a new run from it gets a time of its own.
-- **`output/`** has what the pipeline's own step [`writes`](../write/pipelines.md#steps), so it is all you need to pass on. [`minicomb export`](cli.md#minicomb-export-name---to-folder) copies it out of the record. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out. If a pattern with `*` and a slash at its end, such as `*/` or `tasks/*/`, delivers several folders, each of them [stands alone](../write/under-the-hood.md#what-comes-to-your-computer).
+- **`input.json`** is an [input file](cli.md#the-input-file) for the same inputs. So `minicomb run PIPELINE -i records/runs/brave-silver-otter/input.json` starts a new run from them, also when your files are gone. Its `started_at` says when this run got its name.
+- **`output/`** has what the pipeline's own step [`writes`](../write/pipelines.md#steps), so it is all you need to pass on. [Links in it](#links-in-the-output) may become files.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](../setup/harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
 - **`services/<name>/`** has a folder for each call of that [service](../write/services.md), such as `call-1/`. If you delete one whose files the call returned, resuming makes the call again. In `harbor/`, each has the `logs` of a `solve`, and in `jobs/` what [Harbor's web page](../write/harbor.md#looking-into-trials) shows.
 
-**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While a service such as Harbor runs, its folder [may hold a key](../write/harbor.md#looking-into-trials), also after a crash. Resuming replaces only the keys that it knows, and only in a folder where the service goes on.
+**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While a service such as Harbor runs, its folder [may hold a key](../write/harbor.md#when-a-run-is-interrupted), also after a crash. Resuming replaces only the keys that it knows, and only in a folder where the service goes on.
 
 **A record is as trusted as code,** because resuming imports the modules that it names, and `export --version` the sandbox provider. Do not use one from someone whose code you would not run. A version of minicomb reads only records in its own format. For any other, it stops and names the version that wrote it.
 
+## Links in the output
+
+The files in `output/` are ordinary files. A link that an agent made stays one if what it leads to is there too. A link to another file of the step becomes that file. One out of the workspace is left out.
+
+If a pattern with `*` and a slash at its end delivers several folders, such as `writes="tasks/*/"`, each of them stands alone, also one inside another:
+
+- A link that works within its folder stays as it is, because installed programs need them.
+- A link to a file or folder outside becomes a copy, and two links to the same folder make two copies. A link in a copy that leads back into the copied folder leads into the copy.
+- A link to the whole workspace is left out.
+- What a pattern with `!` leaves out is missing in a copied folder too. But a link right to such a file or folder does bring it, so with `!input/` a folder still gets the one file of `input/` that it links to.
+
+Without such a pattern, as with `writes=["one/", "two/"]`, a link from one folder to the other stays a link. An item fails if links add more than 200,000 files to one folder that stands alone, or more than 64 copies of folders in each other, because they could fill your disk.
+
 ## Several commands at the same time
 
-Several `minicomb resume` can work in one record, also in different terminals and beside the `minicomb run` that started it. A command leaves an item alone while another one works on it. An item that still waits goes to only one of them, so no item runs twice. Each command tells how its own items ended, also if another one runs them again later. While it runs, it has a file in the record whose name begins with `.running-`. If a command was killed, the next one removes its file. `--at-once` and the stop after three failures alike count for each command by itself, so two commands can use twice as many sandboxes.
-
-What a run has of its own is added up from its items: the cost is their sum, and the time counts while any of them ran.
+Several `minicomb resume` can work in one record, also in different terminals and beside the `minicomb run` that started it. A command leaves an item alone while another one works on it. An item that still waits goes to only one of them, so no item runs twice. Each command tells how its own items ended, also if another one runs them again later. `--at-once` and the stop after three failures alike count for each command by itself, so two commands can use twice as many sandboxes.
 
 ## Every version of the files
 
@@ -61,14 +79,18 @@ The record always has the names, sizes and hashes of the files of each version. 
 
 These calls are saved when they finish: `agent.work`, `verify`, `solve`, a [service](../write/services.md), a `ws.run` that ended with exit code 0, and any step that calls none of the first four and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again when the item goes on.
 
-A saved call is reused if the files that it made are still there, and if everything it depends on is the same. Among these files is what a `Path` in its result or its rejection led to, if that was in the item's folder and there when the call ended. A link counts as there even if what it leads to is gone. A call depends on:
+A saved call is reused if the files that it made are still there, and if everything it depends on is the same:
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
 - the names, folders and arguments of the steps around it, but not their source, so you can edit an outer step and keep what is saved in it;
 - the harness, model and options of each agent it uses, the model and options of each LLM and decider, and the options of each service with the source of its class and of those that it inherits from.
 
-No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a service also depends on the `reply_timeout_s` of the agent that it runs. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts. Which is which goes by the order in which they start in their step. So one can get the result of another if a later run starts them in another order, if you take one of them out, or if one failed before it began, such as with files that could not be read. For the calls in them, steps with the same name, folder and arguments differ only by their order, even when they see different files. So equal calls in them can get each other's results in the same way. And if you add such a step, take one out, move one or change the files of one, the work saved in the others can be made and paid for again. An argument of its own for each step, such as the name of what it is about, avoids all of this.
+No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a service also depends on the `reply_timeout_s` of the agent that it runs.
+
+A `Path` in a result or a rejection counts among the files that the call made, if it led to something in the item's folder when the call ended. For a link, only the link has to be there still.
+
+**Give equal calls something that tells them apart.** The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts. Which is which goes by the order in which they start in their step. Steps with the same name, folder and arguments are told apart by their order too, even when they see different files. So if a later run has more of them, fewer, or another order, if the files of one changed, or if one failed before it began, a call can get the result of another, or work is made and paid for again. An argument of its own for each step avoids this, such as `"prices"` in `chapter(ws, "prices")`.
 
 A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, the agent goes on and has the attempts that were left.
 
@@ -89,7 +111,7 @@ A pause is a crash that you make yourself, without its losses. `minicomb pause`,
 - **An item that had not begun** does not begin after `minicomb pause`. After Ctrl-C, it is `waiting`. Resuming takes both.
 - **The time limit stands still.** `item_timeout_s` counts the time in which the pipeline worked on the item, over all pauses. A last save and the time after a crash do not count. Only an item that ended, such as one that took too long, has all of it again.
 - **What a killed command left** can be paused too. That stops its sandboxes, but no program that a [service](../write/services.md) had started, such as Harbor. The item goes on from the save before.
-- **An item that is paused already** can be paused again. That stops the sandboxes that are left, and a `resume` that is still reading the settings leaves the item paused.
+- **An item that is paused already** can be paused again, to stop any sandboxes that are left.
 
 ### When a machine is lost
 
@@ -97,7 +119,7 @@ If a machine is lost during the run, its item starts again from the last save at
 
 A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew. When that is because 30 days are over, `resume` says before it starts how many these are.
 
-A run that is killed cannot stop its sandboxes. `show` lists them. `minicomb pause NAME` with the name of this run stops those of all its items that have not ended, and starts nothing. `minicomb resume NAME` stops all of them, also those of items that it does not go on with. Before an item starts again, its old sandbox is stopped. Without that, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
+A run that is killed cannot stop its sandboxes. `show` lists them. `minicomb pause NAME` with the name of this run stops those of all its items that have not ended, and starts nothing. `minicomb resume NAME` stops all of them, also those of items that it does not go on with. Otherwise, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
 
 ### Sessions that go on
 
@@ -106,10 +128,16 @@ A save has more than the finished versions. It holds each open session with an a
 In a session that was found, each message that is the same as before, on the same files, gets what the save has:
 
 - **A finished reply** is not asked for again. Its text and its files are taken from the save.
-- **A reply that was going on** continues with its half-done files. The agent hears that the machine was lost and that it should look at the files first.
+- **A reply that was going on** continues with its half-done files.
 - **Nothing**, when the message or the files are others now. Then the agent answers in the same session, on the files that the workspace has. It may remember more than your pipeline does.
 
-While an agent works, minicomb asks for a save about every five minutes. What the agent did after the last one is lost, and it may do its last step twice. If the record has a loop's reply that is newer than the session in the save, the loop goes on after that reply, and only its agent doesn't remember it. On Sail, the last lines that a program wrote before a save can be missing too. A session that is over is not kept. If the item starts again before its step has ended, it is made again, so put a session in a step of its own when something long comes after it. An agent also starts a new session after `--redo`, when a key of the run or one of the agent's variables changed, when the settings in `[sandbox.default]` changed, and when the save is gone or its files can't be read. An LLM has no sandbox, so its questions are asked again.
+An agent starts a new session, on the files that are there, after `--redo`, when a key of the run or one of the agent's variables changed, when the settings in `[sandbox.default]` changed, and when the save is gone or its files can't be read. An LLM has no sandbox, so its questions are asked again.
+
+What can be lost or made twice:
+
+- **What an agent did after the last save.** While it works, minicomb asks for one about every five minutes. The agent may do its last step twice. On Sail, the last lines that a program wrote before a save can be missing too.
+- **What an agent remembers of its last reply,** if the record has a loop's reply that is newer than the session in the save. The loop then goes on after that reply.
+- **A session that is over.** It is not kept, so if the item starts again before its step has ended, it is made again. Put a session in a step of its own when something long comes after it.
 
 ### What it cannot see
 

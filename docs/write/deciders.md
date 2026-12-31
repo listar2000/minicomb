@@ -1,8 +1,6 @@
 # Deciders
 
-For anyone whose pipeline sorts, filters or routes many texts. This page says what a decider is good for, and how to use one well.
-
-A decider is a decision model. It answers fixed questions about a text and writes nothing, so it is fast and costs far less than an LLM. You name it in the pipeline, and give it all your questions about a text at once:
+A decider sorts, filters or routes many texts. It is a decision model: it answers fixed questions about a text and writes nothing, so it is fast and costs far less than an LLM. You name it in the pipeline, and give it all your questions about a text at once:
 
 ```python
 from minicomb import Choice, Decider, Reject, Score, YesNo, step
@@ -50,7 +48,7 @@ model = "openrouter:typesafe/jev-1.16"  # or "vercel:typesafe-ai/jev-1.16.0", or
 
 The example [Thread mining](../../examples/thread-mining/README.md) begins with a decider: it reads every thread of a forum, an LLM reads those that it is not sure of, and an agent works on what is left.
 
-If each text is an item, as there, minicomb reads many at a time. To ask about many texts within one item, use `asyncio.gather`, about 50 at once, in a [step](pipelines.md#steps) of its own. When that step has ended, `minicomb resume` uses its answers again. One that was cut off asks and pays for all of them again. The page of the item has one row for all that a decider answered in a step, and `minicomb show ITEM ATTEMPT` lists each answer.
+If each text is an item, as there, minicomb reads many at a time. To ask about many texts within one item, use `asyncio.gather`, about 50 at once, in a [step](pipelines.md#steps) of its own. When that step has ended, `minicomb resume` uses its answers again. One that was cut off asks and pays for all of them again.
 
 ## What it costs
 

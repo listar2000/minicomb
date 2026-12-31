@@ -1,6 +1,6 @@
 # Write your own sandbox provider
 
-For anyone who wants sandboxes on another platform. It takes two classes, one for the platform and one for a sandbox on it:
+It takes two classes, one for the platform and one for a sandbox on it:
 
 ```python
 # my_plugins.py

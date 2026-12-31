@@ -4,82 +4,17 @@
 
 Training and testing AI takes thousands of good tasks. Each one needs a real problem behind it, an environment that builds, a solution that works, and tests that wrong work cannot pass. People cannot write them fast enough. Agents can, but an agent that says it is done is often wrong.
 
-Minicomb is a Python framework for pipelines in which AI agents do the work and your checks decide what is good enough. You write the whole production line once, step by step: find sources, pick ideas, build the environment, prove that it works, measure how hard it is, and improve it until it is right. Then you run it on hundreds of inputs, and only what passed comes out.
+Minicomb is a Python framework for pipelines in which AI agents do the work and your checks decide what is good enough. You write the production line once, run it on hundreds of inputs, and only what passed comes out.
 
 > Minicomb is young and changes fast. Any release can break pipelines, settings and records that worked before. The [release notes](https://github.com/listar2000/minicomb/releases) say what changed.
 
-## What a pipeline looks like
-
-This one turns an idea into a task. If every solver passes it, the author gets to make it harder:
-
-```python
-from minicomb import Agent, Rubric, step
-from minicomb.harbor import noop_fails, oracle_passes, solve, valid
-
-author, judge, solver = Agent("author"), Agent("judge"), Agent("solver")
-
-WRITE = """
-Write a Harbor task for the idea below, and make up the program and the data that it needs.
-Your working folder is the task: task.toml goes straight into it, not into a folder of its own.
-Leave the task's network on.
-"""
-HARDEN = "All four solvers passed. See how, and add a fair difficulty that they would miss."
-
-fair = Rubric(
-    judge,
-    {
-        "open": "The instruction does not give the solution away.",
-        "fair": "The tests check only what the instruction asks for.",
-    },
-)
-checks = [valid, oracle_passes, noop_fails, fair]
-
-
-@step(input="idea.md", writes="task/")
-async def environment(ws):
-    task = ws.at("task")
-    await author.work(task, WRITE + await ws.read("idea.md"), until=checks)
-
-    trials = await solve(task, solver, times=4)
-    if trials.passes == 4:
-        await author.work(task, HARDEN, until=checks, reading={"trials": trials.logs})
-        trials = await solve(task, solver, times=4)
-
-    return {"pass_rate": trials.pass_rate}
-```
-
-`author.work` is a loop. The author works, then the checks run: the task's files are valid, its own solution passes, an empty one does not, and the judge is content. What they find goes back to the author as its next message, for up to three attempts. If there are still problems then, the idea is given up, with the reason. `solve` has a model try the finished task.
-
-In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles. This is how it went, as `minicomb show` prints it:
-
-![The page of the item clever-amber-owl, which is done after 6:21, for $0.057, with a pass rate of 1.0. The author passed at once, and so did 4 of 4 trials of the solver. To make the task harder, the author took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](.github/images/show.svg)
-
-All four solvers passed the first version, so the author added a trap with very large amounts. The judge sent it back twice: first the tests checked something that the instruction did not ask for, and then the instruction gave the trap away. The author reported that the solvers' approach would now fail, but all four passed again. So the task is sound and still too easy, and you know that because the pipeline measured it.
-
-What comes out is a folder that Harbor can run, with the instruction, the environment, the solution and the tests. To go on until some solvers fail, put the last part in a loop.
-
-## What you can build
-
-- **RL environments and benchmarks,** as above. [Harbor](https://www.harborframework.com) runs agents at tasks and grades their work. Minicomb makes the tasks.
-- **Sources and ideas.** Agents research a question, and code compares each quote with a saved copy of the source.
-- **Anything else that is files and can be checked,** such as datasets, documentation, websites, reports or ported code.
-
-The [catalog of examples](examples/README.md) has whole pipelines that you can copy and change. Most of them follow a process that a lab has published.
-
-## Why not a script around a coding agent?
-
-You could write one. For hundreds of inputs, you would then also have to build what minicomb already has:
-
-- **Your checks have the last word.** They are code, a judge that has to quote the files, or real trials. An input that does not pass in the end is given up, with the reason.
-- **Finished work is kept.** After a crash or Ctrl-C, [`minicomb resume` goes on from there](docs/run/record.md#resuming).
-- **It runs at scale.** Agents work in sandboxes, in [Docker](docs/setup/sandboxes/docker.md) on your machine or at [Modal](docs/setup/sandboxes/modal.md) or [Sail](docs/setup/sandboxes/sail.md). In a test at Sail, 100 agents worked at once.
-- **Nothing is hidden.** The [record](docs/run/record.md) of a run has the versions of the files and what the checks found. For `agent.work`, it can also have the thoughts and commands of the latest session, as the [harness](docs/setup/harnesses/README.md) reports them.
-- **Any model.** You choose the model, its provider and the harness in a settings file, without touching the pipeline. A role can also run on your own [subscription plan](docs/setup/providers/plans.md), such as ChatGPT.
-- **It is still plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
-
 ## A first run
 
-Start with something small: an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. This cost us less than a cent. You need Linux or macOS with Git, [uv](https://docs.astral.sh/uv/) and [Docker](docs/setup/sandboxes/docker.md), which needs Linux 6.8 or newer and gives the container of an item some extra rights, and a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) or [another service that runs models](docs/setup/providers/README.md).
+In this one, an agent plans a trip, code checks that no stop is missing, and a judge reads the plan. It cost us less than a cent. You need
+
+- Linux or macOS, with Git and [uv](https://docs.astral.sh/uv/);
+- [Docker](docs/setup/sandboxes/docker.md), on Linux 6.8 or newer. It gives the container in which agents work some extra rights;
+- a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), or for [another service that runs models](docs/setup/providers/README.md).
 
 **1. Install the `minicomb` command.** It is on GitHub only.
 
@@ -122,6 +57,8 @@ async def day_plan(ws):
     )
 ```
 
+`writer.work` is a loop. When the writer stops, the checks run, and what they find is its next message. If there are still problems after three attempts, the input is given up, with the reason.
+
 **3. Say which model each name stands for.** Save this as `minicomb.toml` beside it:
 
 ```toml
@@ -138,9 +75,7 @@ model = "vercel:anthropic/claude-haiku-5.5"
 minicomb providers add vercel
 ```
 
-Each name can use another model and another [provider](docs/setup/providers/README.md), such as Amazon Bedrock or a proxy. The agent works in Docker on your machine. To run many at once, use [Modal](docs/setup/sandboxes/modal.md) or [Sail](docs/setup/sandboxes/sail.md).
-
-**4. Write an input, and run.** The pipeline takes a file and finds it as `trip.json`. Each file that you give is an item:
+**4. Write an input, and run.** Each file that you give is an item, and the pipeline finds it as `trip.json`:
 
 ```sh
 mkdir trips
@@ -151,16 +86,34 @@ minicomb run trips.py:day_plan trips/lisbon.json
 **5. Look at what came out.**
 
 ```sh
-cat records/runs/*/*/output/plan.md  # of every run so far
+minicomb export --to plans
+cat plans/*/plan.md
 minicomb show
 ```
 
-`show` has a row for the item, under a [name](docs/run/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts, and the folder of its own `output/`. If there was a second one, a check did its job. This model likes to edit `trip.json` too, but it may write only `plan.md`, so minicomb puts the other file back. For several trips at once, type `trips/*.json`. An input can also be [a prompt or a folder](docs/run/cli.md#the-input-file).
+`show` has a row for the item, under a [name](docs/run/cli.md#names) such as `happy-winter-horse`. `minicomb show happy-winter-horse` shows its attempts. If there was a second one, a check did its job. Only changes to `plan.md` are kept: if the agent edits `trip.json`, minicomb puts it back.
 
-To run the pipeline at the top, follow [Your first task](docs/write/harbor.md#your-first-task). It has an item, the settings and the command.
+For several trips at once, type `trips/*.json`.
 
-## Documentation
+## What the checks are for
 
-After your first run, read [Under the hood](docs/write/under-the-hood.md). It takes less than ten minutes, and says what happens while a pipeline runs. [The index](docs/README.md) has all guides: how to write a pipeline, how to run it, and what it can run on. The [catalog of examples](examples/README.md) has whole pipelines.
+A [longer pipeline](docs/write/harbor.md#your-first-task) turns an idea into a programming task, and has a model try it four times. If every try passes, the author gets to make the task harder. In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles:
+
+![The page of the item clever-amber-owl, which is done after 6:21, for $0.057, with a pass rate of 1.0. The author passed at once, and so did 4 of 4 trials of the solver. To make the task harder, the author took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](.github/images/show.svg)
+
+The author added a trap with very large amounts. The judge sent it back twice: the tests checked something that the instruction did not ask for, and then the instruction gave the trap away. The author reported that the solvers' approach would now fail, but all four passed again. So the task is sound and still too easy, and you know that because the pipeline measured it.
+
+## What you get
+
+- **Anything that is files and can be checked:** RL environments and benchmarks for [Harbor](https://www.harborframework.com), datasets, reports, websites or ported code. The [catalog of examples](examples/README.md) has whole pipelines to copy and change. Most follow a process that a lab has published.
+- **Your checks have the last word.** They are code, a judge that has to quote the files, or real trials.
+- **It is still plain Python.** A pipeline is an async function over a folder. Loops, branches and working in parallel are Python's own.
+- **It runs at scale.** Agents work in Docker on your machine, or in many sandboxes at once at [Modal](docs/setup/sandboxes/modal.md) or [Sail](docs/setup/sandboxes/sail.md).
+- **Finished work is kept.** After a crash or Ctrl-C, [`minicomb resume`](docs/run/record.md#resuming) goes on from there. The record shows every version of the files, what the checks found and, when available, the agent's session.
+- **Any model.** The settings choose the model of each role, its [provider](docs/setup/providers/README.md) and the [harness](docs/setup/harnesses/README.md). It can also be your own [subscription plan](docs/setup/providers/plans.md), such as ChatGPT.
+
+## Read on
+
+[Under the hood](docs/write/under-the-hood.md) is the page to read after your first run. It says what happens while a pipeline runs, and what that means for how you write one. [The index](docs/README.md) has all guides.
 
 To work on minicomb, start with [AGENTS.md](AGENTS.md). It is for people as well as agents. Minicomb is open source, under the [Apache License 2.0](LICENSE).

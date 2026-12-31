@@ -157,6 +157,8 @@ from minicomb.components.harbor import Round
 
 One round of [`harden`](components.md#harden), numbered from 1 to `of`. Follow `before` to see the earlier rounds.
 
+A step that takes a round runs again on resuming if you change `rounds`, because `of` is another then.
+
 - `round.number: int`
 - `round.of: int`
 - `round.task: Version`: The whole workspace as the solver tried it, before the judge could change it.
@@ -182,4 +184,4 @@ what_was_wrong(now: Round) -> str
 
 Tell the author what to repair, or how to change the difficulty if the task needs no repair.
 
-As in [`hard_but_fair`](components.md#hard_but_fair), only failures with the cause `task` are faults to repair.
+As in [`hard_but_fair`](components.md#hard_but_fair), only failures with the cause `task` are faults to repair. Without any, a mixed result counts as too easy, so a rule with a lower limit needs a `remind` of its own.

@@ -1,6 +1,6 @@
 # Connect a service with an API of its own
 
-For anyone whose service has no OpenAI-compatible API. You write an endpoint: a class with the method `complete`, which sends one request to the service and returns the answer. It keeps `url` and `key` as attributes. The reference of [`Endpoint`](../../api/plugins.md#class-endpoint) has every rule.
+If your service has no OpenAI-compatible API, write an endpoint: a class with the method `complete`, which sends one request to the service and returns the answer. It keeps `url` and `key` as attributes. The reference of [`Endpoint`](../../api/plugins.md#class-endpoint) has every rule.
 
 This one connects a service that takes the messages as JSON and answers with a text:
 

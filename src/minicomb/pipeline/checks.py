@@ -356,8 +356,7 @@ async def _judge(checker: Checker, start: Version, ws: Workspace) -> CheckResult
 
 
 def json_matches(name: str, schema: Mapping[str, Any]) -> Check:
-    """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. Of a long value, the
-    problem has the start and the length."""
+    """A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch."""
     validator_for(schema).check_schema(dict(schema))
     return replace(_json_matches.bind(name=name, schema=schema), name=f"json_matches({name})", sees=checked(name))
 
