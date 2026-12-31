@@ -94,6 +94,7 @@ def drawn(line: Text, y: int) -> list[str]:
                 assert re.fullmatch("[ -~·…]+", words[0]), f"the font does not have all of {words[0]}"
                 elements.append(f'<text{look} x="{x:g}" y="{y}">{escape(words[0], quote=False)}</text>')
         column += len(text)
+    assert COLUMN * column <= WIDTH - 2 * INSET, f"the picture is too narrow for {line.plain!r}"
     return elements
 
 
