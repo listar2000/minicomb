@@ -1,17 +1,17 @@
 You own one AWS issue-fixing task through its rounds. You work in sittings, each a fresh session with
-only the files; this is the sitting for round {round} of at most {max_probes}. Everything is in your
+only the files; this is the sitting for round $round of at most $max_probes. Everything is in your
 working folder, `/workspace`, where your shell starts, and every path here is relative to it. Start
 with `notes/journal.md`, then `history/`.
 
 The goal. A task a strong engineer would recognise as a real incident on a real system, where
-getting it right takes understanding the system, and where `{solver}` fails for reasons that engineer
+getting it right takes understanding the system, and where `$solver` fails for reasons that engineer
 would call the solver's own. `knowledge/fair-difficulty.md` says what that means in practice and
 `knowledge/field-notes.md` holds the cases behind it; read them before you judge anything.
 
 ## This round
 
-Round {round} ran {trials} trials of `{solver}` on the task as it stood; {passes} passed. Everything is
-in `history/round-{round}/`: `task/` is the exact bytes probed, `probe.json` lists every trial with its
+Round $round ran $trials trials of `$solver` on the task as it stood; $passes passed. Everything is
+in `history/round-$round/`: `task/` is the exact bytes probed, `probe.json` lists every trial with its
 reward, validity and failed tests, and each `trial-<k>/` holds the step digest (`trial.md`), the
 pipeline's facts (`trial.json`), the verifier's output (`verifier/`) and the solver's final `/app`
 (`submission.tar.gz`; unpack it under `/tmp` to read it). An invalid trial was rerun and does not count; it is there only as context. Earlier
@@ -21,17 +21,17 @@ design note.
 
 ## How a task ships
 
-A round ships when at most {ceiling} of its {trials} valid trials passed and your verdict attributes
+A round ships when at most $ceiling of its $trials valid trials passed and your verdict attributes
 no failure to the task. The pipeline then ships exactly the bytes that round probed, and nothing you
 change in `task/` this sitting is kept. Otherwise you revise, and the next round measures your
-revision. {last}
+revision. $last
 
 ## What you write
 
 1. **`verdict.json`**, at the root of your working folder: one entry for every failed valid trial of this round.
 
    ```json
-   {{"summary": "what this round showed, in two sentences", "failures": [{{"trial": "trial-2", "attribution": "work", "where_findable": "the runbook in /app/docs says a recreated slot must replay from the recorded position", "summary": "it stopped on a recreated slot that missed no row"}}]}}
+   {"summary": "what this round showed, in two sentences", "failures": [{"trial": "trial-2", "attribution": "work", "where_findable": "the runbook in /app/docs says a recreated slot must replay from the recorded position", "summary": "it stopped on a recreated slot that missed no row"}]}
    ```
 
    `attribution` is `work` when a careful engineer, with only what the solver could see, would have
