@@ -7,7 +7,9 @@ gets no arguments, because an agent's `options` are for the program that it runs
 
 from __future__ import annotations
 
+import math
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -30,6 +32,7 @@ __all__ = [
     "SandboxProvider",
     "SandboxSpec",
     "Usage",
+    "cost_in",
 ]
 
 WORKSPACE = "/workspace"
@@ -59,6 +62,18 @@ class Usage:
     """How many of the `input_tokens` it stored for a later request. For some models they cost more."""
     is_sum: bool = False
     """Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one."""
+
+
+def cost_in(answer: Mapping[str, Any]) -> float | None:
+    """What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`."""
+    # Vercel AI Gateway says it beside the `usage`, as a text.
+    apart = (answer.get("provider_metadata") or {}).get("gateway") or {}
+    costs: tuple[Any, ...] = ((answer.get("usage") or {}).get("cost"), apart.get("gatewayCost"), apart.get("cost"))
+    for cost in costs:
+        with suppress(TypeError, ValueError):  # A proxy may write anything there.
+            if cost is not False and 0 <= float(cost) < math.inf:
+                return float(cost)
+    return None
 
 
 # Sandboxes
@@ -381,8 +396,7 @@ class Harness(Protocol):
     A harness only describes its program: how to install it, how to run it for one reply, and how to read what it
     prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
     program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes
-    the calls to the model. It knows the providers and their models, signs in, writes the requests, and
-    says what they cost.
+    the calls to the model. It knows the providers and their models, signs in, and writes the requests.
 
     All sessions of a run use the same object, so it must not remember anything about one of them.
     """
@@ -421,7 +435,7 @@ class Harness(Protocol):
 
     def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         """Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives,
-        without its end.
+        without its end. When something kills the program, the output ends anywhere, also within a line.
 
         When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.

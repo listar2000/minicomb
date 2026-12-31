@@ -128,6 +128,8 @@ async def test_a_key_at_the_end_of_what_the_record_shows_of_a_text_leaves_no_par
         ("scriptable", {"type": "refusal"}, 'did not answer the question "scriptable"'),
         ("topic", {"type": "choice", "choice": "network"}, "'network' is no answer to the question \"topic\""),
         ("clarity", {"type": "score", "score": 5}, '5 is no answer to the question "clarity"'),
+        ("scriptable", {"type": "noul", "noul": 0.9, "error": "cut off"}, 'did not answer the question "scriptable"'),
+        ("scriptable", {"type": "noul", "noul": None}, 'None is no answer to the question "scriptable"'),
         ("scriptable", {"type": "noul", "noul": False}, 'False is no answer to the question "scriptable"'),
         ("clarity", {"type": "noul", "noul": 1}, '1 is no answer to the question "clarity"'),
     ],

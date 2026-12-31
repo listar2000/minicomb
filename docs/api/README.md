@@ -113,6 +113,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`explain_failures(ws, trials, judge, ...)`](components.md#explain_failures) | Ask `judge` to explain the failed trials from `solve`. |
 | [`hard_but_fair(now)`](components.md#hard_but_fair) | Some valid trials passed and some failed. |
 | [`harden(ws, solver, revise, ...)`](components.md#harden) | Try a task and revise it until `until(now)` holds. |
+| [`name_task(ws, title, ...)`](components.md#name_task) | Return a folder name for the finished task in `task`. |
 | [`pack(ws, template, task, ...)`](components.md#pack) | Replace `task` in the workspace with the folder `template` on this computer. |
 | [`prompts(folder)`](components.md#prompts) | Return a prompt reader that a step can take as an argument. |
 | [`proven(...)`](components.md#proven) | Return checks for the task in `task`. |
@@ -137,6 +138,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`SandboxProvider.forget(saved)`](plugins.md#sandboxproviderforget) | Delete a save. |
 | [`Completion(text, ...)`](plugins.md#class-completion) | What an endpoint answers. |
 | [`CompletionRequest(model, messages, ...)`](plugins.md#class-completionrequest) | What an endpoint is asked: the messages of a session, of which the last one wants a reply. |
+| [`cost_in(answer)`](plugins.md#cost_in) | What a service says that an answer of a model cost, or None. |
 | [`DecisionEndpoint`](plugins.md#class-decisionendpoint) | A service with decision models. |
 | [`DecisionEndpoint.decide(request)`](plugins.md#decisionendpointdecide) | Answer all questions of one request. |
 | [`DecisionRequest(model, about, questions, ...)`](plugins.md#class-decisionrequest) | What an endpoint is asked for a decider. |

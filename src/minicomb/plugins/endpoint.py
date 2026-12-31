@@ -27,6 +27,7 @@ from minicomb.protocols import (
     Score,
     Usage,
     YesNo,
+    cost_in,
 )
 from minicomb.settings import DeciderSettings, LLMSettings
 
@@ -155,7 +156,7 @@ class OpenAIEndpoint:
             if told.get("error"):
                 raise self._refusal(response, response.content)
             answers = {name: _answer(told["answers"].get(name), each) for name, each in request.questions.items()}
-            return Decisions({name: each for name, each in answers.items() if each}, _usage_of(told))
+            return Decisions({name: each for name, each in answers.items() if each}, _usage_in(told))
         except (ValueError, LookupError, TypeError, AttributeError):
             raise self._error("the answer is no decision; is the url right?", 400, response.text) from None
 
@@ -234,15 +235,8 @@ class _Answer:
 
     def add(self, chunk: Mapping[str, Any]) -> str:
         """Take in one chunk, and return the text in it."""
-        if usage := chunk.get("usage"):
-            of_input = usage.get("prompt_tokens_details") or {}
-            self.usage = Usage(
-                input_tokens=usage.get("prompt_tokens") or 0,
-                output_tokens=usage.get("completion_tokens") or 0,
-                cost_usd=usage.get("cost"),
-                cache_read_tokens=of_input.get("cached_tokens") or 0,
-                cache_write_tokens=of_input.get("cache_write_tokens") or 0,
-            )
+        if chunk.get("usage"):
+            self.usage = _usage_in(chunk)
         text = ""
         for choice in chunk.get("choices") or ():
             self.finish = choice.get("finish_reason") or self.finish
@@ -318,6 +312,8 @@ def _asked(question: Question) -> dict[str, Any]:
 def _answer(told: Any, question: Question) -> Answer | None:
     """The answer, or None when there is none or the model refused. The levels of a score come by their number."""
     match told:
+        case {"error": failure} if failure:
+            return None
         case {"type": "noul", "noul": value}:
             return Answer("yes", value)
         case {"type": "choice", "choice": value}:
@@ -328,16 +324,16 @@ def _answer(told: Any, question: Question) -> Answer | None:
     return None
 
 
-def _usage_of(told: Mapping[str, Any]) -> Usage:
-    """What a decision spent. Vercel says the cost apart, and as a text."""
-    usage = told.get("usage") or {}
-    apart = (told.get("provider_metadata") or {}).get("gateway") or {}
-    cost = usage.get("cost", apart.get("cost"))
+def _usage_in(answer: Mapping[str, Any]) -> Usage:
+    """What a completion or a decision spent. Their APIs have different names for the same."""
+    usage = answer.get("usage") or {}
+    of_input = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
     return Usage(
-        input_tokens=usage.get("input_tokens") or 0,
-        output_tokens=usage.get("output_tokens") or 0,
-        cost_usd=None if cost is None else float(cost),
-        cache_read_tokens=(usage.get("input_tokens_details") or {}).get("cached_tokens") or 0,
+        input_tokens=usage.get("prompt_tokens") or usage.get("input_tokens") or 0,
+        output_tokens=usage.get("completion_tokens") or usage.get("output_tokens") or 0,
+        cost_usd=cost_in(answer),
+        cache_read_tokens=of_input.get("cached_tokens") or 0,
+        cache_write_tokens=of_input.get("cache_write_tokens") or usage.get("cache_creation_input_tokens") or 0,
     )
 
 

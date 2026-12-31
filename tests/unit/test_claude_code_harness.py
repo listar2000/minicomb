@@ -29,9 +29,18 @@ def tool(name: str, **arguments: Any) -> dict[str, Any]:
     return {"type": "tool_use", "id": "toolu_1", "name": name, "input": arguments}
 
 
-def spent(*tokens: int, cost: float = 0.0, basis: str = "list") -> dict[str, Any]:
-    names = ("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens")
-    return dict(zip(names, tokens, strict=True)) | {"costUSD": cost, "costBasis": basis}
+def spent(*tokens: int) -> dict[str, Any]:
+    return dict(
+        zip(("inputTokens", "cacheCreationInputTokens", "cacheReadInputTokens", "outputTokens"), tokens, strict=True)
+    )
+
+
+def request(begun: dict[str, Any], *ended: dict[str, Any], stops: bool = True) -> list[dict[str, Any]]:
+    """What the service says about a request of the agent itself, at the start and at the end of the answer."""
+    start = {"type": "message_start", "message": {"usage": begun}}
+    events = [start, *({"type": "message_delta", "delta": {}, **end} for end in ended)]
+    events += [{"type": "message_stop"}] if stops else []
+    return [{"type": "stream_event", "event": event, "parent_tool_use_id": None} for event in events]
 
 
 def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[str, Any]:
@@ -39,11 +48,6 @@ def result(text: str = "Done.", *models: dict[str, Any], **fields: Any) -> dict[
     used = {f"model-{n}": model for n, model in enumerate(models)}
     end = {"type": "result", "is_error": False, "result": text, "model_usage_since_last_result": used}
     return end | fields
-
-
-def told(input_tokens: int, output_tokens: int, cost_usd: float | None, read: int = 0, written: int = 0) -> Usage:
-    in_cache = {"cache_read_tokens": read, "cache_write_tokens": written}
-    return Usage(input_tokens, output_tokens, cost_usd, is_estimate=True, is_sum=True, **in_cache)
 
 
 async def test_a_reply_reports_texts_tools_and_what_it_spent():
@@ -54,7 +58,7 @@ async def test_a_reply_reports_texts_tools_and_what_it_spent():
         answer(tool("mcp__birds__count", kinds=["heron"]), parent="toolu_1"),
         answer({"type": "text", "text": "A subagent says this."}, parent="toolu_1"),
         answer({"type": "text", "text": "Two herons."}),
-        result("Two herons.", spent(155, 5, 90, 50, cost=0.5), spent(10, 0, 0, 5, cost=0.25)),
+        result("Two herons.", spent(155, 5, 90, 50), spent(10, 0, 0, 5)),
     )
 
     assert events == [
@@ -63,17 +67,34 @@ async def test_a_reply_reports_texts_tools_and_what_it_spent():
         ReplyEvent("tool", "Edit: /workspace/heron.md"),
         ReplyEvent("tool", "mcp__birds__count"),
         ReplyEvent("text", "Two herons."),
-        ReplyEvent("usage", usage=told(260, 55, 0.75, read=90, written=5)),
+        ReplyEvent("usage", usage=Usage(260, 55, cache_read_tokens=90, cache_write_tokens=5, is_sum=True)),
         ReplyEvent("done", "Two herons."),
     ]
 
 
-async def test_the_cost_is_unknown_when_claude_code_took_the_price_of_another_model():
-    known, guessed = spent(9, 0, 0, 1, cost=0.5), spent(9, 0, 0, 1, cost=0.5, basis="unknown")
+async def test_each_request_is_told_once_and_then_what_is_left():
+    cached = {"input_tokens": 10, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 5, "output_tokens": 0}
+    at_vercel = {"provider_metadata": {"gateway": {"cost": "0.5", "gatewayCost": "0.625"}}}
+    asked = [
+        *request(cached, {"usage": {"input_tokens": 0, "output_tokens": 50}, **at_vercel}),
+        *request({}, {"usage": {"input_tokens": 200, "output_tokens": 10, "cost": 0.125}}, stops=False),
+        *request({}, {"usage": {"output_tokens": 5, "cost": 0.25}}, {"usage": {"output_tokens": 20, "cost": 0.5}}),
+        *request({"input_tokens": 300}, {"usage": {"output_tokens": 30}}),
+        *request({}),
+    ]
+    in_all = (510, 5, 90, 110)
 
-    [usage, _] = await read(result("Done.", known, guessed))
+    *alone, _ = await read(*asked, result("Done.", spent(*in_all)))
+    *with_subagent, _ = await read(*asked, result("Done.", spent(*in_all), spent(30, 0, 0, 5)))
 
-    assert usage.usage == told(18, 2, None)
+    assert [event.usage for event in alone] == [
+        Usage(105, 50, 0.625, cache_read_tokens=90, cache_write_tokens=5),
+        Usage(200, 10, 0.125),
+        Usage(0, 20, 0.5),
+        Usage(300, 30),
+        Usage(),
+    ]
+    assert with_subagent == [*alone, ReplyEvent("usage", usage=Usage(30, 5, is_sum=True))]
 
 
 @pytest.mark.parametrize(
@@ -94,6 +115,6 @@ async def test_only_some_failures_may_pass(status, error, may_pass):
     events = await read(message, result("API Error", spent(9, 0, 0, 1), is_error=True, api_error_status=status))
 
     assert events == [
-        ReplyEvent("usage", usage=told(9, 1, 0.0)),
+        ReplyEvent("usage", usage=Usage(9, 1, is_sum=True)),
         ReplyEvent("failed", "API Error", may_pass=may_pass),
     ]

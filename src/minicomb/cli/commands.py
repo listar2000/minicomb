@@ -739,7 +739,7 @@ def _add_provider(name: str, **given: str | None) -> int:
 def _read(record: Record, item: str | None = None) -> tuple[Phase, list[Event], RunState]:
     """How a run or an item stands, its events, and the state after them."""
     reader = record.follow(item)
-    events = reader.look()
+    events = reader.look_twice()
     state = fold(events)
     if reader.goes_on(state):
         return "live", events, state

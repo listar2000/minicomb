@@ -31,4 +31,4 @@ This pays off from the second message of a session on. The first one costs a qua
 
 ## Cost
 
-The cost of an LLM is what the gateway says about each request. The cost of an agent is what [its harness works out](../harnesses/README.md) from its own list of prices. In our tries with Pi and with Claude models in Claude Code, that was the same.
+The gateway says with each answer what it cost, and minicomb shows that. Some requests of an agent have only [an estimate](../harnesses/README.md#cost).

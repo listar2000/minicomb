@@ -106,14 +106,15 @@ Minicomb looks only at the reason, so a mistake in your pipeline that fails ever
 
 ## What it costs
 
-Minicomb shows what each item, agent and attempt cost. It takes the first of these that has a figure:
+Minicomb shows what each item, agent and attempt cost. It takes what the service says, and otherwise an estimate:
 
-1. **The service.** Vercel AI Gateway and OpenRouter say with each answer to an LLM what it cost, and so do some proxies.
-2. **The agent's program.** Pi knows the prices of the built-in providers. For OpenRouter, that is an estimate, because the companies there ask different ones. Claude Code and Harbor have lists of what the companies that make the models ask, so their figure is an estimate.
-3. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price.
+1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies.
+2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price.
+
+For a solver, minicomb takes [what Harbor reports](../harbor.md#cost).
 
 A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. Someone else who offers the same model may ask more or less.
 
 A model without a public price is not counted, and the totals name it. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
 
-Many models cost more for a very long request. For a solver and for Claude Code, minicomb knows only the sum of several requests, so its estimate leaves that out.
+Many models cost more for a very long request. Where minicomb knows only the sum of several requests, as for the subagents of Claude Code, its estimate leaves that out.

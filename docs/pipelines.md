@@ -223,12 +223,13 @@ A service does work outside the item's sandboxes, on a copy of one folder, such 
 Import what you need from [`minicomb.components`](api/components.md), or copy [a function](../src/minicomb/components/) into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
 
 ```python
-from minicomb.components import pack, prompts
+from minicomb.components import name_task, pack, prompts
 from minicomb.components.harbor import explain_failures, proven
 ```
 
 - With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`.
 - `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged.
+- `await ws.copy("task", await name_task(ws, "Course Enrollment"))` copies the finished task to a folder such as `task-course-enrollment-1a2b3c4d`. Choose a title that gives nothing away if the solver can see the folder name.
 - `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Put your own beside them, as in `until=[packaged, *proven("task")]`.
 - After `solve`, `why = await explain_failures(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. Never show the reasons to a solver. They can give the solution away.
 

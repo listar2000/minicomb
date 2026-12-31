@@ -9,7 +9,6 @@ import {
     createEditToolDefinition,
     createWriteToolDefinition,
     type ExtensionAPI,
-    type ExtensionContext,
     isToolCallEventType,
     type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -42,20 +41,18 @@ export default function (pi: ExtensionAPI) {
         process.on("SIGINT", () => context.abort());
     });
 
-    // Pi takes the price of another model for one that is not in its list.
-    const has_price = (context: ExtensionContext) =>
-        context.model !== undefined && context.modelRegistry.find(context.model.provider, context.model.id) !== undefined;
-
-    // OpenRouter chooses a company for each request, and they ask different prices. Pi's list has one for each model.
-    const is_estimate = MODEL_PROVIDER === "openrouter";
-
-    pi.on("tool_execution_start", tell);
-    pi.on("message_end", ({ type, message }, context) => {
-        if (message.role !== "assistant") return;
-        tell({ type, message, has_price: has_price(context), is_estimate, may_pass: may_pass(message) });
+    // The end of an answer, as the service sent it. Pi leaves out what it says about the cost.
+    pi.on("provider_stream_event", ({ type, data }) => {
+        const { usage, provider_metadata } = data as Record<string, any>;
+        if (usage?.cost !== undefined || provider_metadata) tell({ type, data: { usage, provider_metadata } });
     });
-    pi.on("session_compact", ({ type, compactionEntry }, context) => {
-        tell({ type, usage: compactionEntry.usage, has_price: has_price(context), is_estimate });
+    pi.on("tool_execution_start", tell);
+    pi.on("message_end", ({ type, message }) => {
+        if (message.role !== "assistant") return;
+        tell({ type, message, may_pass: may_pass(message) });
+    });
+    pi.on("session_compact", ({ type, compactionEntry }) => {
+        tell({ type, usage: compactionEntry.usage });
     });
     pi.on("session_compact_failed", ({ type, errorMessage }) => {
         const message = { stopReason: "error", errorMessage } as AssistantMessage;

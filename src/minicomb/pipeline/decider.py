@@ -55,7 +55,7 @@ class Decider:
             DecisionRequest(mine.model, about, questions, options=mine.options)
         )
         answers = {name: made.answers[name] for name in questions if name in made.answers}
-        told = ", ".join(f"{name} {_short(answers[name]) if name in answers else 'no answer'}" for name in questions)
+        told = ", ".join(f"{name} {answers[name].value if name in answers else 'no answer'}" for name in questions)
         # The text loses its keys before it is cut, because a part of a key is not recognised later.
         shown = " ".join(secrets().clean(text)[: 2 * _SHOWN].split())
         shown = shown if len(shown) <= _SHOWN else f"{shown[: _SHOWN - 1]}…"
@@ -71,10 +71,6 @@ class Decider:
         if problem:
             raise MinicombError(f"decider.{self.name}: {problem}")
         return answers
-
-
-def _short(answer: Answer) -> str:
-    return answer.value if isinstance(answer.value, str) else f"{answer.value:.4g}"
 
 
 def _problem(name: str, answer: Answer | None, question: Question) -> str | None:

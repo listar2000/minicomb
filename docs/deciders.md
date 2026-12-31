@@ -44,11 +44,13 @@ model = "openrouter:typesafe/jev-1.16"  # or "vercel:typesafe-ai/jev-1.16.0", or
 ## Use it well
 
 - **Your code sets the limit,** such as the `0.8` above. Try it on some texts whose answers you know. It belongs to one model, so choose it again when you change the model.
-- **Send what is uncertain to an LLM or an agent.** A `yes` between 0.2 and 0.8 means that the model does not know. That is a small share of the texts, so this costs little.
+- **Send what is uncertain to an LLM or an agent.** A `yes` near 0.5 means that the model does not know. In [our comparison](../examples/thread-mining/NOTES.md#the-decider-beside-an-llm), that was so for 14 of 100 texts, and an LLM disagreed about 3 of the other 86.
 - **Give a `Choice` a way out,** such as `other`. Otherwise a text that fits nowhere gets one of the others.
 - **Ask about what stands in the text.** A decider does not look anything up and gives no reasons. For a check whose problems an agent has to repair, use a [rubric](pipelines.md#rubrics).
 
-Ask about many texts at the same time with `asyncio.gather`, about 50 at once, and in a [step](pipelines.md#steps) of its own. When that step has ended, `minicomb resume` uses its answers again. One that was cut off asks and pays for all of them again. The page of the item has one row for all that a decider answered in a step, and `minicomb show ITEM ATTEMPT` lists each answer.
+The example [Thread mining](../examples/thread-mining/README.md) begins with a decider: it reads every thread of a forum, an LLM reads those that it is not sure of, and an agent works on what is left.
+
+If each text is an item, as there, minicomb reads many at a time. To ask about many texts within one item, use `asyncio.gather`, about 50 at once, in a [step](pipelines.md#steps) of its own. When that step has ended, `minicomb resume` uses its answers again. One that was cut off asks and pays for all of them again. The page of the item has one row for all that a decider answered in a step, and `minicomb show ITEM ATTEMPT` lists each answer.
 
 ## What it costs
 
