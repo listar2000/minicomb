@@ -159,9 +159,9 @@ The steps of a solver appear when its trial has ended. To follow them earlier, a
 
 The trials that have ended are kept, and the same command runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you changed the address of the solver's provider, its key or one in `pass_env`, if you moved the record, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
 
-When only minicomb was killed, its Harbor goes on. The next run waits for it, and uses what it made.
+When only minicomb was killed, its Harbor goes on. The next run waits for it, and uses what it made. But if a key changed, the next run starts its own trials in a new folder at once, so both Harbors run and cost money.
 
-Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off, because you stopped the run or the item failed or ran out of time, a key may be left and nothing tells you. So look for keys then before you pass the record on.
+Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off, because you stopped the run or the item failed or ran out of time, a key may be left and nothing tells you. So look for keys then before you pass the record on. After a change of a key, the folder from before stays as it was left, and may hold the old one.
 
 ## Cost
 

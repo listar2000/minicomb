@@ -248,12 +248,13 @@ async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_rea
 
 
 async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_record_get(world, telling, monkeypatch):
-    later = "tok-9876543210-fedcba"
+    later, got = "tok-9876543210-fedcba", []
 
     @step
     async def pipeline(ws):
         monkeypatch.setenv(NAME, later)  # The record would not know this one.
         trials = await solve(ws, Agent("solver"), times=1, allow_fewer=True)
+        got.append(trials.trials[0].error)  # It is not saved, because no trial is valid.
         await ws.write("told.txt", trials.trials[0].error)
         broken = ws.fork()
         await broken.write("broken", "")
@@ -266,7 +267,7 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
     await run_pipeline(pipeline, None, world.out, settings)
 
     [item] = world.outcomes().values()
-    assert item.value == "[secret] and [secret]", item.reason
+    assert (item.value, got) == ("[secret] and [secret]", ["[secret] and [secret]"]), item.reason
     assert item.files == {"told.txt": "[secret] and [secret]"}
     written = [path for path in world.out.rglob("*") if path.is_file()]
     assert len({path.parent for path in written if path.name == "agent.log"}) > 2, "also of the trial that broke off"

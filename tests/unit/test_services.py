@@ -4,7 +4,11 @@ import asyncio
 import contextlib
 import http.server
 import io
+import json
+import os
 import shutil
+import subprocess
+import sys
 import tarfile
 import threading
 from dataclasses import dataclass, field, replace
@@ -290,6 +294,111 @@ async def test_an_interrupted_service_goes_on_only_with_what_belongs_to_its_call
             tables[kind.name] = ServiceSettings(kind.name, {"size": 2})
         item = await world.run_one(pipeline, redo=["pipeline"] if changed == "redo" else [])
     assert (item.value, MADE) == (["one", "two"], made), item.reason
+
+
+LAB = """
+import os
+from minicomb import Agent, Service, step
+
+class Lab(Service[dict]):
+    name = "lab"
+    resumes = True
+
+    async def check_agent(self, agent, provider): ...
+
+    async def run(self, job, agent):
+        log, (_, endpoint) = job.out / "log.txt", job.model(agent)
+        if not log.exists():
+            log.write_text(f"{os.environ['START']}: {self.env['LAB_KEY']} {endpoint.key}")
+        if os.environ["START"] == "first":
+            os._exit(9)
+        return log.read_text()
+
+lab = Lab()
+
+@step
+async def pipe(ws):
+    return await lab(ws, Agent("solver"))
+"""
+
+
+@pytest.mark.parametrize("changed", ["LAB_KEY", "MODEL_KEY"])
+def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tmp_path, changed):
+    """Minicomb does not know that key any more, so it could not replace it."""
+    (tmp_path / "lab.py").write_text(LAB)
+    (tmp_path / "minicomb.toml").write_text(
+        '[service.lab]\npass_env = ["LAB_KEY"]\n[agent.solver]\nservice = "lab"\nmodel = "here:some/model"\n'
+        '[provider.here]\nurl = "http://127.0.0.1:9/v1"\nkey_env = "MODEL_KEY"\n'
+    )
+
+    def run(**variables: str) -> int:
+        entry = "from minicomb.cli import entry; entry()"
+        command = [sys.executable, "-c", entry, "run", "lab.py:pipe", "--out", "june"]
+        keys = {"LAB_KEY": "lab-0123456789", "MODEL_KEY": "model-0123456789"}
+        return subprocess.run(command, cwd=tmp_path, env={**os.environ, **keys, **variables}).returncode
+
+    assert run(START="first") == 9
+    assert run(START="second", **{changed: "another-0123456789"}) == 0
+
+    ended = json.loads((tmp_path / "june/items/item/item.json").read_text())
+    assert ended["value"] == "second: [secret] [secret]"
+    assert "0123456789" not in (tmp_path / "june/events.jsonl").read_text()
+
+
+def told_with(key: str) -> object:
+    def told(bird=key): ...
+
+    return told
+
+
+@pytest.fixture
+def returning(world, tables, monkeypatch):
+    """Call a service that got `KEY` and returns what `make` gives for it. The result is not saved."""
+
+    async def call(use, make):
+        class Returns(Service[dict]):
+            name = "returns"
+
+            async def run(self, job: Job):
+                job.reusable = False
+                return make(self.env["RENDER_KEY"], job)
+
+        monkeypatch.setenv("RENDER_KEY", KEY)
+        tables["returns"] = ServiceSettings("returns", {}, ["RENDER_KEY"])
+        returns = Returns()
+        await world.in_step(lambda ws: use(returns(ws)))
+
+    return call
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda key, _: {httpx.URL(f"http://birds.example?key={key}"): 200},
+        lambda key, _: [{f"/birds?key={key}": 403, "/birds?key=[secret]": 200}],
+        lambda key, _: told_with(key),
+    ],
+    ids=["a name that is no text", "names that differ by a key", "a function that holds a key"],
+)
+async def test_a_result_that_a_key_cannot_be_taken_out_of_is_refused_without_showing_it(returning, make):
+    async def use(result):
+        with pytest.raises(TypeError, match="what returns returned") as refused:
+            await result
+        assert KEY not in str(refused.getrepr(chain=True))
+
+    await returning(use, make)
+
+
+async def test_a_returned_version_finds_its_folder_after_a_key_was_taken_out_of_the_name(returning):
+    def make(key, job):
+        (job.out / key).mkdir()
+        (job.out / key / "page.md").write_text("Otters.")
+        return job.kept.at(key)
+
+    async def use(result):
+        assert await (await result).read("page.md") == "Otters."
+
+    await returning(use, make)
 
 
 async def test_a_service_in_a_check_starts_anew(world):

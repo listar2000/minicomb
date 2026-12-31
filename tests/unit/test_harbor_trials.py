@@ -479,29 +479,23 @@ async def test_harbor_repeats_a_trial_whose_result_is_only_half_there(run, tmp_p
     assert [trial.reward for trial in await run(result({"reward": 1}), again=True)] == [1, 1]
 
 
-ANOTHER = "sk-another-0123456789"
-
-
 @pytest.mark.parametrize(
-    "changed",
+    "now",
     [
-        {"endpoint": OpenAIEndpoint("https://other.example/v1", ANOTHER)},
-        {"endpoint": OpenAIEndpoint("https://other.example/v1", KEY)},
-        {"endpoint": OpenAIEndpoint(ENDPOINT.url, ANOTHER)},
-        {"env": {"TOKEN": "two"}},
+        OpenAIEndpoint("https://other.example/v1", "sk-another-0123456789"),
+        OpenAIEndpoint("https://other.example/v1", KEY),
     ],
-    ids=["another address and key", "another address", "another key", "another key for Harbor"],
+    ids=["another address and key", "another address"],
 )
-async def test_harbor_starts_anew_with_another_address_or_key(run, tmp_path, changed):
-    """The old job would send the new key to the old address, and a finished trial may show the old key."""
+async def test_harbor_starts_anew_with_another_address(run, tmp_path, now):
+    """The old job would send the new key to the old address."""
     with pytest.raises(TransientError):
-        await run(CUT_OFF, again=True, env={"TOKEN": "one"})
+        await run(CUT_OFF, again=True)
     assert not [path for path in (tmp_path / "out" / "again").iterdir() if path.is_file() and KEY in path.read_text()]
 
-    trials = await run(NOTE + result({"reward": 1}), again=True, **{"env": {"TOKEN": "one"}, **changed})
+    trials = await run(NOTE + result({"reward": 1}), again=True, endpoint=now)
 
     assert [trial.reward for trial in trials] == [1, 1]
-    now = changed.get("endpoint", ENDPOINT)
     sent = [(command, url, key) for command, _, _, url, key in seen_in(tmp_path)]
     assert sent == [("run", ENDPOINT.url, KEY), ("run", now.url, now.key)]
 
