@@ -13,11 +13,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 @pytest.hookimpl(trylast=True)  # After `-k` and `-m`, so that the parts of what these leave are equal.
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if part := config.getoption("part"):
-        number, parts = map(int, part.split("/"))
-        if not 1 <= number <= parts:
-            raise pytest.UsageError(f"--part {part}: there is no such part")
-        items[:] = items[number - 1 :: parts]
+    if (part := config.getoption("part")) is None:
+        return
+    number, _, parts = part.partition("/")
+    if not (number.isdecimal() and parts.isdecimal() and 1 <= int(number) <= int(parts)):
+        raise pytest.UsageError(f"--part {part!r}: it is K/N, such as 1/4")
+    ours = items[int(number) - 1 :: int(parts)]
+    config.hook.pytest_deselected(items=[item for at, item in enumerate(items) if at % int(parts) != int(number) - 1])
+    items[:] = ours
 
 
 def pytest_configure(config: pytest.Config) -> None:

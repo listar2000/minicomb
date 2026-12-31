@@ -470,7 +470,8 @@ async def work_at_random(maker: Maker, folder: Path, seed: int, seconds: float) 
     """Random steps for some time. After a failure, the error names the seed and tells what was done last."""
     work = Work(maker, folder / "record")
     await work.begin()
-    until = time.monotonic() + seconds  # The start of a machine does not count.
+    await (await work.item.open(work.main)).close()
+    until = time.monotonic() + seconds  # The start of the machine, for that first view, does not count.
     for number in itertools.count():
         if number and time.monotonic() > until:
             break
