@@ -1,4 +1,4 @@
-"""What tokens cost by public prices, for a service that does not say it.
+"""What tokens cost: what the service says when asked, or else by public prices.
 
 The prices are those of genai-prices, a package that knows how each company writes the names of its models. It finds
 some by how a name begins, and then `claude-opus-5.5-batch` would get the price of `claude-opus-5.5`. So a price counts
@@ -7,9 +7,13 @@ only if the package lists the model by exactly that name, or if the two names me
 
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Collection
 from contextlib import suppress
 from typing import TYPE_CHECKING
+
+import httpx
 
 from minicomb.protocols import Usage
 
@@ -24,12 +28,31 @@ missing, because other models have it in their own name."""
 _SHORT = 1_000_000
 """A sum is priced as if each of its requests were this many times smaller, so that none counts as a long one."""
 
+_AGAIN_S, _ENOUGH_S = 3, 30
+"""When to ask again what an answer cost, and when to stop. Vercel and OpenRouter know it 12 seconds after its end."""
 
 _REGION = re.compile(r"^(regional|global|us|us-gov|eu|apac|au|ca|jp|in)\.")
 _VERSION = re.compile(r"-v?\d+:\d+$|-v\d+$")
 """What Amazon puts around the name of a model."""
 _SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct))+$")
 """What a model may or may not have at the end of its name, such as a date."""
+
+
+async def charged(answers: Collection[str], url: str, key: str | None) -> float | None:
+    """What a service took for all `answers`, which are IDs, or None if it does not say it for each in time. `url` is
+    what `ProviderSettings.costs_url` says."""
+
+    async def one(answer: str) -> float:
+        while True:
+            with suppress(httpx.HTTPError, ValueError, LookupError, TypeError):
+                found = await client.get(url, params={"id": answer})
+                return float(found.raise_for_status().json()["data"]["total_cost"])
+            await asyncio.sleep(_AGAIN_S)
+
+    with suppress(TimeoutError):
+        async with asyncio.timeout(_ENOUGH_S), httpx.AsyncClient(headers={"Authorization": f"Bearer {key}"}) as client:
+            return sum(await asyncio.gather(*map(one, answers)))
+    return None
 
 
 def price_of(usage: Usage, model: str, service: str = "") -> float | None:
