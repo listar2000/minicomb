@@ -58,32 +58,32 @@ FAULTS = {
 }
 
 
-@step(writes="report.json", input="./")
+@step(writes="report.*", input="./")
 async def business_sql(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.QUERIES, count, rounds, most_trials)
 
 
-@step(writes="report.json", input="./")
+@step(writes="report.*", input="./")
 async def business_apps(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.RECORDS, count, rounds, most_trials)
 
 
-@step(writes="report.json", input="./")
+@step(writes="report.*", input="./")
 async def feature_rebuilding(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.FEATURES, count, rounds, most_trials, also=project_still_works)
 
 
-@step(writes="report.json", input="./")
+@step(writes="report.*", input="./")
 async def filing_research(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.RESEARCH, count, rounds, most_trials, also=first_half_is_needed)
 
 
-@step(writes="report.json", input="./")
+@step(writes="report.*", input="./")
 async def office_work(ws, count: int = 3, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.DOCUMENTS, count, rounds, most_trials)
 
 
-@step(writes="report.json", input="./")
+@step(writes="report.*", input="./")
 async def terminal_tasks(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.MACHINES, count, rounds, most_trials)
 
@@ -173,7 +173,7 @@ def note(way, name: str, reward: float, why: str, matters, met="ordinary") -> Fi
 
 
 async def conclude(ws, probes: list[Probe], findings: list[Finding], base) -> dict:
-    """Write `report.json`: the verdict by our rules, the faults in words, and all probes with their rewards."""
+    """Write the report: the verdict by our rules, the faults in words, and all probes with their rewards."""
     faults = []
     if findings:
         told = {each.name: each.why for each in probes}
@@ -195,7 +195,19 @@ async def conclude(ws, probes: list[Probe], findings: list[Finding], base) -> di
         "probes": [asdict(replace(each, printed=each.printed[-300:])) for each in probes if each.claim],
     }
     await ws.write("report.json", json.dumps(report, indent=1))
+    await ws.write("report.md", in_words(report))
     return {"verdict": verdict, "faults": [fault["title"] for fault in faults], "probes": len(report["probes"])}
+
+
+def in_words(report: dict) -> str:
+    """The report for a person: each fault, who would meet it, and what shows it."""
+    why = {each["probe"]: each["verdict"]["why"] for each in report["findings"]}
+    lines = [f"# {report['verdict'].capitalize()}", "", *(f"- {problem}" for problem in report["base"])]
+    for fault in sorted(report["faults"], key=lambda each: -WEIGHTS.index(each["weight"])):
+        lines += [f"## {fault['weight'].capitalize()}: {fault['title']}", "", fault["what"], ""]
+        lines += [f"Who would meet it: {fault['who']}", "", f"Repair: {fault['repair']}", ""]
+        lines += [*(f"- `{name}`: {' '.join(why[name].split())[:300]}" for name in fault["probes"] if name in why), ""]
+    return "\n".join(lines)
 
 
 WEIGHTS = ["pass", "warn", "reject"]

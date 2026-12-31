@@ -15,7 +15,7 @@ from minicomb.patterns import covers
 from minicomb.settings import load_settings
 
 EXAMPLES = Path(__file__).parents[2] / "examples"
-MADE = {"runs", "tasks", "ideas"}
+MADE = {"runs", "tasks", "ideas", "reports"}
 """Folders for what somebody made with the examples."""
 each_example = pytest.mark.parametrize("name", sorted(page.parent.name for page in EXAMPLES.glob("*/pipeline.py")))
 

@@ -12,3 +12,4 @@ runs/
 # What the commands in the READMEs of the examples export.
 /examples/*/tasks/
 /examples/*/ideas/
+/examples/*/reports/

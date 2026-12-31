@@ -24,7 +24,7 @@ Change them in [`minicomb.toml`](minicomb.toml). Take a judge of another family 
 
 ## What else you can change
 
-- **Inputs.** An input is a folder with a `task/`, and `trials/` if you have some, as Harbor leaves them. One is here, listed in [`inputs.json`](inputs.json). Then the report also says which trials got the wrong reward.
+- **Inputs.** An input is a folder with a `task/`. Add `trials/` if you have some, as Harbor leaves them, and the report also says which trials got the wrong reward. One input is here, without trials, listed in [`inputs.json`](inputs.json).
 - **The kind of task.** Run `business_sql`, `business_apps`, `filing_research`, `feature_rebuilding`, `office_work` or `terminal_tasks`. What differs between them is in [`kinds.py`](kinds.py). Add an entry for a kind of your own.
 - **Numbers.** A maker writes `count` probes for each angle in each of `rounds`, and judges read at most `most_trials` trials.
 - **The rule for the verdict** is the function `weight` in [`pipeline.py`](pipeline.py). Be stricter if you train a model on the tasks.
@@ -37,9 +37,10 @@ export SAIL_API_KEY=... AI_GATEWAY_API_KEY=...
 minicomb run pipeline.py:business_sql -i inputs.json
 minicomb show
 minicomb export --to reports/
+cat reports/late-invoices/report.md
 ```
 
-The result is `reports/late-invoices/report.json`, with the verdict, the faults, and each probe. One input takes 5 to 15 minutes and costs $1 to $2.
+`report.md` begins with the verdict: **reject** if the task should not be used, **warn** if a fault is worth a repair, **pass** otherwise. Then come the faults, with who would meet each and the probes that show it. `report.json` beside it has all probes with their rewards. This input took 7 minutes and $0.69. Real tasks with trials took up to 20 minutes and mostly $1 to $5.
 
 ## Source
 
