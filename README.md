@@ -50,25 +50,9 @@ async def environment(ws):
 
 `author.work` is a loop. The author works, then the checks run: the task's files are valid, its own solution passes, an empty one does not, and the judge is content. What they find goes back to the author as its next message, for up to three attempts. If there are still problems then, the idea is given up, with the reason. `solve` has a model try the finished task.
 
-In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles. Afterwards, `minicomb show` said:
+In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles. This is how it went, as `minicomb show` prints it:
 
-```text
-✓ odd-invoice   done   6:21   $0.057
-
-  result   pass_rate: 1.0
-
-environment
-  ✓  1   author 1        1:34   $0.009
-  ✓  2   solver 1        0:48   $0.010
-         4 of 4 trials passed
-  ✗  3   author 2, 1/3   1:16   $0.013
-         fair
-  ✗  4   author 2, 2/3   0:50   $0.005
-         open
-  ✓  5   author 2, 3/3   1:00   $0.006
-  ✓  6   solver 2        0:50   $0.014
-         4 of 4 trials passed
-```
+![The page of the item odd-invoice, which is done after 6:21, for $0.057, with a pass rate of 1.0. The first version of the author passed, and so did 4 of 4 trials of the solver. The second version took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](docs/images/show.svg)
 
 All four solvers passed the first version, so the author added a trap with very large amounts. The judge sent it back twice: first the tests checked something that the instruction did not ask for, and then the instruction gave the trap away. The author reported that the solvers' approach would now fail, but all four passed again. So the task is sound and still too easy, and you know that because the pipeline measured it.
 
