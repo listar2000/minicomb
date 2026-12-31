@@ -24,7 +24,16 @@ If you may not write to GitHub, hand the review to whoever started you, who post
 
 CI reads the commit and the first line of the newest review, and sets the status `review`. That line is `**Review of <short SHA>: no blocking findings**` or `**Review of <short SHA>: 2 blocking findings**`, and nothing stands above it. If whoever leads the work, and did not write the change, tells you after some rounds to let it pass although something blocking is open, list that under Minor with the reason they gave. Never do so for a finding about security. Do not set the status yourself, do not change the branch, and do not merge.
 
-When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base. Before you change a verdict that passed, have the author turn off auto-merge.
+When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Post a new review for the new SHA or base. Before you change a verdict that passed, have the author turn off auto-merge.
+
+After a rebase, a merge of the base, or a change of base, first compare the change itself, then and now:
+
+```sh
+git diff $(git merge-base OLD_BASE OLD_SHA) OLD_SHA | git patch-id --verbatim
+git diff $(git merge-base origin/BASE SHA) SHA | git patch-id --verbatim
+```
+
+If the first number of both is the same, the change is what you reviewed. Your verdict stays, so post it for the new SHA at once. If not, read only where the two diffs differ. `OLD_BASE` is the merge base that your last review names, or `origin/main`.
 
 When the pull request is [a release](../../../docs/dev/review.md#a-release), make it again yourself, without running anything from it. In a new worktree of the latest `origin/main`, run `scripts/release.sh VERSION` and then `git diff --cached --exit-code SHA`. Any difference is blocking. Beyond that, only see whether the number fits what the notes say.
 

@@ -18,7 +18,7 @@ This is the only approval. After it, the author and the reviewer decide everythi
 
 ## The author
 
-1. Branch from the latest `main`. Name the branch `<area>/<what-it-does>`.
+1. Branch from the latest `main`, or from the branch that your change [builds on](#go-on-while-you-wait). Name the branch `<area>/<what-it-does>`.
 2. Make one change. If you find something else to fix, note it, or make another pull request.
 3. Before you ask for a review, run the formatter, the linter, the type checker and [all tests](testing.md). Read your own diff once as if someone else wrote it.
 4. Search the diff and the messages for keys and for the name of a private project or company.
@@ -27,7 +27,21 @@ This is the only approval. After it, the author and the reviewer decide everythi
 
 All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. Mark it ready (`gh pr ready N`) before you merge it. The reviewer can be an agent of your own team, wherever it runs. Prefer a model from another company than the author's, because it notices other things.
 
-Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If the rounds go on without need, and what is left is not about security, whoever leads the work can tell the reviewer to let the change pass. That is never the author of the change, and the review gives the reason. Never bypass a status on GitHub itself.
+Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. When only minor findings are left, don't push for them. The change goes in, and your next pull request repairs them. If the rounds go on without need, and what is left is not about security, whoever leads the work can tell the reviewer to let the change pass. That is never the author of the change, and the review gives the reason. Never bypass a status on GitHub itself.
+
+## Go on while you wait
+
+A review or a CI run is no reason to stop. Ask for it, and begin the next step at once, on a branch from this one if the step needs it. When the review comes, repair what is blocking first, because the next step stands on it. Wait only when a finding could make the next step pointless.
+
+Open the next pull request early too, with the branch below as its base. It is reviewed for its own change while the lower one is still open, and they go in from the bottom up. When the lower one is merged, GitHub makes `main` the base of yours. Then take your own commits there, where `LOWER` is the last commit of the lower branch that yours has:
+
+```sh
+git fetch origin main
+git rebase --onto origin/main LOWER
+git push --force-with-lease
+```
+
+Your change is the same as before, so the reviewer only compares the two and does not read it again.
 
 ## The reviewer
 
@@ -48,7 +62,7 @@ A finding names the file and line, says what goes wrong and when, and suggests a
 
 In docs and release notes, a finding is blocking only if someone who follows the sentence would lose work, money or a secret, or if the notes leave out something that breaks. Anything else that is wrong or imprecise there is minor.
 
-The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since. So does another base, because it changes what the pull request brings.
+The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, but only at what changed since. After a rebase, or with another base, that is often nothing.
 
 All agents use the maintainer's account, so GitHub cannot tell the reviewer from the author. Never write the review of your own change: nothing would stop it. A pull request can also change the job itself, or add another one with its name. So look closely at a change to CI.
 
