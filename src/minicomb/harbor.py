@@ -87,8 +87,10 @@ def _runner_class() -> type[HarborRunner]:
     return HarborRunner
 
 
+# A saved `solve` is used again only while the source of this class is the same, docstrings and comments too. So a link
+# to a guide stands at `solve` below.
 class Harbor(Service[dict[str, Any]]):
-    """The options are Harbor's own job configuration. docs/write/harbor.md says more."""
+    """The options are Harbor's own job configuration."""
 
     name = "harbor"
     resumes = True
@@ -108,10 +110,10 @@ class Harbor(Service[dict[str, Any]]):
     ) -> Trials:
         """Have `solver` try the task `times` times, each in a new sandbox. None runs the task's own solution instead.
 
-        A solver never gets `solution/` or `tests/`. docs/run/settings.md says what a solver's settings mean.
+        A solver never gets `solution/` or `tests/`.
 
-        An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there
-        are still fewer than `times` valid trials, raise `MinicombError`, or return what there is with `allow_fewer`.
+        Up to `replacements` more trials replace invalid ones. If there are still fewer than `times` valid trials,
+        raise `MinicombError`, or return what there is with `allow_fewer`.
         """
         if not isinstance(solver, Agent | None):
             raise TypeError(f'a solver has to be an agent, as in `Agent("solver")`, and not {solver!r}')
@@ -172,6 +174,8 @@ if trials.passes == 4:
     ask = "Make task/ harder. Start with /reading/trials/summary.md."
     await author.work(ws, ask, writes="task/", reading={"trials": trials.logs})
 ```
+
+docs/write/harbor.md says what a task can reach, and docs/run/settings.md what a solver's settings mean.
 """
 
 
