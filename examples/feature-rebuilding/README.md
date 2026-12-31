@@ -19,7 +19,7 @@ Up to the cleaner, an agent may repair its work. After that, a task that fails i
 | Attacker | Looks in the solver's sandbox for the removed code | `deepseek/deepseek-v4.1-flash-1214` | `[agent.attacker]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
-Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy or too hard.
+Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy or too hard. A task is dropped if the solver passes all or none of the last eight trials.
 
 ## What else you can change
 
@@ -39,7 +39,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then a folder such as `tasks/csvq/task-<feature>-<id>/`. With the default models, one input took 42 minutes and about $5.00.
+A finished task is then a folder such as `tasks/csvq/task-<feature>-<id>/`. Beside it, `audit.json` has the judge's findings on the first four trials and `measured.json` has the results of the last eight. With the default models, one input took 42 minutes and about $5.00.
 
 ## Source
 
