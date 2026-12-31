@@ -1,1 +1,1 @@
-"""The built-in trial runner."""
+"""What runs the trials of `minicomb.harbor`."""

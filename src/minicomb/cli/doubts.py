@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from minicomb.engine.history import KEPT_S
-from minicomb.engine.plugins import Plugins
+from minicomb.engine.plugins import Plugins, services
 from minicomb.engine.record import Record
 from minicomb.engine.step import Step
 from minicomb.errors import SettingsError, misspelling_of
@@ -21,7 +21,8 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
     """Names in the settings that look like a misspelt one of the pipeline, and tables that the pipeline will miss when
     it comes to them. `file` is where the settings are, if it exists.
 
-    Which agents a run comes to shows only when it does, so these are the ones that the pipeline's file names.
+    Which agents a run comes to shows only when it does, so these are the ones that the pipeline's file names. A service
+    is known as soon as the file is imported.
     """
     found = [f"--set makes a new table {new}; did you mean {meant}?" for new, meant in misspelt(file, overrides)]
     tables: dict[str, Mapping[str, Any]] = {
@@ -37,6 +38,11 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
             if (kind, name) not in needed and (meant := misspelling_of(name, names)):
                 found.append(f'the settings have {kind} "{name}", but {source.name} has "{meant}"')
 
+    for name in settings.services.keys() - services.keys():
+        meant = misspelling_of(name, services.keys() - settings.services.keys())
+        has = f'"{meant}"' if meant else "none of that name"
+        found.append(f'the settings have service "{name}", but {source.name} has {has}')
+
     missing: dict[str, None] = {}
     for kind, name in needed:  # It grows, because an agent needs a sandbox too.
         table = tables[kind].get(name) or tables[kind].get(DEFAULT)
@@ -45,6 +51,11 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
         # Without a table of its own, `default` may be missing: a solver has that value too, and uses none.
         elif kind == "agent" and table.sandbox != DEFAULT:
             needed.append(("sandbox", table.sandbox))
+    for name in services.keys() - settings.services.keys():
+        try:
+            services[name].in_run({}, {}).check()
+        except SettingsError:  # It has an option or a key that it cannot do without.
+            missing[f"[service.{name}]"] = None
     if missing:
         where = "" if file.exists() else f"; there is no {file} here"
         found.append(f"{source.name} uses {', '.join(missing)}, which the settings do not have{where}")

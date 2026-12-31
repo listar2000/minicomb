@@ -24,7 +24,7 @@ from minicomb.cli.run_page import (
     no_more,
     quiet_for,
     quiet_s,
-    retry_or_trials,
+    retry_or_told,
     starts_a_sandbox,
     to_follow,
 )
@@ -146,7 +146,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
         print("  ".join(parts).rstrip(), flush=True)
 
     def tell(item: ItemState, now: float, *, is_news: bool = True) -> None:
-        change = item.status, tuple(item.steps), item.attempt, item.retries, item.trials, item.trials_ended
+        change = item.status, tuple(item.steps), item.attempt, item.retries, item.told
         if printed.get(item.id) != change:
             what = _what(state, item, now)
             if (what and is_news) or item.id not in printed:
@@ -195,7 +195,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             for version in history.versions[seen:]:
                 write(state.items[history.id], event.at, f"new version {version_line(version)}")
         if item and only in (None, item.id) and event.kind not in _ENDS:
-            tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
+            tell(item, event.at)
             if event.kind == "machine_lost":
                 why = cut(clean(event.data["error"]), ENDLESS).plain
                 write(item, event.at, f"it lost its machine, so it starts again on another one: {why}")
@@ -219,7 +219,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
 def _what(state: RunState, item: ItemState, now: float) -> str:
     """What the line of a change says after the status."""
     if item.status == "running":
-        parts = [at_work(item), retry_or_trials(item)]
+        parts = [at_work(item), retry_or_told(item)]
     else:
         ended = sum(each.ended_at is not None for each in state.items.values())
         parts = [duration(item.seconds(now)), cost(item), f"{ended}/{len(state.items)} ended"]

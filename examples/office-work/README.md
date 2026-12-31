@@ -29,7 +29,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 - **Inputs.** An input is an `item.json` with the occupation, the style of the request, and where the document comes from. Two are here. [The notes](NOTES.md#add-an-input) say how to add one.
 - **Numbers.** `--set pipeline.rounds=4` for the rounds at the gate, and `--set pipeline.tries=5` for the solver.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
