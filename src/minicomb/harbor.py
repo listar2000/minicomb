@@ -174,7 +174,7 @@ if trials.passes == 4:
     await author.work(ws, ask, writes="task/", reading={"trials": trials.logs})
 ```
 
-docs/write/harbor.md says what a task can reach, and docs/run/settings.md what a solver's settings mean.
+docs/write/harbor.md says what a task can reach, and what a solver's settings mean.
 """
 
 

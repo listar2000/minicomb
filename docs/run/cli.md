@@ -1,6 +1,10 @@
 # Command line
 
-For anyone running a pipeline. `--help` after a command shows what it takes. This page says what the commands do beyond that, and how to read what they show.
+`--help` after a command shows what it takes. This page says what the commands do beyond that, and how to read what they show.
+
+- **Commands:** [run](#minicomb-run-pipeline-path), [resume](#minicomb-resume-name), [pause](#minicomb-pause-name), [show](#minicomb-show-name-attempt), [export](#minicomb-export-name---to-folder), [api](#minicomb-api-name), [providers](#minicomb-providers-add-name)
+- **What goes in:** [the input file](#the-input-file), [short ways to start](#short-ways-to-start), [names](#names)
+- **What they show:** the page of [a run](#the-page-of-a-run), [an item](#the-page-of-an-item) and [an attempt](#the-page-of-an-attempt), [a graph](#a-run-as-a-graph), [JSON](#as-json), [plain lines](#when-the-output-is-not-a-terminal)
 
 ## `minicomb run PIPELINE [PATH...]`
 
@@ -13,21 +17,31 @@ Starts a run, and shows its [name](#names) as soon as it is there. `PIPELINE` is
 | `--settings FILE` | Use this settings file. |
 | `--set KEY=VALUE` | Override a [setting](settings.md). It can be repeated. |
 | `--at-once N` | Run this many items at the same time. |
-| `--dry` | Check the items and [the settings](settings.md#what-is-checked-before-a-run-starts), print the input file with the keys in it replaced, and start nothing. The settings and notes go to the standard error output, so `--dry > inputs.json` saves the input file. |
+| `--dry` | Check the items and [the settings](settings.md#what-is-checked-before-a-run-starts), print the input file with the keys in it replaced, and start no item. This can ask a decider or an LLM one short question. The settings and notes go to the standard error output, so `--dry > inputs.json` saves the input file. |
 
 A `note:` before the run points out what is probably a mistake, such as a model that its service does not list. The run starts anyway.
 
-**The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. If a folder has your records in it, as with `minicomb run pipeline.py:check .`, the copy is without `records/runs/`. The folder of your records itself can't be an input. The copy is also without the `.env` files with your keys: the two that minicomb [reads](settings.md#what-overrides-what), beside your settings and in `~/.minicomb/`, and the one in the folder where you are. If such a file is a link, the file that it leads to is left out too, whatever its name. Any other `.env` in the folder is copied. In the copy and in prompts, keys are replaced as [everywhere in a record](record.md#record). A file whose name holds a key can't be kept, so then nothing starts either.
+**The record gets a copy of every file and folder** before the first item starts. From then on you can change or delete yours. The record grows by their size, and a run for which the disk is too small doesn't start. If a folder has your records in it, as with `minicomb run pipeline.py:check .`, the copy is without `records/runs/`.
+
+**The copy is without your `.env`:** the two files that minicomb [reads](settings.md#what-overrides-what), beside your settings and in `~/.minicomb/`, the one in the folder where you are, and what any of these links to. **Any other `.env` is copied.** Keys that minicomb knows are replaced, as [everywhere in a record](record.md#record). A file whose name holds one can't be kept, so then nothing starts.
 
 **Ctrl-C is safe.** It [pauses](record.md#pausing) the items that are running, as `kill` and closing the terminal do. To let a run outlive its terminal, start it with `nohup`. If your own code hangs, press Ctrl-C again after a second.
 
-A run starts no more items when three in a row [fail for the same reason](../setup/providers/README.md#when-a-provider-stops-answering).
+**After three items in a row that failed for the same reason, no more start,** because each further one would mostly fail in the same way. A plan may be used up, a key withdrawn, or the pipeline has a mistake. Those that run go on as far as they can, and then the run ends with that reason:
+
+```text
+No more items start, because several in a row failed like this: https://plans.example.com/v1: HTTP 429, come back in
+1:57:32: The usage limit has been reached (trips.py:31, in draft)
+380 items are left.
+```
+
+`minicomb resume` goes on later, first with the items that are left, and then with those that failed. Minicomb does not wait for a plan by itself, because that can take days.
 
 The exit code is 0 when every item is done, 1 when one is not or you stopped the run, and 2 for a mistake in the command or settings. An item that another command has taken doesn't count.
 
 ### The input file
 
-It lists the items of a run, and all of them have the same shape. This is one of four, and the others have only a `prompt`, only a `file` or only a `folder` each. A prompt may also come with a file:
+It lists the items of a run:
 
 ```json
 {"items": [
@@ -43,9 +57,7 @@ It lists the items of a run, and all of them have the same shape. This is one of
 | `folder` | A path to one folder | No folder |
 | `output` | The name of its folder when you [export](#minicomb-export-name---to-folder) it | The [name](#names) of the item |
 
-A path starts at the folder of the input file, or is absolute. An entry has a file or a folder, not both. `{}` is an item without input. Two equal entries are two items. What each entry needs is up to [the pipeline](../write/pipelines.md#inputs).
-
-Minicomb checks all entries before anything starts, and names every wrong one. If their shapes differ, it names the first that does. It never turns one kind into another, such as a file into a folder that holds it.
+A path starts at the folder of the input file, or is absolute. An entry may have a prompt, and a file or a folder, but not both of these. `{}` is an item without input. All entries need the same shape, so if one has a prompt and a folder, each has. What they need is up to [the pipeline](../write/pipelines.md#inputs). Two equal entries are two items. Minicomb checks all entries before anything starts.
 
 ### Short ways to start
 
@@ -82,21 +94,21 @@ Goes on with a run, or with one item. The record has the inputs and the command,
 | `--set KEY=VALUE` | Override a setting, on top of what `run` was given. It stays so for these items when you resume them again. It can be repeated. |
 | `--at-once N` | Work on this many items at the same time. This holds for one command only. |
 
-**The pipeline and the settings are read again,** from the files that `run` used, in the folder where you typed it. So you can repair them first. If one of the files is gone, nothing starts. If that whole folder is gone, because you moved your project, the folder where you are counts. One command uses one folder: after a move, go on from the new one. Code of a pipeline that opens a file by a relative path always looks where you are, so begin such a path with `Path(__file__).parent`.
+**The pipeline and the settings are read again,** from the files that `run` used, in the folder where you typed it. So you can repair them first. If one of the files is gone, nothing starts. If you moved your project, so that the whole folder is gone, run `resume` in the new one. One command takes only items that were started in the same folder. Code of a pipeline that opens a file by a relative path always looks where you are, so begin such a path with `Path(__file__).parent`.
 
 **Items with different keys don't go on together,** such as when you gave one of them another variable in `pass_env` with `--set`. Minicomb starts nothing then, and names the items that you have to resume by themselves.
 
 **[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing, and the exit code is 2.
 
-The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected without `--rejected`, or a `--redo` of a step that it called.
+The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected.
 
 ## `minicomb pause [NAME]`
 
 [Pauses](record.md#pausing) a run, or one item: each item that has not ended is saved, and its sandboxes stop. It works from another terminal, whichever command is running the items. `minicomb resume` goes on with them.
 
-The command waits until that has happened, which takes up to two minutes for a last save, or longer if something hangs. After five minutes, or when you press Ctrl-C, it stops waiting and says which items are not paused yet. The commands that run them have been asked and still do it, unless they die before. Ctrl-C can take up to two minutes if the sandboxes that a killed command left do not stop.
+The command waits until that has happened, which takes up to two minutes for a last save, or longer if something hangs. After five minutes, or when you press Ctrl-C, it stops waiting and says which items are not paused yet. That does not take the request back. Ctrl-C can take up to two minutes if the sandboxes that a killed command left do not stop.
 
-The exit code is 0, 1 if something of this did not work, and 2 for a mistake, or if there is nothing to pause. With 1, a `note:` says what: a last save failed, a command died before its last save, a sandbox may still run, a service of a killed command may still be working, another command has gone on with an item meanwhile, or an item is not paused yet.
+The exit code is 0, or 2 for a mistake, or if there is nothing to pause. It is 1 if the pause is not complete, or minicomb cannot be sure. Then read each `note:`. Work may be missing from the last save, and a sandbox or a service may still be running and cost money.
 
 ## `minicomb show [NAME [ATTEMPT]]`
 
@@ -124,17 +136,17 @@ $ ls guides
 brave-old-kestrel  calm-red-heron  quiet-tan-badger  shy-blue-osprey  swift-grey-fox
 ```
 
-The folder has the name that the [input file](#the-input-file) gives as `output`, or else the name of the item. They get their files at the end, once everything is copied, so wait until the command has finished. If one of them is there already, or you press Ctrl-C while it copies, none of them is made. An item that a command is working on counts as running.
+The folder has the name that the [input file](#the-input-file) gives as `output`, or else the name of the item. Wait until the command has finished. If one of the folders is there already, or you press Ctrl-C while it copies, none of them is made. An item that a command is working on counts as running.
 
 For an item, `--version VERSION` copies all files that it had at one [version](../glossary.md#version), in the same way. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough. This also works for an item that is not done.
 
-For a version, `export` starts a small sandbox from the item's last [save](../glossary.md#save) and stops it again. That usually takes a few seconds, needs the key of the sandbox provider if it has one, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet.
+For a version, `export` starts a small sandbox from the item's last [save](../glossary.md#save). That takes a few seconds, needs the key of the sandbox provider if it has one, and works [for 30 days](record.md#every-version-of-the-files). A version that was made a moment ago may not be in a save yet.
 
 The exit code is 0, also if some items have no output. It is 2 if there is nothing to copy, if a folder is there already, or if there is no such version or its files are gone.
 
 ## `minicomb api [NAME]`
 
-Looks up what a pipeline can use. Without a name, it is the index: every call, below what it belongs to, first those for a pipeline, then those for Harbor tasks, the [components](../api/components.md) and those for a plug-in. With a name, it shows what the call takes and what it does, in the version that you have installed. [The API reference](../api/README.md) has the same as pages.
+Looks up what a pipeline can use. Without a name, it lists every public call by subject. With a name, it shows what the call takes and what it does, in the version that you have installed. [The API reference](../api/README.md) has the same as pages.
 
 `NAME` is what you write in a pipeline, such as `ws.copy`, `agent.work` or `Rubric`. Its last part is enough, as in `copy`. If that fits several, you get a list of them, as for the name of a module, such as `components`. The exit code is 0, or 2 if there is no such name.
 
@@ -172,32 +184,12 @@ Stopped
 ```
 
 - **A running item** has the step, the agent and the attempt that it is at. `draft#2` is the second call of the step `draft`. The first sandbox can take a minute to start, because its image is built. To see what the agent does, [follow the item](#minicomb-show-name-attempt).
-- **`quiet`** beside an item means that [nothing has happened in it for five minutes](../glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends. With too many items for the screen, those that are quiet or being retried come first.
+- **`quiet`** beside an item means that [nothing has happened in it for five minutes](../glossary.md#quiet). Its agent may think for a long time, or wait for a command that never ends.
 - **An item that stopped** says why in a few words. `honest` is a criterion of a [rubric](../write/pipelines.md#rubrics) that lacked points, or a check that found something.
 - **The totals** on top are added up from the items. The time counts while any of them ran. `1 machine lost` says how often an item [started again](record.md#when-a-machine-is-lost) on another one, and `1 item not saved` that its last save failed.
 - **A cost** such as `≈$0.30` is [an estimate](../setup/providers/README.md#what-it-costs), at least in part. `$0.30+` may be higher, because the cost of a part is not known, and the page names the models without a price. `$ ?` means that none is known.
 
-When the run has ended, the items are grouped by how they did:
-
-```text
-brave-silver-otter   field_guide
-10 of 12 done   15:05   $5.11
-
-Rejected  1
-  happy-sea-otter    otter/    12:40   $0.88    honest
-
-Failed  1
-  tiny-loud-wren     wren/      0:22   $0.004   KeyError: 'habitat' (guide.py:31, in photos)
-
-Done  10
-  quiet-tan-badger   badger/   14:05   $0.41
-  swift-grey-fox     fox/       8:32   $0.33
-  …
-
-One item:  minicomb show happy-sea-otter
-```
-
-A group of more than 20 has no row for each item. Those that stopped are counted by reason, with their names and inputs, and those that are done have the median and the most of their time and cost.
+When the run has ended, the items are grouped by how they did. Each has its time and cost, and those that stopped say why. A group of more than 20 has no row for each item. Those that stopped are counted by reason, with their names and inputs, and those that are done have the median and the most of their time and cost.
 
 ## A run as a graph
 
@@ -261,11 +253,11 @@ draft
 One attempt:  minicomb show happy-sea-otter 4
 ```
 
-Below the facts is what happened, over all runs of the record, in the order of its steps. `round 2` beside a step says that the item came back to it, and `started again` that another command went on with it.
+Below the facts is what happened, step by step, also under earlier commands. `round 2` beside a step says that the item came back to it, and `started again` that another command went on with it.
 
-A row with a number is an attempt of a loop, or outside a loop a reply, a `verify`, a `solve` or a [service](../write/services.md). `writer 1/3` is the first of three attempts, and one that passed at once has no such number. A step in which nothing of this happened has a row without a number, `code`. Time and cost include the judges.
+A row with a number is an attempt of a loop, or outside a loop a reply, a `verify`, a `solve`, a [service](../write/services.md), or all that a [decider](../write/deciders.md) answered in a step. The numbers go through the whole item, and `minicomb show ITEM ATTEMPT` takes them. `writer 1/3` is the first of three attempts, and one that passed at once has no such number. A step in which nothing of this happened has a row without a number, `code`. Time and cost include the judges.
 
-At the end of a row is what it added (`+`), changed (`~`) and deleted (`-`), or only how many files if your terminal has no room for a name, and the [version](../glossary.md#version) that it made of the item's files. What a check or a command wrote, or the step's own code after its first version, has a row below without a mark. `show --json` also has the version of the input, and what an agent had before its files landed beside those of others. Below a row that did not pass is what its checks found.
+At the end of a row is what it added (`+`), changed (`~`) and deleted (`-`), and the [version](../glossary.md#version) that it made of the item's files. What a check or a command wrote, or the step's own code after its first version, has a row below without a mark. Below a row that did not pass is what its checks found.
 
 The facts on top say why it was rejected or failed, what the pipeline returned, and where the [folders](record.md) of the item are. `put back` names files that a step changed although its `writes` does not cover them.
 
@@ -308,7 +300,7 @@ editor   claude-haiku-5.5   0:28
 
 ## As JSON
 
-`show --json` prints one object with all that the page says and more, such as the tokens, and cuts no text. Its fields are those of minicomb's own classes, so they can change with any release. The docstrings there explain most of them:
+`show --json` prints one object with all that the page says and more, such as the tokens, and cuts no text. Its fields can change with any release. The classes linked here explain most of them:
 
 | Command | What it prints |
 | --- | --- |

@@ -1,14 +1,12 @@
 # Plug-ins
 
-Minicomb reaches everything outside it through plug-ins, and you choose them in the [settings](../run/settings.md). This page says what they have in common, and how to use one of your own.
+Minicomb reaches everything outside it through plug-ins. You choose them in the [settings](../run/settings.md), and a pipeline never names one.
 
 | Kind | What it does | Built in | Write your own |
 | --- | --- | --- | --- |
 | [Harness](harnesses/README.md) | Lets a model work in a sandbox. | [`pi`](harnesses/pi.md), [`claude-code`](harnesses/claude-code.md) | [Guide](harnesses/custom.md) |
 | [Endpoint](providers/README.md) | Sends the requests of LLMs and deciders to a provider. | One for any OpenAI-compatible API, which serves [every kind of provider](providers/README.md) | [Guide](providers/custom.md) |
 | [Sandbox provider](sandboxes/README.md) | Creates sandboxes that run commands and copy folders. | [`docker`](sandboxes/docker.md), [`modal`](sandboxes/modal.md), [`sail`](sandboxes/sail.md) | [Guide](sandboxes/custom.md) |
-
-A pipeline never names a plug-in, and the rest of minicomb works the same with each. What is special about one is on its own page.
 
 A [service](../write/services.md), such as [`harbor`](../write/harbor.md), is something else: work outside the sandboxes that a pipeline calls by its name, because each service returns something of its own.
 

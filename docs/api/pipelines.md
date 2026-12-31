@@ -150,7 +150,7 @@ With `sees`, it finds only the files that `sees` or `writes` covers. Only what `
 
 It has the programs of the image in the settings, and nothing that an agent installed or started for itself. If it writes into a new folder, it has to make that itself.
 
-It runs on the item's machine, and only the contents that are not there yet travel. With Docker, it runs in a new container, which first gets a copy of all files that it finds. When the machine or the connection fails, it runs again from the start, with the files as they were, so what it does outside the sandbox may happen twice.
+It runs on the item's machine, and only the contents that are not there yet travel. When the machine or the connection fails, it runs again from the start, with the files as they were, so what it does outside the sandbox may happen twice.
 
 ```python
 ran = await ws.run("mkdir -p data && python3 make_data.py", writes="data/", timeout_s=300)
@@ -302,7 +302,7 @@ agent.session(
 ) -> Session
 ```
 
-Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its edits. So it does after a reply that `reply_timeout_s` stopped, because the agent remembers making them. If you cancel `say` yourself, or if it raises, the edits of that reply are lost.
+Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its edits, also after one that `reply_timeout_s` stopped. If you cancel `say` yourself, or if it raises for another reason, the edits of that reply are lost.
 
 `sees`, `writes` and `reading` are those of [`work`](pipelines.md#agentwork), but a name in `writes` need not exist after a reply. With `writes=()`, nothing is kept.
 
@@ -455,7 +455,7 @@ Rubric(
 
 Named criteria judged by an agent or an LLM. It is used wherever a check is.
 
-The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none. When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it quoted. Those that the rubric fails for come first. The `note` has the points in all, what is needed, and the reasons of the others. Once the judge has answered, the [`CheckResult`](pipelines.md#class-checkresult) has the points and the reasons, also when the rubric passes.
+The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none. When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it quoted. Those that the rubric fails for come first. The `note` has the points in all, what is needed, and the reasons of the others. [`CheckResult`](pipelines.md#class-checkresult) has the scores and reasons of all, also when the rubric passes.
 
 The judge answers with one JSON object, its verdict:
 
@@ -682,7 +682,7 @@ from minicomb import json_matches
 json_matches(name: str, schema: Mapping[str, Any]) -> Check
 ```
 
-A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. Of a long value, the problem has the start and the length.
+A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch.
 
 ## class MinicombError
 
@@ -852,7 +852,7 @@ A service cannot change the workspace. It returns files, and the pipeline decide
 
 Send a copy of `files`, and return what [`run`](pipelines.md#servicerun) returns. A finished call is reused like any other.
 
-Nothing reaches the workspace, and the call goes on when the machine of the item is lost.
+The call goes on when the machine of the item is lost.
 
 - `Service.name: str`: What its table in the settings and its folder in the record are called.
 - `Service.keys: Sequence[str]`: The environment variables that it always needs. The settings still have to name them in `pass_env`, so that a person decides which keys go where. A key never belongs in `options`, because the record shows those.
@@ -882,7 +882,7 @@ Raise [`SettingsError`](pipelines.md#class-settingserror) for an agent that this
 async def run(self, job: Job, *args: Any, **kwargs: Any) -> Any: ...
 ```
 
-Do the work, with any arguments and any result that a saved call can have. A version can be an argument only if a service made it, because any other is on the machine of the item, which may be lost by then. What a service made for another item has to be copied into the workspace first, with [`ws.copy`](pipelines.md#wscopy).
+Do the work, with any arguments and any result that a saved call can have. A version can be an argument only if a service made it, because any other is on the machine of the item, which may be lost by then. What a service made for another item has to be copied into the workspace first, with [`ws.copy`](pipelines.md#wscopy). A result that cannot be saved is an error, also in a check, and so is a dictionary in which replacing keys makes two names equal.
 
 Raise [`TransientError`](pipelines.md#class-transienterror) for what may pass, and minicomb calls it again with a new copy.
 
@@ -904,7 +904,7 @@ await session.say(message: str, *, schema: Mapping[str, Any] | None = None) -> A
 
 Send a message and return the reply's text.
 
-With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with its problems, up to three times, and then raises [`MinicombError`](pipelines.md#class-minicomberror). An agent finds the schema in its message. If the schema is not of an object, such as that of a list, an LLM is asked for an object with it in the field `value`, because some models give only objects.
+With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with its problems, up to three times, and then raises [`MinicombError`](pipelines.md#class-minicomberror). The schema may be of anything, such as a list or a number.
 
 Raise [`MinicombError`](pipelines.md#class-minicomberror) for an agent's reply that took longer than `reply_timeout_s`, and for an LLM's reply that its output limit cut off. With `schema`, such a reply goes back like one that does not match.
 

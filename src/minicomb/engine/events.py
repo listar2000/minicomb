@@ -434,7 +434,7 @@ class RunState:
     """Why the last items failed, if no more items started after that."""
 
     def apply(self, event: Event) -> None:
-        """Update the state. An event kind it does not know changes nothing, so old readers survive new events."""
+        """Update the state. An event kind it does not know changes nothing."""
         match event.kind:
             case "items_chosen":
                 self.plan = Plan(**event.data)

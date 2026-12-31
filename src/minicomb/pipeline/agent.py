@@ -111,9 +111,8 @@ class Session:
         """Send a message and return the reply's text.
 
         With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with
-        its problems, up to three times, and then raises `MinicombError`. An agent finds the schema in its message. If
-        the schema is not of an object, such as that of a list, an LLM is asked for an object with it in the field
-        `value`, because some models give only objects.
+        its problems, up to three times, and then raises `MinicombError`. The schema may be of anything, such as a list
+        or a number.
 
         Raise `MinicombError` for an agent's reply that took longer than `reply_timeout_s`, and for an LLM's reply that
         its output limit cut off. With `schema`, such a reply goes back like one that does not match.
@@ -291,8 +290,8 @@ class Agent:
         reading: Reading | None = None,
     ) -> Session:
         """Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its
-        edits. So it does after a reply that `reply_timeout_s` stopped, because the agent remembers making them. If you
-        cancel `say` yourself, or if it raises, the edits of that reply are lost.
+        edits, also after one that `reply_timeout_s` stopped. If you cancel `say` yourself, or if it raises for another
+        reason, the edits of that reply are lost.
 
         `sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With
         `writes=()`, nothing is kept.

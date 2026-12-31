@@ -1,8 +1,6 @@
 # Write a service
 
-For anyone whose pipeline needs work that is done outside its sandboxes, such as rendering a website, or training a model on machines of its own. A service gets a copy of one folder, works wherever it likes, and returns a result.
-
-If a command in the item's sandbox can do the work, use [`ws.run`](pipelines.md#running-commands). A service is for what needs another place, a key that no agent may see, or more time than you want to lose with a machine.
+A service does work outside the sandboxes, such as rendering a website, or training a model on machines of its own. It gets a copy of one folder, works wherever it likes, and returns a result. Use it for what needs another place, a key that no agent may see, or more time than you want to lose with a machine. If a command in the item's sandbox can do the work, [`ws.run`](pipelines.md#running-commands) is simpler.
 
 ## An example
 
@@ -53,23 +51,13 @@ pass_env = ["RENDER_KEY"]
 options = { url = "https://render.example.com" }
 ```
 
-You call a service with a workspace, a part of one, or a [version](pipelines.md#versions-and-forks), and then the arguments of its `run`. An editor knows these arguments and the result. The reference of [`Service`](../api/pipelines.md#class-service) and [`Job`](../api/pipelines.md#class-job) has every rule.
+You call it with a workspace, a part of one, or a [version](pipelines.md#versions-and-forks), and then the arguments of its `run`. Minicomb does the rest: it finds wrong settings before a run starts, retries after a `TransientError`, replaces keys in what the service wrote before the pipeline gets it, saves the result and [reuses it](../run/record.md#resuming).
 
-Minicomb does the rest: it saves the result and [reuses it](../run/record.md#resuming), retries after a `TransientError`, replaces keys in what the service wrote, shows how it goes, and finds wrong settings before a run starts.
+- **Put all files of the item that `run` needs into the one folder,** because it may have to work after the item's machine is lost.
+- **Return `job.kept`, a value, or a `Path` below `job.out`.** Use relative links between the files there, so that they still work when the record was moved.
+- **For a result that is too poor to keep,** read what [`job.reusable`](../api/pipelines.md#class-job) does, also in a check.
 
-## The class
-
-A class has a `name`, a type for its options, and the method `run`. Minicomb checks the options and `keys` before a run starts, and [`check`](../api/pipelines.md#servicecheck) can look for options that do not work together, if you write one.
-
-All files of the item that `run` needs go into the one folder, because it may have to work after the item's machine is lost. A version returned by another service can be an argument too, but [one from another item](../api/pipelines.md#servicerun) has to be copied into the workspace first.
-
-`run` can also return a `Path`. One below `job.out` still leads there after the record was moved. Make links between your files relative, because an absolute one leads to the old place then.
-
-Minicomb replaces keys in what `run` returns, before the pipeline gets it. What cannot be saved is an error, also in a check, and so is a dictionary in which two names differ only by a key.
-
-## The job
-
-`run` gets a [`Job`](../api/pipelines.md#class-job): the folder that was sent, a folder for what the service wants to keep, and calls to show how it goes, to repeat a part, and to [say what it spent](#what-it-costs). For a result that is too poor to keep, read what `job.reusable` does there, also in a check.
+The reference of [`Service`](../api/pipelines.md#class-service) and [`Job`](../api/pipelines.md#class-job) has every rule. For a complete service, see [`harbor.py`](../../src/minicomb/harbor.py).
 
 ## What it costs
 
@@ -93,11 +81,9 @@ model = "vercel:your/model"
 
 [`job.model(agent)`](../api/pipelines.md#jobmodel) gives the agent's table, and the address and the key of its model. Say [what the agent spent](#what-it-costs) once for each. The class also needs [`check_agent`](../api/pipelines.md#servicecheck_agent), because a service without this method runs no agent.
 
-The agent has no sandbox of minicomb, so its table cannot have `env`, `pass_env` or `privileged`. The call is made again when the agent's harness, model, options or `reply_timeout_s` change. [`harbor.py`](../../src/minicomb/harbor.py) is a whole example.
+The agent has no sandbox of minicomb, so its table cannot have `env`, `pass_env` or `privileged`. The call is made again when the agent's harness, model, options or `reply_timeout_s` change.
 
 ## When it is interrupted
-
-A service is no part of an agent's session. It is a call of its own, and needs nothing on the item's machine once it has its copy.
 
 By default, `run` starts anew. If the class has `resumes = True`, `job.out` still has what an earlier start of the same call wrote:
 

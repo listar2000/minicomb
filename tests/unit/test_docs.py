@@ -128,23 +128,23 @@ def test_the_guide_to_the_settings_shows_the_built_in_values(tmp_path):
 
 
 @pytest.fixture
-def readme(tmp_path, monkeypatch) -> dict[str, Any]:
-    """The pipelines in the README by name, and its settings."""
-    blocks = re.findall(r"^```(python|toml)\n(.+?)^```", (ROOT / "README.md").read_text(), re.MULTILINE | re.DOTALL)
+def shown(tmp_path, monkeypatch) -> dict[str, Any]:
+    """The pipelines in the README and in the guide to Harbor by name, and the settings in the README."""
     monkeypatch.setattr(sys, "path", [*sys.path])
-    found: dict[str, Any] = {}
-    for n, (language, text) in enumerate(blocks):
-        file = tmp_path / f"{tmp_path.name}_{n}.py"  # Python keeps modules by name, so each test needs its own.
-        file.write_text(text)
-        if language == "toml":
-            found["settings"] = load_settings(file)
-        else:
-            [name] = re.findall(r"^@step.*\nasync def (\w+)", text, re.MULTILINE)
-            found[name] = load_pipeline(f"{file}:{name}")
+    readme = (ROOT / "README.md").read_text()
+    [settings] = re.findall(r"^```toml\n(.+?)^```", readme, re.MULTILINE | re.DOTALL)
+    (tmp_path / "minicomb.toml").write_text(settings)
+    found: dict[str, Any] = {"settings": load_settings(tmp_path / "minicomb.toml")}
+    for page in (readme, (DOCS / "write/harbor.md").read_text()):
+        code = re.findall(r"^```python\n(.+?)^```", page, re.MULTILINE | re.DOTALL)[0]
+        [name] = re.findall(r"^@step.*\nasync def (\w+)", code, re.MULTILINE)
+        file = tmp_path / f"{tmp_path.name}_{name}.py"  # Python keeps modules by name, so each test needs its own.
+        file.write_text(code)
+        found[name] = load_pipeline(f"{file}:{name}")
     return found
 
 
-async def test_the_first_run_in_the_readme_works(world, readme):
+async def test_the_first_run_in_the_readme_works(world, shown):
     def writer(reply):
         first = len(world.replies("writer")) == 1
         reply.write("plan.md", "The Castle." if first else "The Castle, then the Aquarium.")
@@ -152,14 +152,14 @@ async def test_the_first_run_in_the_readme_works(world, readme):
     world.agent("writer", writer)
     world.llm("editor", [{name: score(1, ("plan.md", "The Castle")) for name in ("clear", "realistic")}])
 
-    item = await world.run_one(readme["day_plan"], {"trip.json": {"days": 2, "stops": ["Castle", "Aquarium"]}})
+    item = await world.run_one(shown["day_plan"], {"trip.json": {"days": 2, "stops": ["Castle", "Aquarium"]}})
 
     assert item.status == "done", item.reason
     assert "never mentions Aquarium" in world.replies("writer")[1].message
-    assert (set(readme["settings"].agents), set(readme["settings"].llms)) == ({"writer"}, {"editor"})
+    assert (set(shown["settings"].agents), set(shown["settings"].llms)) == ({"writer"}, {"editor"})
 
 
-async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_that_every_solver_passes(world, readme):
+async def test_the_task_pipeline_in_the_guide_makes_a_task_harder_that_every_solver_passes(world, shown):
     def author(reply):
         for name in ("task.toml", "instruction.md", "environment/Dockerfile", "solution/solve.sh", "tests/test.sh"):
             reply.write(name, "" if name == "task.toml" else "Something.")
@@ -180,7 +180,7 @@ async def test_the_task_pipeline_in_the_readme_makes_a_task_harder_that_every_so
     )
     world.trials(trial)
 
-    item = await world.run_one(readme["environment"], {"idea.md": "A lost lease."})
+    item = await world.run_one(shown["environment"], {"idea.md": "A lost lease."})
 
     assert (item.status, item.value) == ("done", {"pass_rate": 0.25}), item.reason
     first, repair, harder = (reply.message for reply in world.replies("author"))

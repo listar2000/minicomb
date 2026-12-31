@@ -10,8 +10,6 @@ model = "vercel:your/model"
 
 The [provider](../providers/README.md) can be of any kind. Pi knows the built-in ones by itself. Of a [proxy](../providers/proxy.md) it has only the address.
 
-What it has in common with the other harnesses is on [their page](README.md).
-
 ## What the agent sees
 
 Pi's tools read, write and edit files and run commands. The commands do not get the provider's key as a variable, so it does not show up in what `env` prints, unless [`pass_env`](../../run/settings.md#keys-for-an-agent) names it.

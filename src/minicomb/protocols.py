@@ -63,8 +63,8 @@ class Usage:
     is_sum: bool = False
     """Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one."""
     answers: tuple[str, ...] = ()
-    """The IDs of all answers in it, if a harness knows no cost. With Vercel AI Gateway and OpenRouter, minicomb asks
-    what they cost, and estimates it if the service does not say it for each."""
+    """If a harness knows no cost: the IDs of all answers in it, as the service gave them. Minicomb may then learn
+    from the service what they cost."""
 
 
 def cost_in(answer: Mapping[str, Any]) -> float | None:
@@ -97,7 +97,7 @@ class SandboxSpec:
     env: Mapping[str, str] = field(default_factory=dict)
     setup: str = ""
     """A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the
-    next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`."""
+    next sandbox with the same image and script. The script does not get `env`."""
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
     saved: str | None = None
@@ -376,8 +376,7 @@ class DecisionEndpoint(Protocol):
 class ReplyEvent:
     """What happened in an agent's reply.
 
-    - `text`: the agent wrote `text`. A whole message at a time is enough. Word by word, the output of a few hundred
-      agents keeps a processor busy.
+    - `text`: the agent wrote `text`. A whole message at a time is enough.
     - `tool`: the agent uses a tool, and `text` describes it.
     - `usage`: what was spent since the last such event. A reply without any counts as one whose cost is unknown.
     - `done`: the reply is over, and `text` is the agent's last message.

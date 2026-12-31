@@ -1,6 +1,6 @@
 # Vercel AI Gateway
 
-[Vercel AI Gateway](https://vercel.com/docs/ai-gateway) has models of many companies behind one address and one key. Minicomb's own live tests use it.
+[Vercel AI Gateway](https://vercel.com/docs/ai-gateway) has models of many companies behind one address and one key.
 
 ```sh
 minicomb providers add vercel
