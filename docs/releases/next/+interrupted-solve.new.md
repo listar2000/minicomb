@@ -1,0 +1,1 @@
+**An interrupted `solve` goes on.** After Ctrl-C or a crash, the same command runs only the trials that are missing. We tried this with trials in Docker and at Sail, and not at Modal. See [when a run is interrupted](/docs/harbor.md#when-a-run-is-interrupted).

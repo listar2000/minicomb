@@ -69,10 +69,10 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           version=$(uv version --short)
-          before=$(git show HEAD^1:pyproject.toml | grep "^version = ")
-          if [[ "$before" == "version = \"$version\"" || "$version" == *.dev* ]] &&
-            git diff --quiet HEAD^1 HEAD -- "docs/releases/v*.md"; then exit 0; fi
           git worktree add --quiet ../base HEAD^1
+          before=$(uv version --short --project ../base)
+          if [[ "$version" == "$before" || "$version" == *.dev* ]] &&
+            git diff --quiet HEAD^1 HEAD -- "docs/releases/v*.md"; then exit 0; fi
           ../base/scripts/release.sh "$version"
           git -C ../base diff --cached --exit-code "$GITHUB_SHA"
       - run: uv run pre-commit run --all-files --show-diff-on-failure

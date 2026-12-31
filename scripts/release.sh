@@ -14,7 +14,16 @@ if [[ -n "$there" ]]; then
   echo "v$1 is already released."
   exit 1
 fi
-if [[ -n "$(git status --porcelain && git status --porcelain --ignored -- README.md.old docs/releases)" ]]; then
+for notes in docs/releases/v*.md; do
+  last=$(basename "$notes" .md)
+  there=$(git ls-remote origin "refs/tags/$last")
+  if [[ -z "$there" ]]; then
+    echo "$last is not published yet, and its notes would be lost. See why its Release run on main failed."
+    exit 1
+  fi
+done
+changes=$(git status --porcelain -uall && git status --porcelain -uall --ignored -- README.md.old docs/releases)
+if [[ -n "$changes" ]]; then
   echo "Commit or remove your own changes first, because this deletes and stages files. See git status --ignored."
   exit 1
 fi

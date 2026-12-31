@@ -1,0 +1,1 @@
+**Harbor has its settings in `[service.harbor]`,** and no longer in `[trials]`. The table of an agent that Harbor runs says `service = "harbor"`. In `solve`, the first argument is named `files`, no longer `task`. `trial.folder` is a path in `trials.logs`, such as `trial-1`. `Trial` is imported from `minicomb.harbor`, and `TrialRunner` is gone. See [Harbor](/docs/harbor.md).
