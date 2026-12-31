@@ -176,7 +176,7 @@ def describe_runs(records: Path) -> list[Text]:
     runs: list[tuple[str, float | None, RunState | None]] = []
     for run in sorted(started, key=lambda run: started[run] or 0, reverse=True):
         try:
-            state = Record(run).totals()
+            state = Record(run).state()
         except SettingsError:  # Another version wrote it.
             state = None
         runs.append((run.name, started[run], state))

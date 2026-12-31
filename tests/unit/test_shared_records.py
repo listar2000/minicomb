@@ -457,9 +457,6 @@ ITEMS = {"item": {}, "other": {}}
 async def test_after_any_interruption_the_files_of_an_item_say_what_its_events_do(world, break_off, ended):
     before = await world.run(pipeline, ITEMS, command=Command("/somewhere", "guide.py:pipeline"))
     await break_off(world)
-    assert Record(world.out).totals() == Record(world.out).state(), (
-        "the list of runs says what the page of the run does"
-    )
     seen = []
 
     def look(event):
@@ -522,7 +519,6 @@ async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_
     died = reader.look()[-1]
     assert (died.kind, died.data, died.at) == ("item_stopped", {"how": "died"}, latest)
     assert reader.look() == []
-    assert Record(world.out).totals() == Record(world.out).state()
 
     await world.run_one(pipeline)
     assert [event.kind for event in reader.look()][:2] == ["item_queued", "item_started"]
@@ -531,26 +527,24 @@ async def test_an_item_whose_process_died_ends_once_and_with_what_happened_last_
     assert told["ran"][0]["to"] == round(died.at, 6)
 
 
-def test_the_totals_of_a_run_have_the_last_that_happened_also_while_they_were_read(tmp_path, monkeypatch):
-    def write(*events):
-        with (tmp_path / "a/events.jsonl").open("a") as file:
+def test_the_page_of_a_run_has_what_happened_while_its_events_were_read(tmp_path, monkeypatch):
+    def write(id, *events):
+        with (tmp_path / id / "events.jsonl").open("a") as file:
             file.writelines(json.dumps(vars(event)) + "\n" for event in events)
 
     def read_and_end(self, *arguments, **how):
         events = read(self, *arguments, **how)
-        if events:
-            write(Event("item_ended", 9, "a", data={"status": "done", "reason": None, "problems": []}))
+        if events and events[0].item == "a":
+            write("a", Event("item_ended", 9, "a", data={"status": "done", "reason": None, "problems": []}))
         return events
 
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a/item.json").write_text(json.dumps({"format": FORMAT}))
-    texts = [Event("text", at, "a", "pipe", {"text": "word "}, "1", 1) for at in (3, 4)]
-    write(*queued("a", at=1), Event("item_started", 2, "a"), *texts)
-    record, read = Record(tmp_path), _Place.read
-    assert record.totals() == record.state(), "its process died when it wrote its last word"
-
+    for id in ("a", "b"):
+        (tmp_path / id).mkdir()
+        (tmp_path / id / "item.json").write_text(json.dumps({"format": FORMAT}))
+        write(id, *queued(id, at=1), Event("item_started", 2, id))
+    read = _Place.read
     monkeypatch.setattr(_Place, "read", read_and_end)
-    assert record.totals().items["a"].status == "done"
+    assert Record(tmp_path).state().items["a"].status == "done", "or an item that began after it seems to run beside it"
 
 
 def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
@@ -565,7 +559,7 @@ def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
         return read(*arguments, **named)
 
     monkeypatch.setattr(_Place, "read", read_late)
-    assert Record(tmp_path).events() == []
+    assert Record(tmp_path).follow().look() == []
 
 
 async def test_an_item_that_another_command_finished_while_its_run_starts_is_not_run_again(world, monkeypatch):
