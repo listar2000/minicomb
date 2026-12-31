@@ -16,7 +16,7 @@ image = "python:3.12"
 | Images | Any with bash, and [for an agent](docker.md) not Alpine | Those based on Debian or Ubuntu, or with `python3`, `ip`, `iptables` and `curl` | Those based on Debian or Ubuntu |
 | Docker in the sandbox of a check | Does not work | Works | Works |
 | Docker in the sandbox of an agent | Does not work | With `privileged = true` | With `privileged = true` |
-| An agent with `network = false` | Does not work | Reaches only the service of its model | Reaches only the service of its model |
+| An agent with `network = false` | Does not work | Reaches only [the providers of the agents](modal.md) | Reaches only [the providers of the agents, and Sail](sail.md) |
 
 These three are built in. For any other platform, [write your own](custom.md).
 

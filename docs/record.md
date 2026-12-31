@@ -50,7 +50,7 @@ await fetch(record, "otter", "b6d0852", Path("otter-b6d0852"))
 The record always has the names, sizes and hashes of the files of each version. Where their contents are depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`:
 
 - **With Docker,** they are in the record, in `history/data/`, each content once, and stay there.
-- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, within about two minutes, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine.
+- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, usually seconds after a change, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine.
 
 ## Resuming
 

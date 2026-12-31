@@ -54,7 +54,7 @@ await ws.copy(folder / "chart.svg", "images/chart.svg")
 
 ## What a call sees and writes
 
-- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, so an agent with `sees` needs `writes` too.
+- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, so an agent with `sees` needs `writes` too, and what its checks may write as evidence.
 - **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. The agent hears of both, so you need no check for it. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
 
 Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does.

@@ -10,10 +10,12 @@ branch → pull request → CI and reviewer → fixes → both pass → author m
 
 1. Branch from the latest `main`. Name the branch `<area>/<what-it-does>`.
 2. Make one change. If you find something else to fix, note it, or make another pull request.
-3. Before you open the pull request, run the formatter, the linter, the type checker and [all tests](testing.md). Read your own diff once as if someone else wrote it.
+3. Before you ask for a review, run the formatter, the linter, the type checker and [all tests](testing.md). Read your own diff once as if someone else wrote it.
 4. Search the diff and the messages for keys. Include only what was written for this repository or is already public.
 5. Open the pull request with the template. Fill in every section, and keep it short.
 6. Ask for a review from an agent that has not worked on the change. Give it the pull request's number and the [reviewer's instructions](../../.agents/skills/review-branch/SKILL.md), and nothing else. Do not explain or defend the change: if the diff and its description don't make sense alone, that is a finding.
+
+All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. Mark it ready (`gh pr ready N`) before you merge it. The reviewer can be an agent of your own team, wherever it runs. Prefer a model from another company than the author's, because it notices other things.
 
 Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If you and the reviewer still disagree after two rounds, ask the maintainer.
 
@@ -37,7 +39,9 @@ A finding names the file and line, says what goes wrong and when, and suggests a
 
 A reviewer who finds nothing says so. Do not make up findings to look thorough, and do not block on taste.
 
-The reviewer posts one comment with its findings, and then sets the commit status `review` on the head commit: `success` if nothing is blocking, otherwise `failure`. The status belongs to that commit, so a new push needs another look.
+The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since. So does another base, because it changes what the pull request brings.
+
+All agents use the maintainer's account, so GitHub cannot tell the reviewer from the author. Never write the review of your own change: nothing would stop it. A pull request can also change the job itself, or add another one with its name. So a change to CI needs the maintainer's approval.
 
 ## CI
 
@@ -47,15 +51,19 @@ The reviewer posts one comment with its findings, and then sets the commit statu
 | `core` | A core test fails. |
 | `layers` | A core test or a rule of an item's history fails on a real machine. |
 | `core-suite` | An existing core test or fake was changed without the maintainer's approval, or the description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
-| `review` | The reviewer found something blocking. It is missing until the reviewer is done. |
+| `review` | The newest review found something blocking, or is about an earlier commit. It is missing until there is a review. |
 
 When a check fails, find out why. Do not rerun it hoping for a pass. A test that sometimes fails is a bug.
 
 ## Merging
 
-The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Never use administrator rights to get past a status.
+The author merges, with a squash, as soon as all statuses pass on the latest commit and the branch has no conflicts with `main`. Before that, check that the newest review with a text, from the maintainer's account, names the base that the pull request has now. Never use administrator rights to get past a status.
 
-When merging, leave links and comments that only concern the author's tools out of the commit message (`gh pr merge --squash --body-file FILE`), but keep an approval line, because CI on `main` reads it.
+When merging, leave links and comments that only concern the author's tools out of the commit message, but keep an approval line, so that `main` shows who approved:
+
+```sh
+gh api -X PUT "repos/{owner}/{repo}/pulls/N/merge" -f merge_method=squash -f sha=SHA -F commit_message=@FILE
+```
 
 These need the maintainer's approval first:
 
@@ -65,4 +73,12 @@ These need the maintainer's approval first:
 - a change to this guide, `AGENTS.md`, CI, or the protection of `main`;
 - anything that spends money.
 
+Correcting a mistake in the docs, also in this guide or `AGENTS.md`, needs no approval when it changes no rule.
+
 If `main` is broken, fixing or reverting comes before all other work.
+
+## A change in many parts
+
+Make small pull requests to `main`, each with its own review, for as long as `main` works after every one of them. Only when it would not, make them to a branch of their own. They get the same review and the same CI there. Bring `main` into that branch often, with `git merge origin/main` and a push, because a squash would lose the merge.
+
+The last pull request brings the branch to `main`. What was reviewed on the way is not reviewed again: its reviewer only looks for what came without a review, such as the way a conflict with `main` was solved.
