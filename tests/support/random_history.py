@@ -236,7 +236,7 @@ class Work:
         assert await self.item.begin(self.first) in self.item.trees
         made, seen = list(self.item.trees), self.item.seen
         here = {commit for commit, there in zip(made, await self.item.history.has(made), strict=True) if there}
-        safe = {commit for commit in made if seen.get(commit, save_began) < save_began - 1}
+        safe = {commit for commit in made if seen.get(commit, save_began) < save_began}
         assert not safe - here, "the last save held a commit that is gone"
         for commit in made:
             if commit not in here:
