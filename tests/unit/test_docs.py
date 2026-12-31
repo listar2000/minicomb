@@ -72,7 +72,7 @@ def test_every_page_stands_in_its_place():
 
 
 @pytest.mark.parametrize(
-    "page", [*DOCS.rglob("*.md"), *(ROOT / "contributing").glob("*.md")], ids=lambda page: str(page.relative_to(ROOT))
+    "page", [*DOCS.rglob("*.md"), *(ROOT / "contributing").rglob("*.md")], ids=lambda page: str(page.relative_to(ROOT))
 )
 def test_an_index_lists_every_page(page):
     index = page.parent / "README.md"

@@ -12,6 +12,6 @@ The rules, and the home of each fact, are in `contributing/writing.md`. Read its
 3. Correct it there, in the sentence that is wrong. If the change makes a sentence needless, delete it. Where other pages say the same, put a link or nothing.
 4. Read the whole page as someone who never heard of your change. No sentence may sound added.
 5. After a docstring, run `uv run python scripts/api_pages.py`.
-6. Commit, and compare the length: `BODY= python3 scripts/check_description.py origin/main` prints how many words the docs gained. If it is more than none and there is no new feature, cut something that the page can do without.
+6. Commit, and compare the length: `BODY= python3 scripts/check_description.py $(git merge-base HEAD origin/main)` prints how many words the docs gained. On top of another pull request, name its branch in place of `main`. If the docs grew without a new feature or a fact that readers need, cut something that the page can do without.
 
 A new page needs a reader whom no other page serves. Where it goes, and which index lists it, is in `contributing/architecture.md`.

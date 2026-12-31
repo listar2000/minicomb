@@ -1,1 +1,1 @@
-If you resume a run of an earlier version, its unfinished items make each [`solve`](/docs/write/harbor.md), and each check that runs trials, again, and pay for them again.
+If you resume a run of an earlier version, its unfinished items make each [`solve`](/docs/write/harbor.md) again, and pay for it again. The same goes for each `agent.work` and `verify` whose checks run trials, with all that the agent and the judges did in it.

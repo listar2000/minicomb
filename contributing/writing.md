@@ -12,9 +12,9 @@ Write the way you would explain it to a colleague who has not seen the code. Use
 
 They stay short because a change replaces text more often than it adds some. The skill [`writing-docs`](../.agents/skills/writing-docs/SKILL.md) takes you through it.
 
-- **A fix earns a sentence only if it changes what readers do, can rely on, pay for or may lose.** If it only makes true what the page already says, the page stays as it is. A sentence that tells of the fix is a patch note, also when it is in the present tense: "minicomb asks the service again for up to half a minute".
+- **A fix earns a sentence only if it changes what readers do, can rely on, pay for or may lose.** If it only makes true what the page already says, the page stays as it is. A sentence that tells of the fix is a patch note, also when it is in the present tense. "Minicomb asks the service again" is one, and "a cost can take half a minute to appear" is not.
 - **When a rule changes, rewrite the rule.** Don't add an exception behind it, or somewhere else.
-- **Without a new feature, the docs don't get longer.** If yours do, a line in the pull request that begins with `Docs grew:` says why. CI counts the words, without the API reference and the release notes.
+- **The docs get longer only for a new feature, or for a missing fact that readers need.** A line in the pull request that begins with `Docs grew:` then names it. CI counts the words, without the API reference, the release notes and the skills.
 - **Give a measurement with its conditions,** such as the models and the number of items. The details of an example's runs are in its `NOTES.md`.
 - **Repeat a warning only where a reader could lose work, money or a secret.** Everything else has one home, and other pages link to it:
 
@@ -29,6 +29,10 @@ They stay short because a change replaces text more often than it adds some. The
 | What is true for all providers, harnesses or sandboxes, such as how a cost is found | The `README.md` of that folder in `docs/setup/` |
 | What is special about one of them | Its own page, so that nobody else has to read it |
 | What a word means | [Glossary](../docs/glossary.md) |
+
+## Docstrings and comments
+
+A docstring tells a caller what they can rely on. A comment gives a reason that the code cannot show. If a comment says what the next line does, delete it or rename something.
 
 ## Titles, commits and pull requests
 

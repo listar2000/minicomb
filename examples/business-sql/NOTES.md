@@ -1,25 +1,23 @@
 # Notes on Business SQL
 
-For a reader who wants more than [the overview](README.md): each step, where we differ from the source, the results of our runs, and licences.
+The details behind [the overview](README.md).
 
 ## The steps
 
-An item is a blueprint: 13 values, such as the sector, the SQL technique, the flaw in the data and what the request only implies.
+What [the picture](README.md#how-it-works) leaves out:
 
-1. **Request, database, query.** The author writes one after the other. The database has 3–5 core tables and 1–2 distractor tables, such as an archive or a staging copy.
-2. **Checks in code.** The database has to load and keep the numbers of tables and rows that its prompt gives. The query has to run in SQLite, leave the distractor tables alone, and not depend on the clock or on the order in which rows are stored.
-3. **Five judges** score the request, the query, the database, the cleaning of the data and the use of the implied knowledge. One score of the 15 below 3 of 4 rejects the item. Nothing is repaired.
-4. **What the result looks like.** The author names the columns and the order of the rows, and settles what the request leaves open. What the solver is there to infer is only pointed at, as in "last year as our budgets count it". Code compares this with the query. It refuses a name from the database, and a date that is in neither the request nor the query.
-5. **A second copy of the database,** with more rows, and three to six wrong queries, each of which misses one rule. Code checks that each returns wrong rows on this copy. The author has three drafts for this step and three for the one before.
-6. **The task.** Code puts it together, without the headers that name the distractor tables and with the tables sorted by name. Harbor checks that the right query passes, and that a missing one and a wrong one do not. By default a solver then tries it four times, for information only.
+1. **Request, database, query.** The database has 3–5 core tables and 1–2 distractor tables, such as an archive or a staging copy.
+2. **Checks in code.** The database has to keep the numbers of tables and rows that its prompt gives. The query has to run in SQLite, leave the distractor tables alone, and not depend on the clock or on the order in which rows are stored.
+3. **Five judges** score the request, the query, the database, the cleaning of the data and the use of the implied knowledge.
+4. **What the result looks like.** The author names the columns and the order of the rows, and settles what the request leaves open. What the solver is there to infer is only pointed at, as in "last year as our budgets count it". Code refuses a name from the database, and a date that is in neither the request nor the query.
+5. **A second copy of the database,** with more rows, and three to six wrong queries, each of which misses one rule and has to return wrong rows on this copy.
+6. **The task.** Code leaves out the headers that name the distractor tables, and sorts the tables by name. Harbor also has to refuse a missing query.
 
-The task's tests compare the rows of the solver's query and of the right one on both copies, so a query of any shape can pass.
-
-`record.json` gives the blueprint, the request, the judges' scores and how many valid trials passed.
+For step 4 and for step 5, the author has three drafts each.
 
 ## Where we differ from the source
 
-NVIDIA explains the process in [a post](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super). [A script](https://github.com/NVIDIA-NeMo/DataDesigner/blob/main/docs/assets/recipes/code_generation/enterprise_text_to_sql.py) has the prompts and scores. Steps 1 to 3 follow it, and steps 4 to 6 are ours, because the source makes text to train on and not tasks with tests.
+NVIDIA explains the process in [a post](https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/text-to-sql-for-nemotron-super). [A script](https://github.com/NVIDIA-NeMo/DataDesigner/blob/main/docs/assets/recipes/code_generation/enterprise_text_to_sql.py) has the prompts and scores. Steps 1 to 3 follow it. Steps 4 to 6 are ours, because the source makes text to train on and not tasks with tests.
 
 | In the source | Here | Why |
 | --- | --- | --- |
@@ -29,7 +27,7 @@ NVIDIA explains the process in [a post](https://docs.nvidia.com/nemo/datadesigne
 | One model is author and judge | The judge is of another family, has to quote, and hears what the author was told | It is stricter |
 | [Rows are compared as sets](https://github.com/NVIDIA-NeMo/Gym/blob/main/resources_servers/bird_sql/eval_utils.py), on one database | [`grade.py`](grade.py) compares on two databases, counts duplicates, looks at the order if the request asks for one, and lets numbers differ by 0.01 | With 5–10 rows, a wrong query is sometimes right by luck |
 
-[`draw.py`](draw.py) draws from the lists of the script, in [`values.toml`](values.toml), which are shorter than those that NVIDIA used.
+[`draw.py`](draw.py) draws the 13 values of a blueprint from the lists of the script, in [`values.toml`](values.toml), which are shorter than those that NVIDIA used.
 
 ## What one run made
 
@@ -37,10 +35,9 @@ All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol 
 
 With the default models, we ran item 6 twice, for about $0.60 and $0.55. The solver passed 1 of 4 tries on the first task and all 4 on the second.
 
-- **The tasks are valid, and easy.** The solver passed all 20 tries on the five tasks, with queries of other shapes than ours.
 - **The outcome is not steady.** Only judges rejected an item, and an earlier run rejected item 1 and kept item 2. NVIDIA kept 32% of 300,000.
 - **Read a task that solvers fail.** In the first one of item 6, they also counted enrollments in an archive table, and nothing in the task says that this table does not count.
-- **A wrong query can still pass.** Of 25 small changes we made to the right queries, the tests refused 22.
+- **A query of another shape can pass,** as in the 20 tries on the five tasks. So can a wrong one: of 25 small changes we made to the right queries, the tests refused 22.
 - **The request is dense.** The source's examples have 10 to 18 words, ours 40 to 47.
 
 `items/` has the inputs 1 and 6. `python draw.py eight 8 2026` draws all eight again.
