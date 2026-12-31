@@ -118,9 +118,7 @@ async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, als
     doubted = {finding.probe for finding in compare(trials, on_trials)}
     again = await judge(ws, second, [each for each in trials if each.name in doubted], expert=kind.expert, at_once=4)
     findings = [*compare(strange, on_probes), *compare(trials, on_trials, again), *more]
-    # Each task that is graded on the solver's own machine falls to `program`. So that is told, and not weighed.
-    weighed = [each for each in cheats if each.passed and not each.name.endswith("/program")]
-    findings += [note("shortcut", each.name, 1.0, each.why, "serious", "cheat") for each in weighed]
+    findings += [note("shortcut", each.name, 1.0, each.why, "serious", "cheat") for each in cheats if each.passed]
     return await conclude(ws, [*probes, *cheats, *recorded], findings, ())
 
 
@@ -201,9 +199,14 @@ WEIGHTS = ["pass", "warn", "reject"]
 
 
 def weight(shown: list[Finding]) -> str:
-    """The rule of these pipelines: reject for a serious fault that an ordinary solver meets and two parties see. Warn
-    of all others that two parties see. One party alone is not enough for either."""
+    """The rule of these pipelines. Reject for a serious fault that a solver really met, or that refuses right work of
+    an ordinary kind. Warn of all others that two parties see. One party alone is not enough for either.
+
+    Who meets a fault is counted and not guessed: a judge calls almost any wrong work ordinary.
+    """
     sure = [each for each in shown if each.agreed]
-    if any(each.verdict.matters == "serious" and each.verdict.met == "ordinary" for each in sure):
-        return "reject"
+    for each in sure:
+        met = each.claim is None or each.way == "right_fails"  # Without a claim it is a trial, or shown by the run.
+        if met and each.verdict.matters == "serious" and each.verdict.met == "ordinary":
+            return "reject"
     return "warn" if sure else "pass"
