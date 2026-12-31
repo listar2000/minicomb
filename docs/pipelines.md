@@ -52,6 +52,18 @@ draw_chart(folder / "data/prices.csv", folder / "chart.svg")
 await ws.copy(folder / "chart.svg", "images/chart.svg")
 ```
 
+A string names something in the workspace or in a version, and a `Path` something on your computer. This is the same for `copy`, `reading`, services and `open_sandbox`. Here, `HERE = Path(__file__).parent` is the folder of your pipeline. Without it, `"template"` would be a name in the workspace:
+
+| Call | Where the files come from | What moves |
+| --- | --- | --- |
+| `ws.copy("draft.md", "old.md")` | This workspace | Nothing, however large they are |
+| `ws.copy("task", of=before)` | [A version or a fork](#versions-and-forks) | Nothing |
+| `ws.copy(HERE / "template", "task")` | Your computer | They are read at each call, and go to the item's machine with the next agent or command |
+| `ws.copy("trial-1", of=trials.logs)` | Your computer, because [a service](#services) made them | The same |
+| `ws.fetch("data/")` | This workspace | What is not on your computer yet comes there |
+
+With Docker, all of this is on your computer.
+
 ## What a call sees and writes
 
 - **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, so an agent with `sees` needs `writes` too, and what its checks may write as evidence.
