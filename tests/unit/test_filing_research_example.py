@@ -77,6 +77,7 @@ async def test_the_checks_refuse_clues_that_lead_nowhere_or_tell_too_much(proble
     ("clue", "chunk", "told"),
     [
         ("The city of the depot is also where Company B has its office.", "b-office", ""),
+        ("The city of the depot is also where Company B has its office.", "missing", "is not a chunk"),
         ("The city of the depot is where Company B has its staff.", "a-staff", "has to lead to another company"),
         ("Company B has its office in Lyon, too.", "b-office", "gives an answer away"),
         ("Birch Foods has its office in the same city.", "b-office", "names a company (Birch Foods)"),
