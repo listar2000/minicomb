@@ -358,7 +358,7 @@ def _note(view: str, now: Mapping[str, Any], known: Sequence[str] | None) -> Non
             id = MC.read(id)[0]
         if not needed.issubset(_load(SAFE) or []):
             name_safe([*needed])
-    _store(f"{VIEWS}/{view}/view.json", now)
+    _store(f"{VIEWS}/{view}/view.json", now, is_safe=known is not None)
 
 
 def _moved(now: Mapping[str, Any], to: str) -> dict[str, Any]:
@@ -815,10 +815,14 @@ def _load(path: str) -> Any:
         return None
 
 
-def _store(path: str, value: Any) -> None:
+def _store(path: str, value: Any, *, is_safe: bool = False) -> None:
+    """Replace a file. If it `is_safe`, also a machine that breaks down leaves the old or the new one."""
     new = f"{WORK}/{uuid.uuid4().hex}"
     with open(new, "w") as file:
         json.dump(value, file)
+        if is_safe:
+            file.flush()
+            os.fsync(file.fileno())
     os.replace(new, path)
 
 

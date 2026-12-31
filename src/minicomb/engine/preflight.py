@@ -11,6 +11,7 @@ may expect that the run has started, and it can raise `SettingsError` when it is
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,9 +24,19 @@ from minicomb.providers import ProviderSettings
 from minicomb.settings import DEFAULT, AgentSettings, LLMSettings
 
 
-async def check_settings(plugins: Plugins, *, may_start: bool) -> None:
+async def check_settings(all_plugins: Sequence[Plugins], *, may_start: bool) -> None:
     """Raise `SettingsError` for what shows without starting anything. With `may_start`, also try whether this computer
-    can be the machine of an item, before anything is paid."""
+    can be the machine of an item. What may cost something comes last, and only when nothing else is wrong."""
+    for plugins in all_plugins:
+        await _check_tables(plugins)
+    for plugins in all_plugins if may_start else ():
+        if machines := machines_to_try(plugins):
+            await try_machine(machines, plugins.spec_for_agents())
+    for plugins in all_plugins:
+        await _check_llms(plugins)
+
+
+async def _check_tables(plugins: Plugins) -> None:
     settings = plugins.settings
     for name in settings.services.keys() & services.keys():
         plugins.get("service", name)
@@ -34,9 +45,11 @@ async def check_settings(plugins: Plugins, *, may_start: bool) -> None:
     for agent in settings.agents.values():
         if agent.model:
             await _check_agent(agent, plugins)
-    if may_start and (machines := machines_to_try(plugins)):
-        await try_machine(machines, plugins.spec_for_agents())
-    # Only the requests of LLMs come from this machine, so only these can be tried here.
+
+
+async def _check_llms(plugins: Plugins) -> None:
+    """Only the requests of LLMs come from this machine, so only these can be tried here. One may ask for a word."""
+    settings = plugins.settings
     llms: dict[str, list[LLMSettings]] = {}
     for llm in settings.llms.values():
         if llm.model and not _is_own(settings.provider(llm.provider).use):
