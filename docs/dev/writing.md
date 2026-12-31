@@ -20,6 +20,6 @@ The body says why, and how the change meets that need, for a reader who has the 
 
 ## Release notes
 
-Write those of the next version in `docs/releases/<version>.md`, such as `docs/releases/v0.2.0.md`. The release takes its text from there. Say what changed since the last version, and what you did not test. Keep it short. The next release removes the file, because [GitHub](https://github.com/listar2000/minicomb/releases) keeps the notes of every version.
+Write them with the change: one or two sentences in a file of their own, in [`docs/releases/next/`](../releases/next/README.md). Say what is different for someone who uses minicomb, and what you did not try, if they should know. [A release](review.md#a-release) only puts these files together.
 
 Any release may break things, and the README says so. List a change that breaks something like any other, in a line that says how it is now. Leave out how to come from an earlier version, and what still works from there.
