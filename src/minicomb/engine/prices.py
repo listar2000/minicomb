@@ -47,8 +47,7 @@ class Prices:
         if usage.cost_usd is None and public is not None:
             return replace(usage, cost_usd=public * (asked[0] / asked[1] if asked[1] else 1), is_estimate=True)
         # Companies differ most in what they ask for tokens in their cache, and a long session reads mostly those.
-        is_new = 2 * usage.cache_read_tokens < usage.input_tokens
-        if provider and usage.cost_usd and public and not usage.is_estimate and is_new:
+        if provider and usage.cost_usd and public and not usage.is_estimate and not usage.cache_read_tokens:
             asked[0] += usage.cost_usd
             asked[1] += public
         return usage
