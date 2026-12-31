@@ -30,7 +30,7 @@ async def test_no_more_items_start_and_the_same_command_goes_on(world, capsys):
     line = f"No more items start, because several in a row failed like this: {USED_UP.format(2)}"
     assert sum(line in printed for printed in capsys.readouterr().out.splitlines()) == 1
     assert main(["show", str(world.out)]) == 0
-    assert "1 item is left." in capsys.readouterr().out
+    assert "Waiting  1\n" in capsys.readouterr().out
 
     second = await world.run(ask_once, ITEMS)
 

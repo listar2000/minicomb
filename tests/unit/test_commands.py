@@ -15,7 +15,7 @@ import pytest
 
 from minicomb.cli import main
 from minicomb.cli.output import print_all
-from minicomb.cli.text import offered
+from minicomb.cli.text import in_shell_lines
 from minicomb.engine.record import open_record
 from minicomb.errors import told_by
 from tests.support.world import add_event
@@ -73,7 +73,7 @@ def test_ctrl_c_does_not_cut_the_clean_up_short_however_often_it_is_pressed(caps
     assert main(["run", "signals.py:pipe", "--out", "june"]) == 1
     assert Path("stopped").exists()
     output = capsys.readouterr().out
-    assert "The run was stopped, and 1 item is left." in output
+    assert re.search(r"Waiting  1\n  item +0:00 +stopped\n", output), output
     assert open_record(Path("june")).state().items["item"].status == "waiting"
 
 
@@ -132,7 +132,7 @@ def test_a_thread_that_hangs_is_named_and_ctrl_c_ends_it():
     output += run.communicate(timeout=10)[0]
 
     assert run.returncode == 1
-    assert "1 failed" in output, "the run had ended, so it is reported as usual"
+    assert "Failed  1\n" in output, "the run had ended, so it is reported as usual"
     assert "Traceback" not in output
 
 
@@ -212,7 +212,7 @@ async def tick(ws):
 def test_a_step_may_change_the_current_folder(capsys):
     write("moves", "    import os\n    os.chdir('/')\n")
     assert main(["run", "moves.py:pipe", "--out", "june"]) == 0
-    assert "✓ 1 done" in capsys.readouterr().out
+    assert "1 of 1 done" in capsys.readouterr().out
 
 
 def test_resume_says_first_what_it_goes_on_with(capsys):
@@ -345,15 +345,14 @@ def test_a_set_that_replaces_another_or_held_a_key(capsys, monkeypatch):
 @pytest.mark.parametrize("width", [10, 50])
 def test_a_command_that_is_wider_than_the_page_goes_on_in_lines_that_a_shell_joins_again(width):
     command = """cd '/my notes' && minicomb run a.py:pipe 'the "wild" ones' --set 'x="a  b"' --out it\\'s"""
-    says, *lines = offered([("Try it again", command)], width)
+    lines = in_shell_lines(command, width)
 
-    assert says.plain == "Try it again:"
-    joined = "\n".join(line.plain for line in lines).replace("\\\n", "")
+    joined = "\n".join(lines).replace("\\\n", "")
     assert "\n" not in joined, "a shell would take the rest for another command"
     assert shlex.split(joined) == shlex.split(command)
-    assert not any(re.search(r"--(set|out) \\$", line.plain) for line in lines), "a value stays with its option"
-    longest = len("    'the \"wild\" ones' \\")
-    assert max(line.cell_len for line in lines) <= max(width, longest)
+    assert not any(re.search(r"--(set|out) \\$", line) for line in lines), "a value stays with its option"
+    longest = len("  'the \"wild\" ones' \\")
+    assert max(map(len, lines)) <= max(width, longest)
 
 
 def test_a_bug_in_the_pipelines_file_is_shown_where_it_is(capsys):
@@ -523,7 +522,7 @@ def test_what_someone_may_copy_is_never_cut(capsys, monkeypatch):
     Path("items", id).mkdir(parents=True)
     assert main(["run", "rejects.py:pipe", "items", "--out", "june"]) == 1
     shown = capsys.readouterr().out
-    assert f"  minicomb show june -- {id}\n" in shown
+    assert f"\nOne item:  minicomb show june -- {id}\n" in shown
 
     assert main(["show", "june", "--", id]) == 0
     shown = capsys.readouterr().out

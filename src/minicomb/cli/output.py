@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 import io
-import shlex
 import sys
 import time
 import traceback
@@ -17,31 +16,27 @@ from rich.console import Console, RenderableType
 from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
-from minicomb.cli.item_page import item_page, part_page
-from minicomb.cli.run_page import final_page, left_alone, no_more
+from minicomb.cli.item_page import files_in_short, item_page, made_by, part_page, short_ids
+from minicomb.cli.run_page import IN_ORDER, final_page, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
-    MARKS,
     READABLE,
     as_argument,
     as_json,
     clean,
-    cost,
     flow,
     in_columns,
     in_shell_lines,
     listed,
     many,
-    offered,
+    paragraphs,
     path_here,
     typed,
-    when,
-    wrap,
+    whole,
 )
-from minicomb.cli.version_page import short_ids, version_lines
 from minicomb.engine.events import RunState
 from minicomb.engine.kept import Machine
-from minicomb.engine.parts import Part, Parts, spent_by_agent
+from minicomb.engine.parts import Part, Parts
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError
@@ -151,34 +146,27 @@ def _pairs(key: str, value: Any) -> list[str]:
 
 
 def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages | None = None) -> list[Text]:
-    """The page of a run, how it stands, and where to see more. With its `stages`, the page is their graph."""
-    returned = {item.id: item.ended.get("value") for item in state.items.values() if item.status == "done"}
-    now, width = time.time(), width_here()
-    height = max(_console().height, 40) if sys.stdout.isatty() else None
+    """The page of a run, and what went wrong with the run itself. With its `stages`, the page is their graph."""
+    name, now, width = path_here(record.path), time.time(), width_here()
     if stages:
-        page = graph_page(state, stages.read(state.items), now, width)
+        page = graph_page(state, stages.read(state.items), name, now, width)
     else:
-        page = final_page(state, returned, now, width, height)
-    lines = [Text(), *page, Text()]
-
-    if state.started_at:
-        lines += map(Text, wrap(_started(state, state.started_at), min(width, READABLE) if height else width))
-    left = state.count("waiting")
+        page = final_page(state, name, now, width)
+    notes = left_alone(state)
     if phase == "died":
-        lines.append(Text("The process of this run died. The record keeps what was finished.", "red"))
-    elif phase == "ended" and left and state.no_more:
-        why = f"{no_more(state)}\n{many(left, 'item')} {'is' if left == 1 else 'are'} left."
-        lines += [Text(line, "yellow") for line in wrap(why, min(width, READABLE) if height else width)]
-    elif phase == "ended" and left:
-        lines.append(Text(f"The run was stopped, and {many(left, 'item')} {'is' if left == 1 else 'are'} left."))
-    lines += left_alone(state)
-    if phase != "live" and (machines := state.machines):
-        lines += map(Text, wrap(_left_behind(machines), min(width, READABLE) if height else width))
-    if returned:
-        output = f"{path_here(record.folder(next(iter(returned))) / OUTPUT)}/"
-        several = "Each item that is done has an output, such as"
-        lines.append(Text(f"{'The output is in' if len(returned) == 1 else several} {output}"))
-    return [*lines, *([Text()] if lines[-1] else []), *_next(record, phase, state, width, graph=bool(stages))]
+        notes.append(Text("The process of this run died. The record keeps what was finished.", "red"))
+    elif phase == "ended" and state.no_more:
+        notes += [Text(line, "yellow") for line in paragraphs(no_more(state), width)]
+    if phase != "live" and state.machines:
+        notes += map(Text, paragraphs(_left_behind(state.machines), width))
+    first = next((item.id for status in IN_ORDER for item in state.items.values() if item.status == status), "")
+    lines = [Text(), *page, *([Text(), *notes] if notes else [])]
+    return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
+
+
+def _more(what: str, record: Record, *of_it: str) -> Text:
+    """How to get from a page to one that has more about a part of it. No page offers any other command."""
+    return Text(f"{what}:  minicomb show {path_here(record.path)} {' '.join(map(as_argument, of_it))}", "dim")
 
 
 def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
@@ -193,85 +181,39 @@ def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
     )
 
 
-def _started(state: RunState, at: float) -> str:
-    """When the run started, and which models have worked."""
-    who = {clean(model): f" ({', '.join(map(clean, agents))})" for model, agents in state.models.items()}
-    models = [f"{model}{agents if len(who) > 1 else ''}" for model, agents in who.items()]
-    return f"Started {when(at)}{' with ' if models else ''}{', '.join(models)}"
-
-
-def _next(record: Record, phase: Phase, state: RunState, width: int, *, graph: bool) -> list[Text]:
-    ids = {status: [id for id, item in state.items.items() if item.status == status] for status in MARKS}
-    here = path_here(record.path)
-    offers = [("Follow the run", f"minicomb watch {here}")] if phase == "live" else []
-    if stopped := ids["rejected"] + ids["failed"]:
-        offers.append((f"See what stopped {clean(stopped[0])}", f"minicomb show {here} {as_argument(stopped[0])}"))
-    elif done := ids["done"]:
-        offers.append((f"See how {clean(done[0])} went", f"minicomb show {here} {as_argument(done[0])}"))
-    if len(state.items) > 1 and not graph:
-        offers.append(("See the run as a graph", f"minicomb show {here} --graph"))
-    return offered(offers, width)
-
-
-def describe_item(record: Record, phase: Phase, state: RunState, history: Parts) -> list[Text]:
-    """How an item went: its attempts, what stopped it, what it returned and where its files are."""
+def describe_item(record: Record, state: RunState, history: Parts) -> list[Text]:
+    """How an item went: what it returned, where its files are, and what happened in each step."""
     id, parts = history.id, history.parts
-    item, value = state.items[id], state.items[id].ended.get("value")
-    width, now = width_here(), time.time()
-
-    facts: list[tuple[str, str | Text]] = []
-    if value is not None:
-        told = as_json(value)
-        facts.append(("returned", _whole(told if len(told) <= 60 else as_json(value, indent=2))))
-    if len(spent := spent_by_agent(parts)) > 1:
-        each = [Text(f"{clean(agent)} {cost(what)}") for agent, what in spent.items()]
-        facts.append(("cost", Text("\n").join(flow(each, min(width, READABLE) - 15))))
+    item, folders = state.items[id], record.folders(id)
+    facts: list[tuple[str, str | Text]] = [("run", whole(path_here(record.path)))]
+    if (value := item.ended.get("value")) is not None:
+        pairs = value.items() if isinstance(value, dict) else ()
+        told = ", ".join(f"{clean(str(name))}: {as_json(each)}" for name, each in pairs)
+        facts.append(("result", told or as_json(value)))
+    for name, place in (("output", OUTPUT), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT)):
+        if place in folders:
+            facts.append((name, whole(f"{path_here(folders[place])}/")))
     for step, names in history.put_back.items():
         facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
-    folders = record.folders(id)
-    for name, place in (("output", OUTPUT), ("files", WORKSPACE), ("last attempt", LAST_ATTEMPT), ("calls", CALLS)):
-        if place in folders:
-            facts.append((name, _whole(f"{path_here(folders[place])}/")))
-    below = in_columns(*((Text(name, "cyan"), fact) for name, fact in facts), width=width) if facts else []
 
-    here = f"{path_here(record.path)} {as_argument(id)}"
-    offers = [("Follow it", f"minicomb watch {here}")] if item.status == "running" else []
-    if numbers := [part.number for part in parts if part.number]:
-        offers.append((f"See all that happened in row {numbers[-1]}", f"minicomb show {here} {numbers[-1]}"))
-    if history.versions:
-        offers.append(("Get the files of a version", to_fetch(record, history, history.versions[-1].id)))
-    below += [Text(), *offered(offers, width)] if offers else []
-
-    page = item_page(item, parts, now, width, versions=history.versions)
-    if sys.stdout.isatty():
-        # The versions may be many, and then they are not what the problems have to make room for.
-        room = max(_console().height, 40) - len(below) - 2 + len(version_lines(history.versions, width))
-        for lines in (12, 8, 6, 4):
-            if len(page) <= room:
-                break
-            page = item_page(item, parts, now, width, versions=history.versions, lines=lines)
-    return [Text(), *page, *below]
-
-
-def to_fetch(record: Record, history: Parts, version: str) -> str:
-    """The command that brings the files of a version here."""
-    here, id, short = path_here(record.path), history.id, short_ids(history.versions)[version]
-    if id.startswith("-"):  # Everything after `--` is an argument.
-        return f"minicomb fetch {here} --to={shlex.quote(f'{id}-{short}')} {as_argument(id)} {short}"
-    return f"minicomb fetch {here} {as_argument(id)} {short} --to {shlex.quote(f'{id}-{short}')}"
+    page = item_page(item, parts, time.time(), width_here(), versions=history.versions, facts=facts)
+    numbers = [part.number for part in parts if part.number]
+    failed = [part.number for part in parts if part.number and part.status in ("rejected", "failed")]
+    more = [Text(), _more("One attempt", record, id, str((failed or numbers)[-1]))] if numbers else []
+    return [Text(), *page, *more]
 
 
 def describe_part(record: Record, state: RunState, history: Parts, number: str) -> list[Text]:
-    """What happened in one attempt, or in another part with a number, and where to read more."""
+    """What happened in one attempt, or in another part with a number, and where all of it is kept."""
     part = numbered(history, number)
-    width = width_here()
-    kept = kept_of(record, history, part)
-    facts = [("started", when(part.started_at))]
-    facts += [(name, f"{path_here(path)}{'/' if path.is_dir() else ''}") for name, path in kept]
-    below = in_columns(*((Text(name, "cyan"), _whole(fact)) for name, fact in facts), width=width)
-    if made := [version.id for version in history.versions if version.part is part]:
-        below += [Text(), *offered([("Get its files", to_fetch(record, history, made[-1]))], width)]
-    return [Text(), *part_page(state.items[history.id], part, time.time(), width), *below]
+    facts: list[tuple[str, str | Text]] = []
+    short = short_ids(history.versions)
+    for version in (version for version in history.versions if version.part is part):
+        by = "" if made_by(version) == made_by(part) else f"{made_by(version)}   "
+        facts.append(("version", Text(f"{short[version.id]}   {by}") + files_in_short(version.files, 20)))
+    for name, path in kept_of(record, history, part):
+        facts.append((name, whole(f"{path_here(path)}{'/' if path.is_dir() else ''}")))
+    return [Text(), *part_page(state.items[history.id], part, time.time(), width_here(), facts=facts)]
 
 
 def numbered(history: Parts, number: str) -> Part:
@@ -298,8 +240,3 @@ def kept_of(record: Record, history: Parts, part: Part) -> list[tuple[str, Path]
             kept += [("messages", folder / "messages.json"), ("sessions", folder / "sessions")]
     kept += [("service", own / folder) for reply in part.replies for folder in reply.folders]
     return [(name, path) for name, path in kept if path.exists()]
-
-
-def _whole(text: str) -> Text:
-    """A cell that is not wrapped, for what someone may copy."""
-    return Text(text, no_wrap=True, overflow="ignore")

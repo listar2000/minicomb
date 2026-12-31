@@ -81,7 +81,7 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     try:
         ended = main(["run", "follows.py:pipe", "items", "--out", "june"])
         told = capsys.readouterr().out
-        assert (ended, "1 done" in told, "1 rejected" in told) == (1, True, True), told
+        assert (ended, "1 of 2 done" in told, "Rejected  1" in told) == (1, True, True), told
         look_at_all_versions(photo, provider, capsys)
     finally:
         asyncio.run(leave_nothing(provider))

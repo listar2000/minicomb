@@ -15,7 +15,7 @@ from rich.live import Live
 from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
-from minicomb.cli.item_page import live_item_page
+from minicomb.cli.item_page import live_item_page, version_line
 from minicomb.cli.run_page import (
     at_work,
     doing,
@@ -26,28 +26,21 @@ from minicomb.cli.run_page import (
     quiet_s,
     retry_or_told,
     starts_a_sandbox,
-    to_follow,
 )
-from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, flow, in_short, pad, reason_of
-from minicomb.cli.version_page import version_line
+from minicomb.cli.text import ENDLESS, clean, cost, cut, duration, in_short, pad, reason_of
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.parts import Parts
 from minicomb.engine.stages import Stages
 
 
 def display(
-    earlier: Sequence[Event] = (),
-    *,
-    item: str | None = None,
-    graph: bool = False,
-    note: Callable[[], str] = str,
-    watch: str = "",
+    earlier: Sequence[Event] = (), *, name: str = "", item: str | None = None, graph: bool = False
 ) -> AbstractContextManager[Callable[[Event], None]]:
     """Follow a run, or one `item` of it: `with display() as show`, and then `show(event)` for each event, from one
     thread.
 
-    In a terminal it keeps drawing the page of the run or the item, with the `note` below it, and takes it away when the
-    block ends. With `watch`, the command that watches this run, the page of the run also says how to follow one item.
+    In a terminal it keeps drawing the page of the run or the item, and takes it away when the block ends. The page of
+    the run begins with its `name`.
     Elsewhere it prints a line for each change and when an item goes quiet, and with an `item` also one for each tool
     that an agent uses and each new version of its files. What happened `earlier` in the same record counts in the
     state, but no line is printed for it, except to say what is running already.
@@ -57,17 +50,12 @@ def display(
     console = Console()
     # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
     in_terminal = sys.stdout.isatty() and console.is_interactive
-    return _draw(console, earlier, item, graph, note, watch) if in_terminal else _print_changes(earlier, item)
+    return _draw(console, earlier, name=name, item=item, graph=graph) if in_terminal else _print_changes(earlier, item)
 
 
 @contextmanager
 def _draw(
-    console: Console,
-    earlier: Sequence[Event] = (),
-    item: str | None = None,
-    graph: bool = False,
-    note: Callable[[], str] = str,
-    watch: str = "",
+    console: Console, earlier: Sequence[Event] = (), *, name: str = "", item: str | None = None, graph: bool = False
 ) -> Iterator[Callable[[Event], None]]:
     state = fold(earlier)
     history = Parts(item, earlier) if item else None
@@ -83,20 +71,16 @@ def _draw(
         last_width = width
         with lock:
             now = time.time()
-            hints = to_follow(state, watch, now, graph=bool(stages)) if watch and not item else []
-            notes = [hint for hint in flow(hints, width) if hint.cell_len < width]  # One that is cut helps nobody.
-            notes += [Text(note(), "dim")] if note() else []
-            below = [Text(), *notes] if notes and height > 12 else []
-            room = height - 1 - len(below)
-            if history and history.id not in state.items:  # Another command has taken it.
+            room = height - 2  # Above it is an empty line, and below it the cursor.
+            if history and history.id not in state.items:  # Not queued yet, or another command has taken it.
                 lines = []
             elif history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
             elif stages:
-                lines = graph_page(state, stages.read(state.items), now, width, room)
+                lines = graph_page(state, stages.read(state.items), name, now, width, room)
             else:
-                lines = live_page(state, now, width, room)
-        return Group(Text(), *(cut(line, width) for line in [*lines, *below]))
+                lines = live_page(state, name, now, width, room)
+        return Group(Text(), *(cut(line, width) for line in lines))
 
     # `Live` shows what is printed above the drawing. When standard error goes to a file, it has to get there.
     in_terminal = sys.stderr.isatty()
@@ -107,10 +91,11 @@ def _draw(
     def show(event: Event) -> None:
         with lock:
             state.apply(event)
-            if earlier and event.kind == "items_chosen":
-                console.print(*goes_on(state), sep="\n", soft_wrap=True)
+            lines = goes_on(state) if earlier and event.kind == "items_chosen" else []
             for reader in filter(None, (history, stages)):
                 reader.apply(event)
+        if lines:  # Without the lock, because `Live` has its own while it waits for this one.
+            console.print(*lines, sep="\n", soft_wrap=True)
         live.start()
 
     try:
@@ -233,4 +218,6 @@ def _what(state: RunState, item: ItemState, now: float) -> str:
         ended = sum(each.ended_at is not None for each in state.items.values())
         parts = [duration(item.seconds(now)), cost(item), f"{ended}/{len(state.items)} ended"]
         parts.append(clean(reason_of(item)))
-    return "  ".join(part for part in [*parts, in_short(item.problems) if item.problems else ""] if part)
+    if found := in_short(item):
+        parts.append(f"problems: {found}")
+    return "  ".join(filter(None, parts))
