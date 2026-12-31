@@ -1,0 +1,4 @@
+extend = "../../pyproject.toml"
+src = ["../..", "../../src"]
+# Its criteria are long sentences, and part of its code runs as scripts in the containers of a task.
+lint.extend-ignore = ["E501", "TID251", "TID252"]

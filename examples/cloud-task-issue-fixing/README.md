@@ -29,18 +29,25 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## Run it
 
-You need a Bedrock key, and Docker with at least 4 CPUs, 8 GB of memory and 30 GB of free disk. Install minicomb with the extra `harbor`, and put a source package into `inputs/`. Then, from this folder:
+You need a Bedrock key, and Docker with at least 4 CPUs, 8 GB of memory and 30 GB of free disk. Put your source package in `inputs/mine/`, with `package/` inside it. Create `inputs.json` beside `pipeline.py` with the following line.
+
+```json
+{"items": [{"folder": "inputs/mine"}]}
+```
+
+Run these commands from this folder.
 
 ```sh
+uv tool install "../..[harbor]"
 export AWS_BEARER_TOKEN_BEDROCK=...
-minicomb run pipeline.py:issue_fixing inputs/*/
+minicomb run pipeline.py:issue_fixing -i inputs.json
 minicomb show
 minicomb export --to tasks
 ```
 
 `tasks/` then has a folder for each item: the task in `task/`, and how it ended in `record.json`.
 
-On 2026-12-31, a run in Docker accepted the task after one round. It took 90 minutes and cost about $8. The solver's three trials ran together and took 60 of those minutes. We used Claude Opus 5.5 through Vercel AI Gateway for the author and the steward, and DeepSeek V3.2 on Amazon Bedrock for the solver.
+On 2026-12-31, a run with v0.3.0 in Docker accepted the task after one round. It took 90 minutes and cost about $8. The solver's three trials ran together and took 60 of those minutes. We used Claude Opus 5.5 through Vercel AI Gateway for the author and the steward, and DeepSeek V3.2 on Amazon Bedrock for the solver.
 
 In earlier runs at Sail and Modal with other models, one round took 15 minutes and cost about $1. A run with three rounds took 41 minutes and cost about $2.50.
 

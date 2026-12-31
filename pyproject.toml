@@ -52,8 +52,6 @@ ignore = ["ASYNC240"]  # It refuses every use of the disk, also a quick one. A r
 
 [tool.ruff.lint.per-file-ignores]
 "examples/**" = ["ANN"]
-# Its criteria are long sentences, and part of its code runs as scripts in the containers of a task.
-"examples/cloud-task-program-construction/**" = ["E501", "TID251", "TID252"]
 "tests/**" = ["ANN", "ASYNC", "TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports]

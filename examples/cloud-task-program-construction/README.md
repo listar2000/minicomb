@@ -22,24 +22,25 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## What else you can change
 
-- **Inputs.** An input is one program, and two are here. To add yours, copy [`inputs/ssmsh/`](inputs/ssmsh) under another name. `seed.json` pins the repository and the commit, and `seed.md` says what the task is about. The program has to build into one Linux executable.
+- **Inputs.** [`inputs.json`](inputs.json) lists two folders, one per program. To add yours, copy [`inputs/ssmsh/`](inputs/ssmsh) under another name and list it there. `seed.json` pins the repository and the commit, and `seed.md` says what the task is about. The program has to build into one Linux executable.
 - **Attempts.** `attempts` in `[run]` is how often each agent may try, five by default.
 - **Where it runs.** In Docker on your machine, with models on [Amazon Bedrock](../../docs/providers/bedrock.md).
 
 ## Run it
 
-You need a Bedrock key, and Docker with at least 4 CPUs, 8 GB of memory and 30 GB of free disk. Install minicomb with the extra `harbor`. Then, from this folder:
+You need a Bedrock key, and Docker with at least 4 CPUs, 8 GB of memory and 30 GB of free disk. Run these commands from this folder.
 
 ```sh
+uv tool install "../..[harbor]"
 export AWS_BEARER_TOKEN_BEDROCK=...
-minicomb run pipeline.py:program_construction inputs/ssmsh/
+minicomb run pipeline.py:program_construction -i inputs.json
 minicomb show
 minicomb export --to tasks
 ```
 
-The result is in the folder `export/` of the item, in `tasks/`: the task in `task/`, and how it ended in `record.json`.
+In `tasks/cli53/export/` and `tasks/ssmsh/export/`, `record.json` says how the item ended. If it made a task, it is in `task/` beside it.
 
-A run in Docker took 34 minutes and cost $6.77. The pipeline accepted the `ssmsh` task with 61 tests. We used Claude Opus 5.5 through Vercel AI Gateway for all three roles.
+A run with v0.3.0 in Docker took 34 minutes and cost $6.77. The pipeline accepted the `ssmsh` task with 61 tests. We used Claude Opus 5.5 through Vercel AI Gateway for all three roles.
 
 An earlier run at Sail took 22 minutes and cost $3. The preparer and the curator used GPT-6.2 Sol, and the judge used Claude Opus 5.5 through a gateway. The curator needed two attempts.
 

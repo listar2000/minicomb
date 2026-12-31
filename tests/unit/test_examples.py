@@ -21,10 +21,16 @@ each_example = pytest.mark.parametrize("name", sorted(page.parent.name for page 
 
 
 @each_example
-def test_the_command_in_the_readme_of_an_example_fits_its_inputs(name, load_example):
+def test_the_command_in_the_readme_of_an_example_fits_its_inputs(name, load_example, tmp_path):
     page = (EXAMPLES / name / "README.md").read_text()
     [pipeline] = re.findall(r"^minicomb run pipeline\.py:(\w+) -i inputs\.json$", page, re.MULTILINE)
-    assert read_entries([], [], EXAMPLES / name / "inputs.json", needs_of(getattr(load_example(name), pipeline)))
+    inputs = EXAMPLES / name / "inputs.json"
+    if not inputs.is_file():
+        [example] = re.findall(r"^```json\n(.+)\n```", page, re.MULTILINE)
+        inputs = tmp_path / "inputs.json"
+        inputs.write_text(example)
+        (tmp_path / "inputs/mine").mkdir(parents=True)
+    assert read_entries([], [], inputs, needs_of(getattr(load_example(name), pipeline)))
 
 
 @pytest.mark.parametrize(
