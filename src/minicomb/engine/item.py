@@ -26,7 +26,7 @@ from minicomb.engine.home import History
 from minicomb.engine.kept import Machine, worth
 from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
-from minicomb.engine.record import LAST_ATTEMPT, RESULTS, WORKSPACE, ItemWriter, readable
+from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
 from minicomb.engine.trees import File, committed, digest_of, file_at, kinds_of, new_id
 from minicomb.errors import FileProblem, MinicombError, Reject, told_by
@@ -262,7 +262,7 @@ class _Item:
             if end.status == "done":
                 assert life.workspace
                 names = {id(version): await version.files() for version in versions_in(end.value)}
-                results = await in_thread(self._item.new_folder, RESULTS)
+                results = await in_thread(self._item.new_folder, OUTPUT)
                 await _fetch(history, life.workspace.version, self._pipeline.writes, results)
                 await _replace_links(history, _version(life.left), results)
                 return replace(end, value=readable(end.value, lambda version: names[id(version)]))

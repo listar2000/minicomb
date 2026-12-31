@@ -123,7 +123,7 @@ def wait_for_start(run: subprocess.Popen[str]) -> None:
         time.sleep(0.02)
 
 
-def test_run_does_each_item_with_the_pipelines_arguments_and_keeps_the_results():
+def test_run_does_each_item_with_the_pipelines_arguments_and_keeps_the_output():
     items("a", "b")
     pipe = pipeline("""
 @step(writes="page.md")
@@ -138,7 +138,7 @@ async def pipe(ws, tone="plain", times=1):
 
     assert code == 0
     record = open_record(Path("runs/june"))
-    pages = [read_files(record.folders(id)["results"]) for id in ("a", "b")]
+    pages = [read_files(record.folders(id)["output"]) for id in ("a", "b")]
     assert pages == [{"page.md": "dry a.dry a."}, {"page.md": "dry b.dry b."}]
     assert record.item("a").ended["value"] == {"times": 2}
     assert not Path("items/a/page.md").exists(), "the items are never changed"

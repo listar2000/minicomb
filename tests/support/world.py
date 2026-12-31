@@ -240,11 +240,11 @@ class World:
     def outcomes(self) -> dict[str, Outcome]:
         """How each item that ended did so."""
         outcomes = {}
-        for path in sorted(self.out.glob("items/*/outcome.json")):
+        for path in sorted(self.out.glob("items/*/item.json")):
             told = json.loads(path.read_text())
             fields = {name: told[name] for name in ("status", "reason", "problems", "value")}
             item = path.parent
-            files = self.out / "results" / item.name if told["status"] == "done" else item / "workspace"
+            files = item / ("output" if told["status"] == "done" else "workspace")
             outcomes[item.name] = Outcome(
                 **fields, files=read_files(files), last_attempt=read_files(item / "last-attempt")
             )

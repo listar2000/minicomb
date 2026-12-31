@@ -163,7 +163,7 @@ minicomb run trips.py:day_plan items/ --out runs/june
 **5. Look at what came out.**
 
 ```sh
-cat runs/june/results/lisbon/plan.md
+cat runs/june/items/lisbon/output/plan.md
 minicomb show runs/june lisbon
 ```
 

@@ -39,7 +39,7 @@ type EventKind = Literal[
     "checks_started",
     "checks_ended",  # passed: bool, problems: list[str], results: list, as `Report.as_json` gives them
     "service_started",  # agent: str, the agent that a service runs, or the service, model: str, or empty for that
-    "service_files",  # folder: str, in the record, where the service writes
+    "service_files",  # folder: str, in that of the item, where the service writes
     "service_told",  # text: str, how it goes, in place of the last one
     "service_ended",
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
@@ -90,7 +90,7 @@ class Plan:
     changed: list[str] = field(default_factory=list)
     """Those that ended before and stay as they are, although their folder has changed since then."""
     replaced: list[str] = field(default_factory=list)
-    """Those of `items` that were done, so their results are gone until they are done again."""
+    """Those of `items` that were done, so their output is gone until they are done again."""
 
 
 @dataclass(frozen=True)

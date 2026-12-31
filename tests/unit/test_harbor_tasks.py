@@ -159,12 +159,12 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
     world.out = world.out.rename(world.out.with_name("moved"))
     await world.run_one(pipeline, TASK)
 
-    folder = "services/harbor/item-solver-1"
+    folder = "items/item/services/harbor/solver-1"
     assert kept.keys() == {f"{folder}/jobs/from-1/fake-1/reward.txt", f"{folder}/trial-1/reward.txt"}
     assert len({*kept.values()}) == 1, "two names of one file"
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    lose(world.out / "services/harbor")
+    lose(world.out / "items/item/services/harbor")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 
@@ -190,7 +190,7 @@ async def test_trials_that_the_platform_spoiled_run_again_and_the_others_stay_in
     item = await world.run_one(pipeline, TASK)
 
     assert item.value == [None, 1.0], item.reason
-    folder = world.out / "services/harbor/item-solver-1/jobs"
+    folder = world.out / "items/item/services/harbor/solver-1/jobs"
     assert {path.relative_to(folder).as_posix(): path.read_text() for path in folder.rglob("reward.txt")} == {
         "from-1/fake-2/reward.txt": "None",
         "from-2/fake-3/reward.txt": "1.0",
@@ -310,7 +310,7 @@ async def test_trials_that_start_anew_leave_no_replacement_of_an_earlier_start(w
         return sorted({path.split("/")[0] for path in await ran.logs.files("trial-*/**")})
 
     assert (await world.run_one(pipeline, TASK)).status == "failed"
-    assert list(world.out.glob("services/harbor/*/trial-3"))
+    assert list(world.out.glob("items/item/services/harbor/*/trial-3"))
     rewards += [1.0, 1.0]
 
     item = await world.run_one(pipeline, TASK)

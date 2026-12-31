@@ -29,7 +29,7 @@ minicomb run tasks.py:environment items/ --out runs/first
 minicomb show runs/first invoices
 ```
 
-The finished task is in `runs/first/results/invoices/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, add `--again rejected` to the `run` command to try once more.
+The finished task is in `runs/first/items/invoices/output/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, add `--again rejected` to the `run` command to try once more.
 
 To run many at once, let the agents and the trials work at Modal instead. Add this:
 
@@ -148,16 +148,16 @@ async def solution_is_good(ws):
 Harbor writes in the record while it works. Its own web page shows every trial, also one that a check such as `oracle_passes` ran, and one of a run that you stopped:
 
 ```sh
-uvx harbor view runs/june/services/harbor/otter-solver-1/jobs
+uvx harbor view runs/june/items/otter/services/harbor/solver-1/jobs
 ```
 
-Each call of `solve` or of such a check has a folder of its own in `services/harbor/`. There you see what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log. [The page of the row](cli.md#the-page-of-an-attempt) names the folder of a `solve`.
+Each call of `solve` or of such a check has a folder of its own in `services/harbor/` of the item. There you see what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log. [The page of the row](cli.md#the-page-of-an-attempt) names the folder of a `solve`.
 
 The steps of a solver appear when its trial has ended. To follow them earlier, add `stream = true` to `environment`. Harbor can do that only with some agents and services, such as `claude-code` on Modal.
 
 ## When a run is interrupted
 
-The trials that have ended are kept, and the same command runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you changed the address of the solver's provider, its key or one in `pass_env`, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
+The trials that have ended are kept, and the same command runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you changed the address of the solver's provider, its key or one in `pass_env`, if you moved the record, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
 
 When only minicomb was killed, its Harbor goes on. The next run waits for it, and uses what it made.
 

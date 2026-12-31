@@ -136,7 +136,7 @@ async def test_a_service_gets_one_folder_and_its_result_is_reused(world, tables,
     assert await asyncio.to_thread(main, ["show", str(world.out), "item", "1"]) == 0
     page = capsys.readouterr().out
     assert "drawing it 800 wide" in page
-    assert "services/render/item-call-1" in page.replace("\n", "")
+    assert "items/item/services/render/call-1" in page.replace("\n", "")
 
 
 @pytest.mark.parametrize(

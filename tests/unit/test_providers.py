@@ -121,7 +121,7 @@ def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, pro
     def used(record: str) -> str:
         assert main(["run", "nearest.py:pipe", "--out", record]) == 0
         monkeypatch.delenv("PROXY_KEY")
-        return Path(record, "results/item/key").read_text()[::-1]
+        return Path(record, "items/item/output/key").read_text()[::-1]
 
     assert f"PROXY_KEY is in {home}/.env" in providers()[1]
     assert used("machine") == "sk-of-the-machine"

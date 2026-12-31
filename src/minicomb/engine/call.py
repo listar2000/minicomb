@@ -344,7 +344,7 @@ class Call:
 
     def _load(self, saved: SavedCall) -> Any:
         """The value that it returned, or the `Reject` that it raised. Raise `LookupError` when a class or a function in
-        it is not in the code any more, or when a folder of the record is gone."""
+        it is not in the code any more, or when a folder of the item is gone."""
 
         def load(told: Mapping[str, str]) -> Version:
             if "path" in told:
@@ -483,7 +483,9 @@ class Call:
             return {"commit": commit_of(version), "folder": version.folder}
         if path := self.item.path_of(version.source.path):
             return {"path": path, "folder": version.folder}
-        raise TypeError(f"minicomb cannot save a version of {version.source.path}, which is not in the record")
+        raise TypeError(
+            f"minicomb cannot save a version of {version.source.path}, which is not in the item's folder of the record"
+        )
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[None]:

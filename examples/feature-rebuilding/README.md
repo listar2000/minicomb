@@ -37,7 +37,7 @@ minicomb run pipeline.py:rebuild_feature items/ --out runs/first
 minicomb show runs/first
 ```
 
-A finished task is in `runs/first/results/<item>/task/`. With the default models, one input took 42 minutes and about $5.00.
+A finished task is in `runs/first/items/<item>/output/task/`. With the default models, one input took 42 minutes and about $5.00.
 
 ## Source
 

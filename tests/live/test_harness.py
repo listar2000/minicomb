@@ -207,7 +207,7 @@ async def test_an_agent_reaches_a_real_model_and_nothing_else(name, service: Ser
     )
     state = await run_pipeline(pipeline, tmp_path / "items", tmp_path / "record", settings)
 
-    made = tmp_path / "record/results/door"
+    made = tmp_path / "record/items/door/output"
     assert (made / "note.txt").read_text().strip() == "The door is blue."
     assert (made / "word.txt").read_text().strip().lower() == "heron"
     assert "curl: (" in (made / "page.txt").read_text(), "the sandbox has no other network"

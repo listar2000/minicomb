@@ -6,22 +6,23 @@ For anyone looking into a run, or building on what it saved. [Under the hood](un
 runs/june/
 ├── run.json              the pipeline, settings and items, the command, and which minicomb wrote it
 ├── events.jsonl          every event, one on each line
-├── results/<id>/         what the pipeline made, for each item that is done
-├── services/<name>/      what each call of a service wrote, such as Harbor, if there were any
-└── items/<id>/
-    ├── outcome.json      status, reason, problems, value, and a hash of its input
+└── items/<id>/           an item, with all that belongs to it
+    ├── item.json         how it ended: status, reason, problems, value, time, cost, and a hash of its input
+    ├── output/           for an item that is done, what the pipeline made
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
     ├── last-attempt/     for a rejected item, the files that were turned down
     ├── calls/            the messages and the sessions of each saved call that had some
+    ├── services/<name>/  what each call of a service wrote, such as Harbor, if there were any
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-A later run reads only `events.jsonl`, `history/` and `services/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say.
+A later run reads only `events.jsonl`, and the `history/` and `services/` of each item. You can build on `output/`, `workspace/`, `last-attempt/`, `item.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say. You can move or rename the whole record, and a later run still finds its saved calls.
 
-- **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
+- **`item.json`** is there when the item has ended. `seconds` and `cost` count all runs of the record. If `some_cost_unknown` is true, the cost in dollars may be higher, and with `some_cost_estimated` a part of it is [an estimate](providers/README.md#what-it-costs).
+- **`output/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
-- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `otter-call-1/`. If you delete one whose files the call returned, a resumed run makes the call again. In `harbor/`, each has the `logs` of a `solve`, and in `jobs/` what [Harbor's web page](harbor.md#looking-into-trials) shows.
+- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `call-1/`. If you delete one whose files the call returned, a resumed run makes the call again. In `harbor/`, each has the `logs` of a `solve`, and in `jobs/` what [Harbor's web page](harbor.md#looking-into-trials) shows.
 
 **Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While a service such as Harbor runs, its folder [may hold a key](harbor.md#looking-into-trials), also after a crash.
 
