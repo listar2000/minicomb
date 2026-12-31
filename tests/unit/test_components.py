@@ -14,10 +14,14 @@ async def test_a_step_can_fill_a_prompt_without_changing_its_values(world, tmp_p
 
     @step
     async def read(ws, ask):
-        return ask("ask", name="$price", price=5)
+        item = {"name": "apple", "price": 5, "stock": 10}
+        return ask("ask", item, name="$price")
 
     async def use(ws):
-        assert await read(ws, prompts(tmp_path)) == '{"name": "$price", "price": "$5"}'
+        ask = prompts(tmp_path)
+        assert await read(ws, ask) == '{"name": "$price", "price": "$5"}'
+        with pytest.raises(ValueError, match="missing values for price"):
+            ask("ask", {"name": "apple"})
 
     await world.in_step(use)
 
