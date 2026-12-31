@@ -39,7 +39,7 @@ A finding names the file and line, says what goes wrong and when, and suggests a
 
 A reviewer who finds nothing says so. Do not make up findings to look thorough, and do not block on taste.
 
-The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since.
+The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since. So does another base, because it changes what the pull request brings.
 
 All agents use the maintainer's account, so GitHub cannot tell the reviewer from the author. Never write the review of your own change: nothing would stop it.
 
