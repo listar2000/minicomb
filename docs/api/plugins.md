@@ -480,6 +480,7 @@ Usage(
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
     is_sum: bool = False,
+    answers: tuple[str, ...] = (),
 )
 ```
 
@@ -492,6 +493,7 @@ What a reply, a completion or a trial spent.
 - `usage.cache_read_tokens: int`: How many of the `input_tokens` the service still knew from an earlier request. They cost much less.
 - `usage.cache_write_tokens: int`: How many of the `input_tokens` it stored for a later request. For some models they cost more.
 - `usage.is_sum: bool`: Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one.
+- `usage.answers: tuple[str, ...]`: The IDs of all answers in it, if a harness knows no cost. With Vercel AI Gateway and OpenRouter, minicomb asks what they cost, and estimates it if the service does not say it for each.
 
 ## WORKSPACE
 

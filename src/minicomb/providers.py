@@ -25,6 +25,8 @@ class _Service:
     """The one it has if nobody says another, for a service whose `url` has a place for it."""
     decisions_url: str = ""
     """Where its decision models are, if it has any."""
+    costs_url: str = ""
+    """Where it says what an answer cost, if it does."""
     has_others: bool = True
     """Whether it has models that write, for agents and LLMs."""
 
@@ -34,9 +36,13 @@ _SERVICES = {
         "https://ai-gateway.vercel.sh/v1",
         "AI_GATEWAY_API_KEY",
         decisions_url="https://ai-gateway.vercel.sh/typesafe/v1/systemone",
+        costs_url="https://ai-gateway.vercel.sh/v1/generation",
     ),
     "openrouter": _Service(
-        "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", decisions_url="https://openrouter.ai/api/v1/systemone"
+        "https://openrouter.ai/api/v1",
+        "OPENROUTER_API_KEY",
+        decisions_url="https://openrouter.ai/api/v1/systemone",
+        costs_url="https://openrouter.ai/api/v1/generation",
     ),
     "bedrock": _Service(
         "https://bedrock-runtime.{region}.amazonaws.com/openai/v1", "AWS_BEARER_TOKEN_BEDROCK", region="us-east-1"
@@ -83,6 +89,11 @@ class ProviderSettings:
         if service := _SERVICES.get(self.use):
             return service.decisions_url
         return f"{self.url.rstrip('/')}/systemone" if self.use == "proxy" else ""
+
+    @property
+    def costs_url(self) -> str:
+        """Where to ask what an answer cost, or nothing if the service does not say it there."""
+        return _SERVICES[self.use].costs_url if self.use in _SERVICES else ""
 
     @property
     def only_decides(self) -> bool:

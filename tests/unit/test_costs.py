@@ -1,5 +1,6 @@
 """What a run says about its cost when the service says nothing, as a proxy in front of a subscription plan does."""
 
+import asyncio
 import json
 
 import pytest
@@ -9,6 +10,7 @@ from minicomb.cli import main
 from minicomb.engine.prices import price_of
 from minicomb.engine.record import Record
 from minicomb.protocols import Completion, ReplyEvent, Usage
+from minicomb.providers import ProviderSettings
 from tests.support.fakes import FakeEndpoint, FakeHarness
 
 REQUEST = Usage(10_000, 1_000)
@@ -105,6 +107,43 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
     assert spent.cost_usd == pytest.approx(2 * (said.cost_usd or price_of(said, KNOWN)))
     assert (spent.some_cost_estimated, spent.some_cost_unknown) == (estimated, False)
     assert world.state.without_price == []
+
+
+@pytest.mark.parametrize("answers", [("early", "late"), ("early", "lost")])
+async def test_the_service_is_asked_for_a_cost_that_the_program_left_out(world, monkeypatch, answers):
+    asked = []
+
+    async def service(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        request = (await reader.readuntil(b"\r\n\r\n")).decode()
+        asked.append(answer := request.split()[1].removeprefix("/costs?id="))
+        known = answer == "early" or (answer == "late" and asked.count("late") > 1)
+        body = json.dumps({"data": {"total_cost": 0.25}} if known else {"error": "no such answer"})
+        head = f"HTTP/1.1 {200 if known else 404} X\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        writer.write((head + body).encode())
+        writer.close()
+
+    async def read(self, output):
+        yield ReplyEvent("usage", usage=Usage(100, 20, is_sum=True, answers=answers))
+        yield ReplyEvent("done", "Done.")
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").session(ws).say("Write.")
+
+    monkeypatch.setattr(FakeHarness, "read", read)
+    monkeypatch.setattr("minicomb.engine.prices._AGAIN_S", 0.01)
+    monkeypatch.setattr("minicomb.engine.prices._ENOUGH_S", 1)
+    world.agent("writer", model=f"writer/{KNOWN}")
+    async with await asyncio.start_server(service, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(ProviderSettings, "costs_url", f"http://127.0.0.1:{port}/costs")
+        await world.run_one(pipeline)
+
+    spent = world.state.spent
+    if "lost" in answers:
+        assert (spent.cost_usd, spent.some_cost_estimated) == (price_of(Usage(100, 20), KNOWN), True)
+    else:
+        assert (spent.cost_usd, spent.some_cost_estimated) == (0.5, False)
 
 
 async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world, monkeypatch, capsys):

@@ -11,7 +11,7 @@ model = "vercel:your/model"
 | | [`pi`](pi.md), the default | [`claude-code`](claude-code.md) |
 | --- | --- | --- |
 | Models | Any | Claude, or any that the provider offers through Anthropic's Messages API |
-| What has only an estimated [cost](#cost) | Summing up a long session | That, and subagents |
+| What has only an estimated [cost](#cost) | Summing up a long session | That and subagents, unless the provider is Vercel AI Gateway or OpenRouter |
 
 You can also [write your own](custom.md) harness.
 
@@ -19,7 +19,7 @@ A pipeline does not know which harness its agents have. The prompt, the checks, 
 
 ## Cost
 
-If the service [says what a request cost](../providers/README.md#what-it-costs), both harnesses pass that on. Of the requests in the last row of the table they tell only the tokens, so minicomb estimates what those cost.
+If the service [says what a request cost](../providers/README.md#what-it-costs), both harnesses pass that on. Of the requests in the last row of the table, minicomb knows only the tokens, so it estimates what those cost.
 
 ## How it finds the model
 

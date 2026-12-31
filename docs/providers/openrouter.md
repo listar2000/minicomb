@@ -35,7 +35,7 @@ An LLM with a Claude model reads [nothing from a cache](README.md#one-company-fo
 
 ## Cost
 
-OpenRouter says with each answer what it took from your account, and minicomb shows that. Some requests of an agent have only [an estimate](../harnesses/README.md#cost), which can be far off, because the companies that run a model ask different prices. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
+OpenRouter says with each answer what it took from your account, and minicomb shows that. Some requests of Pi have only [an estimate](../harnesses/README.md#cost), which can be far off, because the companies that run a model ask different prices. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
 
 ## If you had it as a proxy
 

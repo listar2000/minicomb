@@ -26,7 +26,7 @@ from minicomb.providers import ProviderSettings
 from minicomb.settings import AgentSettings, SandboxSettings, Settings, load_plugin
 from tests.live import relay, scripted_model
 from tests.live.needs import BEDROCK, CLOUDS, SERVICES, Service, needs
-from tests.live.scripted_model import Answer, breaks_off, refuses, runs, says
+from tests.live.scripted_model import Answer, asks_a_subagent, breaks_off, refuses, runs, says
 from tests.support.world import write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(180)]  # Less than the CI job has, so that a hang is reported.
@@ -135,6 +135,16 @@ async def test_a_reply_uses_the_tools_and_shows_each_step(agent):
     if agent.name == "pi":
         assert not {"max_tokens", "max_completion_tokens"} & first.keys(), "nobody told Pi the model's limit"
         assert KEY not in json.dumps(second), "a command does not see the key"
+
+
+async def test_claude_code_names_the_answers_that_its_subagents_got(agent):
+    if agent.name != "claude-code":
+        pytest.skip("only Claude Code has subagents")
+    await agent.reply("Look.", asks_a_subagent("Look."), runs("ls"), says("Nothing."), says("Nothing."))
+
+    assert len(await agent.requests()) == 4
+    *_, rest = [event.usage for event in agent.events if event.kind == "usage"]
+    assert (rest.input_tokens, len({*rest.answers}), rest.cost_usd) == (2 * PAID.input_tokens, 2, None)
 
 
 async def test_nothing_in_the_workspace_configures_the_program(agent):

@@ -97,6 +97,25 @@ async def test_each_request_is_told_once_and_then_what_is_left():
     assert with_subagent == [*alone, ReplyEvent("usage", usage=Usage(30, 5, is_sum=True))]
 
 
+async def test_answers_that_only_the_service_can_price_are_named_once():
+    def noted(message_id: str, **fields: str) -> dict[str, Any]:
+        """A line of the list of answers that Claude Code writes."""
+        return {"query_source": "sdk", "message_id": message_id, **fields}
+
+    mine = request({"input_tokens": 10}, {"usage": {"output_tokens": 5, "cost": 0.5}})
+    mine[0]["event"]["message"]["id"] = "msg_1"
+    first = [noted("msg_1", request_id="gen-1"), noted("msg_2", request_id="gen-2"), noted("gen_3")]
+    events = await read(
+        *mine, *first, result("Done.", spent(40, 0, 0, 9)), *first, noted("gen_4"), result("Done.", spent(7, 0, 0, 2))
+    )
+
+    assert [event.usage for event in events if event.kind == "usage"] == [
+        Usage(10, 5, 0.5),
+        Usage(30, 4, is_sum=True, answers=("gen-2", "gen_3")),
+        Usage(7, 2, is_sum=True, answers=("gen_4",)),
+    ]
+
+
 @pytest.mark.parametrize(
     ("status", "error", "may_pass"),
     [

@@ -30,6 +30,11 @@ def runs(command: str) -> Answer:
     return {"command": command}
 
 
+def asks_a_subagent(message: str) -> Answer:
+    """Uses the tool of Claude Code for that."""
+    return {"tool": "Agent", "arguments": {"description": "Look", "prompt": message}}
+
+
 def refuses(status: int) -> Answer:
     return {"status": status}
 
@@ -91,9 +96,10 @@ def _message(id: str, answer: Answer, request: Mapping[str, Any]) -> str:
         block, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": answer["text"]}
         reason = "end_turn"
     else:
-        tool = _shell(tool["name"] for tool in request["tools"])
+        tool = answer.get("tool") or _shell(tool["name"] for tool in request["tools"])
+        arguments = answer.get("arguments") or {"command": answer["command"]}
         block = {"type": "tool_use", "id": f"toolu_{id}", "name": tool, "input": {}}
-        delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": answer["command"]})}
+        delta = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
         reason = "tool_use"
     start = {"id": id, "type": "message", "role": "assistant", "model": request["model"], "content": []}
     usage = {"input_tokens": INPUT_TOKENS, "output_tokens": OUTPUT_TOKENS, "cost": COST_USD}
