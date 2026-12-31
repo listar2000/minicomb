@@ -67,7 +67,10 @@ async def check_agent(agent: AgentSettings, provider: ProviderSettings, plugins:
             )
         if not _is_own(sandbox.use):
             hosts = (address.hostname,) if address.hostname else ()
-            await _ask(plugins.get("sandbox", agent.sandbox), replace(spec_of(sandbox), reachable=hosts))
+            await _ask(
+                plugins.get("sandbox", agent.sandbox),
+                replace(spec_of(sandbox), reachable=hosts, privileged=agent.privileged),
+            )
     except SettingsError as error:
         raise SettingsError(f"agent.{agent.name}: {error}") from None
 

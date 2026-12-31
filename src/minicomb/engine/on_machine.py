@@ -62,6 +62,7 @@ SHOWN = f"{TOP}.shown"
 """Modal would save each file in it with as many zeros as it has bytes."""
 SAFE = f"{TOP}/safe.json"
 CRUN = ["/usr/local/lib/minicomb/crun", "--cgroup-manager=cgroupfs", f"--root={RUN}/crun"]
+GROUPS = "/sys/fs/cgroup"
 
 OPAQUE = "trusted.overlay.opaque"
 """On a folder that a view made, it hides what the commit has in this folder."""
@@ -98,6 +99,30 @@ REFUSED = {
     ],
 }
 """What Linux does not keep apart for a box: its keys, its log, and with `AF_VSOCK`, the ports of the machine."""
+NEW_USER = {"index": 0, "value": 1 << 28, "valueTwo": 1 << 28, "op": "SCMP_CMP_MASKED_EQ"}
+"""`CLONE_NEWUSER` among the first argument."""
+SHARED = {
+    **REFUSED,
+    "syscalls": [
+        *REFUSED["syscalls"],
+        {
+            "names": [
+                *("unshare", "setns", "mount", "umount", "umount2", "pivot_root", "open_tree", "move_mount", "fsopen"),
+                *("fsconfig", "fsmount", "fspick", "mount_setattr", "open_by_handle_at", "init_module", "finit_module"),
+                *("delete_module", "kexec_load", "kexec_file_load", "bpf", "perf_event_open", "userfaultfd"),
+                *("io_uring_setup", "io_uring_enter", "io_uring_register"),
+            ],
+            "action": "SCMP_ACT_ERRNO",
+        },
+        {"names": ["clone"], "action": "SCMP_ACT_ERRNO", "args": [NEW_USER]},
+        # Nobody can look into its arguments. After this answer, programs take `clone`.
+        {"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": errno.ENOSYS},
+    ],
+}
+"""And on a machine that is a container, which has its Linux from somebody's computer: the calls through which most ways
+out of a container led, and which Docker refuses too. Docker's own list is longer, because it says what is allowed."""
+WHOLE = 0xEFFFFFFC
+"""The number that Linux gives to the first namespace of processes, which only a whole machine has."""
 COMMAND = 'IFS= read -rd "" command; eval "$command"'
 """Runs the command that it reads up to a NUL. What follows is the command's own input."""
 TIMED_OUT = 124
@@ -120,26 +145,37 @@ class Problem(Exception):
 # The machine
 
 
-def prepare() -> dict[str, Any]:
+def prepare(views: bool, is_saved: bool) -> dict[str, Any]:
     """Make the machine ready, before anything else is asked of it, and say which commits it has. If it was made from a
     save, those are the ones that were complete when the save began. Of its views, those stay that have a `memo` and
-    need no other commit."""
-    _check_tools()
-    safe = _load(SAFE) or []
-    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
+    need no other commit. With `views` false, nobody will open one. A save that lacks something stays as it is."""
+    safe = _load(SAFE)
+    if is_saved and safe is None:
+        raise Problem("damaged", "the save does not say what it has")
+    safe = safe or []
     known = {f"{COMMITS}/{id}.json" for id in safe}
-    views = {path: view for path in _paths(VIEWS) if (view := _saved_view(path, safe))}
-    others = {*_paths(DATA), *_paths(COMMITS), *_paths(VIEWS)} - used - known - views.keys()
+    if gone := known - {*_paths(COMMITS)}:
+        raise Problem("damaged", f"the save lacks {len(gone)} of its commits")
+    used = {str(MC.place(hash)) for id in safe for hash in MC.contents(id)}
+    if gone := used - {*_paths(DATA)}:
+        raise Problem("damaged", f"the save lacks {len(gone)} of its contents")
+    stay = {path: view for path in _paths(VIEWS) if views and (view := _saved_view(path, safe))}
+    others = {*_paths(DATA), *_paths(COMMITS), *_paths(VIEWS)} - used - known - stay.keys()
     for path in (RUN, WORK, UPLOADS, *others):  # They may not be whole.
         _discard(path)
     for folder in (DATA, COMMITS, WORK, VIEWS, RUN, TRASH, SHOWN):
         os.makedirs(folder, exist_ok=True)
-    names = {os.path.basename(path) for path in views}  # They get theirs anew below.
+    names = {os.path.basename(path) for path in stay}  # They get theirs anew below.
     _sweep(*(path for path in _paths(SHOWN) if os.path.basename(path) not in names))
+    if not views:
+        return {"commits": safe}
+    _check_tools()
     try:
+        if os.path.exists(f"{GROUPS}/cgroup.type"):  # The group of a whole machine has no such file.
+            _allow_groups(GROUPS)
         _prepare_networks()
         _try_box()
-        for path, view in views.items():  # Its networks, and the files under it, were not in the save.
+        for path, view in stay.items():  # Its networks, and the files under it, were not in the save.
             name = os.path.basename(path)
             _show_reading(name, view["reading"])
             _new_network(name)
@@ -168,8 +204,10 @@ def _check_tools() -> None:
 
 
 def _prepare_networks() -> None:
-    with open("/proc/sys/net/ipv4/ip_forward", "w") as setting:
-        setting.write("1")
+    with open("/proc/sys/net/ipv4/ip_forward") as setting:
+        forwards = setting.read() == "1\n"
+    if not forwards:  # In a container, nobody may write this, but Docker does.
+        Path("/proc/sys/net/ipv4/ip_forward").write_text("1")
     _run(["iptables", "-w", "-P", "FORWARD", "ACCEPT"])  # Docker sets it to DROP, if it has started here before.
     _rule("nat", "POSTROUTING", "-s", "10.77.0.0/16", "!", "-o", "mc+", "-j", "MASQUERADE")
     _rule("filter", "FORWARD", "-i", "mc+", "-o", "mc+", "-j", "DROP")
@@ -490,16 +528,17 @@ def _start(view: str, box: int) -> None:
     # The mounts are in a mount namespace that only the box has, so they end with it.
     _run(["unshare", "--mount", "bash", "-ec", "\n".join(map(shlex.join, commands))])
     if now["privileged"]:
-        _allow_groups(view)
+        _allow_groups(f"{GROUPS}/mc/{view}")
 
 
-def _allow_groups(view: str) -> None:
-    """Let a box make control groups in its own, as Docker does. For that, no process may be directly in that one."""
+def _allow_groups(group: str) -> None:
+    """Let a box, or a machine that is a container, make control groups in its own, as Docker does. For that, no process
+    may be directly in that one."""
     commands = """\
-cd "$1"; mkdir first
+cd "$1"; mkdir -p first
 while read -r process < cgroup.procs; do echo "$process" > first/cgroup.procs || true; done
 sed 's/^/+/; s/ / +/g' cgroup.controllers > cgroup.subtree_control"""
-    _run(["bash", "-ec", commands, "bash", f"/sys/fs/cgroup/mc/{view}"])
+    _run(["bash", "-ec", commands, "bash", group])
 
 
 def _overlay(place: str, files: str) -> list[str]:
@@ -552,7 +591,7 @@ def _config(view: str, now: Mapping[str, Any], shown: Mapping[str, str]) -> dict
                 "pids": {"limit": MOST_PROCESSES},
                 "devices": [{"allow": is_free, "access": "rwm"}],
             },
-            "seccomp": None if is_free else REFUSED,
+            "seccomp": None if is_free else REFUSED if os.stat("/proc/self/ns/pid").st_ino == WHOLE else SHARED,
             "maskedPaths": [] if is_free else MASKED,
             "readonlyPaths": [] if is_free else READ_ONLY,
         },

@@ -41,7 +41,7 @@ options = { size = "large" }
 
 [Plug-ins](../plugins.md#use-your-own) says where minicomb looks for the file. `options` are the arguments of the class, and the rest of the table arrives in `spec`.
 
-Start with both `False`. Then each agent and each command has a sandbox of its own, and [the files are in the record](../record.md#every-version-of-the-files). With `mounts`, an item has one sandbox for all of them, which is faster, above all with many files. That needs `saves` too, because otherwise an item starts again from nothing when its sandbox is lost.
+Start with both `False`. Then each agent and each command has a sandbox of its own, and [the files are in the record](../record.md#every-version-of-the-files). With `mounts`, an item has one sandbox for all of them, which is faster, above all with many files. Only this sandbox has a `spec.kept`, and only there does root need such rights. That needs `saves` too, because otherwise an item starts again from nothing when its sandbox is lost.
 
 ## What takes the most care
 

@@ -9,6 +9,9 @@ on:
     paths: &paths
       - .github/workflows/docker.yml
       - src/minicomb/archive.py
+      - src/minicomb/engine/fetch.py
+      - src/minicomb/engine/layers.py
+      - src/minicomb/engine/on_machine.py
       - src/minicomb/errors.py
       - src/minicomb/pipeline/harness.py
       - src/minicomb/plugins/endpoint.py
@@ -22,8 +25,11 @@ on:
       - tests/live/needs.py
       - tests/live/scripted_model.py
       - tests/live/test_docker.py
+      - tests/live/test_fetch.py
       - tests/live/test_harness.py
+      - tests/live/test_history.py
       - tests/live/test_sandbox.py
+      - tests/live/volume.py
       - uv.lock
   # Not `pull_request_target`, because this runs the code of the pull request.
   pull_request:
@@ -65,3 +71,32 @@ jobs:
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run pytest tests/live/${{ matrix.tests }} -k docker -v
+
+  # An item's one container, with the oldest Docker that is supported and the newest.
+  docker-volume:
+    strategy:
+      fail-fast: false
+      matrix:
+        docker: [v26.1.4, v29.10.2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MINICOMB_LIVE_SANDBOX: tests.live.volume:Docker
+      MINICOMB_SECONDS: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: ${{ matrix.docker }}
+      - run: uv sync --locked
+      - name: Allow the boxes in which the tests run
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: docker info
+      - run: uv run pytest tests/live/test_docker.py -k "view or save" -v
+      - run: uv run pytest tests/live/test_history.py tests/live/test_sandbox.py tests/live/test_fetch.py -k volume -n 4

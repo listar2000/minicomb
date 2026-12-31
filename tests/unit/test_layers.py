@@ -559,6 +559,21 @@ async def test_linux_refuses_what_it_does_not_keep_apart_for_views(view):
     assert asked.stdout == "-1 -1 -1 -1\n"
 
 
+async def test_a_view_in_a_container_may_not_ask_linux_for_more_than_docker_allows(view):
+    """S4. These tests run in a namespace of processes, as a container does. In the order of the calls: `unshare` and
+    `clone` with a new user, `bpf`, `perf_event_open`, `userfaultfd` and `io_uring_setup`."""
+    asks = (
+        "(272, 1 << 28), (56, 1 << 28 | 17, 0, 0, 0, 0), (321, 0, 0, 0), (298, 0, 0, -1, -1, 0), (323, 1), (425, 0, 0)"
+    )
+    asked = await view.exec(
+        "python3 -c 'import ctypes, os; l = ctypes.CDLL(None, use_errno=True)\n"
+        f"for ask in {asks}:\n    if l.syscall(*ask) == 0: os._exit(0)\n    print(ctypes.get_errno())'"
+    )
+    assert asked.stdout.split() == ["1"] * 6, asked.stderr
+    started = 'import subprocess, threading; threading.Thread(target=print).start(); subprocess.run(["true"])'
+    assert (await view.exec(f"python3 -c '{started}'")).exit_code == 0, "threads and programs still start"
+
+
 async def test_a_folder_to_read_may_have_any_name(view, tmp_path):
     """S6."""
     (tmp_path / "given").mkdir()
@@ -951,6 +966,26 @@ async def test_nothing_counts_that_was_being_written_when_a_save_began(tmp_path)
     reply = (await view.commit(new_id())).commit
     assert (await (await history.open(reply, ViewSpec())).exec("cat a")).stdout == "2\n"
     await history.close()
+
+
+@pytest.mark.parametrize("lacking", ["safe.json", "data/*", "commits/*"])
+async def test_a_save_that_lacks_something_is_neither_used_nor_emptied(tmp_path, lacking):
+    """F2. With Docker, the next machine works in the save itself."""
+    start = Starts(tmp_path)
+    history = start()
+    view = await history.open(await history.begin(None, new_id()), ViewSpec(writes=None))
+    await view.exec("echo 1 > a; echo 2 > b")
+    reply = (await view.commit(new_id())).commit
+    await history.close()
+    save = tmp_path / "machines/saves" / start.saves[-1][0]
+    next(save.glob(lacking)).unlink()
+    left = sorted(save.rglob("*"))
+
+    history = start()
+    with pytest.raises(MinicombError, match="the save "):
+        await history.has([reply])
+    await history.close()
+    assert sorted(save.rglob("*")) == left
 
 
 async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
