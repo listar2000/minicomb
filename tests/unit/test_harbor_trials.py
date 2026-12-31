@@ -36,9 +36,9 @@ def accept():
     (folder / "job.log").touch()
     (folder / "config.json").touch()
 
-def write_trials(result, only=None):
+def write_trials(result, only=None, cost_usd=None):
     accept()
-    stats = {"n_completed_trials": job["n_samples"]}
+    stats = {"n_completed_trials": job["n_samples"], "cost_usd": cost_usd}
     (folder / "result.json").write_text(json.dumps({"stats": stats}))
     for n in range(only or job["n_samples"]):
         trial = folder / f"task__{n}"
@@ -446,6 +446,14 @@ while not Path({str(heard)!r}).exists() and time.time() < give_up:
     await run(script + result({"reward": 1}), on_ended=on_ended)
 
     assert told in ([1], [1, 2]), "both trials can end just before Harbor does"
+
+
+@pytest.mark.parametrize(("cost", "costs"), [(0.5, [1.25, 0.5]), (None, [None, None])])
+async def test_what_a_repeated_trial_cost_is_in_the_sum(run, cost, costs):
+    # Harbor deletes a trial before it repeats it, and only the total of the job still has its cost.
+    script = result({"reward": 1}, agent=spent(500, 90, cost)).removesuffix(")") + ", cost_usd=1.75)"
+
+    assert [trial.usage and trial.usage.cost_usd for trial in await run(script)] == costs
 
 
 @pytest.mark.parametrize(

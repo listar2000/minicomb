@@ -268,6 +268,7 @@ class HarborRunner:
         ]
         if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
             raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
+        trials = _with_repeated(trials, _read_result(out)["stats"].get("cost_usd") or 0)
         return await _with_build_logs(trials, variables)
 
 
@@ -438,6 +439,18 @@ def _last_error(log: Path) -> str:
             with suppress(ValueError):  # Harbor breaks a line at some characters of the answer in it.
                 last = json.loads(line)["message"]
     return last.get("errorMessage") or "" if last.get("stopReason") == "error" else ""
+
+
+def _with_repeated(trials: Sequence[Trial], cost_usd: float) -> Sequence[Trial]:
+    """The trials, with all that Harbor says they cost together. It deletes a trial that it repeats, and only its total
+    still has what that one cost. So the rest goes to the first trial with a cost."""
+    costs = [trial.usage.cost_usd if trial.usage else None for trial in trials]
+    rest = cost_usd - sum(filter(None, costs))
+    for n, (trial, cost) in enumerate(zip(trials, costs, strict=True)):
+        if rest > 0 and trial.usage and cost is not None:
+            whole = replace(trial, usage=replace(trial.usage, cost_usd=cost + rest))
+            return [*trials[:n], whole, *trials[n + 1 :]]
+    return trials
 
 
 async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:

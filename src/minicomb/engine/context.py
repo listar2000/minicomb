@@ -312,7 +312,7 @@ def emit_usage(of: ModelSettings | str, usage: Usage, service: str = "") -> None
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
         cost_usd=cost_usd,
-        estimated=is_estimate,
+        estimated=is_estimate and cost_usd is not None,
     )
 
 

@@ -163,6 +163,6 @@ Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off
 
 ## Cost
 
-Harbor keeps track of what a solver cost, and minicomb shows that number as it is, for every agent and model. The same holds for a judge, whose cost rewardkit writes to `verifier/reward-details.json` in the folder of the trial, or of the step. So how exact they are depends on Harbor: it may say 0 for a model whose price it does not know, and nothing of a trial that `retry` repeated. If it says no cost at all, minicomb shows it as unknown.
+Harbor keeps track of what a solver cost, and minicomb shows that number as it is, for every agent and model. The same holds for a judge, whose cost rewardkit writes to `verifier/reward-details.json` in the folder of the trial, or of the step. So how exact they are depends on Harbor: it may say 0 for a model whose price it does not know. What a trial cost that `retry` repeated is only in the sum of all trials. If it says no cost at all, minicomb shows it as unknown.
 
 A judge that your tests call in some other way counts only if they write such a file.
