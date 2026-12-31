@@ -24,7 +24,7 @@ A test with a `world` runs whole items, and an item needs a [machine](../glossar
 scripts/test.sh tests/core/test_loops.py -k patience
 ```
 
-It needs Docker with Linux 6.8 or newer. CI uses the same command.
+It needs Docker with Linux 6.8 or newer. CI uses the same command, with `--part 1/6` to `--part 6/6` on six machines side by side.
 
 `uv run pytest` runs the others without a container, and skips those with a `world`. Pytest then runs in a [box](../../tests/support/box.py), a process namespace of Linux, so that a test can end only what is in there. If your computer does not allow this, pytest says how to change that, and does not run.
 

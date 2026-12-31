@@ -43,12 +43,14 @@ gh api --silent --method "$method" "$path" --input - <<'JSON'
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           { "context": "checks", "integration_id": 15368 },
-          { "context": "core", "integration_id": 15368 },
-          { "context": "layers (0)", "integration_id": 15368 },
-          { "context": "layers (1)", "integration_id": 15368 },
-          { "context": "layers (2)", "integration_id": 15368 },
           { "context": "new-tests", "integration_id": 15368 },
-          { "context": "review", "integration_id": 15368 }
+          { "context": "review", "integration_id": 15368 },
+          { "context": "tests (1/6)", "integration_id": 15368 },
+          { "context": "tests (2/6)", "integration_id": 15368 },
+          { "context": "tests (3/6)", "integration_id": 15368 },
+          { "context": "tests (4/6)", "integration_id": 15368 },
+          { "context": "tests (5/6)", "integration_id": 15368 },
+          { "context": "tests (6/6)", "integration_id": 15368 }
         ]
       }
     }

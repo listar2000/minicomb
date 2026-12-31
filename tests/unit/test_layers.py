@@ -321,7 +321,8 @@ for do in ("open_view", "run", "commit", "take", "move", "close"):
 
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("killed", ["even", "odd"])
-async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, killed):
+@pytest.mark.parametrize("at_steps", ["even", "odd"])  # Apart, so that CI can give them to different machines.
+async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, killed, at_steps):
     """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the replies after it.
 
     Each try kills every second operation, so what one leaves behind meets one that nobody kills."""
@@ -399,8 +400,8 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
                 return
             steps.update(had_it)
 
-    await asyncio.gather(*map(every_fourth, range(1, 5)))
-    assert all(steps[number] >= 5 for number in operations), f"this tests too little: {steps}"
+    await asyncio.gather(*map(every_fourth, (1, 3) if at_steps == "odd" else (2, 4)))
+    assert all(steps[number] >= 2 for number in operations), f"this tests too little: {steps}"
     await history.close()
 
 
