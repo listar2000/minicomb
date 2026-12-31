@@ -93,15 +93,20 @@ async def test_a_command_that_is_cut_off_ends_everything_and_keeps_the_files(san
         await other.stop()
 
 
+@pytest.mark.long
+@pytest.mark.timeout(90)
 async def test_commands_that_are_cut_off_give_a_container_no_longer_life():
-    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=8))
+    lifetime_s = 15  # On a slow computer, what happens in it can take ten seconds.
+    sandbox = await DockerProvider().create(SandboxSpec(image=IMAGE, lifetime_s=lifetime_s))
+    created = time.monotonic()
     try:
         for _ in range(3):
             await asyncio.sleep(1.5)
             await end_all(sandbox)
         await asyncio.gather(end_all(sandbox), sandbox.exec("sleep 60", timeout_s=0.3))
         assert sandbox.id in containers()
-        await asyncio.sleep(6)
+        # A new life would have begun after 4.5 seconds or later.
+        await asyncio.sleep(created + lifetime_s + 3 - time.monotonic())
         assert sandbox.id not in containers()
         with pytest.raises(SandboxEnded):
             await sandbox.exec("true")
