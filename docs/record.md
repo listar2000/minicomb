@@ -61,7 +61,7 @@ Running a command again with the same `--out` resumes the run. An item that is d
 
 These calls are saved when they finish: `agent.work`, `verify`, `solve`, a [service](services.md), a `ws.run` that ended with exit code 0, and any step that calls none of the first four and no other step. An outer step runs again and picks up the saved calls inside it. A `solve` with fewer valid trials than you asked for is not saved. A rejection is saved, and raised again on a rerun.
 
-A saved call is reused if the files that it made are still there, and if everything it depends on is the same:
+A saved call is reused if the files that it made are still there, and if everything it depends on is the same. Among these files is what a `Path` in its result or its rejection led to, if that was in the item's folder and there when the call ended. A call depends on:
 
 - the files that it can see, which `sees` can narrow, what is in its `reading` folders, and its other arguments;
 - the source of the step, or of the checks in a loop or a `verify`;
