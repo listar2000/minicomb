@@ -48,11 +48,11 @@ model = "openrouter:typesafe/jev-1.16"  # or "vercel:typesafe-ai/jev-1.16.0", or
 - **Give a `Choice` a way out,** such as `other`. Otherwise a text that fits nowhere gets one of the others.
 - **Ask about what stands in the text.** A decider does not look anything up and gives no reasons. For a check whose problems an agent has to repair, use a [rubric](pipelines.md#rubrics).
 
-Ask about many texts at the same time with `asyncio.gather`. The page of the item has one row for all that a decider answered in a step, and `minicomb show ITEM ATTEMPT` lists each answer.
+Ask about many texts at the same time with `asyncio.gather`, about 50 at once, and in a [step](pipelines.md#steps) of its own. When that step has ended, `minicomb resume` uses its answers again. One that was cut off asks and pays for all of them again. The page of the item has one row for all that a decider answered in a step, and `minicomb show ITEM ATTEMPT` lists each answer.
 
 ## What it costs
 
-`openrouter` and `vercel` say what each request cost. `typesafe` does not, so there minicomb [estimates it](providers/README.md#what-it-costs) from public prices. A decider pays only for what it reads, and its questions count too.
+`openrouter` and `vercel` say what each request cost. `typesafe` does not, so there minicomb [estimates it](providers/README.md#what-it-costs) from public prices. A decider pays only for what it reads, and its questions count too. The cost of a run is without the short question that [each decider gets](#which-providers-have-them) before the run starts.
 
 ## Which providers have them
 

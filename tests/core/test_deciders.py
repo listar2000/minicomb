@@ -128,6 +128,7 @@ async def test_a_key_at_the_end_of_what_the_record_shows_of_a_text_leaves_no_par
         ("scriptable", {"type": "refusal"}, 'did not answer the question "scriptable"'),
         ("topic", {"type": "choice", "choice": "network"}, "'network' is no answer to the question \"topic\""),
         ("clarity", {"type": "score", "score": 5}, '5 is no answer to the question "clarity"'),
+        ("scriptable", {"type": "noul", "noul": False}, 'False is no answer to the question "scriptable"'),
         ("clarity", {"type": "noul", "noul": 1}, '1 is no answer to the question "clarity"'),
     ],
 )
@@ -140,3 +141,5 @@ async def test_a_question_without_a_fitting_answer_is_an_error_and_never_a_no(wo
             await Decider("triage").ask("Disk full", QUESTIONS)
 
     await world.in_step(use)
+    [part] = [part for part in Parts("item", Record(world.out).events()).parts if part.number]
+    assert (part.outcome, problem in part.error) == ("failed", True)

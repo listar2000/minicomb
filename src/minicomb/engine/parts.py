@@ -116,7 +116,7 @@ class ItemVersion:
     """What the event says of the files `changed`, `added` and `deleted`: how many there are, and the first names."""
 
 
-type _Key = tuple[str, str | int | None]
+type _Key = tuple[str, str | int | tuple[str, str] | None]
 """A step, and a call or a reply in it."""
 
 
@@ -176,7 +176,7 @@ class Parts:
         # A decider has no replies, because one that is asked hundreds of times would fill the page with them.
         own = event.reply
         if own is None and event.kind in ("decided", "usage"):
-            own = data.get("agent")
+            own = "decider", data.get("agent", "")  # No reply or call has such a name.
         here = step, event.call or own
         part, reply = self._open.get(here), self._replies.get((step, own))
         if event.kind == "checks_started":
@@ -220,12 +220,16 @@ class Parts:
                 start = event.at - data["seconds"]
                 part = part or self._begin(event, data["agent"], own=own)
                 if not any(each is reply for each in part.replies):
-                    reply = self._replies[step, data["agent"]] = Reply(data["agent"], start, data["model"])
+                    reply = self._replies[step, own] = Reply(data["agent"], start, data["model"])
                     part.replies.append(reply)
                 assert reply
                 reply.did.append(Did("decision", data["text"], event.at))
                 for each in (part, reply) if part.is_reply else (reply,):
                     each.started_at, each.ended_at = min(each.started_at, start), event.at
+                if data["error"]:
+                    reply.error = data["error"]
+                    if part.is_reply:
+                        part.outcome, part.error = "failed", data["error"]
             case "text" | "tool" | "retry_started" if reply:
                 _add(reply, event)
             case "committed" if reply:
@@ -307,7 +311,12 @@ class Parts:
         self._ended = True
 
     def _begin(
-        self, event: Event, agent: str = "", attempt: int = 0, attempts: int = 0, own: str | int | None = None
+        self,
+        event: Event,
+        agent: str = "",
+        attempt: int = 0,
+        attempts: int = 0,
+        own: tuple[str, str] | int | None = None,
     ) -> Part:
         step = event.step or ""
         self._steps.pop(step, None)

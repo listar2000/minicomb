@@ -152,6 +152,8 @@ class OpenAIEndpoint:
             raise self._refusal(response, response.content)
         try:
             told = response.json()
+            if told.get("error"):
+                raise self._refusal(response, response.content)
             answers = {name: _answer(told["answers"].get(name), each) for name, each in request.questions.items()}
             return Decisions({name: each for name, each in answers.items() if each}, _usage_of(told))
         except (ValueError, LookupError, TypeError, AttributeError):
