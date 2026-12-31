@@ -1,12 +1,15 @@
-"""Checks for Harbor tasks and explanations of failed trials."""
+"""Check a Harbor task, explain failed trials and revise the task."""
+
+from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
-from minicomb import Agent, Check, Workspace, json_matches
-from minicomb.harbor import Trials, noop_fails, oracle_passes, solution_fails, valid
+from minicomb import Agent, Check, Reject, Version, Workspace, json_matches
+from minicomb.harbor import Trials, noop_fails, oracle_passes, solution_fails, solve, valid
 
-__all__ = ["CAUSES", "QUESTION", "explain", "proven"]
+__all__ = ["CAUSES", "QUESTION", "Round", "explain", "hard_but_fair", "harden", "proven", "what_was_wrong"]
 
 
 def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | tuple[Check, ...]]:
@@ -45,6 +48,10 @@ CAUSES = {
 }
 
 
+def _failed(trials: Trials) -> list[str]:
+    return [trial.folder.name for trial in trials.trials if trial.valid and not trial.passed]
+
+
 async def explain(
     ws: Workspace,
     trials: Trials,
@@ -63,7 +70,7 @@ async def explain(
     author, never for a solver. With no failures, return `{}` without starting the judge. Raise `Reject` if the
     judge's last attempt still has problems.
     """
-    failed = [trial.folder.name for trial in trials.trials if trial.valid and not trial.passed]
+    failed = _failed(trials)
     if not failed:
         return {}
 
@@ -103,3 +110,115 @@ quote the sentence that decides it.
         until=[json_matches("failures.json", schema)],
     )
     return await fork.json("failures.json")
+
+
+@dataclass(frozen=True)
+class Round:
+    """One round of `harden`, numbered from 1 to `of`. Follow `before` to see the earlier rounds."""
+
+    number: int
+    of: int
+    task: Version
+    """The whole workspace as the solver tried it, before the judge could change it."""
+    before: Round | None
+    trials: Trials
+    why: dict[str, dict[str, str]] | None = None
+    """The judge's answer as in `explain`. Empty if nothing failed, None without a judge or while it works."""
+
+    @property
+    def is_last(self) -> bool:
+        return self.number == self.of
+
+
+def hard_but_fair(now: Round) -> bool:
+    """Some valid trials passed and some failed. The judge explained every failure and blamed none on the task."""
+    why = now.why or {}
+    return (
+        0 < now.trials.passes < now.trials.valid
+        and all(name in why for name in _failed(now.trials))
+        and all(reason["cause"] != "task" for reason in why.values())
+    )
+
+
+def what_was_wrong(now: Round) -> str:
+    """Tell the author what to repair, or how to change the difficulty if the task needs no repair."""
+    faults = [f"- {name}: {reason['why']}" for name, reason in (now.why or {}).items() if reason["cause"] == "task"]
+    if faults:
+        return """\
+Work that is right on a fair reading of the instruction could fail these tests. Repair each fault where it lies,
+in the instruction, the environment or the tests. Keep the work as hard as it is.
+
+""" + "\n".join(faults)
+    if now.trials.passes:
+        return f"""\
+{now.trials.passes} of {now.trials.valid} valid trials passed. That is too easy. Read the successful trials.
+What let the solver through? Remove that shortcut or add a real case that the same approach would miss.
+Make the work itself harder. Keep the instruction clear about every requirement, and put neither the solution
+nor any of these reasons into it."""
+    return """\
+No trial passed. Look for where the solver got stuck. Make the work easier by taking out a difficulty or
+giving the solver a better starting point. Keep the instruction as clear as it is."""
+
+
+async def harden(
+    ws: Workspace,
+    solver: Agent | Callable[[Workspace], Awaitable[Trials]],
+    revise: Callable[[Workspace, str, Round], Awaitable[object]] | None,
+    *,
+    judge: Agent | Callable[[Workspace, Round], Awaitable[dict[str, dict[str, str]]]] | None = None,
+    until: Callable[[Round], bool] = hard_but_fair,
+    remind: Callable[[Round], str] = what_was_wrong,
+    otherwise: Callable[[Round], Round] | None = None,
+    times: int = 4,
+    rounds: int = 3,
+    task: str = "task",
+) -> Round:
+    """Try a task and revise it until `until(now)` holds. Return that round and copy only its `task` folder into `ws`.
+
+    All rounds share one fork of `ws`. An agent as `solver` tries the task `times` times, with as many replacements.
+    A function `solver(fork)` can choose a variant and must leave the task it tried in place.
+
+    An agent as `judge` explains failures with `explain`. A function `judge(fork, now)` runs even when all trials
+    passed and may revise the task itself. In that case pass None for `revise`. Otherwise, between rounds,
+    `revise(fork, remind(now), now)` prepares the next task. Without a judge, give your own `until`.
+
+    If no round passes, `otherwise(now)` chooses this round or an earlier one. Without it, raise `Reject` with
+    the last reminder and the version that was tried. If anything raises, `ws` stays as it was.
+    """
+    if rounds < 1:
+        raise ValueError("Set `rounds` to at least 1 to try the task")
+    if times < 1:
+        raise ValueError("Set `times` to at least 1 to run a trial")
+    if until is hard_but_fair:
+        if judge is None:
+            raise ValueError("Give `hard_but_fair` a judge or supply your own `until`")
+        if times < 2:
+            raise ValueError("Set `times` to at least 2 for `hard_but_fair` to see both a pass and a failure")
+    if rounds > 1 and revise is None and (judge is None or isinstance(judge, Agent)):
+        raise ValueError("Give a `revise` function, have a judge function revise the task or set `rounds=1`")
+
+    fork = ws.fork()
+    before = None
+    while True:
+        if isinstance(solver, Agent):
+            trials = await solve(fork.at(task), solver, times=times, replacements=times)
+        else:
+            trials = await solver(fork)
+        now = Round(before.number + 1 if before else 1, rounds, fork.version, before, trials)
+        if isinstance(judge, Agent):
+            now = replace(now, why=await explain(fork, trials, judge, task=task))
+        elif judge is not None:
+            now = replace(now, why=await judge(fork, now))
+        if until(now):
+            break
+        if now.is_last:
+            if otherwise is None:
+                raise Reject(f"No task passed in {rounds} rounds", problems=remind(now), version=now.task)
+            now = otherwise(now)
+            break
+        if revise is not None:
+            await revise(fork, remind(now), now)
+        before = now
+
+    await ws.copy(task, of=now.task)
+    return now
