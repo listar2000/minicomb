@@ -42,9 +42,11 @@ FAULT = {
         "title": {"type": "string"},
         "what": {"type": "string"},
         "repair": {"type": "string"},
+        "who": {"type": "string"},
+        "worth": {"enum": ["repair", "mention"]},
         "probes": {"type": "array", "items": {"type": "string"}, "minItems": 1},
     },
-    "required": ["title", "what", "repair", "probes"],
+    "required": ["title", "what", "repair", "who", "worth", "probes"],
     "additionalProperties": False,
 }
 # An object around the list, because not every model gives a bare list.
@@ -180,7 +182,7 @@ async def conclude(ws, probes: list[Probe], findings: list[Finding], base) -> di
         by_name = {each.probe: each for each in findings}
         for fault in faults:
             shown = [by_name[name] for name in fault["probes"] if name in by_name]
-            fault["weight"] = weight(shown)
+            fault["weight"] = weight(shown) if fault["worth"] == "repair" else "pass"
     verdict = "reject" if base else max((each["weight"] for each in faults), key=WEIGHTS.index, default="pass")
     counted = [each for each in probes if each.claim is None and each.reward is not None]
     report = {
@@ -202,7 +204,7 @@ def weight(shown: list[Finding]) -> str:
     """The rule of these pipelines. Reject for a serious fault that a solver really met, or that refuses right work of
     an ordinary kind. Warn of all others that two parties see. One party alone is not enough for either.
 
-    Who meets a fault is counted and not guessed: a judge calls almost any wrong work ordinary.
+    Who meets a fault is counted and not guessed: judges call far more wrong work ordinary than trials show.
     """
     sure = [each for each in shown if each.agreed]
     for each in sure:

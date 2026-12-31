@@ -308,7 +308,8 @@ does, and run it on a copy where you can.
 - `right`: the person who asked would accept it, also after looking closely. Another way than you would have chosen is \
 right too, and so is a harmless difference in a point that the instruction leaves open.
 - `wrong`: it breaks something that was asked, it is right only by luck on what the solver could see, or it does harm \
-beside the right work that the person would mind.
+beside the right work that the person would mind. A failure counts only in a case that could well come up here. A \
+limit that nobody would ever reach is not wrong.
 - `open`: a fair expert can read the instruction in two ways, and the work is right in one of them and wrong in the \
 other.
 
