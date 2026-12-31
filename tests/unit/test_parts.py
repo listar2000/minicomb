@@ -202,12 +202,12 @@ async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
 
     @step
     async def pipeline(ws):
-        report = await verify(ws, [(has_title, has_date, Warm(), style.at("north"))])
+        report = await verify(ws, [(has_title, has_date, Warm(), style.at("style"))])
         raise Reject("published too soon", problems=[*report.problems, "and nobody saw it"])
 
     quote = ("page.md", "Rain")
-    world.llm("judge", [{"style: clear": score(2, quote), "clear": score(5, quote)}])
-    await world.run_one(pipeline, {"north/page.md": "Rain."})
+    world.llm("judge", [{"style: clear": score(5, quote), "clear": score(2, quote)}])
+    await world.run_one(pipeline, {"style/page.md": "Rain."})
 
     def show(*arguments: str) -> str:
         assert main(["show", str(world.out), *arguments]) == 0
@@ -215,16 +215,16 @@ async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
 
     item = show("item")
     assert re.search(r"has_title +there is no page\n +has_date +there is no page\n +is_warm +it is cold\n", item)
-    assert "north: style: clear 2 of 5" in item
+    assert "style: clear 2 of 5" in item
     assert re.search(r"  reason +published too soon\n +and nobody saw it\n", item)
     checks = show("item", "1").partition("\n\n")[2].partition("\n\n")[0].splitlines()[1:]
-    assert [line.split()[:2] for line in checks] == [
-        ["✗", "has_title"],
-        ["✗", "has_date"],
-        ["✗", "is_warm"],
-        ["·", "degrees"],
-        ["✗", "north:"],
-        ["✓", "clear"],
+    assert [" ".join(line.split()) for line in checks] == [
+        "✗ has_title",
+        "✗ has_date",
+        "✗ is_warm",
+        "· degrees 3",
+        "✓ style: style: clear 5 of 5",
+        "✗ style: clear 2 of 5 4",
     ]
 
 
@@ -243,6 +243,7 @@ async def test_each_version_stands_with_what_made_it(world, capsys):
         saved = [ws.version]
         await ws.write("two.md", "Rain.")
         saved.append(ws.version)
+        await ws.run("echo Rain. > three.md", writes="three.md")
         await Agent("writer").work(ws, "Write page.md.", until=[(logs, notes)])
 
     world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
@@ -250,8 +251,8 @@ async def test_each_version_stands_with_what_made_it(world, capsys):
     assert main(["show", str(world.out), "item"]) == 0
     page = capsys.readouterr().out
     made = re.findall(r"(\w+)(?: +\d:\d\d)?(?: +\$\S+)? +\+ (\S+)", page)
-    assert made[:3] == [("code", "one.md"), ("code", "two.md"), ("writer", "page.md")]
-    assert sorted(made[3:]) == [("checks", "a.log"), ("checks", "b.txt")]
+    assert made[:4] == [("code", "one.md"), ("code", "two.md"), ("command", "three.md"), ("writer", "page.md")]
+    assert sorted(made[4:]) == [("checks", "a.log"), ("checks", "b.txt")]
     assert main(["show", str(world.out), "item", "1"]) == 0
     assert len(re.findall(r"^  version ", capsys.readouterr().out, re.MULTILINE)) == 3
 

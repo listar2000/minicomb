@@ -143,7 +143,7 @@ def _versions_of(
     others = []
     for version in versions:
         part = version.part or codes.get((version.run, version.step))
-        its_own = part and (not part.number or made_by(part) == made_by(version))
+        its_own = part and made_by(part) == made_by(version)
         lands = part and part.number and version.by == "landing"
         if its_own and (lands or id(part) not in made):
             made[id(part)] = version
@@ -256,12 +256,10 @@ def _checks(part: Part, width: int) -> list[Text]:
     said: dict[bool, list[Text]] = {True: [], False: []}
     for result in part.results:
         scores, reasons = result["scores"] or {}, result.get("reasons") or {}
-        # A rubric for a subfolder puts that before the name of a criterion, which may itself have a colon.
-        shorts = {
-            max((name for name in scores if f": {short.criterion}".endswith(f": {name}")), key=len, default=""): short
-            for short in map(Shortfall.read, result["problems"])
-            if short
-        }
+        folder, gives, _ = result.get("note", "").partition(f"{result['name']} gives ")
+        folder = folder if gives else ""  # A rubric for a subfolder puts that before its note and its problems.
+        found = [short for problem in result["problems"] if (short := Shortfall.read(problem))]
+        shorts = {short.criterion.removeprefix(folder): short for short in found}
         by_criterion = result["passed"] or shorts
         if not scores or not by_criterion:
             not_run = "not run" if result["passed"] is None else ""
@@ -270,7 +268,7 @@ def _checks(part: Part, width: int) -> list[Text]:
             short = shorts.get(criterion)
             lacks = short is not None and not short.enough
             mark = _verdict(not lacks if by_criterion else None)
-            name = Text(clean(short.criterion if short else criterion))
+            name = Text(clean(folder + criterion))
             scored = f"{given} of {result['out_of']}" if result.get("out_of") else str(given)
             rows.append([Text(" ").join([mark, name]), scored, str(short.needs or "") if short else ""])
             said[lacks] += [Text(), Text.assemble((name.plain, mark.style), (f"  {scored}", "dim"))]

@@ -162,7 +162,7 @@ def final_page(state: RunState, name: str, now: float, width: int) -> list[Text]
 def _why(item: ItemState, now: float) -> str:
     """Why an item is not done yet, in a few words."""
     if item.status == "running":
-        return "  ".join(filter(None, (at_work(item), retry_or_told(item), quiet_for(item, now).plain)))
+        return "  ".join(filter(None, (retry_or_told(item), quiet_for(item, now).plain, at_work(item))))
     return cut_off_at(item) if item.cut_off else "" if item.status in ("waiting", "done") else stopped_by(item)
 
 
@@ -188,7 +188,8 @@ def _by_reason(items: Iterable[ItemState], now: float, width: int) -> list[Text]
 def _figures(items: Sequence[ItemState], now: float) -> list[Text]:
     seconds, usd = [item.seconds(now) for item in items], [item.cost_usd for item in items]
     times = [duration(each) for each in (median(seconds), max(seconds))]
-    spent = [cost(replace(total(items), cost_usd=each)) for each in (median(usd), max(usd))]
+    group = total(items)
+    spent = [cost(replace(group, cost_usd=each)) for each in (median(usd), max(usd))]
     names = ["", "median", "most"]
     return in_columns(["time", *times], ["cost", *spent], names=names, right=(1, 2), indent=2, width=READABLE)
 
