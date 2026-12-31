@@ -16,7 +16,9 @@ from typing import Any, ClassVar, Protocol, Self, get_args, get_origin
 
 from minicomb.engine.codec import sources_of, versions_in
 from minicomb.engine.context import (
+    agent_settings,
     emit,
+    emit_usage,
     kept_folder,
     outlives_machine,
     plugin,
@@ -28,15 +30,18 @@ from minicomb.engine.context import (
 )
 from minicomb.engine.plugins import services
 from minicomb.errors import FileProblem, SettingsError, TransientError
+from minicomb.pipeline.agent import Agent
 from minicomb.pipeline.sandbox import version_of
-from minicomb.settings import made_of
+from minicomb.protocols import Endpoint, Usage
+from minicomb.providers import ProviderSettings
+from minicomb.settings import AgentSettings, made_of
 from minicomb.workspace import KeptFolder, NotAwaited, Version, Workspace, awaited, kept_version
 
 
 class Job:
     """One call of a service, for the class that does the work."""
 
-    def __init__(self, folder: Path, out: Path) -> None:
+    def __init__(self, folder: Path, out: Path, service: str, agent: Agent | None) -> None:
         self.folder = folder
         """A copy of the files on this computer, for this try alone. No link in it leads out."""
         self.out = out
@@ -47,6 +52,32 @@ class Job:
         self.reusable = True
         """Set it to False when the result says too little, and a later run makes the call again. In a check, that
         changes nothing: its verdict is saved with the loop or the `verify` around it."""
+        self._service = service
+        self._agent = agent
+        self._owed: list[AgentSettings] = []
+
+    def model(self, agent: Agent) -> tuple[AgentSettings, Endpoint]:
+        """What an agent's table says, and the address and key of its model, for a program that runs the agent.
+        It has to be the one that the call got as an argument, because the call depends only on that one."""
+        if not self._agent or agent.name != self._agent.name:
+            raise TypeError(f"{self._service} can run only one agent in a call, and has to get it as an argument")
+        settings = agent_settings(agent.name)
+        if settings.service != self._service:
+            needs = f'service = "{self._service}"'
+            raise SettingsError(f"agent.{agent.name}: its table needs `{needs}`, because that service is to run it")
+        self._owed.append(settings)
+        return settings, plugin("provider", settings.provider)
+
+    def spent(self, agent: AgentSettings, *usages: Usage | None) -> None:
+        """Add to the cost of the run what an agent spent since one `model`. None means that nobody knows."""
+        del self._owed[-1:]
+        for usage in usages:
+            emit_usage(agent, usage or Usage())
+
+    def _settle(self) -> None:
+        """Each `model` that got no `spent` has an unknown cost, and the run says so."""
+        while self._owed:
+            self.spent(self._owed[-1], None)
 
     def tell(self, line: str) -> None:
         """Show a line about how it goes, in place of the last one. The final one stays on the pages of the run."""
@@ -115,6 +146,11 @@ class Service[O](ABC):
     def check(self) -> None:  # noqa: B027 - Most services need none.
         """Raise `SettingsError` for `options` and `env` that cannot work. It is called before a run starts."""
 
+    async def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
+        """Raise `SettingsError` for an agent that this service cannot run. It is called before a run starts, for each
+        agent whose table names the service."""
+        raise SettingsError(f"the service {self.name} runs no agents")
+
     @abstractmethod
     async def run(self, job: Job, *args: Any, **kwargs: Any) -> Any:
         """Do the work, with any arguments and any result that a saved call can have. A version can be an argument only
@@ -157,17 +193,23 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
     if any(not isinstance(version.source, KeptFolder) for version in versions_in(dict(given))):
         # It would be read from the machine of the item, which may be lost by then.
         raise TypeError(f"{name} gets files only as its first argument; put all that it needs in that folder")
+    agents = [value for _, value in given if isinstance(value, Agent)]
+    if len(agents) > 1:
+        raise TypeError(f"{name} can run only one agent in a call, and has to get it as an argument")
+    agent = agents[0] if agents else None
+    settings = agent_settings(agent.name) if agent else None
     reusable = True
 
     async def once(copy: Path) -> Any:
         nonlocal reusable
         folder = await kept_version(copy).fetch()  # `run` may have changed the last one.
         before = started()
-        async with kept_folder(f"services/{name}", "call", before and before.source.path) as out:
+        group, who = f"services/{name}", agent.name if agent else "call"
+        async with kept_folder(group, who, before and before.source.path) as out:
             if does.resumes and not before:
                 await save_start(kept_version(out))
-            emit("service_files", folder=f"services/{name}/{out.name}")
-            job = Job(folder, out)
+            emit("service_files", folder=f"{group}/{out.name}")
+            job = Job(folder, out, name, agent)
             is_over = True
             try:
                 result = await does.run(job, *args, **kwargs)
@@ -176,6 +218,7 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
                 is_over = False
                 raise
             finally:
+                job._settle()
                 if is_over:  # The next start would only find again what was not good enough.
                     await save_start(None)
             reusable = job.reusable
@@ -183,7 +226,9 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
 
     async def body(*_: object) -> Any:
         uses_service(name)
-        emit("service_started", agent=name, model="")
+        if agent:
+            agent_settings(agent.name)
+        emit("service_started", agent=agent.name if agent else name, model=settings.model if settings else "")
         try:
             copy = await sent.fetch()  # Without the links that lead out: they would send a file of this computer.
             if links := [name for name in await sent.files() if not os.path.lexists(copy / name)]:

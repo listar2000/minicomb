@@ -156,7 +156,7 @@ async def run_pipeline(
     folders, when the settings' `pipeline` table does not fit the pipeline's arguments, when the key of a provider or
     a variable in a `pass_env` is not set, when a provider or the service of a sandbox cannot be made, when the settings
     cannot work together, or when `out` holds the record of another pipeline or belongs to a live run.
-    On cancellation, save the history of each item, stop every sandbox, tell the trial runner to stop, and end the
+    On cancellation, save the history of each item, stop every sandbox, tell each service to stop, and end the
     record.
     """
     folders, plugins = _prepare(pipeline, items, settings, only, out)

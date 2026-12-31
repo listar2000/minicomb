@@ -29,6 +29,8 @@ from minicomb import (
 from minicomb.cli import main
 from minicomb.engine import plugins
 from minicomb.engine.preflight import check_settings
+from minicomb.engine.record import open_record
+from minicomb.protocols import Usage
 from minicomb.settings import ServiceSettings
 
 KEY = "rk-0123456789abcdef"
@@ -411,6 +413,60 @@ async def test_a_saved_check_depends_on_the_service_that_it_used(world):
         make(size, worker)
         item = await world.run_one(pipeline)
     assert (item.value, ran) == (False, [100, 100, 200]), item.reason
+
+
+async def test_a_service_runs_only_one_agent_in_a_call(world):
+    """The call depends on the model of that one, and on no other."""
+
+    class Duel(Service[dict]):
+        name = "duel"
+
+        async def check_agent(self, agent, provider): ...
+
+        async def run(self, job: Job, first: Agent | None, second: Agent | None, *others: Agent) -> None:
+            job.model(others[0])
+
+    world.agent("heron", service="duel")
+    world.agent("owl", service="duel")
+    duel = Duel()
+
+    @step
+    async def pipeline(ws):
+        for agents in (Agent("heron"), Agent("owl")), (Agent("heron"), None, Agent("owl")), (None, None, Agent("owl")):
+            with pytest.raises(TypeError, match="only one agent"):
+                await duel(ws, *agents)
+
+    item = await world.run_one(pipeline)
+    assert item.status == "done", item.reason
+
+
+async def test_only_the_batches_that_broke_off_have_an_unknown_cost(world):
+    class Lab(Service[dict]):
+        name = "lab"
+
+        async def check_agent(self, agent, provider): ...
+
+        async def run(self, job: Job, agent: Agent, breaks: bool) -> None:
+            async def batch(number: int) -> None:
+                settings, _ = job.model(agent)
+                await asyncio.sleep(0)
+                if not (breaks and number):
+                    job.spent(settings, Usage(100, 10, 0.25))
+
+            await asyncio.gather(batch(0), batch(1))
+
+    world.agent("heron", service="lab")
+    lab = Lab()
+
+    @step
+    async def pipeline(ws):
+        for breaks in False, True:
+            await lab(ws, Agent("heron"), breaks)
+
+    item = await world.run_one(pipeline)
+    assert item.status == "done", item.reason
+    costs = [event.data["cost_usd"] for event in open_record(world.out).events() if event.kind == "usage"]
+    assert costs == [0.25, 0.25, 0.25, None]
 
 
 @dataclass(frozen=True)

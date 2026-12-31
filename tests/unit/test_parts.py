@@ -145,7 +145,7 @@ async def test_calls_that_run_at_once_in_a_step_keep_apart(world):
     assert sorted((part.passed, part.problems) for part in parts[:2]) == [(False, ("there is no page",)), (True, ())]
     assert [did(part) for part in parts[2:5]] == [[("editor", [("text", said)])] for said in ("RAIN", "WIND", "SNOW")]
     assert len({part.tokens for part in parts[2:5]}) == 1, "each has only its own"
-    assert [part.replies[0].trials for part in parts[5:7]] == [{"passed": 1, "valid": 2, "trials": 2}] * 2
+    assert [part.replies[0].told for part in parts[5:7]] == ["1 of 2 trials passed"] * 2
     assert sorted([*json.loads(text)] for _, [(_, text)] in did(parts[7])) == [["clear"], ["true"]]
     assert all(part.ended_at for part in parts)
 
@@ -261,7 +261,7 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     assert attempt.startswith("\n✓ item   passed   row 1   pipeline   attempt 1 of 3   0:00   $0.0")
     assert kept.keys() == {"messages", "sessions"}
     assert "Write about rain." in kept["messages"].read_text()
-    assert show("3")[1]["trials"].is_dir()
+    assert show("3")[1]["service"].is_dir()
     assert main(["show", str(world.out)]) == 0
     used = r"writer/1 \(writer\), editor/1 \(editor\), solver/1 \(solver\)\n"
     assert re.search(f"\nStarted [-0-9]+ [:0-9]+ with {used}", capsys.readouterr().out)
@@ -323,7 +323,7 @@ def test_a_page_that_is_followed_fits_the_screen_and_ends_with_what_the_agent_di
 
 
 def test_the_trials_of_a_check_do_not_look_like_the_result_of_an_attempt():
-    noop = Reply("noop_fails", 1, ended_at=2, trials={"passed": 0, "valid": 1, "trials": 1})
+    noop = Reply("noop_fails", 1, ended_at=2, told="0 of 1 trials passed")
     part = Part(1, 1, "pipe", 0, 2, agent="writer", attempt=1, attempts=3, replies=[noop], passed=True)
     assert plain(item_page(ItemState("a", "done"), [part], 2, 80)).rstrip().endswith("0:02   passed")
 

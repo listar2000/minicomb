@@ -7,13 +7,10 @@ gets no arguments, because an agent's `options` are for the program that it runs
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
-
-if TYPE_CHECKING:
-    from minicomb.settings import AgentSettings
+from typing import Any, Literal, Protocol, runtime_checkable
 
 WORKSPACE = "/workspace"
 """Where an agent's sandbox holds the workspace. It is the agent's working folder."""
@@ -292,62 +289,5 @@ class Harness(Protocol):
 
         When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.
-        """
-        ...
-
-
-# Trials
-
-
-@dataclass(frozen=True)
-class Trial:
-    """One graded try at a Harbor task.
-
-    A trial is valid when it has a reward. `error` says why a trial has none.
-    """
-
-    reward: float | None
-    folder: Path
-    """The folder Harbor made for it: `result.json`, `agent/` with what the solver did, `verifier/` with what the tests
-    printed, and `artifacts/`. If the task has steps, each has its own three folders in `steps/<name>/`."""
-    error: str | None = None
-    usage: Usage | None = None
-    """What the solver spent. None, or a `cost_usd` of None, means that it is unknown, never that it is zero."""
-
-    @property
-    def valid(self) -> bool:
-        return self.reward is not None
-
-    @property
-    def passed(self) -> bool:
-        return self.reward is not None and self.reward >= 1
-
-
-@runtime_checkable
-class TrialRunner(Protocol):
-    """Runs Harbor tasks: a solver works in the task's environment, then the task's tests grade it."""
-
-    async def run(
-        self,
-        task: Path,
-        solver: AgentSettings | None,
-        endpoint: Endpoint | None,
-        *,
-        times: int,
-        out: Path,
-        on_ended: Callable[[int], None] | None = None,
-    ) -> Sequence[Trial]:
-        """Run `times` trials at once and return one `Trial` for each, with their folders under `out`.
-
-        `solver` is the agent that tries the task, and `endpoint` the service that has its model. docs/settings.md says
-        what each of its settings means here. Both are None to run the task's own `solution/solve.sh`. `tests/` is for
-        grading, so a solver must not find it.
-
-        Call `on_ended` with the number of trials that have ended, each time it changes, so that a person sees how far
-        they are. A runner that does not know the number need not call it.
-
-        Give no reward to a trial that the solver's service spoiled, even if the tests graded it. Repeating a trial
-        that the platform spoiled is the runner's own work. Raise `TransientError` only when there are no results to
-        return; minicomb then runs all the trials again.
         """
         ...

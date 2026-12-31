@@ -77,6 +77,22 @@ A service cannot change the workspace. It returns files, and the pipeline decide
 - **`await job.retrying(part)`** repeats only that part after a `TransientError`. Otherwise the whole `run` starts again.
 - **`job.reusable = False`** says that the result is too poor to keep, so a later run makes the call again. In a check it changes nothing, because the verdict of the check is saved with the loop or the `verify` around it. If a check cannot judge such a result, let it raise a `TransientError`.
 
+## A service that runs an agent
+
+Some platforms bring agents of their own, as [Harbor](harbor.md) does. Such a service takes one `Agent` as an argument of `run`, not in a list, and the agent's table names the service:
+
+```toml
+[agent.solver]
+service = "lab"
+model = "vercel:your/model"
+```
+
+- **`settings, endpoint = job.model(agent)`** gives the agent's table, and the address and the key of its model.
+- **`job.spent(settings, usage)`** adds what the agent spent to the cost of the run. Call it once for each `job.model`. Without it, the run says that some cost is unknown.
+- **`async def check_agent(self, agent, provider)`** raises `SettingsError` for an agent that the service cannot run. A service without this method runs none.
+
+The agent has no sandbox of minicomb, so its table cannot have `env`, `pass_env` or `privileged`. The call is made again when the agent's harness, model, options or `reply_timeout_s` change. [`harbor.py`](../src/minicomb/harbor.py) is a whole example.
+
 ## When it is interrupted
 
 A service is no part of an agent's session. It is a call of its own, and needs nothing on the item's machine once it has its copy.

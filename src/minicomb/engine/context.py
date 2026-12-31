@@ -37,7 +37,6 @@ from minicomb.protocols import (
     Harness,
     Message,
     SandboxProvider,
-    TrialRunner,
     Usage,
 )
 from minicomb.settings import AgentSettings, LLMSettings, Settings
@@ -93,14 +92,12 @@ def plugin(kind: Literal["provider"], name: str) -> Endpoint: ...
 def plugin(kind: Literal["harness"], name: str) -> Harness: ...
 @overload
 def plugin(kind: Literal["service"], name: str) -> Any: ...
-@overload
-def plugin(kind: Literal["trials"]) -> TrialRunner: ...
-def plugin(kind, name="default"):
+def plugin(kind, name):
     """A plug-in, made once and then used for the whole run.
 
     `name` is the settings table of a sandbox, what `AgentSettings.harness` says for a harness, and what `provider` says
     in the settings of an agent or an LLM.
-    There is only one trial runner. Raise `SettingsError` when it cannot be made.
+    Raise `SettingsError` when it cannot be made.
 
     The completions of a provider are retried already. Nothing else is, so call it through `retrying`.
     """
@@ -219,8 +216,8 @@ def outlives_machine() -> None:
 
 @asynccontextmanager
 async def kept_folder(group: str, name: str, again: Path | None = None) -> AsyncIterator[Path]:
-    """A new folder in the record, such as `harbor/<item>-<name>-1`, for what another program writes in this block, or
-    the one that it had before.
+    """A new folder in the record, such as `services/<service>/<item>-<name>-1`, for what another program writes in
+    this block, or the one that it had before.
 
     So a person can look at it while the program runs, and also when the call is not saved. Nothing deletes it. Keys
     in it are replaced at the end of the block, so a crash can leave them there. Raise `MinicombError` when that is not

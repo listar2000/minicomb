@@ -526,11 +526,11 @@ class Call:
             return
         if kind != "usage":  # It can come in the middle of a text, and then the next piece may complete a key.
             self._write_rest(text)
-        if kind in ("reply_started", "solve_started", "service_started"):
+        if kind in ("reply_started", "service_started"):
             text = self._new_text(next(self.run.replies))
             _text.set(text)
         self.publish(kind, reply=text.reply, **data)
-        if kind in ("reply_ended", "solve_ended", "service_ended"):
+        if kind in ("reply_ended", "service_ended"):
             _text.set(self._new_text())
 
     def emit_commit(self, made: Committed) -> None:
@@ -586,7 +586,8 @@ def _version(plugins: Plugins, table: str) -> str | None:
         used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
     except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
-    return _hash([getattr(used, "harness", None), used.model, used.options])
+    limit = used.reply_timeout_s if isinstance(used, AgentSettings) and used.service else None
+    return _hash([getattr(used, "harness", None), used.model, used.options, limit])
 
 
 def may_pass(error: BaseException | None) -> bool:

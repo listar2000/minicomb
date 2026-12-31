@@ -172,7 +172,7 @@ The [step](#step) that a [run](#run) calls for each [item](#item).
 
 ## Plug-in
 
-A class that connects minicomb to something outside it: a [harness](#harness), [sandbox provider](#sandbox-provider), [endpoint](#endpoint) or [trial runner](#trial-runner) ([plug-ins](plugins.md)).
+A class that connects minicomb to something outside it: a [harness](#harness), [sandbox provider](#sandbox-provider) or [endpoint](#endpoint) ([plug-ins](plugins.md)).
 
 ## Problem
 
@@ -258,7 +258,7 @@ A [criterion](#criterion) that did not get all its points, with the [judge](#jud
 
 ## Solver
 
-The [agent](#agent) that tries a [task](#task).
+The [agent](#agent) that tries a [task](#task). The [service](#service) `harbor` runs it.
 
 ## Stage
 
@@ -283,10 +283,6 @@ An error from outside the pipeline that may not happen again, such as a rate lim
 ## Trial
 
 One graded try at a [task](#task), in a new sandbox, by a [solver](#solver) or with the task's own solution. It is **valid** if it got a reward. **Not** an [attempt](#attempt), which is part of a loop.
-
-## Trial runner
-
-The [plug-in](#plug-in) that runs [trials](#trial).
 
 ## Verdict
 

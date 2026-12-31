@@ -57,7 +57,7 @@ def test_with_many_items_those_that_may_need_a_look_come_first():
     items.insert(20, running("retried", last_at=980, retrying="endpoint overloaded", retry=1))
     items.insert(30, running("quiet", text="→ bash: python tool.py --forever", last_at=700))
     items.insert(40, running("quieter", text="→ bash: make world", last_at=400))
-    items.append(running("in-trials", trials=5, trials_ended=2, waits_for_trials=True, last_at=100))
+    items.append(running("in-trials", told="2 of 5 trials ended", waits_outside=True, last_at=100))
     items += [ItemState(f"done-{n}", "done") for n in range(50)]
 
     shown = plain(live_page(run_of(*items), 1000, 80, 24))
@@ -229,16 +229,16 @@ def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
     assert capsys.readouterr().out == "   0:01  a  running\n"
 
 
-def test_the_progress_of_trials_is_shown_in_a_terminal_and_in_a_log(capsys):
-    page = plain(live_page(run_of(running("a", trials=4, trials_ended=2)), 0, 80, 24))
+def test_what_a_service_tells_is_shown_in_a_terminal_and_in_a_log(capsys):
+    page = plain(live_page(run_of(running("a", told="2 of 4 trials ended")), 0, 80, 24))
     assert any("2 of 4 trials ended" in line for line in page)
 
     with display() as show:
         show(Event("run_started", 100, data={"pipeline": "pipe", "items": ["a"], "only": []}))
         show(Event("item_started", 100, "a"))
-        show(Event("solve_started", 100, "a", "pipe", {"agent": "solver", "model": "some/model"}))
-        show(Event("trials_ended", 102, "a", "pipe", {"ended": 0, "trials": 2}))
-        show(Event("trials_ended", 102, "a", "pipe", {"ended": 1, "trials": 2}))
+        show(Event("service_started", 100, "a", "pipe", {"agent": "solver", "model": "some/model"}))
+        show(Event("service_told", 102, "a", "pipe", {"text": "0 of 2 trials ended"}))
+        show(Event("service_told", 102, "a", "pipe", {"text": "1 of 2 trials ended"}))
     assert capsys.readouterr().out.endswith(
         "solver  0 of 2 trials ended\n   0:02  a  running   solver  1 of 2 trials ended\n"
     )

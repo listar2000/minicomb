@@ -198,7 +198,7 @@ Get its files:
   minicomb fetch runs/june otter b6d0852 --to otter-b6d0852
 ```
 
-`messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. For a `solve`, `trials` is the folder with [what Harbor wrote](harbor.md#looking-into-trials), and for a service, `service` is that with what it wrote.
+`messages` has what minicomb told each agent, and what that replied. `sessions` has the whole session, with what every command printed, if the [harness](harnesses/README.md) keeps it. `service` is the folder with what a service wrote, such as [Harbor](harbor.md#looking-into-trials) for a `solve`.
 
 ## As JSON
 

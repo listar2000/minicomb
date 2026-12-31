@@ -26,7 +26,7 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set l
 - **Inputs.** An input is one `thread.json` with a question and its answers, and two are here. [The notes](NOTES.md#where-the-threads-come-from) say how to get 2,979 more from a public dump of the site.
 - **Tries for each request.** `--set pipeline.tries=8`.
 - **Rounds.** With `--set pipeline.rounds=1`, a task that is always solved is dropped at once.
-- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[trials.options]`, and take `SAIL_API_KEY` out of `pass_env`. Our last run was on Modal. We have not tried Docker here.
+- **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. Our last run was on Modal. We have not tried Docker here.
 
 ## Run it
 

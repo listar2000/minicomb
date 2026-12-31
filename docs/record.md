@@ -7,9 +7,7 @@ runs/june/
 ├── run.json              the pipeline, settings and items, the command, and which minicomb wrote it
 ├── events.jsonl          every event, one on each line
 ├── results/<id>/         what the pipeline made, for each item that is done
-├── harbor/               what Harbor wrote about each trial, if there were any
-├── logs/                 what the `logs` of each `solve` show, if there were any
-├── services/<name>/      what each call of a service wrote, if there were any
+├── services/<name>/      what each call of a service wrote, such as Harbor, if there were any
 └── items/<id>/
     ├── outcome.json      status, reason, problems, value, and a hash of its input
     ├── workspace/        for a rejected or failed item, the files that its pipeline had
@@ -18,15 +16,14 @@ runs/june/
     └── history/          which files the item had at each point, and those that are on this computer
 ```
 
-A later run reads only `events.jsonl`, `history/`, `logs/` and `services/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say.
+A later run reads only `events.jsonl`, `history/` and `services/`. You can build on `results/`, `workspace/`, `last-attempt/`, `outcome.json` and `events.jsonl`. For a script, [`minicomb show --json`](cli.md#as-json) has what the pages say.
 
 - **`results/<id>/`** has what the pipeline's own step [`writes`](pipelines.md#steps), so it is all you need to pass on. A link stays one if what it leads to is there too. A link to another file of the step becomes that file, and any other is left out.
 - **`workspace/`** has the files as the pipeline's own step had them, without what was only in a fork or in a step that did not finish.
 - **`sessions/`** in the folder of a saved call has a file for each session of an agent, also a judge's, if the [harness](harnesses/README.md) keeps them: what the model thought, each command, and what it printed. It is saved after each reply, so it is there when an item fails later.
-- **`harbor/`** is for [Harbor's web page](harbor.md#looking-into-trials). If you delete a folder in `logs/`, a resumed run makes its `solve` again.
-- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `otter-call-1/`. If you delete one whose files the call returned, a resumed run makes the call again.
+- **`services/<name>/`** has a folder for each call of that [service](services.md), such as `otter-call-1/`. If you delete one whose files the call returned, a resumed run makes the call again. In `harbor/`, each has the `logs` of a `solve`, and in `jobs/` what [Harbor's web page](harbor.md#looking-into-trials) shows.
 
-**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While Harbor or a service runs, its folders [may hold a key](harbor.md#looking-into-trials), also after a crash.
+**Look for secrets before you pass a record on.** Minicomb takes out each key that `key_env` or `pass_env` names, except [in a form that it does not find](settings.md#keys-for-an-agent). It does not know other secrets. If an agent has a key from `pass_env`, treat all sessions as if they held it. While a service such as Harbor runs, its folder [may hold a key](harbor.md#looking-into-trials), also after a crash.
 
 **A record is as trusted as code,** because resuming imports the modules that it names, and `fetch` the sandbox provider. Do not use one from someone whose code you would not run. A version of minicomb reads only records in its own format. For any other, it stops and names the version that wrote it.
 
@@ -64,7 +61,7 @@ A saved call is reused if the files that it made are still there, and if everyth
 - the source of the step, or of the checks in a loop or a `verify`;
 - the harness, model and options of each agent it uses, the model and options of each LLM, and the options of each service with the source of its class and of those that it inherits from.
 
-No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a `solve` also depends on the `reply_timeout_s` of its solver. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
+No other setting counts, so you can raise `reply_timeout_s`, use the same model from another provider, or change a sandbox, and keep the work. Only a service also depends on the `reply_timeout_s` of the agent that it runs. The same call made twice in one item counts as two calls, so three drafts from one prompt stay three drafts.
 
 A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, the agent goes on and has the attempts that were left.
 

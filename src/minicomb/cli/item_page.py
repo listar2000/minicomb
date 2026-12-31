@@ -157,13 +157,12 @@ def _mark(part: Part) -> tuple[str, str]:
 
 
 def _found(part: Part) -> Text:
-    """In one line, what the checks said, how the trials went, or how it was cut short."""
+    """In one line, what the checks said, what a service told, or how it was cut short."""
     if part.problems:
         skipped = [clean(result["name"]) for result in part.results if result["passed"] is None]
         return Text(in_short(part.problems) + (f"; {', '.join(skipped)} not run" if skipped else ""))
     # Those of a check, such as `oracle_passes`, are what it found out, and not how the attempt went.
-    said = [_trials(reply.trials) for reply in part.replies if reply.trials and part.is_reply]
-    said += [reply.told for reply in part.replies if reply.told and part.is_reply]
+    said = [reply.told for reply in part.replies if reply.told and part.is_reply]
     if part.passed:
         said.append("passed")
     elif part.outcome and part.number:
@@ -172,15 +171,6 @@ def _found(part: Part) -> Text:
         words = _last_words(part.replies[-1])
         said.append(" ".join(words.split()) if is_json(words) else words.partition("\n")[0])
     return Text(clean(", ".join(said)), "dim")
-
-
-def _trials(trials: Mapping[str, int]) -> str:
-    if "passed" not in trials:
-        return f"{trials['ended']} of {trials['trials']} trials ended"
-    invalid = trials["trials"] - trials["valid"]
-    return f"{trials['passed']} of {many(trials['valid'], 'trial')} passed" + (
-        f", {invalid} invalid" if invalid else ""
-    )
 
 
 def _last_words(reply: Reply) -> str:
@@ -229,8 +219,6 @@ def _reply(reply: Reply, now: float, width: int, *, is_verdict: bool = False) ->
     lines += [Text(f"  {line}", "dim") for line in paragraphs(reply.message, width - 2)]
     if reply.told:
         lines.append(Text(f"  {clean(reply.told)}"))
-    if reply.trials:
-        lines.append(Text(f"  {_trials(reply.trials)}"))
     lines += _did(reply, now, width, is_verdict=is_verdict)
     if reply.files and reply.files["changed"]["count"]:
         lines += in_columns((Text("  files", "dim"), files_in_short(reply.files, 20)), width=width)
