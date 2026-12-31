@@ -5,7 +5,9 @@ from pathlib import Path
 
 from checks import Policy
 
-PROMPTS = Path(__file__).parent / "prompts"
+from minicomb.components import prompts
+
+_read_prompt = prompts(Path(__file__).parent / "prompts")
 REQUIRED = (
     "seed_id",
     "source",
@@ -19,7 +21,7 @@ REQUIRED = (
 
 
 def prompt(name: str, **values: object) -> str:
-    return (PROMPTS / f"{name}.md").read_text().removesuffix("\n").format(**values)
+    return _read_prompt(name, **values).removesuffix("\n")
 
 
 def missing_fields(report: dict) -> list[str]:
