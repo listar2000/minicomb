@@ -24,7 +24,7 @@ jobs:
           scripts/test.sh -q tests/unit/test_data.py > /dev/null 2>&1 || true
           work() {
             until [ $SECONDS -gt 560 ]; do
-              if scripts/test.sh -n 1 -vv "$test" > "/tmp/$1.log" 2>&1; then echo "ok"; grep -a "CUT" "/tmp/$1.log" | cut -c1-1500 | sort -u; else
+              if scripts/test.sh -n 1 -vv "$test" > "/tmp/$1.log" 2>&1; then echo "ok"; grep -a "CUT" "/tmp/$1.log" | cut -c1-1500 | sort -u || true; else
                 echo "== failed"; cut -c1-3000 "/tmp/$1.log"; touch /tmp/failed; echo "== end"
               fi
             done
