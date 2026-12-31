@@ -142,7 +142,7 @@ def _versions_of(
     made: dict[int, ItemVersion] = {}
     others = []
     for version in versions:
-        part = version.part or codes.get((version.run, version.step))
+        part = version.part or codes.pop((version.run, version.step), None)
         its_own = part and made_by(part) == made_by(version)
         lands = part and part.number and version.by == "landing"
         if its_own and (lands or id(part) not in made):
@@ -256,8 +256,9 @@ def _checks(part: Part, width: int) -> list[Text]:
     said: dict[bool, list[Text]] = {True: [], False: []}
     for result in part.results:
         scores, reasons = result["scores"] or {}, result.get("reasons") or {}
-        folder, gives, _ = result.get("note", "").partition(f"{result['name']} gives ")
-        folder = folder if gives else ""  # A rubric for a subfolder puts that before its note and its problems.
+        # A rubric for a subfolder puts that before its note and its problems.
+        points = result.get("note", "").partition(" points. It needs ")[0]
+        folder = points.rpartition(f"{result['name']} gives ")[0]
         found = [short for problem in result["problems"] if (short := Shortfall.read(problem))]
         shorts = {short.criterion.removeprefix(folder): short for short in found}
         by_criterion = result["passed"] or shorts

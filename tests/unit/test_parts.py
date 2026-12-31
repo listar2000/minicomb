@@ -202,12 +202,12 @@ async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
 
     @step
     async def pipeline(ws):
-        report = await verify(ws, [(has_title, has_date, Warm(), style.at("style"))])
+        report = await verify(ws, [(has_title, has_date, Warm(), style.at("rubric gives points"))])
         raise Reject("published too soon", problems=[*report.problems, "and nobody saw it"])
 
     quote = ("page.md", "Rain")
     world.llm("judge", [{"style: clear": score(5, quote), "clear": score(2, quote)}])
-    await world.run_one(pipeline, {"style/page.md": "Rain."})
+    await world.run_one(pipeline, {"rubric gives points/page.md": "Rain."})
 
     def show(*arguments: str) -> str:
         assert main(["show", str(world.out), *arguments]) == 0
@@ -215,7 +215,7 @@ async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
 
     item = show("item")
     assert re.search(r"has_title +there is no page\n +has_date +there is no page\n +is_warm +it is cold\n", item)
-    assert "style: clear 2 of 5" in item
+    assert "rubric gives points: clear 2 of 5" in item
     assert re.search(r"  reason +published too soon\n +and nobody saw it\n", item)
     checks = show("item", "1").partition("\n\n")[2].partition("\n\n")[0].splitlines()[1:]
     assert [" ".join(line.split()) for line in checks] == [
@@ -223,8 +223,8 @@ async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
         "✗ has_date",
         "✗ is_warm",
         "· degrees 3",
-        "✓ style: style: clear 5 of 5",
-        "✗ style: clear 2 of 5 4",
+        "✓ rubric gives points: style: clear 5 of 5",
+        "✗ rubric gives points: clear 2 of 5 4",
     ]
 
 
@@ -255,6 +255,20 @@ async def test_each_version_stands_with_what_made_it(world, capsys):
     assert sorted(made[4:]) == [("checks", "a.log"), ("checks", "b.txt")]
     assert main(["show", str(world.out), "item", "1"]) == 0
     assert len(re.findall(r"^  version ", capsys.readouterr().out, re.MULTILINE)) == 3
+
+
+async def test_what_a_command_and_the_code_after_it_changed_stands_in_that_order(world, capsys):
+    @step
+    async def pipeline(ws):
+        await ws.run("echo Rain. > build.txt", writes="build.txt")
+        await ws.write("build.txt", "Sun.")
+
+    await world.run_one(pipeline)
+    assert main(["show", str(world.out), "item"]) == 0
+    assert re.findall(r"(\w+)(?: +\d:\d\d)? +([+~]) build.txt", capsys.readouterr().out) == [
+        ("command", "+"),
+        ("code", "~"),
+    ]
 
 
 async def test_a_part_that_failed_says_so_and_why(world):

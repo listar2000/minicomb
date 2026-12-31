@@ -428,7 +428,7 @@ async def pipe(ws):
         raise KeyError("habitat")
 """)
     assert minicomb("run", pipe, "items", "--out", "june", "--at-once", "1") == 1
-    assert "1 failed" in capsys.readouterr().out
+    assert "\nFailed  1\n" in capsys.readouterr().out
     assert calls() == ["exit-0"]
     assert minicomb("show", "june") == 0, "the record has the last word on the item itself"
 

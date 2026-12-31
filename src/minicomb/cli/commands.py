@@ -288,7 +288,7 @@ def _work(
         return 1
     # Not from the record, where other commands may have run some of its items again.
     if item:
-        print_all(*describe_item(record, "ended", state, Parts(item, record.events(item))))
+        print_all(*describe_item(record, state, Parts(item, record.events(item))))
     else:
         print_all(*describe_run(record, "ended", state))
     return _exit_code(state)
