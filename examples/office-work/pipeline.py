@@ -17,7 +17,9 @@ from checks import (
     rubric_is_weighted,
     two_to_five_references,
 )
-from judges import DEFECTS, defects, no_gaps, purpose, quality  # The gate judge, filter and goal judge.
+
+# `quality` is the gate judge, `defects` the filter, and `no_gaps` and `purpose` the goal judge.
+from judges import DEFECTS, defects, no_gaps, purpose, quality
 
 from minicomb import LLM, Agent, Reject, SettingsError, Workspace, json_matches, step, verify
 from minicomb.components import name_task, pack, prompts
