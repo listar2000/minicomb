@@ -109,11 +109,11 @@ Minicomb looks only at the reason, so a mistake in your pipeline that fails ever
 Minicomb shows what each item, agent and attempt cost. It takes what the service says, and otherwise an estimate:
 
 1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies.
-2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price. If the provider asked more or less than that for other requests to this model since the run began or was resumed, the estimate goes up or down as much, with a rate of its own for what was in the cache. Before the run has seen such requests, both with mostly new and with mostly cached input, the estimate can be far off.
+2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price.
 
 For a solver, minicomb takes [what Harbor reports](../harbor.md#cost).
 
-A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. A company behind Vercel AI Gateway or OpenRouter may ask more or less: in our tries with models that are not Claude, from a sixth of the public price to one and a half times as much.
+A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. A company behind Vercel AI Gateway or OpenRouter may ask more or less: in our tries with models that are not Claude, from a sixth of the public price to one and a half times as much. So with a subagent and GLM 5.3 on OpenRouter, three runs of Claude Code showed 4, 13 and 23 percent too much.
 
 A model without a public price is not counted, and the totals name it. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
 

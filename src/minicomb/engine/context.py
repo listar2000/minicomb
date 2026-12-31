@@ -25,6 +25,7 @@ from minicomb.engine.kept import SavedReply
 from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
+from minicomb.engine.prices import price_of
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Committed
 from minicomb.errors import MinicombError, Reject, TransientError, told_by
@@ -298,8 +299,10 @@ def emit_usage(of: ModelSettings | str, usage: Usage, service: str = "") -> None
     """Add a `usage` event for what an agent, LLM, decider or solver spent, with an estimate when nobody
     said what it cost. A `service` that spent something without an agent says of which model."""
     name, model = (service, of) if isinstance(of, str) else (of.name, of.model)
-    provider = () if isinstance(of, str) else (of.provider, settings().provider(of.provider).service)
-    usage = current_call().run.prices.settled(usage, model, *provider)
+    cost_usd, is_estimate = usage.cost_usd, usage.is_estimate
+    if cost_usd is None:
+        cost_usd = price_of(usage, model, "" if isinstance(of, str) else settings().provider(of.provider).service)
+        is_estimate = cost_usd is not None
     emit(
         "usage",
         agent=name,
@@ -308,8 +311,8 @@ def emit_usage(of: ModelSettings | str, usage: Usage, service: str = "") -> None
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
-        cost_usd=usage.cost_usd,
-        estimated=usage.is_estimate and usage.cost_usd is not None,
+        cost_usd=cost_usd,
+        estimated=is_estimate,
     )
 
 
