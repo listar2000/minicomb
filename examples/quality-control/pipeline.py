@@ -59,32 +59,32 @@ FAULTS = {
 
 
 @step(writes="report.json", input="./")
-async def business_sql(ws, count: int = 4, rounds: int = 2, most_trials: int = 8) -> dict:
+async def business_sql(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.QUERIES, count, rounds, most_trials)
 
 
 @step(writes="report.json", input="./")
-async def business_apps(ws, count: int = 4, rounds: int = 2, most_trials: int = 8) -> dict:
+async def business_apps(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.RECORDS, count, rounds, most_trials)
 
 
 @step(writes="report.json", input="./")
-async def feature_rebuilding(ws, count: int = 4, rounds: int = 2, most_trials: int = 8) -> dict:
+async def feature_rebuilding(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.FEATURES, count, rounds, most_trials, also=project_still_works)
 
 
 @step(writes="report.json", input="./")
-async def filing_research(ws, count: int = 4, rounds: int = 2, most_trials: int = 8) -> dict:
+async def filing_research(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.RESEARCH, count, rounds, most_trials, also=first_half_is_needed)
 
 
 @step(writes="report.json", input="./")
-async def office_work(ws, count: int = 3, rounds: int = 2, most_trials: int = 8) -> dict:
+async def office_work(ws, count: int = 3, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.DOCUMENTS, count, rounds, most_trials)
 
 
 @step(writes="report.json", input="./")
-async def terminal_tasks(ws, count: int = 4, rounds: int = 2, most_trials: int = 8) -> dict:
+async def terminal_tasks(ws, count: int = 4, rounds: int = 2, most_trials: int = 12) -> dict:
     return await control(ws, kinds.MACHINES, count, rounds, most_trials)
 
 
@@ -95,7 +95,8 @@ async def control(ws, kind: Kind, count: int, rounds: int, most_trials: int, als
         return await conclude(ws, [], [], base.problems)
 
     recorded = [each for each in await recorded_trials(ws) if each.reward is not None]
-    trials = recorded[:most_trials]
+    # Those that passed come first: a wrong one among them is the worst fault, and the reward alone hides it.
+    trials = sorted(recorded, key=lambda each: not each.passed)[:most_trials]
     forks = [ws.fork() for _ in kind.angles]
     *written, more, cheats = await gather(
         *(
