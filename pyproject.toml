@@ -36,6 +36,7 @@ timeout = 30
 markers = [
     "live: needs keys and spends money; run within an approved budget",
     "alone: counts all sandboxes, volumes or images, so nothing else may make some meanwhile",
+    "long: takes ten seconds or more, so it begins before the others",
 ]
 
 [tool.ruff]

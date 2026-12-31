@@ -49,6 +49,8 @@ uv run --env-file .env --all-extras pytest tests/live
 
 Some live tests need only Docker, so they need no key and cost nothing: those of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The [workflow `Docker`](../../.github/workflows/docker.yml) runs them when a file that matters to them changes. In a pull request, each test of the provider runs on one of two versions of Docker, except the few that run alone, which run on both. On `main` and for every [release](../../.github/workflows/release.yml), all of them run on both. The tests of the harnesses run only on the version that GitHub's machine has. A merge does not wait for this workflow. So when it runs for your pull request, merge or turn on auto-merge only after it has passed on the latest commit.
 
+Mark a test as `long` if it takes ten seconds or more: it then begins before the others, so that they don't wait for it at the end.
+
 Mark a live test as `alone` if it counts all sandboxes, volumes or images, because the others run side by side.
 
 The tests that do random work take a few seconds in a pull request, always with the same numbers, so that none fails by chance. [Each night](../../.github/workflows/random.yml) they run for about 15 minutes with others.

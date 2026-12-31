@@ -104,6 +104,7 @@ def killed(world, moment, files):
     return in_a_process(run) == -signal.SIGKILL
 
 
+@pytest.mark.long
 @pytest.mark.timeout(200)
 def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
     given = {"given.md": KEY}
@@ -337,6 +338,7 @@ def check_work(world):
     return broken
 
 
+@pytest.mark.long
 @pytest.mark.timeout(3600)
 def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
     """With another MINICOMB_SEED and more MINICOMB_BREAKS, it looks further."""

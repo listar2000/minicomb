@@ -64,6 +64,7 @@ model = "nobody:obeys"
 """
 
 
+@pytest.mark.long
 def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     use: str, provider: SandboxProvider, tmp_path, monkeypatch, capsys
 ):

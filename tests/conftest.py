@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -11,16 +12,32 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--part", metavar="K/N", help="run the K-th of N equal parts of the tests, as each job of CI does")
 
 
-@pytest.hookimpl(trylast=True)  # After `-k` and `-m`, so that the parts of what these leave are equal.
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if (part := config.getoption("part")) is None:
-        return
+def in_part(part: str, count: int) -> range:
+    """The places of the tests of this part."""
     number, _, parts = part.partition("/")
     if not (number.isdecimal() and parts.isdecimal() and 1 <= int(number) <= int(parts)):
         raise pytest.UsageError(f"--part {part!r}: it is K/N, such as 1/4")
-    ours = items[int(number) - 1 :: int(parts)]
-    config.hook.pytest_deselected(items=[item for at, item in enumerate(items) if at % int(parts) != int(number) - 1])
-    items[:] = ours
+    return range(int(number) - 1, count, int(parts))
+
+
+@pytest.hookimpl(trylast=True)  # After `-k` and `-m`, so that the parts of what these leave are equal.
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if (part := config.getoption("part")) is not None:
+        items.sort(key=is_short)  # So that each part gets as many long ones.
+        ours = in_part(part, len(items))
+        config.hook.pytest_deselected(items=[item for at, item in enumerate(items) if at not in ours])
+        items[:] = [items[at] for at in ours]
+    if workers := int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", 0)):
+        # Each worker of xdist begins with an equal share of the list, one after the other. So a long test is at the
+        # beginning of a share, or the others would wait for it at the end.
+        long, short = [[item for item in items if is_short(item) == each] for each in (False, True)]
+        size = -(-len(short) // workers)
+        shares = [(*long[at::workers], *short[at * size : (at + 1) * size]) for at in range(workers)]
+        items[:] = [item for share in shares for item in share]
+
+
+def is_short(item: pytest.Item) -> bool:
+    return item.get_closest_marker("long") is None
 
 
 def pytest_configure(config: pytest.Config) -> None:

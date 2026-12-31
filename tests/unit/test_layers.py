@@ -55,6 +55,7 @@ async def maker(tmp_path_factory):
 SECONDS = float(os.environ.get("MINICOMB_SECONDS", 4))
 
 
+@pytest.mark.long
 @pytest.mark.timeout(SECONDS + 200)
 async def test_random_work_follows_the_rules(maker, tmp_path):
     print(await work_at_random(maker, tmp_path, int(os.environ.get("MINICOMB_SEED", 1)), SECONDS))
@@ -319,6 +320,7 @@ for do in ("open_view", "run", "commit", "take", "move", "close"):
 """
 
 
+@pytest.mark.long
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("killed", ["even", "odd"])
 @pytest.mark.parametrize("at_steps", ["even", "odd"])  # Apart, so that CI can give them to different machines.

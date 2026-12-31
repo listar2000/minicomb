@@ -420,6 +420,7 @@ def test_a_redo_does_not_undo_what_another_one_did_while_it_checked_the_settings
     assert Path("log").read_text().split() == ["old", "new", "new"], "the setting is still there"
 
 
+@pytest.mark.long
 def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_lists_them(capsys):
     main(["api"])
     index = capsys.readouterr().out

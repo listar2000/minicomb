@@ -144,6 +144,7 @@ async def test_a_loop_goes_on_with_the_new_evidence_of_its_checks(world):
     assert "says report 2" in world.replies("writer")[2].message
 
 
+@pytest.mark.long
 async def test_a_session_that_gets_further_each_time_is_not_given_up(world):
     @step
     async def pipeline(ws):
