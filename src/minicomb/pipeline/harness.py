@@ -81,6 +81,13 @@ class HarnessSession:
         reading = asyncio.create_task(self._read(output, on_event))
         try:
             done, _ = await asyncio.wait({running, reading}, timeout=limit_s, return_when=asyncio.FIRST_EXCEPTION)
+            if running in done:  # TEMPORARY
+                import os, time
+                failed = None if running.cancelled() else running.exception() or (running.result().exit_code and running.result())
+                if failed or running.cancelled():
+                    os.makedirs("/tmp/cut", exist_ok=True)
+                    with open(f"/tmp/cut/{os.getpid()}", "a") as log:
+                        log.write(f"CUT {time.time()} cancelled={running.cancelled()} {failed!r} reading={reading}\n"[:1500])
             for task in (running, reading):  # When both failed, the end of the program is why `read` did.
                 if task in done:
                     task.result()

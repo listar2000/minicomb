@@ -370,6 +370,10 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
                 note_what_is_there(world)
         broken += check_work(world)
         ended = world.outcomes()["item"]
+        import glob, warnings
+        for path in glob.glob("/tmp/cut/*"):
+            warnings.warn(open(path).read(), stacklevel=1)
+            os.remove(path)
         assert ended == whole, (seed, items, ended.reason)
         assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
         assert not kept_in(world).machines
