@@ -106,7 +106,7 @@ async def test_a_reply_that_breaks_its_schema_goes_back_with_what_is_wrong(world
     assert "size" in replies[2].message
 
 
-@pytest.mark.parametrize("reply", ['{"reply": ["heron", "owl"]}', '["heron", "owl"]'])
+@pytest.mark.parametrize("reply", ['{"value": ["heron", "owl"]}', '["heron", "owl"]'])
 async def test_a_list_can_be_asked_of_a_service_that_gives_only_objects(world, reply):
     @step
     async def pipeline(ws):
@@ -119,9 +119,9 @@ async def test_a_list_can_be_asked_of_a_service_that_gives_only_objects(world, r
     assert item.value == ["heron", "owl"], item.reason
     [request] = world.requests("editor")
     assert request.schema["type"] == "object"
-    validate({"reply": ["heron", "owl"]}, request.schema)
+    validate({"value": ["heron", "owl"]}, request.schema)
     with pytest.raises(ValidationError):
-        validate({"reply": ["eagle"]}, request.schema)
+        validate({"value": ["eagle"]}, request.schema)
 
 
 async def test_a_model_that_never_matches_the_schema_is_an_error(world):

@@ -112,8 +112,8 @@ class Session:
 
         With `schema`, return the reply as a JSON value that matches it. A reply that does not match goes back with
         its problems, up to three times, and then raises `MinicombError`. An agent finds the schema in its message. If
-        the schema is not of an object, such as that of a list, an LLM is asked for an object with the value in its
-        field `reply`, because some services give only objects.
+        the schema is not of an object, such as that of a list, an LLM is asked for an object with it in the field
+        `value`, because some models give only objects.
 
         Raise `MinicombError` for an agent's reply that took longer than `reply_timeout_s`, and for an LLM's reply that
         its output limit cut off. With `schema`, such a reply goes back like one that does not match.
@@ -709,10 +709,11 @@ def _listed(lines: Sequence[str]) -> str:
 
 
 def _in_an_object(schema: Mapping[str, Any]) -> dict[str, Any]:
-    """The schema of an object whose field `reply` matches this schema. OpenAI's models give nothing but objects."""
+    """The schema of an object whose field `value` matches this schema. Some GPT models refuse any other, or reply with
+    an object that nobody asked for."""
     inner = dict(schema)
     of_all = {name: inner.pop(name) for name in ("$schema", "$defs", "definitions") if name in inner}
-    fields = {"properties": {"reply": inner}, "required": ["reply"], "additionalProperties": False}
+    fields = {"properties": {"value": inner}, "required": ["value"], "additionalProperties": False}
     return {**of_all, "type": "object", **fields}
 
 
@@ -723,8 +724,8 @@ def _json_in(reply: _Reply, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
         value = strict_json(blocks[-1] if blocks else reply.text)
     except ValueError as error:
         return None, [f"it is not JSON: {error}"]
-    if reply.wrapped and isinstance(value, dict) and [*value] == ["reply"]:  # Some models never see the schema.
-        value = value["reply"]
+    if reply.wrapped and isinstance(value, dict) and [*value] == ["value"]:  # Some models never see the schema.
+        value = value["value"]
     faults = [*mismatches(value, schema)]
     more = [f"and {len(faults) - _MOST_FAULTS:,} more"] if len(faults) > _MOST_FAULTS else []
     return value, faults[:_MOST_FAULTS] + more
