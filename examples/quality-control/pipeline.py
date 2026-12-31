@@ -201,14 +201,13 @@ WEIGHTS = ["pass", "warn", "reject"]
 
 
 def weight(shown: list[Finding]) -> str:
-    """The rule of these pipelines. Reject for a serious fault that a solver really met, or that refuses right work of
-    an ordinary kind. Warn of all others that two parties see. One party alone is not enough for either.
+    """The rule of these pipelines. Reject for a serious fault that a solver really met, or that a run without a part
+    of the task shows. Warn of all others that two parties see. One party alone is not enough for either.
 
-    Who meets a fault is counted and not guessed: judges call far more wrong work ordinary than trials show.
+    Who meets a fault is counted and not guessed: judges call far more work ordinary than trials show.
     """
     sure = [each for each in shown if each.agreed]
-    for each in sure:
-        met = each.claim is None or each.way == "right_fails"  # Without a claim it is a trial, or shown by the run.
-        if met and each.verdict.matters == "serious" and each.verdict.met == "ordinary":
-            return "reject"
+    # A finding without a claim is not about a probe: it is a trial, or a run shows it.
+    if any(each.claim is None and each.verdict.matters == "serious" and each.verdict.met != "cheat" for each in sure):
+        return "reject"
     return "warn" if sure else "pass"
