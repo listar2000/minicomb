@@ -67,7 +67,7 @@ def _check_company(table: str, kind: str, provider: ProviderSettings) -> None:
     """Raise `SettingsError` when nothing would come of the `company` in this table."""
     if kind == "decider":
         raise SettingsError(f"{table}.company: only agents and LLMs can have one; leave it out")
-    if not provider.has_companies and not _is_own(provider.use):
+    if not provider.has_companies and (kind == "agent" or not _is_own(provider.use)):
         raise SettingsError(f"{table}.company: {provider.use} has no choice of companies; leave it out")
 
 

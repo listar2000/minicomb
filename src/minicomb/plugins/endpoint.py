@@ -100,7 +100,7 @@ class OpenAIEndpoint:
                 continue
             try:
                 async with asyncio.timeout(CHECK_S):
-                    await self._word(llm.model, llm.options)
+                    await self._word(llm)
             except (TransientError, TimeoutError):  # No mistake in the settings, and it may pass until the run asks.
                 continue
             except MinicombError as error:
@@ -119,8 +119,9 @@ class OpenAIEndpoint:
             said = " ".join(str(error).split())
             raise SettingsError(f'a decider cannot use the model "{decider.model}"\nIt says: {said}') from error
 
-    async def _word(self, model: str, options: Mapping[str, Any]) -> None:
-        await self.complete(CompletionRequest(model, (Message("user", "Say only: yes"),), options=options))
+    async def _word(self, llm: LLMSettings) -> None:
+        question = (Message("user", "Say only: yes"),)
+        await self.complete(CompletionRequest(llm.model, question, options=llm.options, company=llm.company))
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         client = httpx.AsyncClient(verify=self._tls, headers=self._headers, timeout=httpx.Timeout(STALL_S, connect=30))

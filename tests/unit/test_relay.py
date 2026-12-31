@@ -3,6 +3,7 @@
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,7 +27,8 @@ def stream(*events: dict) -> str:
 @pytest.fixture
 def relayed(capfd):
     """Send requests through a relay to a service that gives `answer`, and return what came back, what the service was
-    asked, and the notes."""
+    asked, and the notes. With less than the usual `patience`, the service is silent on the first request until the end,
+    and the programs hang up after so many seconds and ask again."""
 
     def relayed(
         kind: str,
@@ -35,14 +37,17 @@ def relayed(capfd):
         status: int = 200,
         lost: int = 0,
         settings: dict | None = None,
+        patience: float = 20,
         **headers: str,
     ):
-        asked = []
+        asked, over = [], threading.Event()
 
         class Service(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 asked.append((self.path, dict(self.headers.items()), body))
+                if patience < 20 and len(asked) == 1:
+                    over.wait(20)
                 self.send_response(status)
                 self.send_header("Content-Type", kind)
                 if is_chunked := lost == CHUNK:
@@ -55,14 +60,18 @@ def relayed(capfd):
             def log_message(self, *_: object) -> None:
                 pass
 
-        def ask(path: str) -> tuple[HTTPResponse, str]:
+        def ask(path: str, patience: float = patience) -> tuple[HTTPResponse, str]:
             address, _, before = relay.url.removeprefix("http://").partition("/")
-            connection = HTTPConnection(address, timeout=20)
-            connection.request(
-                "POST", f"/{before}{path}", b'{"model": "some/model"}', {"Authorization": "Bearer none", **headers}
-            )
-            response = connection.getresponse()
-            return response, response.read().decode()
+            with closing(HTTPConnection(address, timeout=patience)) as connection:
+                connection.request(
+                    "POST", f"/{before}{path}", b'{"model": "some/model"}', {"Authorization": "Bearer none", **headers}
+                )
+                try:
+                    response = connection.getresponse()
+                    return response, response.read().decode()
+                except TimeoutError:
+                    connection.close()
+                    return ask(path, 20)
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Service) as service:
             service.socket.listen(1000)
@@ -74,6 +83,7 @@ def relayed(capfd):
                     got = [*programs.map(ask, paths)]
             except HTTPException:
                 got = []
+            over.set()
             relay.finish()
             relay.shutdown()
             relay.server_close()
@@ -217,6 +227,23 @@ def test_a_failure_does_not_choose_the_company_and_the_settings_do(relayed):
     named = first | {"company": "south", "companies": {"some/model": "North"}}
     _, [(*_, body)], _ = relayed(JSON, "{}", "/messages", settings=named)
     assert body["provider"] == {"only": ["south"]}
+
+
+def test_a_request_that_its_program_gave_up_holds_up_no_other(relayed):
+    """The one that waits behind it is given up too, so nobody needs it at the service any more."""
+    settings, found = {"service_name": "openrouter"}, []
+    settings["on_company"] = lambda model, company: found.append(company)
+    got, asked, _ = relayed(JSON, '{"provider": "North"}', *["/messages"] * 2, settings=settings, patience=0.5)
+
+    assert [response.status for response, _ in got] == [200, 200]
+    assert [body.get("provider") for *_, body in asked] == [None, None, {"only": ["North"]}]
+    assert found == ["North"]
+
+
+@pytest.mark.parametrize("told", [{"provider": KEY}, {"provider": "North", "error": {"code": 502}}])
+def test_a_key_or_an_error_names_no_company(relayed, told):
+    _, asked, _ = relayed(JSON, json.dumps(told), *["/messages"] * 2, settings={"service_name": "openrouter"})
+    assert [body for *_, body in asked] == [{"model": "some/model"}] * 2
 
 
 def test_many_requests_at_once_all_arrive(relayed):

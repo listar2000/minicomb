@@ -70,7 +70,7 @@ On a server or in CI, the built-in providers need only their key in the environm
 
 ## One company for each session
 
-Behind Vercel AI Gateway and OpenRouter, several companies may run the same model, at different prices. Only the one that answered a session's last request has it in its cache, and there, what it has read before costs much less, though even the same company sometimes misses its cache. So the company that gives the first answer of a session gives all of them, also those to subagents. The service chooses it, unless you do:
+Behind Vercel AI Gateway and OpenRouter, several companies may run the same model, at different prices. Only the one that answered a session's last request has it in its cache, and there, what it has read before costs much less, though even the same company sometimes misses its cache. So the company that gives a session the first answer of a model gives all of them, also those to subagents. The service chooses it, unless you do, for all models of the table:
 
 ```toml
 [agent.default]
@@ -78,7 +78,7 @@ model = "openrouter:z-ai/glm-5.3"
 company = "wafer"  # as the service writes it on the page of the model
 ```
 
-While the company of a session is down or refuses requests, minicomb [tries again](../../run/settings.md) as with any service, and then the item fails. It never goes to another company by itself. `minicomb resume` goes on with the same one, or with another if you name it. The questions of an LLM that it asks again count as a new session.
+A session never goes to another company by itself. While its company is down, minicomb [tries again](../../run/settings.md) as with any service, and then the item fails. `minicomb resume` goes on with the same one, or with another if you name it, as in `minicomb resume NAME --set agent.default.company=OTHER`. The questions of an LLM that it asks again count as a new session.
 
 Each request of an agent or an LLM also has the header `x-session-id`, which says to which session it belongs. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
 

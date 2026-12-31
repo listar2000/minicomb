@@ -159,20 +159,25 @@ def ask_only(company: str, request: dict[str, Any], service: str) -> None:
     request["only"] = [company]
 
 
-SAY_COMPANY = {"X-OpenRouter-Metadata": "enabled"}
-"""Without this header, OpenRouter does not say in the Responses API who answered."""
+def company_headers(service: str, path: str) -> dict[str, str]:
+    """What a request to this `path` needs so that the answer says who gave it. Only OpenRouter needs it, and only in
+    the Responses API."""
+    return {"X-OpenRouter-Metadata": "enabled"} if service == "openrouter" and path.endswith("/responses") else {}
 
 
 def company_in(said: Mapping[str, Any]) -> str:
-    """Which company gave an answer, if this part of the answer says so: a line of a stream, or all of it."""
+    """Which company gave an answer, if this part of the answer says so: a line of a stream, or all of it. An error is
+    no answer."""
+    if said.get("error"):
+        return ""
     choice = (said.get("choices") or [{}])[0]
+    names = [said.get("provider")]
+    for place in choice.get("delta") or {}, choice.get("message") or {}, said:
+        with suppress(LookupError, TypeError):
+            names.append(place["provider_metadata"]["gateway"]["routing"]["finalProvider"])
     with suppress(LookupError, TypeError):
-        told = choice.get("delta") or choice.get("message") or said
-        return told["provider_metadata"]["gateway"]["routing"]["finalProvider"]
-    with suppress(LookupError, TypeError):
-        return next(it["provider"] for it in said["openrouter_metadata"]["endpoints"]["available"] if it["selected"])
-    company = said.get("provider")
-    return company if isinstance(company, str) else ""
+        names += [it["provider"] for it in said["openrouter_metadata"]["endpoints"]["available"] if it["selected"]]
+    return next((name for name in names if name and isinstance(name, str)), "")
 
 
 def is_alias(name: str) -> bool:
