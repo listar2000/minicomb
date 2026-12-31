@@ -9,7 +9,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import Agent, MinicombError, Reject, SettingsError, TransientError, harbor, step, verify
-from minicomb.components.harbor import explain, harden, proven
+from minicomb.components.harbor import explain_failures, harden, proven
 from minicomb.engine.record import open_record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
@@ -88,7 +88,7 @@ def test_proven_groups_all_the_solutions_after_valid(wrong):
     ]
 
 
-async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files(world):
+async def test_explain_failures_shows_only_the_task_and_failed_trials_and_leaves_no_files(world):
     task = {"quiz/instruction.md": "Add.", "quiz/solution/solve.sh": "echo 4", "quiz/tests/test.sh": "check 4"}
     files = {**task, "notes.md": "Too hard.", "failures.json": "old"}
     question = "Did the solver give an answer? If so, where did the calculation go wrong?"
@@ -117,19 +117,20 @@ async def test_explain_shows_only_the_task_and_failed_trials_and_leaves_no_files
 
     async def use(ws):
         trials = await solve(ws.at("quiz"), Agent("solver"), times=4, allow_fewer=True)
-        assert await explain(ws, trials, Agent("judge"), task="quiz", question=question, causes=causes) == answer
+        why = await explain_failures(ws, trials, Agent("judge"), task="quiz", question=question, causes=causes)
+        assert why == answer
 
     assert (await world.in_step(use, files)).files == files
 
 
-async def test_explain_skips_the_judge_when_no_valid_trial_failed(world):
+async def test_explain_failures_skips_the_judge_when_no_valid_trial_failed(world):
     world.agent("judge", lambda reply: reply.write("failures.json", "{}"))
     world.agent("solver")
     world.trials([None, 1.0])
 
     async def use(ws):
         trials = await solve(ws.at("task"), Agent("solver"), times=2, allow_fewer=True)
-        assert await explain(ws, trials, Agent("judge")) == {}
+        assert await explain_failures(ws, trials, Agent("judge")) == {}
 
     await world.in_step(use, {"task/instruction.md": "Add."})
     assert not world.replies("judge")

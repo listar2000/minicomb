@@ -442,7 +442,7 @@ def test_every_public_name_can_be_looked_up_and_a_short_one_that_fits_several_li
     assert main(["api", "minicomb.solve"]) == 2
     assert 'did you mean "minicomb.harbor.solve"?' in capsys.readouterr().err
 
-    main(["api", "components.harbor.explain"])
+    main(["api", "components.harbor.explain_failures"])
     assert "question: str = QUESTION," in capsys.readouterr().out
     for module, names in (("components", {"pack", "proven"}), ("minicomb", {"step", "pack"})):
         main(["api", module])

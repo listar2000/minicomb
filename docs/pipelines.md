@@ -220,13 +220,13 @@ Import what you need from [`minicomb.components`](api/components.md), or copy [a
 
 ```python
 from minicomb.components import pack, prompts
-from minicomb.components.harbor import explain, proven
+from minicomb.components.harbor import explain_failures, proven
 ```
 
 - With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`.
 - `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged.
 - `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Put your own beside them, as in `until=[packaged, *proven("task")]`.
-- After `solve`, `why = await explain(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. Never show the reasons to a solver. They can give the solution away.
+- After `solve`, `why = await explain_failures(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. Never show the reasons to a solver. They can give the solution away.
 
 [The reference](api/components.md) has the rules of each, such as how prompts share values, and how a template keeps a dollar sign or a key.
 
@@ -247,12 +247,12 @@ end = await harden(ws, solver, revise, judge=judge)
 
 With an agent as solver, budget for `times` trials per round, the judge and a revision between rounds. If a step takes `now`, raising `rounds` changes `now.of` and the step runs again.
 
-`end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds. Only the task folder from the chosen round comes back. Notes outside it stay on the fork. For both `explain` and `harden`, use `task="."` if the whole workspace is the task.
+`end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds. Only the task folder from the chosen round comes back. Notes outside it stay on the fork. For both `explain_failures` and `harden`, use `task="."` if the whole workspace is the task.
 
 | Argument | What you can change |
 | --- | --- |
 | `solver` | Give an agent or an async function `solver(ws)` that returns `Trials` with at least one valid trial. It can choose a variant and leave it in the task. |
-| `judge` | Give an agent for `explain`, or an async function `judge(ws, now)` that returns the same kind of answer. It can also revise the task, even when all trials passed. |
+| `judge` | Give an agent for `explain_failures` or an async function `judge(ws, now)` that returns the same kind of answer. The function can revise the task even when all trials passed. |
 | `revise` | Prepare the next round as above, or pass `None` if the judge revises or there is only one round. |
 | `until` | Give a plain function of the current `Round` that returns a bool, such as `lambda now: 1 <= now.trials.passes <= 2`. With your own rule you can leave out the judge or allow more passes when `now.is_last`. |
 | `remind` | A rule with a lower limit needs its own `remind(now)` because `what_was_wrong` treats any mixed result as too easy unless the judge blames the task. |
