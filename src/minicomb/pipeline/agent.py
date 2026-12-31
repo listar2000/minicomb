@@ -8,13 +8,14 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import aclosing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
 
 from jsonschema.validators import validator_for
 
+from minicomb.engine.call import may_pass
 from minicomb.engine.context import (
     agent_settings,
     at_end,
@@ -102,7 +103,7 @@ class Session:
         self._partner = partner
         self._reply: asyncio.Task[_Reply] | None = None
         self._closed = False
-        at_end(self.close)
+        at_end(lambda: self._end(may_go_on()))
 
     @awaited
     async def say(self, message: str, *, schema: Mapping[str, Any] | None = None) -> Any:
@@ -130,6 +131,9 @@ class Session:
         raise MinicombError(f"{self._partner.name} did not give a reply that matches the schema: {'; '.join(faults)}")
 
     async def close(self) -> None:
+        await self._end(may_go_on=False)
+
+    async def _end(self, may_go_on: bool) -> None:
         self._closed = True
         try:
             if self._reply and not self._reply.done():
@@ -137,7 +141,7 @@ class Session:
                 self._reply.cancel()
                 await to_the_end(asyncio.wait([self._reply]))
         finally:
-            await self._partner.aclose()
+            await self._partner.end(may_go_on)
 
     async def _send(self, message: str, schema: Mapping[str, Any] | None) -> _Reply:
         if self._closed:
@@ -158,8 +162,8 @@ class Session:
     async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *error: object) -> None:
-        await self.close()
+    async def __aexit__(self, _: object, error: BaseException | None, *trace: object) -> None:
+        await self._end(may_pass(error))
 
 
 @dataclass(frozen=True)
@@ -218,7 +222,7 @@ class Agent:
             begun = prompt, version_at(mine, commits(mine)[0], mine.folder)
             told: Any = {"reading": folders, "note": note, "replies": used, "begun": begun}
             agent = _OpenAgent(self.name, mine, seen, written, evidence=evidence, **told)
-            async with aclosing(agent):
+            async with agent:
                 report = await run_checks(mine, until, writes=written) if start or check_first else None
                 while not (report and report.passed):
                     if report and used:  # Also when an earlier run made the attempt.
@@ -343,11 +347,12 @@ class _OpenAgent:
         mine = agent_settings(self.name)
         broken: list[Committed] = []
         # The words of a loop are others when it goes on, but what the checks found is the same.
-        about = [found and found.problems] if self._begun else [message, schema]
+        about = [found and found.as_json()] if self._begun else [message, schema]
         asked = hashlib.sha256(json.dumps(about, sort_keys=True).encode()).hexdigest()
         if not self._name:
-            first = self._begun[0] if self._begun else message
-            self._name = name_of_session(mine, [first, self._ws.folder, self._sees, self._writes])
+            first = ["loop", self._begun[0]] if self._begun else ["session", message]
+            limits = [self._ws.folder, self._sees, self._writes, self._evidence]
+            self._name = name_of_session(mine, [first, limits])
         why = ""
 
         async def answer() -> _Reply:
@@ -457,9 +462,16 @@ class _OpenAgent:
             self._session = HarnessSession(harness, view, mine, provider, endpoint, secrets())
         return self._session
 
-    async def aclose(self) -> None:
+    async def end(self, may_go_on: bool) -> None:
+        """End the session. With `may_go_on`, a later start of the item can go on in it."""
         if self._view:
-            await (self._view.leave() if may_go_on() else self._view.close())
+            await (self._view.leave() if may_go_on else self._view.close())
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, _: object, error: BaseException | None, *trace: object) -> None:
+        await self.end(may_pass(error))
 
 
 class _OpenLLM:
@@ -486,7 +498,7 @@ class _OpenLLM:
         self._messages += exchange
         return _Reply(ended.text, shown.unfinished)
 
-    async def aclose(self) -> None:
+    async def end(self, may_go_on: bool) -> None:
         """Nothing is open."""
 
 

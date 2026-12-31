@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from minicomb import Agent, Rubric, check, step, verify
+from minicomb import LLM, Agent, Rubric, check, step, verify
 from minicomb.engine.line import digest
 from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
@@ -21,18 +21,19 @@ pytestmark = only_layers
 async def saved(world):
     """Wait until a save has every commit and every whole reply so far, and no session that is over."""
 
-    def holds(place):
+    def holds(place, commits):
         there = {path.parent.name: json.loads(path.read_bytes()) for path in place.glob("views/*/view.json")}
         memos = {name: view["memo"] for name, view in there.items() if view.get("memo") is not None}
         replies = {(name, answer[0]) for name, memo in memos.items() for answer in memo if answer[4] is not None}
-        return memos.keys(), {path.name for path in place.glob("commits/*")} | replies
+        return memos.keys(), {*commits} | replies
 
     async with asyncio.timeout(10):
         while True:
             await asyncio.sleep(0.03)
             if save := open_record(world.out).item("item").kept.save:
-                sessions, done = holds(world.folder / "machines/saves" / save.id)
-                sessions_now, done_now = holds(world.sandboxes[-1].place)
+                place, now = world.folder / "machines/saves" / save.id, world.sandboxes[-1].place
+                sessions, done = holds(place, json.loads((place / "safe.json").read_bytes()))
+                sessions_now, done_now = holds(now, [path.stem for path in now.glob("commits/*.json")])
                 if sessions <= sessions_now and done_now <= done:
                     return
 
@@ -301,7 +302,8 @@ async def test_a_later_run_goes_on_with_all_that_the_same_agent_had_done(world):
 
 
 async def test_equal_loops_side_by_side_do_not_get_the_same_reply(world):
-    """The machine is lost while the first one works, and the replies of the others are in the record already."""
+    """The machine is lost while one works, and the replies of the others are in the record already. Then this happens
+    again."""
     at_checks, others_are = [], asyncio.Event()
 
     @check
@@ -319,7 +321,7 @@ async def test_equal_loops_side_by_side_do_not_get_the_same_reply(world):
 
     async def writer(reply):
         count = len(world.replies("writer"))
-        if count == 1:
+        if len(world.sandboxes) <= 2 and (count == 1 or count > 5):
             await others_are.wait()
             await lose(world)
         return f"Bird {count}"
@@ -330,32 +332,34 @@ async def test_equal_loops_side_by_side_do_not_get_the_same_reply(world):
     assert len({*item.value}) == 5, item.reason
 
 
-async def test_a_reply_does_not_count_when_the_checks_ask_for_something_else(world):
-    runs = []
-
-    @check
-    async def painted(ws):
-        runs.append(1)
-        if len(runs) == 2:
-            await lose(world)
-            await asyncio.sleep(0.1)
-        if len(runs) in (1, 3):
-            yield "Use red." if len(runs) == 1 else "Use blue."
+async def test_a_reply_does_not_count_when_the_checks_say_something_else(world):
+    """They find the same problem, but the judge now praises something else."""
 
     @check
     async def repaired(ws):
-        await Agent("painter").work(ws, "Paint.", until=[painted], check_first=True)
+        good = Rubric(LLM("judge"), {"color": "It has a good color.", "shape": "It has a good shape."}, sees="page.md")
+        await Agent("painter").work(ws, "Paint.", until=[good], check_first=True)
 
     @step
     async def pipeline(ws):
+        await ws.write("page.md", "A bird.")
         (await verify(ws, [repaired])).require()
 
+    async def judge(request):
+        count = len(world.requests("judge"))
+        if count == 2:
+            await lose(world)
+            await asyncio.sleep(0.1)
+        color = score(1, ("page.md", "A bird."), why="Keep the red." if count == 1 else "Keep the blue.")
+        return {"color": color, "shape": score(int(count > 3), ("page.md", "A bird."), why="It is too round.")}
+
+    world.llm("judge", judge)
     world.agent("painter", lambda reply: "Done.")
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
     red, blue = [reply.message for reply in world.replies("painter")]
-    assert "Use red." in red and "Use blue." in blue
+    assert "Keep the red." in red and "Keep the blue." in blue
 
 
 async def test_a_rejected_loop_that_is_made_again_asks_again(world):
@@ -382,3 +386,22 @@ async def test_a_rejected_loop_that_is_made_again_asks_again(world):
 
     assert item.status == "done", item.reason
     assert sessions(world, "writer") == [1, 2]
+
+
+async def test_a_session_that_is_over_begins_anew_also_when_it_was_opened_after_an_error(world):
+    @step
+    async def pipeline(ws):
+        try:
+            raise TransientError("the model of the first choice is down")
+        except TransientError:
+            async with Agent("helper").session(ws, writes=()) as session:
+                await session.say("Think.")
+            if len(world.sandboxes) == 1:
+                await lose(world, ws)
+                await ws.run("true")
+
+    world.agent("helper", lambda reply: "Done.")
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason
+    assert sessions(world, "helper") == [1, 2]

@@ -34,7 +34,7 @@ from minicomb.engine.line import (
 )
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.record import ItemWriter, KeptSession, RecordWriter
-from minicomb.engine.trees import CommitId, Committed, new_id
+from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
@@ -236,8 +236,10 @@ class Call:
     async def _make(self, ws: Any, mine: Any, arguments: Any, body: Any, sees: Any, only: Any, reuse: Any) -> Any:
         start = None
         if self.around and self.around.saves_inner:
-            self.key = await self._key(mine, arguments, sees)
-            self.saved = self.item.claim(self.key, self.place, lambda saved: saved.uses == self._versions(saved.uses))
+            alike = await self._hash_of(mine, arguments, sees)
+            self.key, self.saved = self.item.claim(
+                alike, self.place, lambda saved: saved.uses == self._versions(saved.uses)
+            )
         if self.saved and self.saved.outcome == "cut off":
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
@@ -283,7 +285,7 @@ class Call:
             self.emit_commit(await land(mine, ws, only=only))
         return value
 
-    async def _key(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
+    async def _hash_of(self, mine: Workspace | None, arguments: Mapping[str, Any], sees: Sequence[Patterns]) -> str:
         """A hash of all that the result depends on, except for the settings."""
         given = dict(arguments)
         contents = {id(version): await digest(version, None) for version in versions_in(given)}
@@ -298,10 +300,8 @@ class Call:
         while call.around and not call.key:  # In a check, it is the call that is checked, after so many replies.
             call = call.around
         attempt = None if call is self else len(call.replies)
-        # If calls changed places, nobody can tell whose session this is.
-        place = new_id() if call.place in self.item.moved else call.place
         of_agent = [agent.name, agent.harness, agent.model, agent.options, agent.sandbox, agent.privileged]
-        alike = _hash([self.item.kept.redone, call.key, place, attempt, of_agent, about])
+        alike = _hash([self.item.kept.redone, call.key, attempt, of_agent, about])
         call.names[alike] += 1
         return _hash([alike, call.names[alike]])[:32]
 

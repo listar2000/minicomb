@@ -157,10 +157,8 @@ class ItemWriter:
         self.history = self._folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
         self._results = record.path / "results" / id
-        self._unused: list[SavedCall] = []
-        """The calls that were saved before the item started, and that it has not come to."""
-        self.moved: set[str] = set()
-        """The places of the calls that got the saved one of another place, and those places."""
+        self._keys: set[str] = set()
+        """Those of the calls that the item has come to since it started."""
         self._numbers = itertools.count(1)
 
     @property
@@ -185,21 +183,24 @@ class ItemWriter:
         for folder in self._folder.glob(f"{CALLS}/*"):
             if folder.name not in calls:
                 shutil.rmtree(folder, ignore_errors=True)
-        self._unused, self.moved = [*calls.values()], set()
+        self._keys.clear()
         self._numbers = itertools.count(1 + max(map(_number, calls), default=0))
 
-    def claim(self, key: str, place: str, holds: Callable[[SavedCall], bool]) -> SavedCall | None:
-        """A saved call to use for the one at `place`, if there is one for which `holds` is true. No other call gets
-        it, so three equal calls stay three."""
-        fitting = [call for call in self._unused if call.key == key and holds(call)]
-        if not fitting:
-            return None
-        # Equal calls may come in any order, and each should get its own result again.
-        chosen = min(fitting, key=lambda call: (call.place != place, call.outcome == "cut off"))
-        self._unused.remove(chosen)
-        if chosen.place != place:
-            self.moved |= {place, chosen.place}
-        return chosen
+    def claim(self, alike: str, place: str, holds: Callable[[SavedCall], bool]) -> tuple[str, SavedCall | None]:
+        """The `SavedCall.key` for a call with this hash at `place`, and the saved call to use for it, if there is one
+        for which `holds` is true. Equal calls may come in any order. No two get the same key, which also names their
+        sessions, so each goes on with all that one of them had, and three equal calls stay three."""
+        saved = [
+            call
+            for call in self.kept.calls.values()
+            if call.key.startswith(f"{alike}-") and call.key not in self._keys and holds(call)
+        ]
+        # Each should get its own result again.
+        chosen = min(saved, key=lambda call: (call.place != place, call.outcome == "cut off"), default=None)
+        numbered = (f"{alike}-{number}" for number in itertools.count(1))
+        key = chosen.key if chosen else next(key for key in numbered if key not in self._keys)
+        self._keys.add(key)
+        return key, chosen
 
     def new_call(self, name: str) -> str:
         """What `SavedCall.folder` says of a new one."""

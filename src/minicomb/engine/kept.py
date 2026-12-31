@@ -34,7 +34,7 @@ class SavedCall:
     place: str
     """Where it was in the item, such as `field_guide/draft#2/writer.work`."""
     key: str
-    """A hash of its name, its arguments and the files that it could see."""
+    """A hash of its name, its arguments and the files that it could see, and its number among equal calls."""
     uses: Mapping[str, str | None]
     """What it used in the settings, such as `agent.writer`, and a hash of the values that count."""
     outcome: Literal["done", "rejected", "cut off"]
