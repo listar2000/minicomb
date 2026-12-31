@@ -19,7 +19,7 @@ await solve(
 ) -> Trials
 ```
 
-Have a solver try a Harbor task, and get its [`Trials`](harbor.md#class-trials).
+Have a solver try a Harbor task, and get its [`Trials`](harbor.md#class-trials). A trial without a reward is invalid, and does not count. With the defaults, one is enough to raise an error.
 
 ```python
 trials = await solve(ws.at("task"), Agent("solver"), times=4)
@@ -102,7 +102,7 @@ from minicomb.harbor import Trials
 A solver's trials at one task.
 
 - `trials.trials: Sequence[Trial]`
-- `trials.logs: Version`: `summary.md`, and each trial's `folder`, named `trial-1`, `trial-2` and so on. Pass it as `reading`.
+- `trials.logs: Version`: `summary.md`, which says how each trial ended, and each trial's `folder`, named `trial-1`, `trial-2` and so on. Pass it as `reading`.
 
 ### trials.valid
 

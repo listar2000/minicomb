@@ -48,9 +48,7 @@ The extra `harbor` includes what Modal needs. Also save your token once with `uv
 
 A task is a folder with `task.toml`, `instruction.md`, `environment/Dockerfile`, `solution/solve.sh` and `tests/test.sh`. When the solver has ended, the tests run and write the reward to `/logs/verifier/reward.txt`, usually 1 or 0. [Harbor's own pages](https://docs.harborframework.com/tasks/overview) describe each file.
 
-The check `valid` wants these five files, no link that leads out of the task, and a `task.toml` that Harbor accepts and in which it knows every key. It runs nothing.
-
-`trials.trials`, from [`solve`](pipelines.md#harbor-tasks), has the trials. Each has its `reward`, and is `valid` if there is one and `passed` if that is at least 1. If there is none, `error` says why. `folder` is where its files are in `trials.logs`, such as `trial-1`, and `usage` has the tokens and the cost of the solver.
+The check [`valid`](api/harbor.md#valid) looks at these files and runs nothing. [`solve`](api/harbor.md#solve) returns [the trials](api/harbor.md#class-trial), with the reward, the files and the cost of each.
 
 ## Options
 
@@ -79,7 +77,7 @@ retry = { max_retries = 2, min_wait_sec = 10 }
 
 Such a service also needs Harbor's own extra for it: add `--with "harbor[daytona]"` when you install minicomb. The values of the variables come from the [same places](settings.md#keys) as other keys, and a run does not start while one is missing.
 
-**A task can read each variable that `pass_env` names,** for example with `${NAME}` in its `task.toml`. So name only what Harbor needs, and choose a key with few rights that is easy to revoke. You can also name `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, but a task cannot read the token that `modal token set` saved.
+**A task can read each variable that `pass_env` names,** for example with `${NAME}` in its `task.toml`. So name only what Harbor needs, and choose a key with few rights that is easy to revoke. When trials run in `docker`, a `docker-compose.yaml` of the task can also mount a folder of your machine, so look at it first or use `modal`. You can also name `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, but a task cannot read the token that `modal token set` saved.
 
 Minicomb [replaces the values](settings.md#keys-for-an-agent) of these variables in all files that it saves. So set anything that is not a secret, such as a region, under `environment.kwargs`.
 

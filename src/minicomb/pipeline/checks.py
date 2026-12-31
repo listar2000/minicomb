@@ -253,7 +253,8 @@ def check(function=None, /, *, sees=None, writes=()):
 async def verify(ws: Workspace, checks: Checks) -> Report:
     """Run checks once, outside a loop, and report. It raises nothing for a problem; see `Report.require`.
 
-    If a check raises an error or `Reject`, so does this, and `ws` stays as it was, without any evidence.
+    If a check raises an error or `Reject`, but not `FileProblem`, so does this, and `ws` stays as it was, without any
+    evidence.
 
     ```python
     (await verify(ws, [answers_agree])).require()

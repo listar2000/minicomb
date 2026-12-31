@@ -17,7 +17,7 @@ from rich.text import Text
 
 from minicomb import Check, Service
 from minicomb.cli.text import ENDLESS, READABLE, REPOSITORY, in_columns, paragraphs, whole
-from minicomb.errors import SettingsError, instead
+from minicomb.errors import SettingsError, closest
 
 SECTIONS: Mapping[str, Sequence[str]] = {
     "Writing a pipeline": ["minicomb"],
@@ -285,7 +285,11 @@ def look_up(asked: str) -> list[Entry]:
             if found := [each for each in everything if same(asked) in map(same, wanted(each))]:
                 return found
     known = dict.fromkeys(name for entry in everything for name in entry.names)
-    raise SettingsError(f"minicomb has no public name {asked}; {instead(asked, known)}")
+    meant = closest(asked, known)
+    raise SettingsError(
+        f"minicomb has no public name {asked}; "
+        + (f'did you mean "{meant}"?' if meant else "`minicomb api` lists them")
+    )
 
 
 # Drawing
@@ -319,8 +323,8 @@ def describe_found(entries: Sequence[Entry], width: int) -> list[Text]:
         lines += [Text(), *_told(entry.text, width)]
     if entry.kind and not is_value:
         lines += [Text(), Text(f"A kind of {entry.kind}.")]
-    values = [(whole(f"{part.name}: {part.kind}"), _begin(part.text)) for part in entry.parts if not part.call]
-    calls = [(whole(part.short), part.summary) for part in entry.parts if part.call]
+    values = [(whole(f"{part.name}: {part.kind}"), _begin(part.text)) for part in entry.parts if not part.short]
+    calls = [(whole(part.short), part.summary) for part in entry.parts if part.short]
     for rows in filter(None, (values, calls)):
         lines += [Text(), *in_columns(*rows, width=_page(width))]
     return lines
