@@ -90,6 +90,8 @@ async def scaffold(ws: Workspace) -> None:
             for name in found:
                 await ws.remove(f"{target}/{name}")
     await ws.write("task/ATTRIBUTION.md", _attribution(seed, notices))
+    await ws.remove("task/**/__pycache__/")
+    await ws.remove("task/**/*.pyc")
 
     if await ws.exists("task/instruction.md"):
         text = await ws.read("task/instruction.md")
