@@ -332,16 +332,19 @@ class ItemWriter:
             self._append(event)
             self._text_until = 0
             return event
-        is_late = not 0 <= self._text_until - event.at <= _TEXT_S  # A clock can be set back.
-        is_first = is_late and not self._texts
-        if is_late:
+        until = self._text_until
+        waits = is_early = until - _TEXT_S <= event.at <= until  # A clock can be set back.
+        if not is_early:
+            waits = bool(self._texts) and until < event.at <= until + _TEXT_S
             self._write_texts()
+        if waits:
+            of = event.step, event.call, event.reply
+            before = self._texts.get(of, replace(event, data={"text": ""}))
+            self._texts[of] = replace(before, data={"text": before.data["text"] + event.data["text"]})
+        else:
+            self._append(event)  # After a break, a person sees it at once.
+        if not is_early:
             self._text_until = event.at + _TEXT_S
-        of = event.step, event.call, event.reply
-        before = self._texts.get(of, replace(event, data={"text": ""}))
-        self._texts[of] = replace(before, data={"text": before.data["text"] + event.data["text"]})
-        if is_first:
-            self._write_texts()
         return event
 
     def _write_texts(self) -> None:

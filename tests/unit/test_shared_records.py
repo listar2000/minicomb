@@ -566,9 +566,15 @@ def test_texts_that_could_not_be_written_come_before_the_next_event_with_the_tim
         patch.setattr(ItemWriter, "_append", lambda self, event: append(self, event) if event.reply == 1 else full())
         item.write(ends[0])
     item.write(ends[1])
+
+    def kept():
+        return [(event.at, event.data.get("text")) for event in Record(tmp_path).events("a") if event.reply]
+
+    assert kept() == [(1.0, "One "), (1.2, "heron."), (1.3, "Two herons."), (1.7, None)]
+    for at in (2.0, 2.5, 3.5, 300.0):
+        item.write(Event("text", at, "a", "pipe", {"text": f"{at}"}, "1", 1))
+    assert kept()[4:] == [(2.0, "2.0"), (2.5, "2.5"), (3.5, "3.5"), (300.0, "300.0")], "or it seems to be quiet"
     item.close()
-    kept = [(event.at, event.data.get("text")) for event in Record(tmp_path).events("a") if event.reply]
-    assert kept == [(1.0, "One "), (1.2, "heron."), (1.3, "Two herons."), (1.7, None)]
 
 
 def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
