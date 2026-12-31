@@ -122,7 +122,7 @@ _AT_ONCE = click.option("--at-once", metavar="N", type=click.IntRange(1), help="
 @click.argument("name", metavar="PIPELINE")
 @click.argument("paths", metavar="[PATH...]", nargs=-1)
 @click.option("-p", "prompts", metavar="PROMPT", multiple=True, help="An item with this prompt. *")
-@click.option("-i", "inputs", metavar="FILE", type=Path, multiple=True, help="Take the items from this input file.")
+@click.option("-i", "inputs", metavar="FILE", multiple=True, help="Take the items from this input file.")
 @click.option("--out", metavar="RECORD", type=Path, help="A new folder that keeps everything the run does.")
 @click.option("--settings", "file", metavar="FILE", help="Read these settings instead of minicomb.toml.")
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
@@ -132,7 +132,7 @@ def _run(
     name: str,
     paths: Sequence[str],
     prompts: Sequence[str],
-    inputs: Sequence[Path],
+    inputs: Sequence[str],
     out: Path | None,
     file: str | None,
     changes: Sequence[str],
@@ -157,6 +157,8 @@ def _run(
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
     if len(inputs) > 1:  # Click would take the last.
         raise SettingsError("-i is there more than once, and a run has one input file; put all items into one")
+    if any(name.endswith(("/", "/.")) for name in inputs):  # `Path` would forget that.
+        raise SettingsError("-i takes a file, and a name with a slash at its end is that of a folder")
     # As after an empty variable of the shell. Before the keys are known, an error says nothing of what was typed.
     if any(re.match(r"--?([a-z]|$)", prompt, re.IGNORECASE) for prompt in prompts):
         raise SettingsError(
@@ -167,7 +169,7 @@ def _run(
     how = _load(command, at_once)
     secrets = secrets_of([Plugins(how.settings)])
     try:
-        items = read_entries(prompts, paths, next(iter(inputs), None), how.pipeline.needs)
+        items = read_entries(prompts, paths, next(map(Path, inputs), None), how.pipeline.needs)
     except SettingsError as error:
         raise SettingsError(secrets.clean(str(error))) from None
     if dry:

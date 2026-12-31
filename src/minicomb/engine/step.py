@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from functools import partial, update_wrapper
 from typing import Any, overload
 
@@ -123,12 +124,12 @@ def step(function=None, /, *, writes=None, input=None):
     workspace is none of these, so give it `fork.version`, whose `fork()` is a workspace again. The class of an object
     that it returns, or a function, has to stand at the top of a module.
 
+    Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was
+    there before, which raises an error.
+
     `input` counts only for a pipeline. It says where the item's own file or folder is in the workspace. Each item then
     needs a folder if the name ends with a slash, as in `repo/`, and a file otherwise. `./` puts what is in the folder
     at the top of the workspace. Without `input`, an item may have either or neither, and it is in `input/`.
-
-    Other files that it makes are scratch, and end with it. Its own code may not change a file outside `writes` that was
-    there before, which raises an error.
 
     Await it, as in `await page(ws, "French")`. When a run goes on, a finished step is reused as a whole if it called no
     `agent.work`, no `verify`, no service and no other step. Otherwise it runs again, and reuses those calls. So put an
@@ -150,6 +151,8 @@ def step(function=None, /, *, writes=None, input=None):
 def _checked_place(name: str | None) -> str | None:
     if name is None or name in (".", "./"):
         return name and "./"
-    if "*" in name or name.startswith("!"):
-        raise ValueError(f"{name!r} is a pattern; an input is one file or one folder")
-    return "".join(checked(name) or ())
+    with suppress(ValueError):
+        if "*" not in name and not name.startswith("!"):
+            return "".join(checked(name) or ())
+    # Without the name, which may hold a key. While the pipeline is imported, nobody knows the keys yet.
+    raise ValueError('`input=` has to name one file or one folder of the workspace, such as "text.md" or "repo/"')

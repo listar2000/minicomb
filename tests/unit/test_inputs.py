@@ -1,6 +1,7 @@
 """What items start from: the input file, the short ways to write one, and what a mistake in either says."""
 
 import json
+import traceback
 from pathlib import Path
 
 import pytest
@@ -231,13 +232,28 @@ async def test_an_input_is_where_the_pipeline_says(world, place, entry, files):
     assert [item.ended["value"] for item in state.items.values()] == [files]
 
 
+async def test_the_input_file_of_a_record_starts_a_run_with_the_same_outputs(world):
+    """The copies of all folders have one name, and so the new items get other IDs."""
+
+    @step
+    async def draw(ws):
+        pass
+
+    given = [Entry(folder=Path("repos/csvq")), Entry(folder=Path("repos/regexp-tree"), output="input")]
+    await run_pipeline(draw, given, world.out, world.settings)
+    entries = read_entries([], [], world.out / "input.json", ANY)
+    assert [entry.output for entry in entries] == ["csvq", "input"]
+    await run_pipeline(draw, entries, world.folder / "again", world.settings)
+
+
 def test_a_pattern_is_no_place_for_an_input():
     async def draw(ws):
         pass
 
-    for place in ("*.pdf", "!repo/", "../repo/", "/repo/"):
-        with pytest.raises(ValueError):
+    for place in (f"*{KEY}.pdf", f"!{KEY}/", f"../{KEY}/", f"/{KEY}/"):
+        with pytest.raises(ValueError, match="has to name one file or one folder") as error:
             step(input=place)(draw)
+        assert KEY not in "".join(traceback.format_exception(error.value)), "nobody replaces it in an import"
 
 
 async def test_an_item_goes_on_only_with_a_pipeline_that_takes_its_input(world):

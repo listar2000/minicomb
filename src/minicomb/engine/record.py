@@ -617,7 +617,8 @@ def make_item(folder: Path, entry: Entry, asked: Mapping[str, Any], secrets: Sec
 def write_input_file(new: Path, entries: Mapping[str, Entry], secrets: Secrets) -> None:
     """Write the input file of a run whose items are in `new`, the folder of `new_items`. It leads to their copies, so a
     new run can start from it."""
-    copies = [_with_copy(entry, Path("items", id)) for id, entry in entries.items()]
+    # With every output, because a new run would give those without one other names.
+    copies = [replace(_with_copy(entry, Path("items", id)), output=entry.output or id) for id, entry in entries.items()]
     _write_json(new / f".{_INPUT_FILE}", secrets.clean(input_file(copies)))
 
 
