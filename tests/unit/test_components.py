@@ -36,7 +36,7 @@ def test_a_bad_placeholder_or_value_names_the_prompt(tmp_path, text, values, pro
 async def test_pack_fills_only_the_template_and_keeps_the_values_intact(world, tmp_path):
     template = tmp_path / "template"
     write_files(template, {"instruction.md": "$request", "task.toml": 'name = "tasks/$name"\n'})
-    value = 'Say "$name"\nwith {braces} and a \\'
+    value = 'Say "$name" 👋\nwith {braces} and a \\'
 
     async def use(ws):
         await pack(ws, template, "task", fill={"request": value, "name": value})
@@ -54,8 +54,17 @@ async def test_pack_fills_only_the_template_and_keeps_the_values_intact(world, t
     await world.in_step(use, {"task/old": "old", "finished": "$name"})
 
 
-@pytest.mark.parametrize(("task", "files"), [(".", {}), ("task", {"solution": "task/draft"})])
-async def test_pack_refuses_to_replace_the_workspace_or_a_source(world, tmp_path, task, files):
+@pytest.mark.parametrize(
+    ("task", "files"),
+    [
+        (".", {}),
+        ("./", {}),
+        ("task", {"solution": "task/draft"}),
+        ("task", {"solution": "x/../task/draft"}),
+        ("task", {"solution": "."}),
+    ],
+)
+async def test_pack_requires_a_separate_task_folder(world, tmp_path, task, files):
     template = tmp_path / "template"
     write_files(template, {"instruction.md": "Write a greeting."})
 
@@ -70,7 +79,11 @@ async def test_pack_refuses_to_replace_the_workspace_or_a_source(world, tmp_path
 
 @pytest.mark.parametrize(
     ("text", "fill", "problem"),
-    [('name = "$name"', {"extra": 1, "name": "one"}, "extra"), ('name = "$name"', {}, "name"), ("name =", {}, ".+")],
+    [
+        ('name = "$name"', {"extra": 1, "name": "one"}, "extra"),
+        ('token = "${API_KEY}"', {}, r"API_KEY.*\$\$"),
+        ("name =", {}, ".+"),
+    ],
 )
 async def test_pack_reports_a_bad_task_template(world, tmp_path, text, fill, problem):
     template = tmp_path / "template"

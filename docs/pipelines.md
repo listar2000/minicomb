@@ -264,4 +264,6 @@ await writer.work(ws, ask, writes="task/", until=checks, reading={"trials": tria
 Import what you need from [`minicomb.components`](../src/minicomb/components.py), or copy a function into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
 
 - With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. Write `$$` for a dollar sign. Braces in JSON need no change.
-- `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged. In TOML, put placeholders inside double quotes. Both `prompts` and `pack` refuse missing and unused values.
+- `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged. Give the task a folder of its own.
+
+Both `prompts` and `pack` refuse missing and unused values. In `task.toml`, put placeholders inside double quotes. Write `"$${API_KEY}"` in the template to leave `"${API_KEY}"` for [Harbor](harbor.md#keys). Passing the key in `fill` would write it into the task.

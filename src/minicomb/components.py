@@ -1,12 +1,9 @@
 """Fill in prompts and put together task files. Copy a function into your pipeline if you need to change it."""
 
-from __future__ import annotations
-
 import json
 import posixpath
 import tomllib
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from string import Template
 
@@ -15,25 +12,24 @@ from minicomb import Workspace
 __all__ = ["pack", "prompts"]
 
 
-def prompts(folder: Path) -> _Prompts:
+def prompts(folder: Path) -> Callable[..., str]:
     """Return a prompt reader that a step can take as an argument.
 
     With `ask = prompts(folder)`, `ask("requests", count=10)` reads `folder/requests.md` and fills in `$count`.
     As in `string.Template`, write `$$` for a dollar sign. Braces in JSON and dollars in the values stay as they are.
     A missing file raises `FileNotFoundError`. A stray `$`, a missing value or an unused one raises `ValueError`.
+
+    When a step takes the reader as an argument, only the folder's path counts when the run resumes.
+    Pass the filled text to the step if editing the prompt should make the step run again.
     """
-    return _Prompts(folder)
 
-
-@dataclass(frozen=True)
-class _Prompts:
-    folder: Path
-
-    def __call__(self, name: str, /, **values: object) -> str:
-        file = self.folder / f"{name}.md"
+    def ask(name: str, /, **values: object) -> str:
+        file = folder / f"{name}.md"
         text, used = _fill(file, file.read_text(), values)
         _check_unused(str(file), values.keys() - used)
         return text
+
+    return ask
 
 
 def _fill(file: Path, text: str, values: Mapping[str, object]) -> tuple[str, set[str]]:
@@ -42,7 +38,7 @@ def _fill(file: Path, text: str, values: Mapping[str, object]) -> tuple[str, set
         raise ValueError(f"{file}: stray $. Write $name for a placeholder or $$ for a dollar sign")
     names = set(template.get_identifiers())
     if missing := names - values.keys():
-        raise ValueError(f"{file}: missing values for {', '.join(sorted(missing))}")
+        raise ValueError(f"{file}: missing values for {', '.join(sorted(missing))}. Write $$ for a dollar sign")
     return template.substitute(values), names
 
 
@@ -63,21 +59,24 @@ async def pack(
 
     Fill `$name` from `fill` in the template's `instruction.md` and `task.toml`. Either file may be absent.
     In `task.toml`, put each placeholder inside double quotes, as in `name = "tasks/$name"`.
+    Write `$${API_KEY}` to leave `${API_KEY}` for Harbor. Passing a key in `fill` writes it into the task.
     A stray `$`, a missing value, a value used in neither file or invalid TOML raises `ValueError`.
 
     Each key of `files` names a place in the task. Copy its file or folder unchanged from the workspace (a string)
     or this computer (a `Path`), without filling in placeholders. A missing source raises `FileProblem`.
 
-    Raise `ValueError` before changing anything if `task` is the workspace itself or a source in `files` is
-    `task` or inside it. Keep those sources outside the task so you can pack it again.
+    Give the task a subfolder of its own. If `task` is the workspace itself or overlaps a source in the
+    workspace, raise `ValueError` before changing anything.
     """
     task = posixpath.normpath(task)
     if task == ".":
         raise ValueError('pack would replace the whole workspace. Give the task a subfolder such as "task"')
     files = files or {}
     for source in files.values():
-        if isinstance(source, str) and PurePosixPath(posixpath.normpath(source)).is_relative_to(task):
-            raise ValueError(f"pack would remove {source!r}. Keep it outside the task folder {task!r}")
+        if isinstance(source, str):
+            path = PurePosixPath(posixpath.normpath(source))
+            if path.is_relative_to(task) or PurePosixPath(task).is_relative_to(path):
+                raise ValueError(f"{source!r} and {task!r} overlap. Give the task a folder of its own")
 
     out = ws.at(task)
     await ws.copy(template, task)
