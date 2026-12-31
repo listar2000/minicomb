@@ -728,9 +728,10 @@ async def test_only_the_batches_that_broke_off_have_an_unknown_cost(world):
                 settings, _ = job.model(agent)
                 await asyncio.sleep(0)
                 if not (breaks and number):
-                    job.spent(settings, Usage(100, 10, 0.25))
+                    job.spent(Usage(100, 10, 0.25), of=settings)
 
             await asyncio.gather(batch(0), batch(1))
+            job.spent(Usage(cost_usd=0.125))
 
     world.agent("heron", service="lab")
     lab = Lab()
@@ -743,7 +744,7 @@ async def test_only_the_batches_that_broke_off_have_an_unknown_cost(world):
     item = await world.run_one(pipeline)
     assert item.status == "done", item.reason
     costs = [event.data["cost_usd"] for event in Record(world.out).events() if event.kind == "usage"]
-    assert costs == [0.25, 0.25, 0.25, None]
+    assert costs == [0.25, 0.25, 0.125, 0.25, 0.125, None]
 
 
 @dataclass(frozen=True)

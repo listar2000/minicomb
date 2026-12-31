@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import json
+import math
 import os
 import re
 import secrets
@@ -262,7 +263,10 @@ class HarborRunner:
         results = sorted(out.glob("*/result.json"))
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
-        trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        trials = [
+            replace(_read_trial(result.parent, has_solver=solver is not None), judged=_judged(result.parent))
+            for result in results
+        ]
         if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
             raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
         trials = await _with_build_logs(trials, variables)
@@ -513,6 +517,30 @@ def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
         is_estimate=True,  # Harbor looks up what the company that made the model asks.
         cache_read_tokens=sum(step.get("n_cache_tokens") or 0 for step in steps),
         is_sum=True,
+    )
+
+
+def _judged(trial: Path) -> tuple[tuple[str, Usage], ...]:
+    """What Harbor's rewardkit says about each judge. The tests write its file, so anything can be in there."""
+    parts, judges = [], []
+    for file in (*trial.glob("verifier/reward-details.json"), *trial.glob("steps/*/verifier/reward-details.json")):
+        with suppress(OSError, ValueError, RecursionError):
+            json.loads(file.read_text(), object_hook=lambda part: parts.append(part) or part)
+    for part in parts:
+        match part:
+            case {"judge": _, "usage": {"models": {**models}}}:
+                judges += [(model, _judge_usage(spent)) for model, spent in models.items() if isinstance(spent, dict)]
+    return tuple(judges)
+
+
+def _judge_usage(spent: Mapping[str, Any]) -> Usage:
+    names = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    read, written, cached, stored = (n if isinstance(n := spent.get(name), int) else 0 for name in names)
+    cost = spent.get("cost_usd")
+    # It says 0 for a model without a price, and otherwise looks up what the company that made the model asks.
+    known = cost if isinstance(cost, float) and 0 < cost < math.inf else None
+    return Usage(
+        read, written, known, is_estimate=known is not None, cache_read_tokens=cached, cache_write_tokens=stored
     )
 
 

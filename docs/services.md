@@ -69,7 +69,17 @@ Minicomb replaces keys in what `run` returns, before the pipeline gets it. What 
 
 ## The job
 
-`run` gets a [`Job`](api/pipelines.md#class-job): the folder that was sent, a folder for what the service wants to keep, and calls to show how it goes, to repeat a part, and to say what an agent spent. For a result that is too poor to keep, read what `job.reusable` does there, also in a check.
+`run` gets a [`Job`](api/pipelines.md#class-job): the folder that was sent, a folder for what the service wants to keep, and calls to show how it goes, to repeat a part, and to [say what it spent](#what-it-costs). For a result that is too poor to keep, read what `job.reusable` does there, also in a check.
+
+## What it costs
+
+A service that costs money says how much in one line, and minicomb adds that to the cost of the run as it is:
+
+```python
+job.spent(Usage(cost_usd=0.02))
+```
+
+`Usage` comes from `minicomb.protocols`. Set `is_estimate=True` if the number is not what you are charged, and the run shows it with a `≈`. For what an agent or another model spent, say `of` which one. If you know only the tokens, minicomb [estimates the cost](providers/README.md#what-it-costs). [`job.spent`](api/pipelines.md#jobspent) has every rule.
 
 ## A service that runs an agent
 
@@ -81,7 +91,7 @@ service = "lab"
 model = "vercel:your/model"
 ```
 
-[`job.model(agent)`](api/pipelines.md#jobmodel) gives the agent's table, and the address and the key of its model. Call [`job.spent`](api/pipelines.md#jobspent) once for each. The class also needs [`check_agent`](api/pipelines.md#servicecheck_agent), because a service without this method runs no agent.
+[`job.model(agent)`](api/pipelines.md#jobmodel) gives the agent's table, and the address and the key of its model. Say [what the agent spent](#what-it-costs) once for each. The class also needs [`check_agent`](api/pipelines.md#servicecheck_agent), because a service without this method runs no agent.
 
 The agent has no sandbox of minicomb, so its table cannot have `env`, `pass_env` or `privileged`. The call is made again when the agent's harness, model, options or `reply_timeout_s` change. [`harbor.py`](../src/minicomb/harbor.py) is a whole example.
 

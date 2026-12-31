@@ -71,7 +71,7 @@ def cost_in(answer: Mapping[str, Any]) -> float | None:
     costs: tuple[Any, ...] = ((answer.get("usage") or {}).get("cost"), apart.get("gatewayCost"), apart.get("cost"))
     for cost in costs:
         with suppress(TypeError, ValueError):  # A proxy may write anything there.
-            if cost is not False and 0 <= float(cost) < math.inf:
+            if not isinstance(cost, bool) and 0 <= float(cost) < math.inf:
                 return float(cost)
     return None
 

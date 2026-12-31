@@ -76,17 +76,21 @@ class Job:
         self._owed.append(settings)
         return settings, plugin("provider", settings.provider)
 
-    def spent(self, agent: AgentSettings, *usages: Usage | None) -> None:
-        """Add to the cost of the run what an agent spent since one `model`. None means that nobody knows, and so
-        does a `model` without a `spent`."""
-        del self._owed[-1:]
+    def spent(self, *usages: Usage | None, of: AgentSettings | str = "") -> None:
+        """Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. Minicomb adds it to the cost of the
+        run as it is. None means that nobody knows.
+
+        `of` is the agent that spent it since one `model`, or the ID of another model. If the service knows only the
+        tokens, minicomb estimates what they cost with that model. A `model` without a `spent` has an unknown cost."""
+        if not isinstance(of, str):
+            del self._owed[-1:]
         for usage in usages:
-            emit_usage(agent, usage or Usage())
+            emit_usage(of, usage or Usage(), self._service)
 
     def _settle(self) -> None:
         """Each `model` that got no `spent` has an unknown cost, and the run says so."""
         while self._owed:
-            self.spent(self._owed[-1], None)
+            self.spent(None, of=self._owed[-1])
 
     def tell(self, line: str) -> None:
         """Show a line about how it goes, in place of the last one. The final one stays on the pages of the run."""

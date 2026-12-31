@@ -38,6 +38,8 @@ class Trial:
     error: str | None = None
     usage: Usage | None = None
     """What the solver spent. None, or a `cost_usd` of None, means that it is unknown, never that it is zero."""
+    judged: tuple[tuple[str, Usage], ...] = ()
+    """What the judges of Harbor's rewardkit spent in the tests, each with the ID of its model."""
 
     @property
     def valid(self) -> bool:
@@ -150,9 +152,12 @@ class Harbor(Service[dict[str, Any]]):
             on_ended=on_ended,
         )
         counted = out / "counted"  # The cost of a batch that ended before an interruption is in the record already.
+        new = () if counted.exists() else trials
         if settings:
-            job.spent(settings, *(() if counted.exists() else (trial.usage for trial in trials)))
-            counted.touch()
+            job.spent(*(trial.usage for trial in new), of=settings)
+        for model, usage in (judge for trial in new for judge in trial.judged):
+            job.spent(usage, of=model)
+        counted.touch()
         return [await _keep(trial, job.out, n) for n, trial in enumerate(trials, first)]
 
 

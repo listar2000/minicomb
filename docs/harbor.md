@@ -129,7 +129,7 @@ OPENAI_API_KEY = "${AI_GATEWAY_API_KEY}"
 
 Harbor only gets that key if you name `AI_GATEWAY_API_KEY` in [`pass_env`](#keys), also when your solver uses the same one. The tests run in the solver's sandbox, so a process that the solver left there may be able to read the key. With `environment_mode = "separate"` under `[verifier]` they get a sandbox of their own. Harbor then copies the solver's work there if you name it at the top of `task.toml`, as in `artifacts = ["/app"]`.
 
-What this judge spends is not in the tokens and the cost that minicomb shows. Rewardkit writes both to `verifier/reward-details.json` in the folder of each trial. If the cost there is 0 or missing, it does not know the price.
+What this judge spends is [in the cost of the run](#cost).
 
 `oracle_passes`, `noop_fails`, `solution_fails` and `pass_rate` all compare the reward with 1, and a judge rarely gives all points, even to good work. So a good solution fails, a bad one is not noticed if it gets 0.9, and every solver seems to fail. For such a task, look at the rewards in `trials.trials`, and write checks of your own. This one says which reward is enough, and one for a wrong solution says which is too much:
 
@@ -163,4 +163,4 @@ Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off
 
 ## Cost
 
-The cost of a solver is what Harbor reports, and otherwise [an estimate](providers/README.md#what-it-costs). If `retry` repeated a trial, both are unknown for that `solve`, because Harbor deletes what it knew about the first try.
+The cost of a solver is what Harbor reports, and that of a judge is what rewardkit writes to `verifier/reward-details.json` in the folder of the trial. Both come from lists of prices. For a model that is in none of them, minicomb [estimates the cost](providers/README.md#what-it-costs) from the tokens. A judge that you call in some other way in the tests is not counted. If `retry` repeated a trial, what the solver spent is unknown for that `solve`, because Harbor deletes what it knew about the first try.

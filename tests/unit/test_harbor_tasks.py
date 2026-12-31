@@ -420,6 +420,8 @@ async def test_a_trial_that_fails_the_same_way_again_gives_the_same_problem(worl
 
 async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeypatch):
     let_trials_spend(monkeypatch, None, Usage(100, 10, 0.5), Usage(200, 20, 0.25), Usage(300, 30, 0.25))
+    judged = (("gpt", Usage(10, 1, 0.125)),)
+    change_trials(monkeypatch, lambda trial: replace(trial, judged=judged))
     world.agent("solver")
     world.trials([1.0, 1.0, None, 0.0])
     runs = []
@@ -433,7 +435,7 @@ async def test_what_a_solver_spent_is_in_the_cost_of_the_run_once(world, monkeyp
 
     for status in ("failed", "done"):
         assert (await world.run_one(pipeline, TASK)).status == status
-        assert (world.state.tokens, world.state.cost_usd) == (660, 1.0)
+        assert (world.state.tokens, world.state.cost_usd) == (704, 1.5), "with the judges in the tests"
         assert not world.state.some_cost_unknown, "the task's own solution costs nothing"
 
 

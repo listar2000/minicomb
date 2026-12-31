@@ -404,6 +404,28 @@ async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, ag
         assert trial.usage == usage
 
 
+async def test_a_trial_says_what_the_judges_in_its_tests_spent(run):
+    known = {"input_tokens": 900, "output_tokens": 30, "cache_read_input_tokens": 800, "cost_usd": 0.5}
+    unknown = {"input_tokens": 9, "output_tokens": 3, "cost_usd": 0.0}
+    style = {"judge": {"model": "gpt"}, "usage": {**known, "models": {"openai/gpt": known}}}
+    tone = {"judge": {"model": "own"}, "usage": {**unknown, "models": {"openai/own": unknown}}}
+    details = {"style": style, "all": {"kind": "group", "components": [{"name": "tone", "detail": tone}]}}
+    script = """
+for trial in folder.glob("task__*"):
+    (trial / "verifier").mkdir()
+    (trial / "verifier/reward-details.json").write_text(text)
+"""
+
+    [trial, _] = await run(f"{result({'reward': 1})}\ntext = {json.dumps(details)!r}{script}")
+    [broken, _] = await run(f"{result({'reward': 1})}\ntext = '{{'{script}")
+
+    assert dict(trial.judged) == {
+        "openai/gpt": Usage(900, 30, 0.5, is_estimate=True, cache_read_tokens=800),
+        "openai/own": Usage(9, 3),
+    }
+    assert broken.judged == ()
+
+
 async def test_a_person_can_follow_how_many_trials_have_ended(run, monkeypatch, tmp_path):
     monkeypatch.setattr("minicomb.plugins.trials.harbor._LOOK_AGAIN_S", 0.05)
     heard, told = tmp_path / "heard", []
