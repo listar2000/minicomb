@@ -369,7 +369,8 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
                 shutil.rmtree(gone) if gone.is_dir() else gone.unlink(missing_ok=True)
                 note_what_is_there(world)
         broken += check_work(world)
-        assert world.outcomes()["item"] == whole, (seed, items)
+        ended = world.outcomes()["item"]
+        assert ended == whole, (seed, items, ended.reason)
         assert not [path for path in world.out.rglob(".*") if "history" not in path.parts], "nothing unfinished is left"
         assert not kept_in(world).machines
     print(f"{broken} breaks in {items} items")
