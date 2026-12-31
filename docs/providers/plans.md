@@ -106,7 +106,7 @@ curl -H "Authorization: Bearer KEY" ADDRESS/models
 ## During a run
 
 - **Cost.** A request on a plan has no price, so minicomb shows [an estimate](README.md#what-it-costs) of what the tokens would cost through an API.
-- **Used up.** When one account is used up, the proxy goes on with the others. When all are, [the run ends and says when to come back](README.md#when-a-provider-stops-answering). The same command then goes on with what is left.
+- **Used up.** When one account is used up, the proxy goes on with the others. When all are, [the run ends and says when to come back](README.md#when-a-provider-stops-answering). `minicomb resume` then goes on with what is left.
 - **Keys.** The sandbox of an agent has the key of the proxy, [like that of any provider](../harnesses/README.md#the-key). The login to your plan never leaves the proxy.
 
 ## If something does not work

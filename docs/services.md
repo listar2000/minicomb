@@ -77,7 +77,7 @@ A service cannot change the workspace. It returns files, and the pipeline decide
 - **`job.out`** is a folder in the record, for what the service wants to keep. `job.kept` has its files as a version, to return.
 - **`job.tell("2 of 5 pages")`** shows how it goes, in place of the last line.
 - **`await job.retrying(part)`** repeats only that part after a `TransientError`. Otherwise the whole `run` starts again.
-- **`job.reusable = False`** says that the result is too poor to keep, so a later run makes the call again. In a check it changes nothing, because the verdict of the check is saved with the loop or the `verify` around it. If a check cannot judge such a result, let it raise a `TransientError`.
+- **`job.reusable = False`** says that the result is too poor to keep, so the call is made again when the item goes on. In a check it changes nothing, because the verdict of the check is saved with the loop or the `verify` around it. If a check cannot judge such a result, let it raise a `TransientError`.
 
 ## A service that runs an agent
 
@@ -118,7 +118,7 @@ class Train(Service[TrainOptions]):
 | --- | --- |
 | It raises a `TransientError` | It is tried again. With `resumes`, it still has what it wrote. |
 | The item's machine is lost | It goes on. Its result is saved before the item starts again. |
-| You press Ctrl-C, or your computer crashes | The same command starts it again. With `resumes`, it still has what it wrote. |
+| You press Ctrl-C, or your computer crashes | `minicomb resume` starts it again. With `resumes`, it still has what it wrote. |
 | It had finished | Its result is reused. |
 | Its files, arguments, options or source changed, or you use `--redo` | It starts anew, in an empty folder. |
 | The keys of an interrupted call changed or cannot be checked | It starts anew in an empty folder. The old folder stays in the [record](record.md) and may still hold a key. |

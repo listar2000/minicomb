@@ -1,9 +1,9 @@
 """The record: the folder that holds everything a run did. See docs/record.md.
 
-`open_record` reads one, also while commands write into it. `RecordWriter` is for `runner` and `context`. Whoever writes
-into the folder of an item has the lock on its events, so that several commands can work in one record. What is written
-is either there as a whole or not at all, because it gets its name last. A name that starts with a dot is unfinished
-work or waste.
+`open_record` reads one, also while commands write into it. `new_items` and `make_item` begin one, and `RecordWriter` is
+for `runner` and `context`. Whoever writes into the folder of an item has the lock on its events, so that several
+commands can work in one record. What is written is either there as a whole or not at all, because it gets its name
+last. A name that starts with a dot is unfinished work or waste.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ import re
 import shlex
 import shutil
 import time
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
@@ -26,27 +26,33 @@ from typing import Any, BinaryIO, NamedTuple
 from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
+from minicomb.engine.home import aside
 from minicomb.engine.kept import Kept
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError, instead, nearest
+from minicomb.folders import copy_folder
 from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 9
+FORMAT = 10
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
 
 @dataclass(frozen=True)
 class Command:
-    """What was typed to run an item, so that the command line can show how to go on with it."""
+    """What was typed to run an item, so that the command line can go on with it."""
 
     folder: str
     """The folder in which it was typed."""
-    arguments: tuple[str, ...]
-    """What stood after `minicomb`, except for the record and what holds for one run only, such as `--redo`."""
+    pipeline: str
+    """As `load_pipeline` takes it."""
+    settings: str | None = None
+    """The settings file, or None if there was none."""
+    changes: tuple[str, ...] = ()
+    """What `--set` was given. Of two for the same key, there is only the last."""
 
 
 @dataclass(frozen=True)
@@ -54,9 +60,10 @@ class Record:
     path: Path
 
     def command(self, id: str) -> Command | None:
-        """What was typed to run an item last, or None if that was not the command line."""
-        told = _read_item(self.path, id).get("command")
-        return Command(told["folder"], tuple(told["arguments"])) if told else None
+        """What was typed to run an item, with what later commands changed for it, or None if that was not the command
+        line."""
+        told = _read_item(self.path, id)["command"]
+        return told and Command(told["folder"], told["pipeline"], told["settings"], tuple(told["changes"]))
 
     @property
     def live(self) -> bool:
@@ -221,11 +228,10 @@ def is_record(path: Path) -> bool:
 
 
 def _read_item(record: Path, id: str) -> dict[str, Any]:
-    """What `item.json` says, or nothing if a killed process had not written it yet. Raise `SettingsError` if it has
-    another format than this version writes."""
+    """What `item.json` says. Raise `SettingsError` if it has another format than this version writes."""
     path = Record(record).folder(id) / _ITEM
-    told = _from_json(path.read_bytes(), path) if path.exists() else {}
-    if told and told["format"] != FORMAT:
+    told = _from_json(path.read_bytes(), path)
+    if told["format"] != FORMAT:
         raise _other_format(record, told["version"])
     return told
 
@@ -277,6 +283,8 @@ class ItemWriter:
         self._folder = Record(record.path).folder(id)
         self.history = self._folder / _HISTORY
         """What the history of the item keeps on this computer. Nothing else looks into it."""
+        self._asked: dict[str, Any] = {}
+        """What `item.json` says of what was asked for, from `take` on."""
         self._numbers = itertools.count(1)
         self._events: BinaryIO | None = None
 
@@ -286,7 +294,6 @@ class ItemWriter:
         its folder cannot be written."""
         path = self._folder / _EVENTS
         try:
-            self._folder.mkdir(parents=True, exist_ok=True)
             self._events = path.open("ab+", buffering=0)
         except OSError as error:
             raise SettingsError(f"{path.parent} cannot be written: {error.strerror}") from error
@@ -300,14 +307,14 @@ class ItemWriter:
         if place.died:
             self.write(place.died)
         self._record.state.items |= fold(events).items
-        item, record = self._record.state.items.get(self.id), Record(self._record.path)
-        if item and not record.agrees(self.id, item):
-            told = _read_item(record.path, self.id) or self._record.about
-            asked = {name: told[name] for name in self._record.about}
+        item, record = self._record.state.items[self.id], Record(self._record.path)
+        told = _read_item(record.path, self.id)
+        self._asked = {name: told[name] for name in _ASKED}
+        if not record.agrees(self.id, item):
             if item.ended and item.ended_at:
-                _write_json(self._folder / _ITEM, asked | self._outcome(item.ended, item.ended_at))
+                _write_json(self._folder / _ITEM, self._asked | self._outcome(item.ended, item.ended_at))
             else:
-                self.clear(asked)
+                self.clear({})
         return True
 
     def write(self, event: Event) -> Event:
@@ -334,11 +341,23 @@ class ItemWriter:
         """What its events say that a later run needs."""
         return self._record.state.items[self.id].kept
 
+    @property
+    def input(self) -> Path | None:
+        """The copy of the folder that it starts from, or None if it starts from nothing. Raise `MinicombError` when the
+        copy is gone, because the item would begin with nothing and pay for all its calls again."""
+        if "folder" not in self._asked["input"]:
+            return None
+        if not (copy := self._folder / _INPUT).is_dir():
+            raise MinicombError(f"{copy} is gone, and the item starts from what is in it")
+        return copy
+
     def clear(self, asked: Mapping[str, Any]) -> None:
-        """Delete what an earlier end of the item left, and write into `item.json` only what was `asked` for."""
+        """Delete what an earlier end of the item left, and write into `item.json` only what is asked for: what it said
+        before, with what `asked` changes."""
+        self._asked |= asked
+        _write_json(self._folder / _ITEM, self._asked)  # First, so that a kill in between loses nothing asked for.
         for name in (OUTPUT, WORKSPACE, LAST_ATTEMPT):
             shutil.rmtree(self._folder / name, ignore_errors=True)
-        _write_json(self._folder / _ITEM, asked)
 
     # Its saved calls
 
@@ -388,7 +407,7 @@ class ItemWriter:
             new = self._folder / f".new-{name}"
             if new.exists() and (name == OUTPUT) == (ended["status"] == "done"):
                 new.rename(self._folder / name)
-        _write_json(self._folder / _ITEM, self._record.about | self._outcome(ended, at))
+        _write_json(self._folder / _ITEM, self._asked | self._outcome(ended, at))
 
     def _outcome(self, ended: Mapping[str, Any], at: float) -> dict[str, Any]:
         item = self._record.state.items[self.id]
@@ -448,17 +467,12 @@ class ItemWriter:
 class RecordWriter:
     """What one command writes into a record."""
 
-    def __init__(
-        self, path: Path, secrets: Secrets, state: RunState, pipeline: str, settings: Settings, command: Command | None
-    ) -> None:
+    def __init__(self, path: Path, secrets: Secrets, state: RunState) -> None:
         self.path = path.absolute()  # A step may change the current folder.
         self.secrets = secrets
         self.state = state
         """That of the record before this command, and of each item that it took since then."""
         self.id = uuid4().hex
-        about = {"pipeline": pipeline, "command": readable(command), "settings": readable(settings)}
-        self.about = {"format": FORMAT, "version": version("minicomb"), **secrets.clean(about)}
-        """What `item.json` says of each item that it runs."""
         self._items: dict[str, ItemWriter] = {}
         self._going: BinaryIO | None = None
 
@@ -502,7 +516,11 @@ class RecordWriter:
 OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", "calls"
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
-_HISTORY, _EVENTS, _ITEM = "history", "events.jsonl", "item.json"
+_INPUT, _HISTORY, _EVENTS, _ITEM = "input", "history", "events.jsonl", "item.json"
+_ASKED = ("format", "version", "pipeline", "command", "settings", "input")
+"""What `item.json` says of an item before it starts, and after its end too."""
+_UNFINISHED = ".items"
+"""The folder of the items of a new run, until all of them are there."""
 _RUNNING = ".running-"
 """Begins the name of the file on which a command holds a lock while it goes on. Its ID follows."""
 _OLD = "run.json"
@@ -522,9 +540,68 @@ def _size(file: BinaryIO) -> int:
     return os.fstat(file.fileno()).st_size
 
 
-def is_unused(path: Path) -> bool:
-    """Whether a new record can go there. A command that was killed may have left empty folders."""
-    return not path.exists() or (path.is_dir() and all(each.is_dir() for each in path.rglob("*")))
+def check_unused(path: Path) -> None:
+    """Raise `SettingsError` unless a new record can go there: nothing, or an empty folder."""
+    if is_record(path):
+        resume = shlex.join(["minicomb", "resume", str(path)])
+        raise SettingsError(f"{path} has a run already. To go on with it:\n\n  {resume}")
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        begun = ", and another command is starting a run in it, or was killed when it did"
+        why = begun if (path / _UNFINISHED).is_dir() else " and holds no record"
+        raise SettingsError(f"{path} is not empty{why}; choose another --out")
+
+
+@contextmanager
+def new_items(path: Path) -> Iterator[Path]:
+    """A folder in which to make every item of a new record. At the end of the block, all of them appear in the record
+    at once, and without an end nothing is left. A process that is killed leaves the unfinished folder, and nobody
+    deletes it, because it could be someone's own. Raise `SettingsError` as `check_unused`."""
+    check_unused(path)
+    was_there = path.exists()
+    path.mkdir(parents=True, exist_ok=True)
+    # The dot folder is in the record and not beside it, because the record may be on a disk of its own.
+    new = path / _UNFINISHED
+    try:
+        new.mkdir()
+    except FileExistsError:
+        check_unused(path)
+        raise
+    try:
+        if (path / "items").exists():  # Another command was faster.
+            check_unused(path)
+        yield new
+        new.rename(path / "items")
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        if not was_there:
+            with suppress(OSError):  # Something else may be in it by now.
+                path.rmdir()
+        raise
+
+
+def make_item(folder: Path, source: Path | None, asked: Mapping[str, Any], secrets: Secrets) -> Event:
+    """Make the folder of a new item, with a copy of its `source` and what was `asked` for, as `asked_for` gives it. The
+    copy has no keys, as the item's history would have none. Return the first event of that history. Raise
+    `SettingsError` when `source` is gone."""
+    folder.mkdir()
+    if source:
+        if not source.is_dir():
+            raise SettingsError(f"{source} is gone, so the record cannot get a copy of it")
+        with aside() as copy:
+            copy_folder(source, copy)
+            secrets.clean_files(copy)
+            copy_folder(copy, folder / _INPUT)
+    _write_json(folder / _ITEM, asked)
+    data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
+    queued = Event("item_queued", time.time(), folder.name, data=data)
+    (folder / _EVENTS).write_bytes(_to_bytes(vars(queued)) + b"\n")
+    return queued
+
+
+def asked_for(pipeline: str, settings: Settings, command: Command | None, secrets: Secrets) -> dict[str, Any]:
+    """What `item.json` says of how an item runs, without keys."""
+    about = {"pipeline": pipeline, "command": readable(command), "settings": readable(settings)}
+    return {"format": FORMAT, "version": version("minicomb"), **secrets.clean(about)}
 
 
 def _file_name(name: str) -> str:

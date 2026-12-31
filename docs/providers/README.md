@@ -89,7 +89,7 @@ No more items start, because several in a row failed like this: https://plans.ex
 380 items are left.
 ```
 
-The same command goes on later: first with the items that are left, and then with those that failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
+`minicomb resume` goes on later: first with the items that are left, and then with those that failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
 
 Minicomb looks only at the reason, so a mistake in your pipeline that fails every item also ends the run early.
 

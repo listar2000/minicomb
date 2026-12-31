@@ -174,8 +174,8 @@ class Settings:
         return _look_up("sandbox", name, self.sandboxes) if self.sandboxes else SandboxSettings(name)
 
 
-def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None) -> Settings:
-    """Read `minicomb.toml`, and find the providers that it uses. `path` None gives the defaults.
+def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None, folder: Path = Path()) -> Settings:
+    """Read `minicomb.toml`, and find the providers that it uses. `path` None gives the defaults, as in `folder`.
 
     A provider is one of the file's own, or else one that this machine has registered, or else a built-in one.
 
@@ -191,7 +191,7 @@ def load_settings(path: Path | None, overrides: Mapping[str, str] | None = None)
     overrides = overrides or {}
     tables = _read_file(path) if path else {}
     registered, file = _registered()
-    folder = (path.parent if path else Path()).absolute()  # A step may change the current folder later.
+    folder = (path.parent if path else folder).absolute()  # A step may change the current folder later.
     source = str(path) if path else "--set"
     settings = _to_settings(tables, source, folder)
     # `default` goes first, because a name without a table starts with a copy of it.

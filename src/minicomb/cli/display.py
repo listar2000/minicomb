@@ -88,7 +88,9 @@ def _draw(
             notes += [Text(note(), "dim")] if note() else []
             below = [Text(), *notes] if notes and height > 12 else []
             room = height - 1 - len(below)
-            if history:
+            if history and history.id not in state.items:  # Another command has taken it.
+                lines = []
+            elif history:
                 lines = live_item_page(state.items[history.id], history.parts, now, width, room)
             elif stages:
                 lines = graph_page(state, stages.read(state.items), now, width, room)

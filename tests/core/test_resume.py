@@ -130,6 +130,7 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
 
     @step
     async def pipeline(ws):
+        await ws.write("topic.md", now["topic"])
         logs = ws.fork()
         await logs.write("one.log", now["log"])
         await Agent("writer").work(ws, now["prompt"], until=[now["good"]], reading={"logs": logs})
@@ -138,7 +139,7 @@ async def test_a_call_is_made_again_only_when_something_it_depends_on_changes(wo
 
     async def calls_with(**change):
         now.update(change)
-        await world.run_one(pipeline, {"topic.md": now["topic"]})
+        await world.run_one(pipeline)
         return len(world.replies("writer")), len(measured)
 
     def writer(reply):
@@ -455,7 +456,7 @@ async def test_an_item_that_ended_runs_again_only_if_asked_and_goes_on_from_its_
     assert second == first
     assert len(world.replies("writer")) == 2
 
-    third = await world.run(pipeline, items, again=["rejected"])
+    third = await world.run(pipeline, items, rejected=True)
 
     assert third["new"].status == "done", third["new"].reason
     assert third["new"].files == {"draft.md": "A start, the end."}
@@ -557,7 +558,7 @@ async def test_redo_leaves_the_result_of_an_equal_call_in_another_step(world):
     assert item.value == ["correct", "wrong"], item.reason
 
 
-@pytest.mark.parametrize("asked", [{"redo": ["write"]}, {"again": ["rejected"]}])
+@pytest.mark.parametrize("asked", [{"redo": ["write"]}, {"rejected": True}])
 async def test_what_was_asked_for_again_is_not_forgotten_when_that_run_breaks_off(world, asked):
     @check
     def finished(ws):
@@ -617,7 +618,7 @@ async def test_a_rejected_item_that_runs_again_gets_a_new_judgement(world):
     assert {item.status for item in first.values()} == {"rejected"}
     ran.clear()
     ready = True
-    second = await world.run(pipeline, items, again=["rejected"])
+    second = await world.run(pipeline, items, rejected=True)
 
     assert {item.status for item in second.values()} == {"done"}
     assert sorted(ran) == ["published", "visit"], "what passed is not checked again"

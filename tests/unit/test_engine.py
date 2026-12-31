@@ -13,17 +13,19 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from minicomb import Agent, Reject, TransientError, check, step, verify
 from minicomb.engine.context import emit, plugin, retrying
 from minicomb.engine.record import ItemWriter, open_record
+from minicomb.engine.runner import How, resume
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.pipeline.checks import CheckResult
 from minicomb.protocols import CompletionRequest, Message
 from minicomb.waiting import in_thread
-from tests.support.world import KEY
+from tests.support.world import KEY, write_files
 
 
 @dataclass
@@ -292,18 +294,102 @@ def test_a_function_with_some_arguments_set_is_refused_with_what_would_work():
         check(wren)
 
 
-async def test_an_item_whose_folder_is_gone_does_not_run_on_an_empty_one(world):
-    world.limits["at_once"] = 1
+async def test_an_item_whose_input_is_gone_does_not_run_on_an_empty_workspace(world):
+    @step
+    async def pipeline(ws):
+        return await ws.files()
+
+    before = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {}})
+    shutil.rmtree(world.out / "items/owl/input")
+    after = await world.run(pipeline, None, redo=["pipeline"])
+
+    assert after["wren"] == before["wren"], "a folder without files is an input too"
+    assert after["owl"].status == "failed"
+    assert "items/owl/input is gone" in after["owl"].reason
+
+
+async def test_an_item_does_not_go_on_with_half_of_its_input(world):
+    """As when a record was copied, and not all of it arrived. Its saved call would not fit, so it would be paid
+    again, and with another result."""
+    calls = []
+
+    @step
+    async def count(ws):  # It changes no files, so nothing of it is in the history.
+        calls.append(await ws.files())
+        return len(calls[-1])
 
     @step
     async def pipeline(ws):
-        shutil.rmtree(world.items / "wren", ignore_errors=True)
-        return await ws.files()
+        found = await count(ws)
+        assert is_fixed
+        return found
 
-    items = await world.run(pipeline, {"owl": {"bird.md": ""}, "wren": {"bird.md": ""}})
+    is_fixed = False
+    assert (await world.run_one(pipeline, {"a.md": "", "b.md": ""})).status == "failed"
+    is_fixed, half = True, world.out / "items/item/input/b.md"
+    half.unlink()
+    for _ in range(2):
+        item = await world.run_one(pipeline)
+        assert item.status == "failed", "so it goes on when the input is whole again"
+        assert "items/item/input is not what the item started from" in item.reason
+    half.touch()
+    assert (await world.run_one(pipeline)).value == 2
+    assert len(calls) == 1
 
-    assert items["owl"].status == "done"
-    assert items["wren"].status == "failed", items["wren"]
+
+async def test_items_with_different_keys_do_not_go_on_together(world, monkeypatch):
+    """The keys of a command are in the machines of all its items."""
+
+    @step
+    async def pipeline(ws): ...
+
+    await world.run(pipeline, {"owl": {}, "wren": {}, "crow": {}})
+    before = {path: path.read_bytes() for path in world.out.rglob("*") if path.is_file()}
+    monkeypatch.setenv("BIRD_KEY", "sk-bird-0123456789")
+    plain = How(pipeline, world.settings)
+    world.agent("writer", pass_env=["BIRD_KEY"])
+    hows = {"owl": plain, "wren": How(pipeline, world.settings), "crow": plain}
+    with pytest.raises(
+        SettingsError, match=r"wren: with other keys than the rest.*\n\n  minicomb resume .*record wren$"
+    ):
+        await resume(world.out, hows, redo=["pipeline"])
+    assert {path: path.read_bytes() for path in world.out.rglob("*") if path.is_file()} == before
+    assert (await resume(world.out, hows, "wren", redo=["pipeline"])).items["wren"].status == "done"
+
+
+async def test_a_run_does_not_begin_before_it_has_a_copy_of_every_item(world, monkeypatch):
+    """Whatever breaks the copying off, nothing is left that looks like a run, and the same command starts it."""
+
+    @step
+    async def pipeline(ws):
+        return await ws.read("bird.md")
+
+    async def refused(says, error=SettingsError):
+        with pytest.raises(error, match=says):
+            await world.run(pipeline, items)
+        assert not world.out.exists()
+
+    items = {"owl": {"bird.md": "An owl"}, "wren": {"bird.md": f"key = {KEY}", "link": Path(f"/{KEY}")}}
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+        await refused("has 1 MB too little")
+    with monkeypatch.context() as patch:
+        patch.setattr("minicomb.engine.secrets.Secrets.clean_files", lambda *_: 1 / 0)
+        await refused("division", ZeroDivisionError)
+    items["owl"][f"{KEY}.md"] = ""
+    await refused(r"owl/\[secret\].md cannot be kept")
+    del items["owl"][f"{KEY}.md"]
+
+    write_files(world.out / ".items/owl", {"bird.md": "Someone's own"})
+    for items_in_it in (items, None):
+        with pytest.raises(SettingsError, match="is not empty, and another command is starting a run in it, or was"):
+            await world.run(pipeline, items_in_it)
+    assert (world.out / ".items/owl/bird.md").read_text() == "Someone's own"
+    shutil.rmtree(world.out / ".items")
+    outcomes = await world.run(pipeline, items)
+    assert [outcomes[id].value for id in items] == ["An owl", "key = [secret]"]
+    copy = world.out / "items/wren/input"
+    assert ((copy / "bird.md").read_text(), str((copy / "link").readlink())) == ("key = [secret]", "/[secret]")
 
 
 async def test_redo_makes_a_step_again_that_a_check_calls(world):

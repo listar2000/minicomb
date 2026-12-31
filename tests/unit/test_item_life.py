@@ -53,10 +53,10 @@ def change_save(world, **change):
 async def test_when_the_last_save_has_expired_the_run_says_first_what_that_costs(world):
     world.agent("writer", writer)
     await world.run_one(two_pages)
-    assert doubts_about_saves(world.settings, world.out, ["item"]) == []
+    assert doubts_about_saves(world.settings, open_record(world.out).state().items) == []
 
     change_save(world, save="gone", until=time.time() - 1)
-    [doubt] = doubts_about_saves(world.settings, world.out, ["item"])
+    [doubt] = doubts_about_saves(world.settings, open_record(world.out).state().items)
     assert "kept the files of item for 30 days" in doubt and "4 finished calls and replies" in doubt
 
     item = await world.run_one(two_pages)

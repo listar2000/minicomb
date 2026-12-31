@@ -3,14 +3,18 @@
 import asyncio
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
 
 from minicomb import step
 from minicomb.engine import runner
 from minicomb.engine.events import RunState
-from minicomb.engine.record import Command, ItemWriter, Record, RecordWriter, _Place, open_record
+from minicomb.engine.record import FORMAT, Command, ItemWriter, Record, RecordWriter, _Place, new_items, open_record
+from minicomb.engine.runner import How, resume
 from minicomb.engine.secrets import Secrets
+from minicomb.errors import SettingsError
 from tests.support.fakes import FakeSandboxProvider
 from tests.support.world import add_event, queued
 
@@ -42,7 +46,7 @@ async def test_a_command_stops_a_machine_that_an_ended_item_left_before_it_start
 
 @pytest.mark.parametrize("when", ["item_queued", "items_chosen"])
 async def test_an_item_that_another_command_takes_meanwhile_is_left_alone(world, when):
-    other = RecordWriter(world.out, Secrets([]), RunState(), "pipeline", world.settings, None)
+    other = RecordWriter(world.out, Secrets([]), RunState())
 
     def take(event):
         if event.kind == when and event.item in (None, "a"):
@@ -60,7 +64,7 @@ async def test_an_item_runs_although_another_command_stops_its_old_machine_or_lo
     before = await world.run(pipeline, items)
     if left:
         add_event(world.out, "machine_runs", id="left", use="tests.support.fakes:FakeSandboxProvider", options={})
-    other = RecordWriter(world.out, Secrets([]), RunState(), "pipeline", world.settings, None)
+    other = RecordWriter(world.out, Secrets([]), RunState())
 
     def take(event):
         if event.kind == "items_chosen" and other.item("item").take():
@@ -81,9 +85,9 @@ async def test_what_another_command_did_since_the_plan_was_made_is_not_paid_agai
             busy.set()
             await go_on.wait()
 
-    def redo(*only):
-        run = runner.run_pipeline(pipeline, world.items, world.out, world.settings, redo=["pipeline"], only=only)
-        return asyncio.create_task(run)
+    def redo(item=None):
+        hows = dict.fromkeys("ab", How(pipeline, world.settings))
+        return asyncio.create_task(resume(world.out, hows, item, redo=["pipeline"]))
 
     async def check_while_another_runs(plugins):
         monkeypatch.setattr(runner, "check_settings", check)
@@ -95,7 +99,8 @@ async def test_what_another_command_did_since_the_plan_was_made_is_not_paid_agai
         other = redo()  # It has `b` in line when the plan is made.
         await busy.wait()
     monkeypatch.setattr(runner, "check_settings", check_while_another_runs)
-    assert "b" not in (await redo("b")).items, "it says nothing about the work of others"
+    with pytest.raises(SettingsError, match="b: in use by another command"):
+        await redo("b")
     assert ran == (["a", "b", "a", "b"] if in_line else ["a", "b", "b"])
 
 
@@ -123,11 +128,11 @@ async def cancelled_while_its_end_is_written(world):
 
     with pytest.MonkeyPatch.context() as patch, pytest.raises(asyncio.CancelledError):
         patch.setattr(ItemWriter, "end", end_and_stop)
-        await world.run(pipeline, ITEMS, only=["item"], redo=["pipeline"])
+        await resume(world.out, {"item": How(pipeline, world.settings)}, redo=["pipeline"])
     run.uncancel()
 
 
-ASKED = ("format", "version", "pipeline", "command", "settings")
+ASKED = ("format", "version", "pipeline", "command", "settings", "input")
 ITEMS = {"item": {}, "other": {}}
 
 
@@ -141,17 +146,30 @@ ITEMS = {"item": {}, "other": {}}
     ],
 )
 async def test_after_any_interruption_the_files_of_an_item_say_what_its_events_do(world, break_off, ended):
-    command = Command("/somewhere", ("run", "guide.py:pipeline"))
-    [before] = (await world.run(pipeline, ITEMS, only=["item"], command=command)).values()
+    before = await world.run(pipeline, ITEMS, command=Command("/somewhere", "guide.py:pipeline"))
     await break_off(world)
-    outcomes = await world.run(pipeline, ITEMS, only=["other"])
+    seen = []
 
-    assert outcomes.get("item") == (before if ended else None)
+    def look(event):
+        if event.kind == "items_chosen":
+            record = open_record(world.out)
+            status = record.state().items["item"].status
+            seen.append((world.outcomes().get("item"), status, "output" in record.folders("item")))
+
+    await world.run(pipeline, None, on_event=look)
+    assert seen == [(before["item"], "done", True) if ended else (None, "waiting", False)]
+    assert world.outcomes() == before
+
+
+async def test_what_was_typed_for_an_item_stays_with_it(world):
+    typed = [Command("/somewhere", "guide.py:pipeline", None, (f"run.attempts={n}",)) for n in range(3)]
+    await world.run(pipeline, ITEMS, command=typed[0])
+    hows = {id: How(pipeline, world.settings, typed[n]) for n, id in enumerate(ITEMS, start=1)}
+    await resume(world.out, hows, "item", redo=["pipeline"])
+
     record = open_record(world.out)
-    assert record.state().items["item"].status == ("done" if ended else "waiting")
-    assert ("output" in record.folders("item")) == ended
-    if break_off is not cancelled_while_its_end_is_written:
-        assert record.command("item") == command, "that the other item ran changes nothing about this one"
+    assert [record.command(id) for id in ITEMS] == [typed[1], typed[0]]
+    assert json.loads((world.out / "items/other/item.json").read_text())["input"] == {"folder": f"{world.items}/other"}
 
 
 def test_whoever_follows_several_items_gets_each_event_once_and_those_of_an_item_in_their_order(tmp_path):
@@ -160,6 +178,7 @@ def test_whoever_follows_several_items_gets_each_event_once_and_those_of_an_item
     def write(id: str, *events: tuple[str, float], rest: str = "") -> None:
         path = tmp_path / "items" / id / "events.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
+        path.with_name("item.json").write_text(json.dumps({"format": FORMAT}))
         with path.open("a") as file:
             file.writelines(json.dumps({"kind": kind, "at": at, "item": id}) + "\n" for kind, at in events)
             file.write(rest)
@@ -203,6 +222,7 @@ def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
     path = tmp_path / "items/a/events.jsonl"
     path.parent.mkdir(parents=True)
     path.write_text("")
+    path.with_name("item.json").write_text(json.dumps({"format": FORMAT}))
     read = _Place.read
 
     def read_late(*arguments, **named):
@@ -211,3 +231,38 @@ def test_an_item_that_starts_during_a_look_has_not_died(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_Place, "read", read_late)
     assert Record(tmp_path).events() == []
+
+
+async def test_an_item_that_another_command_finished_while_its_run_starts_is_not_run_again(world, monkeypatch):
+    ran = []
+
+    @step
+    async def pipeline(ws):
+        ran.append(await ws.read("id"))
+
+    @contextmanager
+    def and_another_command(out):
+        with new_items(out) as new:
+            yield new
+        with ThreadPoolExecutor() as threads:
+            hows = {"b": How(pipeline, world.settings)}
+            threads.submit(asyncio.run, resume(out, hows, "b")).result()
+
+    monkeypatch.setattr(runner, "new_items", and_another_command)
+    await world.run(pipeline, {id: {"id": id} for id in ("a", "b")})
+    assert (ran, world.state.items.keys()) == (["b", "a"], {"a"})
+
+
+async def test_a_redo_that_is_killed_while_it_deletes_the_old_output_keeps_what_was_asked_for(world, monkeypatch):
+    @step
+    async def pipeline(ws): ...
+
+    def killed(*_, **__):
+        raise asyncio.CancelledError
+
+    await world.run(pipeline, {"a": {}}, command=Command("/somewhere", "guide.py:pipeline"))
+    how = How(pipeline, world.settings, Command("/somewhere", "guide.py:pipeline", changes=("pipeline.amount=1",)))
+    with monkeypatch.context() as patch, pytest.raises(asyncio.CancelledError):
+        patch.setattr("minicomb.engine.record.shutil.rmtree", killed)
+        await resume(world.out, {"a": how}, redo=["pipeline"])
+    assert "pipeline.amount=1" in (world.out / "items/a/item.json").read_text()

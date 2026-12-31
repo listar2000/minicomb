@@ -11,8 +11,8 @@ from minicomb.engine.kept import Kept, Machine
 type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
-    "item_queued",  # by: str, an ID of the command that is going to run it, pipeline: str, and only, again and redo:
-    # list[str], as given
+    "item_queued",  # by: str, an ID of the command that is going to run it, or empty when the item was made,
+    # pipeline: str, rejected: bool, and redo: list[str], as given
     "item_started",  # it comes again when the item starts again after `machine_lost`
     "machine_runs",  # id: str, of a sandbox, use: str and options, of its provider
     "machine_stopped",  # id: str
@@ -47,8 +47,7 @@ type EventKind = Literal[
     "retry_ended",
     "usage",  # agent and model: str, whose reply or trials it was, input_tokens, output_tokens, cache_read_tokens and
     # cache_write_tokens: int, cost_usd: float | None, estimated: bool, whether the cost comes from public prices
-    "item_ended",  # status: Status, reason: str | None, problems: list[str], value, as `readable` gives it, and input:
-    # str | None, a hash of the folder that it started from
+    "item_ended",  # status: Status, reason: str | None, problems: list[str], and value, as `readable` gives it
     "item_stopping",  # it is cancelled from here on, so what follows says how its steps end and not where it was
     "item_stopped",  # how: "stopped", or "died" if its process did; then it is as old as what happened last. It ends a
     # start that has no `item_ended`
@@ -92,14 +91,10 @@ class Plan:
 
     items: list[str] = field(default_factory=list)
     """The IDs of those that it runs."""
-    changed: list[str] = field(default_factory=list)
-    """Those that ended before and stay as they are, although their folder has changed since then."""
     replaced: list[str] = field(default_factory=list)
     """Those of `items` that were done, so their output is gone until they are done again."""
     in_use: list[str] = field(default_factory=list)
     """Those that it would run if another command did not have them, or had not taken them since then."""
-    only: list[str] | None = None
-    """What `--only` named, or None if nobody has planned anything."""
 
 
 @dataclass(frozen=True)
@@ -204,11 +199,8 @@ class ItemState(Spent):
     died: bool = False
     """Whether it was cut off because its process died."""
     pipeline: str = ""
-    queued_at: float = 0
     queued_by: str = ""
     """The command that is going to run it, or did so last."""
-    only: tuple[str, ...] = ()
-    """The items that `--only` named in that command, or none."""
     models: dict[str, list[str]] = field(default_factory=dict)
     """The agents, LLMs and solvers that worked with each model, over all runs."""
     without_price: list[str] = field(default_factory=list)
@@ -342,9 +334,7 @@ class ItemState(Spent):
             unsaved=self.unsaved,
             kept=self.kept,
             pipeline=self.pipeline,
-            queued_at=self.queued_at,
             queued_by=self.queued_by,
-            only=self.only,
             models=self.models,
             without_price=self.without_price,
         )
@@ -389,10 +379,11 @@ def covered(times: Iterable[tuple[float, float]]) -> float:
 
 @dataclass
 class RunState:
-    """The items of a run. All else that it says of the run is added up from them."""
+    """The items of a run, or those that a command was asked for. All else that it says of the run is added up from
+    them."""
 
     items: dict[str, ItemState] = field(default_factory=dict)
-    plan: Plan = field(default_factory=Plan)
+    plan: Plan | None = None
     """That of the command to which this state belongs. Like `no_more`, it is not in the record."""
     no_more: str | None = None
     """Why the last items failed, if no more items started after that."""
@@ -404,7 +395,7 @@ class RunState:
                 self.plan = Plan(**event.data)
                 for id in self.plan.in_use:
                     self.items.pop(id, None)
-            case "item_left":
+            case "item_left" if self.plan:
                 self.items.pop(event.data["id"], None)
                 self.plan = replace(self.plan, in_use=[*self.plan.in_use, event.data["id"]])
             case "no_more_items":
@@ -413,10 +404,9 @@ class RunState:
                 item = self.items.setdefault(event.item, ItemState(event.item))
                 if event.kind == "item_queued":
                     given = event.data
-                    item.kept.restart(item.status == "rejected" and "rejected" in given["again"], given["redo"])
+                    item.kept.restart(item.status == "rejected" and given["rejected"], given["redo"])
                     item = self.items[item.id] = item._waiting(event.at)
-                    item.pipeline, item.only = given["pipeline"], tuple(given["only"])
-                    item.queued_at, item.queued_by = event.at, given["by"]
+                    item.pipeline, item.queued_by = given["pipeline"], given["by"]
                 elif event.kind == "item_stopped" and item.status == "running":
                     waiting = self.items[item.id] = item._waiting(event.at)
                     waiting.cut_off, waiting.died = item._stopping or item.place, event.data["how"] == "died"
@@ -424,19 +414,8 @@ class RunState:
                     item._apply(event)
 
     @property
-    def last(self) -> ItemState | None:
-        """The item that a command queued last."""
-        return max(self.items.values(), key=lambda item: item.queued_at, default=None)
-
-    @property
     def pipeline(self) -> str:
-        return self.last.pipeline if self.last else ""
-
-    @property
-    def only(self) -> tuple[str, ...]:
-        """The items that `--only` named in the last command, or none. If there are any, the exit code counts just
-        these."""
-        return tuple(self.plan.only) if self.plan.only is not None else self.last.only if self.last else ()
+        return next((item.pipeline for item in self.items.values() if item.pipeline), "")
 
     @property
     def started_at(self) -> float | None:

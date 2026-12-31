@@ -11,7 +11,7 @@ The ten words that everyone needs come first: a [run](#run) takes each [input](#
 
 ## Input
 
-What an [item](#item) starts from: a folder.
+What an [item](#item) starts from: a folder. The [record](#record) keeps a copy of it, and only that is used once the [run](#run) has started.
 
 **Proposed:** one JSON object, with files beside it if it needs some. The same content is the same input, whatever its folder is called.
 
@@ -23,7 +23,7 @@ One [input](#input) on its way through a [pipeline](#pipeline), with a [workspac
 
 ## Run
 
-What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). With the same [record](#record), the command resumes the run. All that a run has of its own, such as its cost, is added up from its items.
+What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). `minicomb resume` goes on with it, or with one of its items ([resuming](record.md#resuming)). Each `minicomb run` is a new run, with a new [record](#record). All that a run has of its own, such as its cost, is added up from its items.
 
 **Proposed:** only a list of the items that one command started.
 

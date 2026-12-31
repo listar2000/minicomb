@@ -34,7 +34,7 @@ from minicomb.cli.text import (
     tokens,
     typed,
 )
-from minicomb.engine.events import ItemState, RunState, Status, total
+from minicomb.engine.events import ItemState, Plan, RunState, Status, total
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
@@ -423,41 +423,31 @@ def to_follow(state: RunState, watch: str, now: float, *, graph: bool = False) -
 
 
 def goes_on(state: RunState) -> list[Text]:
-    """What a run that has just started does in a record that had one before: how many items it runs, which lose
-    their output until they are done again, which stay as they are, and which another run has."""
-    count = len(state.plan.items)
-    kept = [state.items[id].status for id in asked_for(state) if id not in state.plan.items]
+    """What `resume` does: how many items go on, which lose their output until they are done again, which stay as they
+    are, and which another command has."""
+    plan = state.plan or Plan()
+    count = len(plan.items)
+    kept = [item.status for id, item in state.items.items() if id not in plan.items]
     counts = [f"{kept.count(status)} {status}" for status in MARKS if status in kept]
     says = f"This run goes on with {many(count, 'item')}." if count else "There is nothing left to run."
     if counts:
-        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}"
-        until = ", also after a change of the pipeline, until you name a step to make again, with --redo STEP."
-        says += until if not count and "done" in kept else "."
+        says += f" {' and '.join(counts)} {'stays as it is' if len(kept) == 1 else 'stay as they are'}."
     lines = [Text(says)]
-    if replaced := state.plan.replaced:
+    if replaced := plan.replaced:
         lines.append(Text(f"Done before, and without output until done again: {_some(replaced)}."))
         steps = sorted(set().union(*(state.items[id].kept.not_saved() for id in replaced)))
         lines.append(Text(f"Made again, and then what depends on it or was changed since: {_some(steps)}."))
-    if changed := state.plan.changed:
-        which = "The folder of {} has" if len(changed) == 1 else "The folders of {} have"
-        lines.append(Text(f"{which.format(_some(changed))} changed since then."))
     return [*lines, *left_alone(state)]
 
 
 def left_alone(state: RunState) -> list[Text]:
-    """What a run says of items that it would have run if another one had not taken them."""
-    ids = state.plan.in_use
-    return [Text(f"Another run has these, so this one leaves them alone: {_some(ids)}.")] if ids else []
+    """What a command says of items that it would have run if another one had not taken them."""
+    ids = state.plan.in_use if state.plan else []
+    return [Text(f"Another command has these, so this one leaves them alone: {_some(ids)}.")] if ids else []
 
 
 def _some(ids: Sequence[str]) -> str:
     return ", ".join(map(clean, ids[:20])) + (f" and {len(ids) - 20} more" if ids[20:] else "")
-
-
-def asked_for(state: RunState) -> Sequence[str]:
-    """The items that the last command was for. Others in the record may wait, but nobody asked for them."""
-    only = state.only
-    return [id for id in state.items if not only or id in only]
 
 
 def no_more(state: RunState) -> str:

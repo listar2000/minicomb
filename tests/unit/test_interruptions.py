@@ -20,8 +20,8 @@ from minicomb import LLM, Agent, Reject, Rubric, check, step, verify
 from minicomb.engine.call import current_call
 from minicomb.engine.context import save_reply, saved_call
 from minicomb.engine.kept import Kept
-from minicomb.engine.record import Record, open_record
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.record import Record, is_record, open_record
+from minicomb.engine.runner import How, resume, run_pipeline
 from minicomb.engine.store import Store, copy_file
 from minicomb.harbor import solve
 from tests.support import this_machine
@@ -87,7 +87,7 @@ def die():
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-def killed(world, moment):
+def killed(world, moment, files):
     """Run the pipeline in a process that dies when it writes to the record for the `moment`-th time. Return whether it
     got that far."""
     writes = itertools.count(1)
@@ -99,23 +99,26 @@ def killed(world, moment):
 
     def run():
         sys.addaudithook(watch)
-        asyncio.run(world.run_one(pipeline_in(world)))
+        asyncio.run(world.run_one(pipeline_in(world), files))
 
     return in_a_process(run) == -signal.SIGKILL
 
 
 @pytest.mark.timeout(200)
 def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
+    given = {"given.md": KEY}
     for moment in itertools.count(1):
         world = World(world.folder.parent / f"killed at {moment}")
         world.folder.mkdir()
-        if not killed(world, moment):
+        if not killed(world, moment, given):
             break
         assert not [path for path in world.out.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()]
 
-        item = asyncio.run(world.run_one(pipeline_in(world)))
+        if not is_record(world.out):  # Nobody deletes what a killed start left, because it could be someone's own.
+            world.out = world.folder / "another record"
+        item = asyncio.run(world.run_one(pipeline_in(world), given))
 
-        assert item.files == {"page.md": "The key is [secret]."}
+        assert item.files == {"page.md": "The key is [secret].", "given.md": "[secret]"}
         assert len({*item.value}) == 2 and all(draft.endswith(", twice") for draft in item.value), (moment, item)
         calls = [call.name for call in open_record(world.out).item("item").kept.calls.values()]
         assert calls == ["writer.work", "writer.work", "publish"]
@@ -286,7 +289,11 @@ def go_on(world, how, after_s, saves):
         if not saves:
             world.may_save.clear()
         pipeline = paid_pipeline_in(world)
-        running = asyncio.ensure_future(run_pipeline(pipeline, world.items, world.out, world.settings))
+        start = run_pipeline(pipeline, world.items, world.out, world.settings)
+        if is_record(world.out):
+            start.close()
+            start = resume(world.out, {"item": How(pipeline, world.settings)})
+        running = asyncio.ensure_future(start)
         if how != "kill":
             await asyncio.wait([running], timeout=after_s)
             if not running.done() and how == "lose":

@@ -28,9 +28,9 @@ from minicomb.engine.layers import Layers
 from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step
-from minicomb.engine.trees import File, committed, digest_of, kinds_of, new_id
-from minicomb.errors import MinicombError, Reject, told_by
-from minicomb.folders import content_of, copy_folder, files_and_links, new_folder, scratch
+from minicomb.engine.trees import committed, kinds_of, new_id
+from minicomb.errors import Reject, told_by
+from minicomb.folders import copy_folder, new_folder, scratch
 from minicomb.protocols import SandboxProvider
 from minicomb.settings import DEFAULT, load_plugin
 from minicomb.waiting import in_thread, to_the_end
@@ -48,17 +48,6 @@ def history_for(provider: SandboxProvider) -> Callable[..., History]:
     return partial(History, Layers if provider.mounts else Copies)
 
 
-def hash_of(folder: Path) -> str:
-    """A hash of everything that counts in the folder that an item starts from. Raise `MinicombError` when it cannot be
-    read."""
-    if not folder.is_dir():
-        raise MinicombError(f"{folder} is gone, and the item starts from what is in it")
-    try:
-        return digest_of(File(name, *content_of(folder / name)) for name in files_and_links(folder))
-    except OSError as error:
-        raise MinicombError(f"{folder}, which the item starts from, cannot be read: {error.strerror}") from error
-
-
 async def stop_left_machines(run: Run, item: ItemWriter) -> None:
     """Stop the sandboxes that an earlier run left when it was killed. One that cannot be stopped stays in the record,
     so that the page of the run can name it."""
@@ -74,13 +63,13 @@ async def stop_left_machines(run: Run, item: ItemWriter) -> None:
     await asyncio.gather(*(stop(id, machine) for id, machine in item.kept.machines.items()))
 
 
-async def run_item(run: Run, id: str, pipeline: Step, source: Path | None) -> None:
-    """Run the pipeline on a copy of the folder `source`, or on an empty one, and write down how the item ended. When
-    its machine is lost, it starts again and reuses what it had finished."""
+async def run_item(run: Run, id: str, pipeline: Step) -> None:
+    """Run the pipeline on the input of an item, and write down how the item ended. When its machine is lost, it starts
+    again and reuses what it had finished."""
     folder = new_folder()
     scratch.set(folder)
     try:
-        await _Item(run, run.record.item(id), pipeline, source).run()
+        await _Item(run, run.record.item(id), pipeline).run()
     finally:
         await in_thread(shutil.rmtree, folder, ignore_errors=True)
 
@@ -102,12 +91,10 @@ class _MachineLostError(Exception):
 
 
 class _Item:
-    def __init__(self, run: Run, item: ItemWriter, pipeline: Step, source: Path | None) -> None:
+    def __init__(self, run: Run, item: ItemWriter, pipeline: Step) -> None:
         self._run = run
         self._item = item
         self._pipeline = pipeline
-        self._source = source
-        self._input: str | None = None
         self._found: list[int] = []
         """How many finished calls and replies each start found."""
         self._why_lost = ""
@@ -233,8 +220,6 @@ class _Item:
     async def _call_pipeline(self, life: Life, history: History) -> _End:
         call = Call(self._run, life)
         try:
-            if self._source:
-                self._input = await in_thread(hash_of, self._source)
             kept = self._item.kept
             needed, before = sorted(kept.commits()), worth(kept.calls.values())
             there = await history.has(needed) if needed else []
@@ -243,7 +228,7 @@ class _Item:
                 self._run.publish("calls_gone", self._item.id, commits=gone, count=count)
             self._found[-1] = worth(kept.calls.values())
             await in_thread(self._item.start)
-            first = await history.begin(self._source, new_id())
+            first = await history.begin(self._item.input, new_id(), may_differ=False)
             files = {file.name: file for file in await history.files(first)}
             begun = committed(first, kinds_of({*files}, {}, files))
             self._run.publish("committed", self._item.id, **asdict(begun))
@@ -285,7 +270,6 @@ class _Item:
             "reason": end.reason,
             "problems": end.problems,
             "value": end.value,
-            "input": self._input,
         }
         at = time.time()
 

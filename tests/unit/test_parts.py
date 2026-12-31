@@ -218,13 +218,16 @@ async def test_a_reply_that_was_retried_or_ran_out_of_time_says_so(world):
 
 
 async def test_the_pages_say_where_the_last_files_are_and_the_sessions_of_each_attempt(world, capsys):
+    topics = ["rain", "fog"]
+
     @step
     async def pipeline(ws):
+        await ws.write("topic.md", topics.pop(0))
         await Agent("writer").work(ws, "Write page.md.", until=[is_long], attempts=2)
 
     world.agent("writer", lambda reply: reply.write("page.md", f"Rain {reply.number}."))
-    await world.run_one(pipeline, {"topic.md": "rain"})
-    await world.run_one(pipeline, {"topic.md": "fog"}, again=("rejected",))
+    await world.run_one(pipeline)
+    await world.run_one(pipeline, rejected=True)
 
     def named(what: str, *attempt: str) -> str:
         assert main(["show", str(world.out), "item", *attempt]) == 0

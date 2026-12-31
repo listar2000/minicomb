@@ -412,7 +412,7 @@ async def test_a_rejected_loop_that_is_made_again_asks_again(world):
 
     world.agent("writer", lambda reply: "Done.")
     assert (await world.run_one(pipeline)).status == "rejected"
-    item = await world.run_one(pipeline, again=["rejected"])
+    item = await world.run_one(pipeline, rejected=True)
 
     assert item.status == "done", item.reason
     assert sessions(world, "writer") == [1, 2]

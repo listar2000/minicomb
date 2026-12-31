@@ -13,7 +13,8 @@ from typing import Any
 
 from minicomb.folders import pieces_of
 
-_SECRET = "[secret]"
+SECRET = "[secret]"
+"""What stands in the place of a key."""
 _SHORTEST = 8
 """A shorter key is a placeholder, such as the `none` that a local service wants. Replacing it would damage files."""
 
@@ -54,7 +55,7 @@ class Secrets:
         """`value` with the keys in all its texts replaced. It is made of JSON values, tuples and mappings."""
         if isinstance(value, str):
             for key in self.forms:
-                value = value.replace(key, _SECRET)
+                value = value.replace(key, SECRET)
             return value
         if isinstance(value, Mapping):
             return {self.clean(name): self.clean(each) for name, each in value.items()}
@@ -65,7 +66,7 @@ class Secrets:
     def clean_content(self, content: bytes) -> bytes:
         """The content of a file, with the keys in it replaced."""
         for key in self.forms:
-            content = content.replace(key.encode(), _SECRET.encode())
+            content = content.replace(key.encode(), SECRET.encode())
         return content
 
     def clean_start(self, text: str) -> tuple[str, str]:

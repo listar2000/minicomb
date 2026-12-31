@@ -297,7 +297,7 @@ def in_columns(*rows: Sequence[str | Text] | Text, width: int, right: Collection
 def typed(text: str) -> Text:
     """Colour what is typed as it stands. The rest stands for something else."""
     colored = Text(text)
-    colored.highlight_regex(r"\bminicomb [a-z]+|--[a-z-]+( rejected)?", "bold cyan")
+    colored.highlight_regex(r"\bminicomb [a-z]+|--[a-z-]+", "bold cyan")
     return colored
 
 
@@ -331,10 +331,6 @@ def path_here(path: Path) -> str:
     """A path as one would type it here."""
     path = path.absolute()
     return shlex.quote(str(path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path))
-
-
-def only_option(id: str) -> Sequence[str]:
-    return [f"--only={id}"] if id.startswith("-") else ["--only", id]
 
 
 def as_argument(id: str) -> str:

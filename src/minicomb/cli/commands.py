@@ -9,10 +9,12 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import click
@@ -23,29 +25,26 @@ from minicomb.cli.display import display
 from minicomb.cli.doubts import doubts, doubts_about_models, doubts_about_saves
 from minicomb.cli.output import (
     Phase,
-    asked_for,
     describe_item,
     describe_part,
     describe_plan,
-    describe_resumed,
     describe_run,
-    last_command,
     numbered,
     print_all,
     print_bug,
     print_error,
     print_json,
     print_note,
-    to_resume,
     width_here,
 )
 from minicomb.cli.providers import add_provider, describe_providers, load_keys
 from minicomb.cli.text import as_argument, path_here, typed
-from minicomb.engine.events import Event, RunState, fold
+from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.fetch import fetch
 from minicomb.engine.parts import Parts
-from minicomb.engine.record import Command, Record, is_record, open_record
-from minicomb.engine.runner import check_run, items_to_run, load_pipeline, run_pipeline
+from minicomb.engine.record import Command, Record, check_unused, is_record, open_record
+from minicomb.engine.runner import How, check_run, items_to_resume, load_pipeline, resume, run_pipeline
+from minicomb.engine.secrets import SECRET
 from minicomb.engine.stages import Stages
 from minicomb.errors import MinicombError, SettingsError, told_by
 from minicomb.settings import SOURCE, load_settings
@@ -85,6 +84,9 @@ def main(arguments: Sequence[str]) -> int:
     except MinicombError as error:
         print_error(told_by(error))
         return 2
+    except _BugError as bug:
+        print_bug(bug.error)
+        return 2
     except BrokenPipeError:  # As of `| head`. Python would fail when it writes the rest at the end.
         nowhere = os.open(os.devnull, os.O_WRONLY)
         for stream in (sys.stdout, sys.stderr):  # With `2>&1`, both go to the same pipe.
@@ -100,16 +102,16 @@ def main(arguments: Sequence[str]) -> int:
 # The commands
 
 
+_AT_ONCE = click.option("--at-once", metavar="N", type=click.IntRange(1), help="Run this many items at the same time.")
+
+
 @_cli.command("run", options_metavar="--out RECORD [OPTIONS]", epilog=_MORE)
 @click.argument("name", metavar="PIPELINE")
 @click.argument("folder", metavar="[ITEMS]", required=False)
-@click.option("--out", metavar="RECORD", type=Path, help="The folder that keeps everything the run does.")
+@click.option("--out", metavar="RECORD", type=Path, help="A new folder that keeps everything the run does.")
 @click.option("--settings", "file", metavar="FILE", help="Read these settings instead of minicomb.toml.")
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
-@click.option("--at-once", metavar="N", type=click.IntRange(1), help="Run this many items at the same time.")
-@click.option("--only", metavar="ID", multiple=True, help="Run only this item. *")
-@click.option("--again", metavar="rejected", help="Also run rejected items. Failed ones always run again.")
-@click.option("--redo", metavar="STEP", multiple=True, help="Make this step again, in every item that called it. *")
+@_AT_ONCE
 @click.option("--dry", is_flag=True, help="Check and print the settings and items, start nothing.")
 def _run(
     name: str,
@@ -118,15 +120,12 @@ def _run(
     file: str | None,
     changes: Sequence[str],
     at_once: int | None,
-    only: Sequence[str],
-    again: str | None,
-    redo: Sequence[str],
     dry: bool,
 ) -> int:
-    """Run a pipeline, or resume a run.
+    """Run a pipeline.
 
-    PIPELINE is a step, as file.py:name or package.module:name. ITEMS is a folder with a folder for each item. Without
-    it, the pipeline runs once, on an empty workspace. Running the same command again resumes the run.
+    PIPELINE is a step, as file.py:name or package.module:name. ITEMS is a folder with a folder for each item, and the
+    record keeps a copy of each. Without it, the pipeline runs once, on an empty workspace.
 
     \b
     For example:
@@ -134,66 +133,154 @@ def _run(
       minicomb run trips.py:day_plan items/ --out runs/june
 
     The exit code is 0 if every item is done, 1 if one is not or you stop the run, and 2 for a mistake in the command
-    or the settings. With --only, just the items it names count. An option with a * can be repeated.
+    or the settings. An option with a * can be repeated.
     """
-    if again not in (None, "rejected"):
-        raise SettingsError(f"--again {again}: it takes only `rejected`. For items that are done, use --redo STEP.")
     if not out and not dry:
         raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
-    beside = Path(file or "minicomb.toml")
-    overrides = dict(map(_override, changes)) | ({"run.at_once": str(at_once)} if at_once else {})
-    settings = load_settings(beside if file or beside.exists() else None, overrides)
-    load_keys(beside.parent)
     items = Path(folder) if folder else None
-    only = [*map(_id, only)]
+    settings = file or ("minicomb.toml" if Path("minicomb.toml").exists() else None)
+    command = _changed(Command(os.getcwd(), name, settings), changes)
+    how = _load(command, at_once)
+    if dry:
+        ids = _until_stopped(check_run(how.pipeline, items, how.settings, out))
+        doubtful = _doubts(how)
+        print_all(*describe_plan(how.pipeline.name, ids, how.settings), Text())
+        for doubt in doubtful:
+            print_note(doubt)
+        print_all("Nothing was started." if doubtful else "Ready to run. Nothing was started.")
+        print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
+        return 0
+    assert out
+    check_unused(out)  # Before the notes, which ask services.
+    for doubt in _doubts(how):
+        print_note(doubt)
+    run = functools.partial(run_pipeline, how.pipeline, items, out, how.settings, command=how.command)
+    return _work(run, Record(out.absolute()))  # A step may change the current folder.
+
+
+@_cli.command("resume", epilog=_MORE)
+@_RECORD
+@_ITEM
+@click.option("--rejected", is_flag=True, help="Also go on with rejected items.")
+@click.option("--redo", metavar="STEP", multiple=True, help="Make this step again, in every item that called it. *")
+@click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting from now on. *")
+@_AT_ONCE
+def _resume(
+    record: Path, item: str | None, rejected: bool, redo: Sequence[str], changes: Sequence[str], at_once: int | None
+) -> int:
+    """Go on with a run or an item.
+
+    It goes on with each item that was stopped or failed, and makes no finished call again. The pipeline and the
+    settings are read again from where the run was started, so you can repair them before.
+
+    \b
+    For example:
+      minicomb resume runs/june
+      minicomb resume runs/june heron
+      minicomb resume runs/june --rejected
+      minicomb resume runs/june heron --redo draft
+
+    The exit code is 0 if every item that it goes on with is done, 1 if one is not or you stop it, and 2 for a mistake.
+    An option with a * can be repeated.
+    """
+    opened, item = _open("resume", record, item), item and _id(item)
+    events = opened.events(item)
+    state = fold(events)
+    commands = {id: command for id in state.items if (command := opened.command(id))}
+    if commands.keys() != state.items.keys():
+        raise SettingsError(f"{record} was not started from the command line, so nothing says how to go on with it")
+    # A project can be moved with its records.
+    gone = {each.folder for each in commands.values() if not Path(each.folder).is_dir()}
+    commands = {id: replace(each, folder=os.getcwd()) if each.folder in gone else each for id, each in commands.items()}
+    if len(folders := sorted({each.folder for each in commands.values()})) > 1:  # Python imports a module only once.
+        raise SettingsError(
+            f"the items of {record} belong to different folders, and a command can use the pipeline and the settings "
+            f"of only one: {', '.join(folders)}. Go on from the folder where the project is now, or with one item at a "
+            "time"
+        )
+    for folder in sorted(gone):
+        print_note(f"{folder} is gone, so the pipeline and the settings are read from {folders[0]}")
+    for folder in {_settings_of(command).parent for command in commands.values()}:
+        load_keys(folder)  # Also for a sandbox that an item left which does not go on.
+
+    hows: dict[str, How] = {}
+    for command, ids in _alike(commands, items_to_resume(record, item, rejected=rejected, redo=redo)):
+        how = _load(_changed(command, changes), at_once)
+        hows |= dict.fromkeys(ids, how)
+        for doubt in _doubts(how, {id: state.items[id] for id in ids}):
+            print_note(doubt)
+    run = functools.partial(resume, record, hows, item, rejected=rejected, redo=redo)
+    return _work(run, Record(record.absolute()), item, events)
+
+
+def _alike(commands: Mapping[str, Command], ids: Iterable[str]) -> Iterable[tuple[Command, list[str]]]:
+    """Each different command of these items, and which of them have it."""
+    alike: dict[Command, list[str]] = {}
+    for id in ids:
+        alike.setdefault(commands[id], []).append(id)
+    return alike.items()
+
+
+def _changed(command: Command, changes: Sequence[str]) -> Command:
+    """`command` with more changes. Each takes the place of an earlier one for the same key, and an image takes that of
+    a build."""
+    new = dict(map(_override, changes))
+    gone = {*new}
+    for key in new:
+        table, _, last = key.rpartition(".")
+        if table.startswith("sandbox.") and table.count(".") == 1 and last in ("image", "build"):
+            gone.add(f"{table}.{'build' if last == 'image' else 'image'}")
+    kept = [change for change in command.changes if _override(change)[0] not in gone]
+    if lost := next((change for change in kept if SECRET in change), None):
+        key = _override(lost)[0]
+        raise SettingsError(f"the record has no keys, so it does not know what {key} was; add --set {key}=VALUE")
+    return replace(command, changes=(*kept, *(f"{key}={value}" for key, value in new.items())))
+
+
+class _BugError(Exception):
+    """The pipeline's own code broke while it was imported."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+
+def _load(command: Command, at_once: int | None) -> How:
+    """The pipeline and the settings that `command` names."""
+    file, folder = _settings_of(command), Path(command.folder)
+    overrides = dict(map(_override, command.changes)) | ({"run.at_once": str(at_once)} if at_once else {})
+    settings = load_settings(file if command.settings or file.exists() else None, overrides, folder)
+    load_keys(file.parent)
     try:
-        pipeline = load_pipeline(name)
+        pipeline = load_pipeline(command.pipeline, _seen_from_here(folder))
     except SettingsError:
         raise
     except Exception as error:
-        print_bug(error)
-        return 2
-    doubtful = doubts(pipeline, settings, beside, overrides)
+        raise _BugError(error) from error
+    return How(pipeline, settings, command)
 
-    chosen = {"only": only, "again": ("failed", "rejected") if again else ("failed",), "redo": redo}
-    # What someone would type to go on with this run, without the record and without what holds for this run only.
-    repeated = ["run", name, *([folder] if folder else []), *(["--settings", file] if file else [])]
-    repeated += ["--at-once", str(at_once)] if at_once else []
-    repeated += [part for change in changes for part in ("--set", change)]
-    command = Command(os.getcwd(), tuple(repeated))
-    events = Record(out).events() if out else []
-    if out and not items:
-        before = fold(events)
-        if before.pipeline == pipeline.name and before.items.keys() - {"item"}:  # A run without ITEMS has only that.
-            begun = last_command(Record(out), before)
-            with_items = begun is not None and not [*begun.arguments, "--"][2].startswith("--")
-            go_on = f" To go on with that run:\n\n  {to_resume(Record(out), before)}" if with_items else ""
-            raise SettingsError(f"ITEMS is missing, and {out} has the items of a folder.{go_on}")
-    if dry:
-        plan = _until_stopped(check_run(pipeline, items, settings, out, **chosen))
-        if plan.items:
-            doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, plan.items)
-        print_all(*describe_plan(pipeline.name, plan.items, settings))
-        if out and events:
-            queued = {"by": "", "pipeline": pipeline.name, **chosen}
-            planned = [Event("item_queued", time.time(), id, data=queued) for id in plan.items]
-            state = fold([*events, *planned, Event("items_chosen", time.time(), data=vars(plan))])
-            print_all(Text(), *describe_resumed(Record(out), state, command))
-        if doubtful or plan.items:
-            print_all(Text())
-        for doubt in doubtful:
-            print_note(doubt)
-        if plan.items:
-            print_all("Nothing was started." if doubtful else "Ready to run. Nothing was started.")
-            print_all(typed(f"To start it, {'leave out --dry' if out else 'put --out RECORD in place of --dry'}."))
-        return 0
-    assert out
-    if to_run := items_to_run(pipeline, items, out, **chosen):
-        doubtful += asyncio.run(doubts_about_models(settings)) + doubts_about_saves(settings, out, to_run)
-    for doubt in doubtful:
-        print_note(doubt)
-    record = Record(out.absolute())  # A step may change the current folder.
-    run = functools.partial(run_pipeline, pipeline, items, out, settings, command=command, **chosen)
+
+def _settings_of(command: Command) -> Path:
+    """The settings file that a command reads, if it is there."""
+    return _seen_from_here(Path(command.folder)) / (command.settings or "minicomb.toml")
+
+
+def _seen_from_here(folder: Path) -> Path:
+    """So that a mistake is told with the path that someone typed here."""
+    return Path() if folder == Path.cwd() else folder
+
+
+def _doubts(how: How, items: Mapping[str, ItemState] = MappingProxyType({})) -> list[str]:
+    """What is probably a mistake. `items` are those that go on."""
+    assert how.command
+    overrides = [_override(change)[0] for change in how.command.changes]
+    found = doubts(how.pipeline, how.settings, _settings_of(how.command), overrides)
+    return found + asyncio.run(doubts_about_models(how.settings)) + doubts_about_saves(how.settings, items)
+
+
+def _work(
+    run: Callable[..., Awaitable[RunState]], record: Record, item: str | None = None, earlier: Sequence[Event] = ()
+) -> int:
+    """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that."""
     stopping = threading.Event()
 
     def note() -> str:
@@ -202,12 +289,16 @@ def _run(
         return "Ctrl-C stops the run. The record keeps what is finished."
 
     try:
-        with display(events, note=note, watch=_watching(record)) as show:
+        with display(earlier, item=item, note=note, watch=_watching(record)) as show:
             state = _follow(run, show, stopping)
     except _Stopped:
-        return _finish(record)
+        _finish(record, item)
+        return 1
     # Not from the record, where other commands may have run some of its items again.
-    print_all(*describe_run(record, "ended", state))
+    if item:
+        print_all(*describe_item(record, "ended", state, Parts(item, record.events(item))))
+    else:
+        print_all(*describe_run(record, "ended", state))
     return _exit_code(state)
 
 
@@ -467,7 +558,7 @@ def _fetch(record: Path, item: str, version: str, to: Path) -> int:
     """
     opened, id = _open("fetch", record, item), _id(item)
     if begun := opened.command(id):  # The key of the sandbox provider is where the run found it.
-        load_keys((Path(begun.folder) / _settings_file(begun)).parent)
+        load_keys(_settings_of(begun).parent)
     load_keys(Path())
 
     left = _until_stopped(fetch(opened, id, version, to))
@@ -475,12 +566,6 @@ def _fetch(record: Path, item: str, version: str, to: Path) -> int:
     for sandbox in left:
         print_note(f"the sandbox {sandbox} could not be stopped; it stops by itself within an hour")
     return 0
-
-
-def _settings_file(command: Command) -> str:
-    """The settings of a run, as its command names them."""
-    named = [*command.arguments]
-    return named[named.index("--settings") + 1] if "--settings" in named else "minicomb.toml"
 
 
 @_cli.group("providers", invoke_without_command=True, epilog=_MORE)
@@ -537,8 +622,9 @@ def _finish(record: Record, item: str | None = None, *, graph: bool = False) -> 
 
 
 def _exit_code(state: RunState) -> int:
-    ids = asked_for(state)
-    return 0 if ids and all(state.items[id].status == "done" for id in ids) else 1
+    """A command counts the items that it took, without those that another one has."""
+    ids = state.items.keys() & state.plan.items if state.plan else state.items
+    return 0 if all(state.items[id].status == "done" for id in ids) else 1
 
 
 def entry() -> None:

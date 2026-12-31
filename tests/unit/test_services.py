@@ -331,14 +331,13 @@ def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tm
         '[provider.here]\nurl = "http://127.0.0.1:9/v1"\nkey_env = "MODEL_KEY"\n'
     )
 
-    def run(**variables: str) -> int:
-        entry = "from minicomb.cli import entry; entry()"
-        command = [sys.executable, "-c", entry, "run", "lab.py:pipe", "--out", "june"]
+    def minicomb(*arguments: str, **variables: str) -> int:
+        command = [sys.executable, "-c", "from minicomb.cli import entry; entry()", *arguments]
         keys = {"LAB_KEY": "lab-0123456789", "MODEL_KEY": "model-0123456789"}
         return subprocess.run(command, cwd=tmp_path, env={**os.environ, **keys, **variables}).returncode
 
-    assert run(START="first") == 9
-    assert run(START="second", **{changed: "another-0123456789"}) == 0
+    assert minicomb("run", "lab.py:pipe", "--out", "june", START="first") == 9
+    assert minicomb("resume", "june", START="second", **{changed: "another-0123456789"}) == 0
 
     ended = json.loads((tmp_path / "june/items/item/item.json").read_text())
     assert ended["value"] == "second: [secret] [secret]"
@@ -518,7 +517,7 @@ async def test_a_call_with_what_a_service_made_for_another_item_is_refused_befor
     async def pipeline(ws):
         await writes(ws, "Newts.", found[0])
 
-    assert "made for another item" in (await world.run(pipeline, {"c": {}}))["c"].reason
+    assert "made for another item" in (await world.run(pipeline, None, redo=["pipeline"]))["b"].reason
     assert MADE == ["Otters.", "Herons."]
 
 
