@@ -49,6 +49,7 @@ Ours.
 
 ## Good to know
 
+- **By default, the pipeline calls Claude directly on Amazon Bedrock.** We have only tried Claude through a gateway.
 - **Nobody measures how hard the task is.** No solver takes part.
 - **The task includes the compiled program,** so its licence has to let you pass that on.
 - **A solver can run the real program but not read it,** because of the file's permissions. The tests run in a container of their own, which gets only the solver's folder.

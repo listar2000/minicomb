@@ -50,5 +50,6 @@ Ours.
 
 ## Good to know
 
+- **By default, the pipeline calls Claude directly on Amazon Bedrock.** We have only tried Claude through a gateway.
 - **A task is kept however it ended.** Use only those whose `status` is `accepted`. [The notes](NOTES.md#how-a-task-can-end) explain the others.
 - **Hard means hard for this solver.** A stronger one may pass every try.
