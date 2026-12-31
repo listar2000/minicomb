@@ -109,11 +109,11 @@ Minicomb looks only at the reason, so a mistake in your pipeline that fails ever
 Minicomb shows what each item, agent and attempt cost. It takes what the service says, and otherwise an estimate:
 
 1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies.
-2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price.
+2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price. If the provider asked more or less than that for other requests to this model since the run began or was resumed, the estimate goes up or down as much. Only requests that found nothing in the cache count for this, because companies differ most in what a cached token costs. So the estimate can still be a little off.
 
 For a solver, minicomb takes [what Harbor reports](../harbor.md#cost).
 
-A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. Someone else who offers the same model may ask more or less.
+A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. A company behind Vercel AI Gateway or OpenRouter may ask more or less: in our tries with models that are not Claude, from a sixth of the public price to one and a half times as much.
 
 A model without a public price is not counted, and the totals name it. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
 
