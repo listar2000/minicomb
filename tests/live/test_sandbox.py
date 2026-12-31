@@ -108,9 +108,17 @@ async def test_output_arrives_while_the_command_runs(sandbox):
     assert "".join(pieces) == result.stdout == "first\nsecond\n"
 
 
-async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider, sandbox):
+async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider):
     if not provider.saves:
         pytest.skip("it does not save")
+    sandbox = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=600, kept="/tmp"))
+    try:
+        await check_an_output_while_it_is_saved(provider, sandbox)
+    finally:
+        await sandbox.stop()
+
+
+async def check_an_output_while_it_is_saved(provider, sandbox):
     pieces: list[str] = []
     running = asyncio.create_task(
         sandbox.exec("for _ in {1..100}; do seq 1 30000; sleep 0.1; done", on_output=pieces.append)

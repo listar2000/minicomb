@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import json
 import re
 import shlex
 import sys
@@ -64,7 +65,7 @@ async def check_run(
         plan = Plan(list(folders))
     else:
         state, plan = _plan(pipeline, folders, out, only, again, redo)
-        _check_saves(state, plan.items, settings)
+        _check_saves(state, plan.items, plugins)
     if plan.items:
         await check_settings(plugins)
     return plan
@@ -133,14 +134,17 @@ def _is_changed(item: ItemState, folder: Path) -> bool:
         return True
 
 
-def _check_saves(state: RunState, items: Iterable[str], settings: Settings) -> None:
-    """Raise `SettingsError` when another sandbox provider has the files of an item that is about to run."""
-    use = settings.sandbox(DEFAULT).use
+def _check_saves(state: RunState, items: Iterable[str], plugins: Plugins) -> None:
+    """Raise `SettingsError` when the sandbox provider cannot read the save of an item that is about to run."""
+    use = plugins.settings.sandbox(DEFAULT).use
     for id in items:
-        if id in state.items and (save := state.items[id].kept.save) and save.machine.use != use:
+        if id not in state.items or not (save := state.items[id].kept.save):
+            continue
+        if save.machine.use != use or not plugins.get("sandbox", DEFAULT).saves:
+            options = "".join(f" and `{name} = {json.dumps(it)}`" for name, it in save.machine.options.items())
             raise SettingsError(
-                f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says `{use}` now; go on with "
-                f'`use = "{save.machine.use}"`, or choose another --out to start from nothing'
+                f"{save.machine.use} has the files of {id}, and sandbox.{DEFAULT} says something else now; go on with "
+                f'`use = "{save.machine.use}"`{options}, or choose another --out to start from nothing'
             )
 
 
@@ -189,7 +193,7 @@ async def run_pipeline(
     keys = [key_of(provider) for provider in settings.providers.values()]
     state, plan = await in_thread(_plan, pipeline, folders, out, only, again, redo)
     if plan.items:
-        _check_saves(state, plan.items, settings)
+        _check_saves(state, plan.items, plugins)
         await check_settings(plugins)
     secrets = Secrets(key for key in (*keys, *plugins.passed.values()) if key)
     record = RecordWriter(out, secrets, state, pipeline.name, settings, command)
@@ -242,8 +246,10 @@ async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None
 
     async def stop_left(id: str) -> None:
         item = record.item(id)
-        if await in_thread(item.take):
-            await stop_left_machines(run, item)
+        try:
+            if await in_thread(item.take):
+                await stop_left_machines(run, item)
+        finally:
             item.close()
 
     async def run_one(id: str) -> None:
@@ -264,9 +270,12 @@ async def _run_items(run: Run, pipeline: Step, folders: Mapping[str, Path | None
         stopping = {id: group.create_task(stop_left(id)) for id in left}
         tasks = [*stopping.values()]
         try:
-            for id in folders:
-                if id in stopping:
-                    await asyncio.wait([stopping[id]])
+            while waiting:
+                # Its next machine may need what the one before still has. Meanwhile, others can go on.
+                id = next((id for id in waiting if id not in stopping or stopping[id].done()), None)
+                if id is None:
+                    await asyncio.wait([stopping[id] for id in waiting], return_when=asyncio.FIRST_COMPLETED)
+                    continue
                 # The next item is taken before there is a place for it. Otherwise, nothing would say for a moment
                 # between two items that this command goes on.
                 if not await in_thread(record.item(id).take) or state.items[id].queued_by != record.id:

@@ -37,6 +37,9 @@ from minicomb.settings import DEFAULT, load_plugin
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace
 
+_STOP_LIMIT_S = 120
+"""How long an item waits for the end of a machine that an earlier run left."""
+
 _PATIENCE = 3
 """An item gives up after so many starts, one after the other, that found no more to reuse than the one before."""
 
@@ -65,7 +68,8 @@ async def stop_left_machines(run: Run, item: ItemWriter) -> None:
     async def stop(id: str, machine: Machine) -> None:
         with suppress(Exception):
             provider = load_plugin("sandbox", machine.use, machine.options)
-            await repeat(lambda: provider.stop(id))
+            async with asyncio.timeout(_STOP_LIMIT_S):
+                await repeat(lambda: provider.stop(id))
             run.publish("machine_stopped", item.id, id=id)
 
     await asyncio.gather(*(stop(id, machine) for id, machine in item.kept.machines.items()))

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SettingsError, TransientError
+from minicomb.errors import FileProblem, MinicombError, SandboxEnded, SaveGone, SettingsError, TransientError
 from minicomb.plugins.sandboxes.docker import DockerProvider, DockerSandbox
 from minicomb.protocols import ExecResult, SandboxSpec
 
@@ -90,6 +90,23 @@ async def test_a_build_that_fails_is_a_problem_unless_docker_could_not_fetch_som
     docker(f"cat '{tmp_path}/log' >&2; exit 1")
     with pytest.raises(MinicombError) as caught:
         await DockerProvider().create(SandboxSpec(build=tmp_path))
+    assert type(caught.value) is expected
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("Error response from daemon: get minicomb-1: no such volume", SaveGone),
+        ("Error response from daemon: get minicomb-1: error looking up volume plugin x: no such volume", MinicombError),
+        ("permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", MinicombError),
+        ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is it running?", TransientError),
+    ],
+)
+async def test_a_save_is_gone_only_if_docker_says_so_of_its_volume(docker, said, expected):
+    """Otherwise all calls of the item would be made and paid for again."""
+    docker(f"[[ $1 != volume ]] || {{ echo '{said}' >&2; exit 1; }}")
+    with pytest.raises(MinicombError) as caught:
+        await DockerProvider(volume=True).create(SandboxSpec(image="nest", saved="minicomb-1:/mc", kept="/mc"))
     assert type(caught.value) is expected
 
 

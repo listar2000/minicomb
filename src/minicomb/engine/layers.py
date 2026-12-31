@@ -294,12 +294,14 @@ class Layers:
 
     async def _new_machine(self, spec: SandboxSpec, saved: str | None) -> tuple[_Machine, list[CommitId]]:
         """A machine that is ready, and the commits that it has."""
+        # One that only reads a save opens no view.
+        views = {} if self.home.reads_only else {"setup": SETUP + spec.setup, "kept": PLACE}
         try:
-            sandbox = await self._provider.create(replace(spec, setup=SETUP + spec.setup, saved=saved))
+            sandbox = await self._provider.create(replace(spec, saved=saved, **views))
             machine = _Machine(sandbox)
             try:
                 self._on_machine(sandbox.id, True)
-                return machine, await machine.prepare()
+                return machine, await machine.prepare(bool(views), bool(saved))
             except BaseException:
                 await to_the_end(self._stop(machine))
                 raise
@@ -365,7 +367,7 @@ class Layers:
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
                 self._on_saved(saved, self._settings, seconds)
                 older, self._saved, self._safe, self._covered = self._saved, (saved, self._settings), safe, asked
-                if older:
+                if older and older[0] != saved:
                     with suppress(MinicombError, TimeoutError):  # It ends by itself after KEPT_S.
                         async with asyncio.timeout(STOP_LIMIT_S):
                             await self._provider.forget(older[0])
@@ -564,8 +566,8 @@ class _Machine:
         finally:
             self._no_save.set()
 
-    async def prepare(self) -> list[CommitId]:
-        """Bring the helper there, and let it make the machine ready. Return the commits that it has."""
+    async def prepare(self, views: bool, is_saved: bool) -> list[CommitId]:
+        """Bring the helper there, and let it make the machine ready, for `views` too. Return the commits it has."""
         if (await self.sandbox.exec(CHECK_PYTHON, timeout_s=ASK_LIMIT_S)).exit_code:
             raise _unfit("has no Python 3.9 or newer")
         with tempfile.TemporaryDirectory() as folder:
@@ -575,7 +577,7 @@ class _Machine:
             for package in ("minicomb", "minicomb/engine"):
                 (Path(folder) / package / "__init__.py").touch()
             await self.sandbox.upload(Path(folder), f"{PLACE}/helper")
-        return (await self.ask("prepare"))["commits"]
+        return (await self.ask("prepare", views=views, is_saved=is_saved))["commits"]
 
     async def ask(self, do: str, **arguments: Any) -> dict[str, Any]:
         """Asking again is always fine."""
