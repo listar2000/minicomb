@@ -521,8 +521,8 @@ async def readings(
     too, or settles it the other way than the task's own solution, or if most solvers did and failed. No one learns a
     reward.
 
-    What happened weighs more than what `by` thinks. A point is minor if nobody took one of its sides, and serious if
-    everybody who took one side failed while somebody passed with the other.
+    What happened weighs more than what `by` thinks. A point is minor if nobody took one of its sides or nobody failed,
+    and serious if everybody who took one side failed while somebody passed with the other.
     """
     failed = [each for each in trials if not each.passed]
     passed = [each for each in trials if each.passed]
@@ -549,7 +549,8 @@ async def readings(
         used = [side for side in _SIDES if sides[side] or side == own]
         passes = [any(each.passed for each in took) for took in sides.values() if took]
         lost = len(passes) == 2 and passes[0] != passes[1]
-        matters = "minor" if len(used) < 2 else "serious" if lost else point["matters"]
+        harmless = len(used) < 2 or all(each.passed for took in sides.values() for each in took)
+        matters = "minor" if harmless else "serious" if lost else point["matters"]
         verdict = Verdict("open", why + answer["why"], point["open_because"], matters, "ordinary")
         crowd = max(_SIDES, key=lambda side: (len(sides[side]), side == own))
         misled = lost and own not in (None, crowd) and not any(each.passed for each in sides[crowd])
