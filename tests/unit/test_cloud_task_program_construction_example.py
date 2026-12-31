@@ -63,6 +63,7 @@ async def test_the_task_keeps_the_tests_without_compiled_python(example, world):
         "preparation.json": PLAN,
         "preparation/runtime.sh": "",
         "reference/program": "program",
+        "reference/lib/app.pyc": "compiled",
         "public-docs/interface.md": "Guide",
         "task/tests/test_cli.py": "def test_it(): pass",
         "task/tests/__pycache__/test_cli.cpython-312.pyc": "compiled",
@@ -71,7 +72,12 @@ async def test_the_task_keeps_the_tests_without_compiled_python(example, world):
     }
     item = await world.in_step(example.scaffold, files)
     assert "task/tests/test_cli.py" in item.files
-    assert [name for name in item.files if name.endswith(".pyc")] == ["evidence/helper.pyc"]
+    assert {name for name in item.files if name.endswith(".pyc")} == {
+        "evidence/helper.pyc",
+        "reference/lib/app.pyc",
+        "task/environment/reference/lib/app.pyc",
+        "task/solution/reference/lib/app.pyc",
+    }
 
 
 REPORT = '<testsuite><testcase classname="test_cli" name="test_it">{}</testcase></testsuite>'
