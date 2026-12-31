@@ -114,7 +114,8 @@ class Service[O](ABC):
     `str`, `bool`, `int` or `float`, a `list` of them, a `dict` from `str` to them, `Any`, or one of these `| None`.
 
     A service cannot change the workspace. It returns files, and the pipeline decides what to copy, or which agent gets
-    them as `reading`. Its code runs on this computer, as the pipeline's own does.
+    them as `reading`. Its code runs on this computer, as the pipeline's own does. Each run has an object of its own, so
+    no two runs share what `run` keeps in `self`.
     """
 
     name: ClassVar[str]
@@ -159,7 +160,8 @@ class Service[O](ABC):
         services[self.name] = self
 
     def check(self) -> None:  # noqa: B027 - Most services need none.
-        """Raise `SettingsError` for `options` and `env` that cannot work. It is called before a run starts."""
+        """Raise `SettingsError` for `options` and `env` that cannot work. It is called before a run starts. Most
+        services need none."""
 
     async def check_agent(self, agent: AgentSettings, provider: ProviderSettings) -> None:
         """Raise `SettingsError` for an agent that this service cannot run. It is called before a run starts, for each

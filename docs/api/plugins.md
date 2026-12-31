@@ -45,7 +45,7 @@ Minicomb never retries this call itself, because the command may have done half 
 async def upload(self, source: Path, target: str) -> None: ...
 ```
 
-Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks.
+Make the sandbox folder `target` equal the local folder `source`, removing files `source` lacks. File modes and links are kept.
 
 ### Sandbox.download
 

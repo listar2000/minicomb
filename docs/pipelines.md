@@ -36,7 +36,7 @@ async def quiz(ws):
 
 ## Workspaces
 
-`ws` is the item's folder. [Its calls](api/README.md#writing-a-pipeline), such as `read`, `write`, `files` and `copy`, do what they say. The files may be on another machine, so you await each call, as in `await ws.read("notes.md")`.
+`ws` is the item's folder. [Its calls](api/README.md#writing-a-pipeline), such as `read`, `write`, `files` and `copy`, do what they say. The files may be on another machine, so you await each call that reads or changes them, as in `await ws.read("notes.md")`, but not `ws.at`, `ws.fork` or `ws.version`.
 
 A file that is missing or does not parse raises `FileProblem`. Inside a check that becomes a problem for the agent to fix. In a step it rejects the item, because the input is bad.
 
@@ -51,7 +51,7 @@ Python code that needs real files, such as a library that draws, gets a copy of 
 - **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, and what its checks may write as evidence.
 - **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. You need no check for it. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
 
-Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does.
+Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does. An agent with `sees` [needs `writes` too](api/pipelines.md#agentwork).
 
 ## Steps
 

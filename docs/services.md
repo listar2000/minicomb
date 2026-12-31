@@ -59,9 +59,9 @@ Minicomb does the rest: it saves the result and [reuses it](record.md#resuming),
 
 ## The class
 
-A class has a `name`, a type for its options, and the method `run`. Minicomb checks the options and `keys` before a run starts, and [`check`](api/pipelines.md#servicecheck) can look for options that do not work together.
+A class has a `name`, a type for its options, and the method `run`. Minicomb checks the options and `keys` before a run starts, and [`check`](api/pipelines.md#servicecheck) can look for options that do not work together, if you write one.
 
-All files of the item that `run` needs go into the one folder, because it may have to work after the item's machine is lost. The files that it returns do not change the workspace. The pipeline decides what to copy, or which agent gets them as `reading`.
+All files of the item that `run` needs go into the one folder, because it may have to work after the item's machine is lost. A result of another service can be an argument too, but [one from another item](api/pipelines.md#servicerun) has to be copied into the workspace first.
 
 `run` can also return a `Path`. One below `job.out` still leads there after the record was moved. Make links between your files relative, because an absolute one leads to the old place then.
 
@@ -69,7 +69,7 @@ Minicomb replaces keys in what `run` returns, before the pipeline gets it. What 
 
 ## The job
 
-`run` gets a [`Job`](api/pipelines.md#class-job): the folder that was sent, a folder for what the service wants to keep, and calls to show how it goes, to repeat a part, and to say what an agent spent. If a result is too poor to keep, set `job.reusable = False`, and the call is made again when the item goes on.
+`run` gets a [`Job`](api/pipelines.md#class-job): the folder that was sent, a folder for what the service wants to keep, and calls to show how it goes, to repeat a part, and to say what an agent spent. For a result that is too poor to keep, read what `job.reusable` does there, also in a check.
 
 ## A service that runs an agent
 
@@ -115,7 +115,7 @@ class Train(Service[TrainOptions]):
 | It raises any other error | It starts anew, because what it wrote may be the reason. |
 | It was called in a check | The check runs again as a whole, and the service starts anew, also when only the machine was lost. |
 
-**[`run`](api/pipelines.md#servicerun) has to be idempotent,** which means that starting it twice does no harm, such as publishing twice. Minicomb cannot check this. If the platform takes a name for each job, choose one that is the same for the same work, and it will refuse the second.
+**[`run`](api/pipelines.md#servicerun) has to be idempotent,** which means that starting it twice does no harm. It must never publish or send something twice. Minicomb cannot check this. If the platform takes a name for each job, choose one that is the same for the same work, and it will refuse the second.
 
 If a program can outlive minicomb, make sure it writes only in its own folder. When `run` goes on in that folder, wait for the program to end before using its files. Give the wait a time limit. With a new folder, both programs can run and cost money at once.
 

@@ -740,7 +740,7 @@ Work that a pipeline has done outside its sandboxes, on a copy of some files. Wr
 
 `Service[RenderOptions]` says what `options` in the table `[service.<name>]` has to be: a dataclass, which minicomb checks before a run starts, or `dict[str, Any]` for a program that checks them itself. A field can be a `str`, `bool`, `int` or `float`, a `list` of them, a `dict` from `str` to them, `Any`, or one of these `| None`.
 
-A service cannot change the workspace. It returns files, and the pipeline decides what to copy, or which agent gets them as `reading`. Its code runs on this computer, as the pipeline's own does.
+A service cannot change the workspace. It returns files, and the pipeline decides what to copy, or which agent gets them as `reading`. Its code runs on this computer, as the pipeline's own does. Each run has an object of its own, so no two runs share what [`run`](pipelines.md#servicerun) keeps in `self`.
 
 Send a copy of `files`, and return what [`run`](pipelines.md#servicerun) returns. A finished call is reused like any other.
 
@@ -758,7 +758,7 @@ Nothing reaches the workspace, and the call goes on when the machine of the item
 def check(self) -> None: ...
 ```
 
-Raise [`SettingsError`](pipelines.md#class-settingserror) for `options` and `env` that cannot work. It is called before a run starts.
+Raise [`SettingsError`](pipelines.md#class-settingserror) for `options` and `env` that cannot work. It is called before a run starts. Most services need none.
 
 ### Service.check_agent
 

@@ -48,7 +48,7 @@ Start with both `False`. Then each agent and each command has a sandbox of its o
 - **Stopping a command.** After its time limit, or when the call is cancelled, the command has to end with all that it started, also a process that hides. Whatever else runs in the sandbox [may end with it](../api/plugins.md#sandboxexec), so the simplest way is to start the sandbox again with its files.
 - **A sandbox that has ended.** A platform may report this as an ordinary exit code. [Look, and raise `SandboxEnded`](../api/plugins.md#class-sandbox).
 - **Copying, if you write it yourself.** An agent chose what is in the sandbox, so a link in there must not make `download` write outside its target. For tar files, `unpack` in [`archive.py`](../../src/minicomb/archive.py) sees to that.
-- **Many at once.** Hundreds of sandboxes may start together, so run [`setup`](../api/plugins.md#class-sandboxspec) once for each image and keep what comes of it.
+- **Many at once.** Hundreds of sandboxes may start together, so run [`setup`](../api/plugins.md#class-sandboxspec) once for each combination of image and script, and keep what comes of it.
 - **A closed network with a few open hosts.** Agents have to reach their models, also when `network` is off.
 
 ## Test it
