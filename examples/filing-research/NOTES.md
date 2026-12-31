@@ -44,7 +44,7 @@ On 29 December 2026 we ran four items on Sail, with GLM 5.4 as the author, GPT-6
 | Getty Realty | KeyCorp: an interest rate of 5.76% in both | In which other city did it own two buildings? | Brooklyn, Ohio |
 | Rockwell Automation | Aptiv: a meeting for investors, on the day of a new credit agreement here | What face value of bonds did it pay off in the summer? | $148 million |
 
-With the default models, we ran only Getty Realty, four times. Each took 8 to 12 minutes and $0.85 to $2.30, and the solver passed all tries. Most of the difference in cost is how often the verifier was asked.
+With the default models, our five runs on Getty Realty took 8 to 12 minutes and cost $0.85 to $2.30 each. The solver passed every try in all five runs. Most of the difference in cost is how often the verifier was asked.
 
 With Claude Opus 5.6 as the author, the provider refused the step that collects further evidence. The default author did it.
 

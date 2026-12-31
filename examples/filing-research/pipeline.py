@@ -1,6 +1,6 @@
 """Turn a company's SEC filings into a research task that leads from this company to a second one.
 
-The stages, prompts and numbers are those of the data generator behind Chroma's search model Context-1. NOTES.md says
+The stages, prompts and numbers follow the data generator behind Chroma's search model Context-1. NOTES.md says
 where we differ.
 """
 
@@ -8,10 +8,10 @@ import random
 
 import checks
 import corpus
-from evidence import clues, collect, facts_for, hop_files, prompt, summary, verifier
+from evidence import clues_so_far, collect, facts_for, hop_files, prompt, summary
 from harbor_task import package
 
-from minicomb import Agent, Reject, SettingsError, json_matches, step, verify
+from minicomb import LLM, Agent, Reject, SettingsError, json_matches, step, verify
 from minicomb.components import name_task
 from minicomb.components.harbor import proven
 from minicomb.harbor import solve
@@ -20,8 +20,11 @@ KINDS = ("location", "number", "date")
 ROUNDS = 3
 """How often a hop may be written, if the filings turn out to contradict it."""
 
-# The collector and verifier are in evidence.py.
-explorer, bridger, solver = Agent("explorer"), Agent("bridger"), Agent("solver")
+explorer = Agent("explorer")
+verifier = LLM("verifier")
+collector = Agent("collector")
+bridger = Agent("bridger")
+solver = Agent("solver")
 
 
 @step(input="company.json", writes=["task-*/", "research.json"])
@@ -46,6 +49,7 @@ async def research(ws, extensions: int = 1, tries: int = 4) -> dict:
     (await verify(ws, proven("task", wrong="wrong/first-answer"))).require()
     trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
     rewards = [await trials.logs.json(name) for name in await trials.logs.files("*/verifier/reward.json")]
+    # grade.py also measures how much of the evidence the solver found.
     measured = {name: round(sum(each[name] for each in rewards) / len(rewards), 2) for name in rewards[0]}
     # A solver may see the name of its task, so this one says nothing about the companies.
     await ws.copy("task", await name_task(ws, "filings"))
@@ -61,7 +65,11 @@ async def research(ws, extensions: int = 1, tries: int = 4) -> dict:
 
 @step
 async def add_hop(ws, hop: int, tickers: list[str], kind: str, chunks: list[str]) -> tuple[str, list[dict]]:
-    """Write one hop. If the filings contradict a clue, write it again. Return its company, and the attempts it took."""
+    """Write one hop and return its company and the attempts it took.
+
+    `tickers` holds the starting company for the first hop and the companies so far for each later hop.
+    If the filings contradict only the clues, keep the bridge and rewrite the clues.
+    """
     ticker, about_bridge, about_clues, rounds = tickers[0], [], [], []
     for n in range(ROUNDS):
         attempts = {}
@@ -74,7 +82,7 @@ async def add_hop(ws, hop: int, tickers: list[str], kind: str, chunks: list[str]
                 about_clues = []
             attempts["extend"] = await extend(ws, hop, [*tickers, ticker], kind, about_clues)
         rounds.append(attempts)
-        about_bridge, about_clues = await collect(ws, hop, ticker)
+        about_bridge, about_clues = await collect(ws, hop, ticker, collector=collector, verifier=verifier)
         if not about_bridge and not about_clues:
             return ticker, rounds
     against = [*about_bridge, *about_clues]
@@ -91,11 +99,13 @@ async def explore(ws, ticker: str, kind: str, chunks: list[str], against: list[s
         ws,
         message + again(file, against),
         writes=file,
+        # With `everyone` the explorer can test whether one search gives the answer away.
         reading=corpus.folders(ticker) | {"everyone": corpus.EVERYONE},
         until=[
             json_matches(file, checks.clues_schema(chunks=3)),
             checks.clues_can_be_used.bind(file=file, tickers=[ticker], kind=kind),
             checks.one_search_is_not_enough.bind(file=file),
+            # This check saves the verifier's quotes, including `truth_quotes`, in quotes.json for `facts_for`.
             checks.quotes_are_found.bind(file=file, verifier=verifier),
         ],
     )
@@ -162,7 +172,7 @@ async def extend(ws, hop: int, tickers: list[str], kind: str, against: list[str]
 async def so_far(ws, hop: int) -> str:
     """The clues of all hops before this one, with the last question and its answer."""
     last = await ws.json(hop_files(hop - 1).clues)
-    return f"Clues: {await clues(ws, hop - 1)}\n\nQuestion: {last['question']}\n\nAnswer: {last['truth']}"
+    return f"Clues: {await clues_so_far(ws, hop - 1)}\n\nQuestion: {last['question']}\n\nAnswer: {last['truth']}"
 
 
 async def solved(ws, hop: int) -> tuple[str, ...]:

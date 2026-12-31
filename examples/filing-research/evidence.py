@@ -14,7 +14,6 @@ from tool.try_draft import plain, states
 from minicomb import LLM, Agent, json_matches, step
 from minicomb.components import prompts
 
-collector, verifier = Agent("collector"), LLM("verifier")
 prompt = prompts(Path(__file__).parent / "prompts")
 
 MOST = 40
@@ -58,7 +57,7 @@ def hop_files(hop: int) -> HopFiles:
 
 
 @step
-async def collect(ws, hop: int, ticker: str) -> tuple[list[str], list[str]]:
+async def collect(ws, hop: int, ticker: str, *, collector: Agent, verifier: LLM) -> tuple[list[str], list[str]]:
     """For each chunk of this hop, find the others that state the same facts. Those count as evidence too.
 
     Return what in these others contradicts the bridge, and what contradicts the clues.
@@ -66,7 +65,7 @@ async def collect(ws, hop: int, ticker: str) -> tuple[list[str], list[str]]:
     file = hop_files(hop).also
     await ws.remove(file)  # What the verifier said in the round before, about the old clues.
     facts = await facts_for(ws, hop)
-    also = await gather(*(collect_one(ws, hop, ticker, fact) for fact in facts))
+    also = await gather(*(collect_one(ws, hop, ticker, fact, collector=collector, verifier=verifier) for fact in facts))
     await ws.write_json(file, also)
     about_bridge, about_clues = [], []
     for n, (fact, others) in enumerate(zip(facts, also, strict=True)):
@@ -83,8 +82,8 @@ async def collect(ws, hop: int, ticker: str) -> tuple[list[str], list[str]]:
 async def facts_for(ws, hop: int) -> list[dict]:
     """The bridge if there is one, and the supporting chunks, each with the verifier's quotes."""
     files = hop_files(hop)
-    task, quotes = await ws.json(files.clues), await ws.json(files.quotes)
-    items = task["supporting_items"]
+    draft, quotes = await ws.json(files.clues), await ws.json(files.quotes)
+    items = draft["supporting_items"]
     if hop > 1:
         items.insert(0, await ws.json(files.bridge))
         quotes.insert(0, await ws.json(files.bridge_quotes))
@@ -92,21 +91,25 @@ async def facts_for(ws, hop: int) -> list[dict]:
 
 
 @step(writes=())
-async def collect_one(ws, hop: int, ticker: str, fact: dict) -> list[dict]:
-    """The other chunks that may state the same fact, with the verifier's quotes. The files end with the step."""
-    task = await ws.json(hop_files(hop).clues)
-    about = task | {
-        "clues": await clues(ws, hop),
+async def collect_one(ws, hop: int, ticker: str, fact: dict, *, collector: Agent, verifier: LLM) -> list[dict]:
+    """Return the other chunks that may state the same fact, with the verifier's quotes.
+
+    With `writes=()`, `collect` gets the result and keeps none of the files written here.
+    """
+    draft = await ws.json(hop_files(hop).clues)
+    about = draft | {
+        "clues": await clues_so_far(ws, hop),
         "clue_quotes": listed(fact["clue_quotes"]),
         "chunk_quotes": listed([*fact["chunk_quotes"], *fact["truth_quotes"]]),
     }
-    suggested = await ask_collector(ws, ticker, fact, about)
-    candidates = other_chunks(ticker, fact, task, suggested)
-    return await gather(*(verify_collected(chunk_id, fact, about) for chunk_id in candidates))
+    suggested = await ask_collector(ws, collector, ticker, fact, about)
+    candidates = other_chunks(ticker, fact, draft, suggested)
+    return await gather(*(verify_collected(verifier, chunk_id, fact, about) for chunk_id in candidates))
 
 
-async def ask_collector(ws, ticker: str, fact: dict, about: dict) -> set[str]:
+async def ask_collector(ws, collector: Agent, ticker: str, fact: dict, about: dict) -> set[str]:
     """Return the IDs of chunks the collector thinks support or contradict this clue."""
+    # The collector lists its suggestions here. The hop's also.json holds the verifier's findings.
     file, text = "also.json", corpus.shown([fact["chunk_id"]])
     rule = "The original also states the truth, so a chunk is relevant only if it states the truth too."
     await collector.work(
@@ -119,18 +122,18 @@ async def ask_collector(ws, ticker: str, fact: dict, about: dict) -> set[str]:
     return {item["chunk_id"] for item in await ws.json(file)}
 
 
-def other_chunks(ticker: str, fact: dict, task: dict, suggested: set[str]) -> list[str]:
+def other_chunks(ticker: str, fact: dict, draft: dict, suggested: set[str]) -> list[str]:
     """Return the sorted IDs of other chunks to check, including hits for the truth if the original states it."""
     chunks = corpus.chunks(ticker)
     candidates = suggested & chunks.keys()
     if fact["truth_quotes"]:  # The agent may have missed one, and a solver who cites it is right.
-        having = [{"id": i, "text": text} for i, text in chunks.items() if states(text, task["truth"])]
-        [best] = ranked(having, [f"{task['question']} {task['truth']}"])
+        having = [{"id": i, "text": text} for i, text in chunks.items() if states(text, draft["truth"])]
+        [best] = ranked(having, [f"{draft['question']} {draft['truth']}"])
         candidates.update(chunk["id"] for chunk in best[:MOST])
     return sorted(candidates - {fact["chunk_id"]})
 
 
-async def verify_collected(chunk_id: str, fact: dict, about: dict) -> dict:
+async def verify_collected(verifier: LLM, chunk_id: str, fact: dict, about: dict) -> dict:
     """Return the chunk ID, the verifier's quotes and any reason the chunk fails to support the clue."""
     chunk, needs_truth = corpus.text_of(chunk_id), bool(fact["truth_quotes"])
     rule = "the words that state the truth itself." if needs_truth else "leave this list empty."
@@ -179,13 +182,13 @@ def contains(text: str, quote: str) -> bool:
     return bool(plain(quote)) and plain(quote) in plain(text)
 
 
-async def clues(ws, hops: int) -> str:
+async def clues_so_far(ws, hops: int) -> str:
     """What the solver reads before the question: a paragraph for each hop, which begins with the bridge to it."""
     paragraphs = [(await ws.json(hop_files(1).clues))["clues"]]
     for hop in range(2, hops + 1):
         files = hop_files(hop)
-        bridge, task = await ws.json(files.bridge), await ws.json(files.clues)
-        paragraphs.append(f"{bridge['clue']} {task['clues']}")
+        bridge, draft = await ws.json(files.bridge), await ws.json(files.clues)
+        paragraphs.append(f"{bridge['clue']} {draft['clues']}")
     return "\n\n".join(paragraphs)
 
 
@@ -194,8 +197,8 @@ async def summary(ws, tickers: list[str], kinds: list[str]) -> dict:
     hops = []
     for hop, (ticker, kind) in enumerate(zip(tickers, kinds, strict=True), 1):
         files = hop_files(hop)
-        task, also = await ws.json(files.clues), await ws.json(files.also)
-        # A chunk that fails is left out, and the task goes on without it, unless it contradicts the clue.
+        draft, also = await ws.json(files.clues), await ws.json(files.also)
+        # If a chunk had contradicted a clue, `add_hop` would have asked for another draft.
         facts = [
             {
                 "clue": fact["clue_quotes"],
@@ -205,5 +208,5 @@ async def summary(ws, tickers: list[str], kinds: list[str]) -> dict:
             }
             for fact, others in zip(await facts_for(ws, hop), also, strict=True)
         ]
-        hops.append(dict(company=ticker, question=task["question"], truth=task["truth"], kind=kind, facts=facts))
-    return {"clues": await clues(ws, len(tickers)), "question": hops[-1]["question"], "hops": hops}
+        hops.append(dict(company=ticker, question=draft["question"], truth=draft["truth"], kind=kind, facts=facts))
+    return {"clues": await clues_so_far(ws, len(tickers)), "question": hops[-1]["question"], "hops": hops}
