@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -298,7 +299,8 @@ def kill_at_a_step(do):
         asked = f"{TOP}/kill/{do}-{mark}"
         if not os.path.exists(asked):
             return real(**given)
-        left = int(open(asked).read())
+        step, none = open(asked).read().split()
+        left = int(step)
         os.unlink(asked)
         def count(event, args):
             nonlocal left
@@ -312,7 +314,7 @@ def kill_at_a_step(do):
             count("os.rename", None)  # Everything is done, but nobody hears of it.
         if left > 0:
             left = 0
-            os.mkdir(asked + ".none")  # There is no such step.
+            os.mkdir(f"{TOP}/kill/{none}")  # There is no such step.
         return answer
     globals()[do] = OPERATIONS[do] = killed
 for do in ("open_view", "run", "commit", "take", "move", "close"):
@@ -321,9 +323,12 @@ for do in ("open_view", "run", "commit", "take", "move", "close"):
 
 
 @pytest.mark.timeout(600)
-@pytest.mark.parametrize("operation", range(11))
-async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, operation):
-    """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the replies after it."""
+@pytest.mark.parametrize("killed", ["even", "odd"])
+async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, killed):
+    """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the replies after it.
+
+    Each try kills every second operation, so what one leaves behind meets one that nobody kills."""
+    operations = range(killed == "odd", 11, 2)
     for name, content in {"d/a": "1", "d/b": "1", "gone/x": "1", "gone/y": "1", "keep": "1", "e/f": "1"}.items():
         (tmp_path / "given" / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "given" / name).write_text(content)
@@ -334,15 +339,17 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
     with open(place / "helper" / "minicomb" / "engine" / "on_machine.py", "a") as helper:
         helper.write(KILLED_AT)
 
-    async def work(killed: int, step: int) -> tuple[list[Any], bool]:
-        """Four replies, of which nothing runs in one. The operation number `killed` is killed at a step. Say what came
-        of it, and if there was one."""
-        seen, number, asked = [], itertools.count(), []
+    async def work(step: int | None) -> tuple[list[Any], list[int]]:
+        """Four replies, of which nothing runs in one. The `operations` are killed at this step. Say what came of the
+        replies, and which operations had such a step."""
+        seen, numbers, asked, none = [], itertools.count(), [], {}
 
         def doing(do: str, key: str) -> None:
-            if next(number) == killed:
+            number = next(numbers)
+            if step and number in operations:
                 asked.append(place / "kill" / f"{do}-{key}")
-                asked[0].write_text(str(step))
+                none[number] = place / "kill" / new_id()
+                asked[-1].write_text(f"{step} {none[number].name}")
 
         async def run(command: str) -> None:
             doing("run", view.id)
@@ -381,20 +388,22 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
         assert not (place / "views" / view.id).exists()
         assert not Path(f"/run/netns/{view.id}").exists()
         assert not Path(f"/sys/fs/cgroup/mc/{view.id}").exists()
-        assert not asked or not asked[0].exists(), "it was never asked for"
-        return seen, bool(asked) and not Path(f"{asked[0]}.none").exists()
+        assert not any(path.exists() for path in asked), "it was never asked for"
+        return seen, [number for number, path in none.items() if not path.exists()]
 
-    right, _ = await work(-1, 0)
+    right, _ = await work(None)
+    steps = Counter[int]()
 
-    async def every_fourth(first: int) -> int:
-        """The first of these steps that the operation does not have."""
+    async def every_fourth(first: int) -> None:
         for step in itertools.count(first, 4):
-            seen, was_killed = await work(operation, step)
-            assert seen == right, f"step {step}"
-            if not was_killed:
-                return step
+            seen, had_it = await work(step)
+            assert seen == right, f"step {step} of the operations {had_it}"
+            if not had_it:
+                return
+            steps.update(had_it)
 
-    assert min(await asyncio.gather(*map(every_fourth, range(1, 5)))) >= 6, "this tests nothing"
+    await asyncio.gather(*map(every_fourth, range(1, 5)))
+    assert all(steps[number] >= 5 for number in operations), f"this tests too little: {steps}"
     await history.close()
 
 
