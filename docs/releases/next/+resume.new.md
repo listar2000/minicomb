@@ -1,1 +1,0 @@
-**A run goes on from its record alone.** `minicomb resume` knows the pipeline, the settings file and each `--set`, also from another folder, and doesn't need the folders of the items any more. What you add with `--set` stays for the items that it goes on with.

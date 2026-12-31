@@ -1,1 +1,0 @@
-**A [sandbox provider of your own](/docs/sandboxes/custom.md) has to give an item one machine.** It needs `save` and `forget`, and in the sandbox with a `spec.kept`, root may do all that root may do on a Linux machine. `mounts`, `saves` and `restart` are gone, and with them the way in which each agent had a sandbox of its own.

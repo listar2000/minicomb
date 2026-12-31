@@ -1,1 +1,0 @@
-**The record gets a [copy of every file and folder](/docs/cli.md#minicomb-run-pipeline-path) that is an input before the run starts,** so it grows by their size. A change in yours afterwards has no effect on the run, and minicomb doesn't point it out.

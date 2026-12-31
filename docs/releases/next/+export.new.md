@@ -1,1 +1,0 @@
-**`minicomb export` copies what a run made out of its record.** [`minicomb export --to FOLDER`](/docs/cli.md#minicomb-export-name---to-folder) makes a folder in `FOLDER` for each item that is done, with the `output` name of the input file or that of the item. It takes the last run, or the run or item that you name. Nothing that is in `FOLDER` already is changed.

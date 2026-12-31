@@ -1,1 +1,0 @@
-After a run was killed or stopped just when an item ended or started again, `item.json` and `output/` could say that the item was done while `show` said that it waits. `minicomb resume` puts that right, also for items that it does not go on with.
