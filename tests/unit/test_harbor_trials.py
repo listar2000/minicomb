@@ -332,11 +332,12 @@ async def test_harbor_never_sees_a_task_that_may_name_the_key(run):
     assert all("Nobody can tell whether this task names the key" in trial.error for trial in refused)
 
 
-async def test_a_task_may_use_another_key_for_its_grader(run):
-    files = {"task.toml": '[verifier.env]\nOPENAI_API_KEY = "${MY_SAIL_API_KEY}"\nOTHER = "${SAIL_API_KEY_2}"'}
+@pytest.mark.parametrize(("place", "key"), [("sail", "MY_SAIL_API_KEY"), ("docker", "DOCKER_HUB_TOKEN")])
+async def test_a_task_may_use_another_key_for_its_grader(run, place, key):
+    files = {"task.toml": f'[verifier.env]\nTOKEN = "${{{key}}}"\nOTHER = "${{SAIL_API_KEY_2:-}}"'}
     files["environment/docker-compose.yaml"] = "# It needs no SAIL_API_KEY."
-    keys = {"SAIL_API_KEY": "sail-0123456789", "MY_SAIL_API_KEY": "sk-0123456789"}
-    trials = await run(result({"reward": 1}), files, environment={"type": "sail"}, env=keys)
+    keys = {"SAIL_API_KEY": "sail-0123456789", key: "sk-0123456789"}
+    trials = await run(result({"reward": 1}), files, environment={"type": place}, env=keys)
     assert [trial.reward for trial in trials] == [1, 1]
 
 

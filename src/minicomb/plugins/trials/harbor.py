@@ -210,11 +210,9 @@ class HarborRunner:
 
     def _key_in(self, task: Path) -> str | None:
         """Why Harbor may not have this task, if that would give it a key of the place where the trials run."""
-        if not self._environment.type:
-            return None
-        place = self._environment.type.partition("-")[0].upper()  # `daytona-v2` has the keys of `daytona`.
-        keys = [name for name in self._env if name.startswith(f"{place}_")]
-        if not keys:
+        place = (self._environment.type or "").partition("-")[0]  # `daytona-v2` has the keys of `daytona`.
+        keys = [name for name in self._env if name.startswith(f"{place.upper()}_")]
+        if place not in ("sail", "modal", "daytona") or not keys:
             return None
         try:
             # Not the text of the file, because TOML can write a letter in other ways.
