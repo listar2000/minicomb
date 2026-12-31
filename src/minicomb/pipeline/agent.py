@@ -400,7 +400,8 @@ class _OpenAgent:
 
     async def _open(self, mine: AgentSettings) -> OpenView:
         """The agent's view, which may have come with a save."""
-        await check_works(mine, plugin("provider", mine.provider).url)
+        endpoint = plugin("provider", mine.provider)
+        await check_works(mine, endpoint.url)
         await self._ws.files(*(self._sees or ()))  # In a check, this raises for what the check does not see.
         if absent := await missing(self._ws, self._sees):
             raise FileProblem(f"{self.name} cannot start without {', '.join(absent)}")
@@ -410,7 +411,9 @@ class _OpenAgent:
         files = self._begun[1] if self._begun else self._ws
         contents = [await digest(files, some) for some in (self._sees, self._writes)]
         read = {name: await digest(version) for name, version in self._reading.items()}
-        name = hashlib.sha256(json.dumps([self._name, contents, read]).encode()).hexdigest()[:32]
+        # Only the keys of now are replaced in what comes from a view, so none is found again that had others.
+        keys = [endpoint.key, sorted(variables_for(mine).items())]
+        name = hashlib.sha256(json.dumps([self._name, contents, read, keys]).encode()).hexdigest()[:32]
         self._view = await open_view(
             self._ws,
             sees=self._sees,

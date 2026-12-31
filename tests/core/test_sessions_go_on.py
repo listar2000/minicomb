@@ -13,7 +13,7 @@ from minicomb.engine.line import digest
 from minicomb.engine.record import open_record
 from minicomb.errors import TransientError
 from minicomb.pipeline import agent
-from tests.support.world import only_layers, score
+from tests.support.world import KEY_ENV, only_layers, score
 
 pytestmark = only_layers
 
@@ -261,7 +261,11 @@ async def test_a_judge_goes_on_after_a_loop_has_begun_anew(world):
     assert sessions(world, "judge") == [1, 2, 2, 2]
 
 
-async def test_a_later_run_goes_on_with_all_that_the_same_agent_had_done(world):
+@pytest.mark.parametrize(("other", "then"), [("options", "2 "), ("key", "1 1 1 2 ")])
+async def test_a_later_run_goes_on_with_all_that_the_same_agent_had_done(world, monkeypatch, other, then):
+    """With another key, a new session starts with the files of the last whole reply. The old key may be in what came
+    after that, where nothing would replace it."""
+
     @check
     async def proofread(ws):
         if len(found) == 3 and not is_up:
@@ -294,11 +298,13 @@ async def test_a_later_run_goes_on_with_all_that_the_same_agent_had_done(world):
     assert (await world.run_one(pipeline)).status == "failed"
     is_up.append(True)
     await stop_when_written()
-    world.agent("writer", writer, options={"effort": "high"})
+    if other == "key":
+        monkeypatch.setenv(KEY_ENV, "another-fake-key")
+    world.agent("writer", writer, options={"effort": "high"} if other == "options" else {})
     item = await world.run_one(pipeline)
 
     assert item.status == "done", item.reason
-    assert found[:5] == ["1 ", "1 1 ", "1 1 1 ", "1 1 1 1 ", "2 "], "only another agent begins anew"
+    assert found[:5] == ["1 ", "1 1 ", "1 1 1 ", "1 1 1 1 ", then], "with another key, only the loop goes on"
 
 
 async def test_equal_loops_side_by_side_do_not_get_the_same_reply(world):
