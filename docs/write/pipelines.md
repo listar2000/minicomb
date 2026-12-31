@@ -40,7 +40,7 @@ A file that is missing or does not parse raises `FileProblem`. Inside a check th
 
 A name stands for a file, or for a folder with everything in it. [Patterns](../api/pipelines.md#class-workspace) with `*` and `!` do more: `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. `ws.at("task")` is the same files, seen from a subfolder.
 
-In every call, a string names something in the workspace, and a `Path` something on your computer. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. For Python code that needs real files, such as a library that draws, [`ws.fetch`](../api/pipelines.md#wsfetch) copies them to your computer.
+A string names something in the workspace, and a `Path` something on your computer. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. For Python code that needs real files, such as a library that draws, [`ws.fetch`](../api/pipelines.md#wsfetch) copies them to your computer. `reading`, a service and `open_sandbox` take no string. For a folder of the workspace, give them `ws.at("task")`.
 
 ## Inputs
 
@@ -70,7 +70,7 @@ This counts only for the step that you run. When another step calls it, `input=`
 
 ## What a call sees and writes
 
-- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, and the evidence of its checks.
+- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, and what its checks may write, even before they run.
 - **`writes`** is what is kept. Another file that an agent changes is put back, and one that it adds never reaches the workspace, so you need no check for that. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
 
 Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does. An agent with `sees` [needs `writes` too](../api/pipelines.md#agentwork).
@@ -204,6 +204,8 @@ A careful judge finds some small fault in almost everything, so with one point, 
 | Work outside the item's sandboxes, such as a renderer or a machine to train on | [A service](services.md) |
 | A model to try a Harbor task, and checks for one | [`solve`](harbor.md) and [its checks](../api/harbor.md), such as `until=[valid, (oracle_passes, noop_fails)]` |
 
+**All of these checks but `valid` run trials,** and so do `solve`, `proven` and `harden`. Trials run where `[service.harbor.options]` says, and by default that is Docker on your computer, wherever your agents work. There, a task's Compose file can mount your folders, so [read this](harbor.md#keys) before you run tasks that you don't trust.
+
 ### Sessions
 
 [`agent.session(ws)`](../api/pipelines.md#agentsession) and [`llm.session()`](../api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. Pass `schema=` to get JSON back.
@@ -242,7 +244,7 @@ async def revise(ws, reminder, now):
 end = await harden(ws, solver, revise, judge=judge)
 ```
 
-With an agent as solver, budget for `times` trials per round, the judge and a revision between rounds. If no round holds, `harden` raises `Reject`, unless `otherwise` chooses one, such as `lambda now: now` for the last.
+With an agent as solver, budget for `times` trials per round and up to as many again that replace invalid ones, the judge and a revision between rounds. If no round holds, `harden` raises `Reject`, unless `otherwise` chooses one, such as `lambda now: now` for the last.
 
 You can give a [rule of your own](../api/components.md#harden) with `until`, such as `lambda now: 1 <= now.trials.passes <= 2`, and functions in place of the solver and the judge.
 

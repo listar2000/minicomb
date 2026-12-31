@@ -290,8 +290,8 @@ class Agent:
         reading: Reading | None = None,
     ) -> Session:
         """Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its
-        edits, also after one that `reply_timeout_s` stopped. If you cancel `say` yourself, or if it raises for another
-        reason, the edits of that reply are lost.
+        edits, also after one that `reply_timeout_s` stopped. If you cancel `say` yourself, or if the
+        reply fails for another reason, its edits are lost. Those of a reply that does not fit `schema` are kept.
 
         `sees`, `writes` and `reading` are those of `work`, but a name in `writes` need not exist after a reply. With
         `writes=()`, nothing is kept.

@@ -15,10 +15,10 @@ minicomb providers add vercel
 model = "vercel:openai/gpt-6.3-astra"
 
 [agent.judge]
-model = "proxy:gemini-4-neon"
+model = "vercel:google/gemini-4-neon"
 ```
 
-What comes after the first colon is the model's ID, as the provider writes it. To try another one for a single run, add `--set agent.judge.model=vercel:google/gemini-4-neon` to the command.
+What comes after the first colon is the model's ID, as the provider writes it. To try another one for a single run, add `--set agent.judge.model=vercel:anthropic/claude-haiku-5.5` to the command.
 
 These are the kinds. All but the last are built in, so minicomb knows their address:
 

@@ -100,7 +100,7 @@ Goes on with a run, or with one item. The record has the inputs and the command,
 
 **[Several commands](record.md#several-commands-at-the-same-time) can work in one record.** Each leaves alone what another one works on, and says so. If that is all that is left, it starts nothing, and the exit code is 2.
 
-The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected.
+The exit code is 0 when every item that it went on with is done, also if there was none. It is 1 when one is not or you stopped it, and 2 for a mistake. So 0 doesn't say that every item of the run is done: a rejected one stays rejected by default.
 
 ## `minicomb pause [NAME]`
 

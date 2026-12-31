@@ -39,7 +39,7 @@ OpenRouter says with each answer what it took from your account, and minicomb sh
 
 ## The name `openrouter` for a proxy
 
-A `[provider.openrouter]` table with a `url` needs `use = "proxy"`. Without a `url`, it means the built-in provider, which sends the key to `openrouter.ai`. So the table must not name the key of another service in `key_env` then.
+A `[provider.openrouter]` table with a `url` needs `use = "proxy"`. Without a `url`, it means the built-in provider, which sends the key to `openrouter.ai`. So before you take out the `url` of another service, take out its `key_env` too, and see that `OPENROUTER_API_KEY` is a key of OpenRouter: the built-in provider sends that variable by default.
 
 ## Before a run
 

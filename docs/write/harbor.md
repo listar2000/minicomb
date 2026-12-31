@@ -48,12 +48,12 @@ Beside it, save these settings as `minicomb.toml`. The author and the judge use 
 
 ```toml
 [agent.default]
-model = "vercel:your/model"
+model = "vercel:anthropic/claude-haiku-5.5"
 
 [agent.solver]
 service = "harbor"
 harness = "terminus-2"
-model = "vercel:your/model"
+model = "vercel:anthropic/claude-haiku-5.5"
 ```
 
 If you have not used minicomb before, do the [first run](../../README.md#a-first-run) first. Then install minicomb again with the extra `harbor`: write `minicomb[harbor]` in the install command. Harbor also needs Docker Compose. On Linux, that can be a package of its own: `docker-compose-v2` of Ubuntu, or `docker-compose` of Debian 13.
@@ -66,10 +66,9 @@ An item is a file with an idea:
 mkdir ideas
 echo "An invoice program whose totals are a few cents off." > ideas/invoices.md
 minicomb run tasks.py:environment ideas/invoices.md
-minicomb export --to made
 ```
 
-The finished task is then in `made/<name of the item>/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, try once more with `minicomb resume --rejected`. To go on until some solvers fail, put the last part in a loop, or use [`harden`](pipelines.md#revising-a-task).
+If the judge turned the task down, as in four of our six runs with Claude Haiku 5.5, try once more with `minicomb resume --rejected`. When the item is done, `minicomb export --to made` copies the task to `made/<name of the item>/task/`. To go on until some solvers fail, put the last part in a loop, or use [`harden`](pipelines.md#revising-a-task).
 
 ### Many at once
 

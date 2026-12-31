@@ -77,7 +77,7 @@ When a call has finished, the record has its result. If the run stops or you [pa
 | A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. A `solve` runs only the trials that are missing. |
 | Your own code in a step | It runs again. |
 
-The files are on the item's machine, and the machine can get lost. So its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. If the machine is lost, [the item goes on](../run/record.md#when-a-machine-is-lost) from the save on a new one, by itself. A finished call is made and paid for again only if files that it needs are neither in the record nor in the save.
+The files are on the item's machine, and the machine can get lost. So its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. If the machine is lost, [the item goes on](../run/record.md#when-a-machine-is-lost) from the save on a new one, by itself. A saved call whose files are neither in the record nor in the save is made and paid for again.
 
 We once ended a machine on purpose while 20 agents worked on it. Eight had finished and were saved. The other twelve worked again a few seconds later, and $0.90 of the item's $3.50 was paid twice.
 

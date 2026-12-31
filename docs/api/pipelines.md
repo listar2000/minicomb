@@ -302,7 +302,7 @@ agent.session(
 ) -> Session
 ```
 
-Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its edits, also after one that `reply_timeout_s` stopped. If you cancel `say` yourself, or if it raises for another reason, the edits of that reply are lost.
+Open a session. The agent finds `ws` as it is at each message, and after each reply `ws` holds its edits, also after one that `reply_timeout_s` stopped. If you cancel `say` yourself, or if the reply fails for another reason, its edits are lost. Those of a reply that does not fit `schema` are kept.
 
 `sees`, `writes` and `reading` are those of [`work`](pipelines.md#agentwork), but a name in `writes` need not exist after a reply. With `writes=()`, nothing is kept.
 
@@ -455,7 +455,7 @@ Rubric(
 
 Named criteria judged by an agent or an LLM. It is used wherever a check is.
 
-The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none. When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it quoted. Those that the rubric fails for come first. The `note` has the points in all, what is needed, and the reasons of the others. [`CheckResult`](pipelines.md#class-checkresult) has the scores and reasons of all, also when the rubric passes.
+The judge gives each criterion 0 to `points` points, says why, and quotes files as evidence. The rubric passes when every criterion reaches `minimum_each` and the sum reaches `minimum_total`. Without either, every criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none. When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it quoted. Those that the rubric fails for come first. The `note` has the points in all, what is needed, and the reasons of the others. Once the judge has answered, the [`CheckResult`](pipelines.md#class-checkresult) has all scores and reasons, also when the rubric passes.
 
 The judge answers with one JSON object, its verdict:
 

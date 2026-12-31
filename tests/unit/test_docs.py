@@ -129,18 +129,20 @@ def test_the_guide_to_the_settings_shows_the_built_in_values(tmp_path):
 
 @pytest.fixture
 def shown(tmp_path, monkeypatch) -> dict[str, Any]:
-    """The pipelines in the README and in the guide to Harbor by name, and the settings in the README."""
+    """The pipelines in the README and in the guide to Harbor by name, and `settings`, those shown beside each."""
     monkeypatch.setattr(sys, "path", [*sys.path])
-    readme = (ROOT / "README.md").read_text()
-    [settings] = re.findall(r"^```toml\n(.+?)^```", readme, re.MULTILINE | re.DOTALL)
-    (tmp_path / "minicomb.toml").write_text(settings)
-    found: dict[str, Any] = {"settings": load_settings(tmp_path / "minicomb.toml")}
-    for page in (readme, (DOCS / "write/harbor.md").read_text()):
-        code = re.findall(r"^```python\n(.+?)^```", page, re.MULTILINE | re.DOTALL)[0]
+    found: dict[str, Any] = {"settings": {}}
+    for page in (ROOT / "README.md", DOCS / "write/harbor.md"):
+        code, settings = (
+            re.findall(rf"^```{kind}\n(.+?)^```", page.read_text(), re.MULTILINE | re.DOTALL)[0]
+            for kind in ("python", "toml")
+        )
         [name] = re.findall(r"^@step.*\nasync def (\w+)", code, re.MULTILINE)
         file = tmp_path / f"{tmp_path.name}_{name}.py"  # Python keeps modules by name, so each test needs its own.
         file.write_text(code)
         found[name] = load_pipeline(f"{file}:{name}")
+        (tmp_path / "minicomb.toml").write_text(settings)
+        found["settings"][name] = load_settings(tmp_path / "minicomb.toml")
     return found
 
 
@@ -156,7 +158,8 @@ async def test_the_first_run_in_the_readme_works(world, shown):
 
     assert item.status == "done", item.reason
     assert "never mentions Aquarium" in world.replies("writer")[1].message
-    assert (set(shown["settings"].agents), set(shown["settings"].llms)) == ({"writer"}, {"editor"})
+    settings = shown["settings"]["day_plan"]
+    assert (set(settings.agents), set(settings.llms)) == ({"writer"}, {"editor"})
 
 
 async def test_the_task_pipeline_in_the_guide_makes_a_task_harder_that_every_solver_passes(world, shown):
@@ -188,6 +191,9 @@ async def test_the_task_pipeline_in_the_guide_makes_a_task_harder_that_every_sol
     assert "It names the cause." in repair
     assert "All four solvers passed" in harder and "/reading/trials" in harder
     assert "task/instruction.md" in item.files
+    agents = shown["settings"]["environment"].agents
+    assert (set(agents), agents["solver"].service) == ({"default", "solver"}, "harbor")
+    assert not [name for name, agent in agents.items() if "your/" in agent.model]
 
 
 MINI = """#!/usr/bin/env python3
