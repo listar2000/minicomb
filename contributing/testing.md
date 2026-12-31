@@ -87,7 +87,7 @@ Only then write a new test, in the file whose first line says that it owns the b
 
 Tests must not depend on order, on the time of day, on the network, or on the machine's own settings. None sleeps for more than a fraction of a second.
 
-`scripts/check_tests.py` holds a pull request to this in CI:
+`scripts/check_description.py` holds a pull request to this in CI:
 
 - An example's test that scripts a model or trials is refused.
 - If there are more new test functions than removed ones, the description names each new one and says what would break without it.

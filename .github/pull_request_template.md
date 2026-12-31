@@ -25,6 +25,7 @@ comments. See contributing/writing.md.
 <!-- Only if they apply. See contributing/testing.md.
 - `test_name`: what would break without this new test, for each, if there are more new ones than removed ones
 Tests grew: why, if they grew by more than 100 lines and by more than the code
+Docs grew: why, if all docs together have more words than before
 No release note: <why>, if `src` changed and nobody who uses minicomb will notice. Otherwise, add a note to
 releases/next/
 Real run: which item ran and how it ended, or why none was needed, if an example or the code that runs agents changed

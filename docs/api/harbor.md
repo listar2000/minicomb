@@ -28,11 +28,13 @@ if trials.passes == 4:
     await author.work(ws, ask, writes="task/", reading={"trials": trials.logs})
 ```
 
+[docs/write/harbor.md](../write/harbor.md) says what a task can reach, and [docs/run/settings.md](../run/settings.md) what a solver's settings mean.
+
 Have `solver` try the task `times` times, each in a new sandbox. None runs the task's own solution instead.
 
-A solver never gets `solution/` or `tests/`. [docs/run/settings.md](../run/settings.md) says what a solver's settings mean.
+A solver never gets `solution/` or `tests/`.
 
-An invalid trial says nothing about the task, so up to `replacements` more trials replace invalid ones. If there are still fewer than `times` valid trials, raise [`MinicombError`](pipelines.md#class-minicomberror), or return what there is with `allow_fewer`.
+Up to `replacements` more trials replace invalid ones. If there are still fewer than `times` valid trials, raise [`MinicombError`](pipelines.md#class-minicomberror), or return what there is with `allow_fewer`.
 
 ## noop_fails
 
