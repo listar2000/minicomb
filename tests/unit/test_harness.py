@@ -133,7 +133,7 @@ async def test_a_session_remembers_a_reply_that_failed_and_one_that_was_stopped(
     world.agent("helper", harness=f"{__name__}:Remembers", reply_timeout_s=2)
     await world.run_one(pipeline)
 
-    [session] = world.out.glob("items/item/calls/*/sessions/*")
+    [session] = world.out.glob("item/calls/*/sessions/*")
     notes = [json.loads(line)["note"] for line in session.read_text().splitlines()]
     assert notes == ["start", "break", "break", *noted, "end"]
 

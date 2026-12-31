@@ -126,7 +126,9 @@ def test_the_page_never_gets_wider_than_the_terminal(width):
     """A line that is too wide takes two, and then the page is higher than the screen."""
     screen = console(width, terminal=True)
     names = ["a" * 90 + "z", "b" * 90 + "z"]
-    with _draw(screen, name="june") as show:
+    made: list[str] = []
+    with _draw(screen, name=lambda: made[0]) as show:
+        made.append("june")  # `Live` may not ask for it before the first event, because a new run has none yet.
         for each in queued(*names, at=0):
             show(each)
         show(Event("item_started", 1, names[0]))
@@ -240,11 +242,11 @@ def test_an_output_that_cannot_hold_every_character_gets_the_others(monkeypatch)
 
 def test_a_log_with_forced_colours_still_gets_plain_lines(monkeypatch, capsys):
     monkeypatch.setenv("FORCE_COLOR", "1")
-    with display() as show:
+    with display(name=lambda: "june") as show:
         for each in queued("a", at=100):
             show(each)
         show(Event("item_started", 101, "a"))
-    assert capsys.readouterr().out == "   0:00  a  running\n"
+    assert capsys.readouterr().out == "run june\n   0:00  a  running\n"
 
 
 def test_what_a_service_tells_is_shown_in_a_terminal_and_in_a_log(capsys):

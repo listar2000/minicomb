@@ -10,7 +10,7 @@ from minicomb import step
 from minicomb.engine import export as module
 from minicomb.engine.events import RunState
 from minicomb.engine.export import export
-from minicomb.engine.record import RecordWriter, open_record
+from minicomb.engine.record import Record, RecordWriter
 from minicomb.engine.secrets import Secrets
 from minicomb.errors import MinicombError, SettingsError
 from tests.support.world import read_files, write_files
@@ -41,7 +41,7 @@ def during_the_copy(monkeypatch):
 
 def test_two_exports_at_once_do_not_mix_their_files(world, tmp_path, during_the_copy):
     asyncio.run(world.run(pipeline, {"a": {}, "b": {}}))
-    record, to = open_record(world.out), tmp_path / "out"
+    record, to = Record(world.out), tmp_path / "out"
     during_the_copy("a", lambda: write_files(to, {"b/page.md": "Of another run."}))
 
     with pytest.raises(SettingsError, match="out/b is there already"):
@@ -60,7 +60,7 @@ async def test_an_export_that_breaks_off_leaves_nothing_so_it_can_be_repeated(wo
         loop.call_soon_threadsafe(exporting.cancel)
 
     await world.run(pipeline, {"a": {}, "b": {}})
-    record, to = open_record(world.out), tmp_path / "out"
+    record, to = Record(world.out), tmp_path / "out"
     during_the_copy("b", break_off)
     exporting = asyncio.create_task(export(record, to))
     with pytest.raises(error):
@@ -76,7 +76,7 @@ async def test_no_command_changes_an_item_while_it_is_copied_and_one_that_a_comm
     world, tmp_path, during_the_copy
 ):
     await world.run(pipeline, {"a": {}, "b": {}})
-    record, other = open_record(world.out), RecordWriter(world.out, Secrets([]), RunState())
+    record, other = Record(world.out), RecordWriter(world.out, Secrets([]), RunState())
     taken = []
     during_the_copy("a", lambda: taken.append(other.item("a").take()))
     assert other.item("b").take()
@@ -105,7 +105,7 @@ async def test_a_folder_that_another_program_fills_at_the_last_moment_stays_and_
     await world.run(pipeline, {"a": {}, "b": {}, "c": {}})
     monkeypatch.setattr(Path, "rename", rename)
     with pytest.raises(OSError, match="not empty"):
-        await export(open_record(world.out), to)
+        await export(Record(world.out), to)
     assert read_files(to) == {"a/page.md": "Rain.", "b/other.md": "Not ours."}
     assert sorted(path.name for path in to.iterdir()) == ["a", "b"]
 
@@ -120,14 +120,14 @@ def test_a_place_that_is_taken_at_the_last_moment_is_named_and_no_empty_folder_i
     asyncio.run(world.run(pipeline, {"a": {}, "b": {}, "c": {}}))
     monkeypatch.setattr(Path, "mkdir", mkdir)
     with pytest.raises(SettingsError, match="out/c is there already"):
-        asyncio.run(export(open_record(world.out), to))
+        asyncio.run(export(Record(world.out), to))
     assert sorted(path.name for path in to.iterdir()) == ["a", "c"]
 
 
 async def test_nothing_from_outside_an_item_is_copied_and_nothing_goes_elsewhere(world, tmp_path):
     await world.run(pipeline, {"a": {}})
-    record, to = open_record(world.out), tmp_path / "out"
-    with pytest.raises(SettingsError, match="a version goes with an item"):
+    record, to = Record(world.out), tmp_path / "out"
+    with pytest.raises(SettingsError, match="is a run, and only an item has versions"):
         await export(record, to, version="3f")
 
     output = record.folders("a")["output"]

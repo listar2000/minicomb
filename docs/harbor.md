@@ -25,11 +25,11 @@ The author and the judge use `[agent.default]`. An item is a file with an idea, 
 ```sh
 mkdir ideas
 echo "An invoice program whose totals are a few cents off." > ideas/invoices.md
-minicomb run tasks.py:environment ideas/invoices.md --out runs/first
-minicomb show runs/first invoices
+minicomb run tasks.py:environment ideas/invoices.md
+minicomb show
 ```
 
-The finished task is in `runs/first/items/invoices/output/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, try once more with `minicomb resume runs/first --rejected`.
+`show` says the [name](cli.md#names) of the item, such as `happy-winter-horse`, and with that name after it where the finished task is: `records/runs/<run>/<item>/output/task/`. If the judge turned it down, as in four of our six runs with Claude Haiku 5.5, try once more with `minicomb resume --rejected`.
 
 To run many at once, let the agents and the trials work at Modal instead. Add this:
 
@@ -146,7 +146,7 @@ async def solution_is_good(ws):
 Harbor writes in the record while it works. Its own web page shows every trial, also one that a check such as `oracle_passes` ran, and one of a run that you stopped:
 
 ```sh
-uvx harbor view runs/june/items/otter/services/harbor/solver-1/jobs
+uvx harbor view records/runs/brave-silver-otter/happy-winter-horse/services/harbor/solver-1/jobs
 ```
 
 Each call of `solve` or of such a check has a folder of its own in `services/harbor/` of the item. There you see what the solver did step by step, what the tests printed, the task's artifacts, and Harbor's own log. [The page of the row](cli.md#the-page-of-an-attempt) names the folder of a `solve`.

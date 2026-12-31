@@ -10,7 +10,7 @@ import pytest
 
 from minicomb import LLM, Agent, Rubric, check, step, verify
 from minicomb.engine.line import digest
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.errors import TransientError
 from minicomb.pipeline import agent
 from tests.support.world import KEY_ENV, score
@@ -28,7 +28,7 @@ async def saved(world):
     async with asyncio.timeout(10):
         while True:
             await asyncio.sleep(0.03)
-            if save := open_record(world.out).item("item").kept.save:
+            if save := Record(world.out).item("item").kept.save:
                 place, now = world.folder / "machines/saves" / save.id, world.sandboxes[-1].place
                 sessions, done = holds(place, json.loads((place / "safe.json").read_bytes()))
                 sessions_now, done_now = holds(now, [path.stem for path in now.glob("commits/*.json")])
@@ -176,10 +176,10 @@ async def test_a_session_that_was_found_whole_is_in_the_record(world):
 
     assert item.status == "done", item.reason
     assert len(world.replies("helper")) == 1
-    kept = [path.read_text() for path in (world.out / "items").rglob("sessions/*")]
+    kept = [path.read_text() for path in world.out.rglob("sessions/*")]
     assert len(kept) == 1
     assert "Think." in kept[0]
-    landed = [event.reply for event in open_record(world.out).events() if event.kind == "committed" and event.reply]
+    landed = [event.reply for event in Record(world.out).events() if event.kind == "committed" and event.reply]
     assert landed == [1, 2], "its files are too"
 
 

@@ -16,8 +16,8 @@ import pytest
 
 from minicomb import TransientError
 from minicomb.cli import commands, main
-from minicomb.engine.record import open_record
-from tests.support.world import KEY, KEY_ENV, read_files, write_files
+from minicomb.engine.record import Record
+from tests.support.world import KEY, KEY_ENV, last_run, name_of, read_files, write_files
 
 ROOT = Path(__file__).parents[2]
 OTHER_KEY_ENV = "MINICOMB_OTHER_TEST_KEY"
@@ -146,15 +146,13 @@ async def pipe(ws, tone="plain", times=1):
     return {"times": times}
 """)
 
-    code = minicomb(
-        "run", pipe, *given, "--out", "runs/june", "--set", "pipeline.tone=dry", "--set", "pipeline.times=2"
-    )
+    code = minicomb("run", pipe, *given, "--set", "pipeline.tone=dry", "--set", "pipeline.times=2")
 
     assert code == 0
-    record = open_record(Path("runs/june"))
-    pages = [read_files(record.folders(id)["output"]) for id in ("a", "b")]
+    record = last_run()
+    pages = [read_files(record.folders(name_of(input))["output"]) for input in ("a", "b")]
     assert pages == [{"page.md": "dry a.dry a."}, {"page.md": "dry b.dry b."}]
-    assert record.item("a").ended["value"] == {"times": 2}
+    assert record.item(name_of("a")).ended["value"] == {"times": 2}
     assert not Path("items/a/page.md").exists(), "the items are never changed"
 
     alone = pipeline("""
@@ -162,8 +160,9 @@ async def pipe(ws, tone="plain", times=1):
 async def pipe(ws):
     return await ws.files()
 """)
-    assert minicomb("run", alone, "--out", "runs/alone") == 0
-    assert open_record(Path("runs/alone")).item("item").ended["value"] == []
+    assert minicomb("run", alone, "--records", "elsewhere") == 0
+    [item] = last_run(Path("elsewhere")).state().items.values()
+    assert item.ended["value"] == []
 
 
 def test_what_was_typed_becomes_an_input_file_that_the_record_keeps_with_the_inputs(capsys):
@@ -190,15 +189,17 @@ async def pipe(ws, prompt):
         assert told in said.err
         assert KEY not in said.out + said.err
 
-    def returned(record: str) -> list[object]:
-        return [item.ended["value"] for item in open_record(Path(record)).state().items.values()]
+    def returned(record: Record) -> list[object]:
+        return [item.ended["value"] for item in record.state().items.values()]
 
-    assert minicomb("run", pipe, *typed, "--out", "june") == 0
-    assert returned("june") == ["Two days, [secret]: Castle, ['stops.txt']"]
-    assert not [name for name, text in read_files(Path("june")).items() if KEY in text]
+    assert minicomb("run", pipe, *typed) == 0
+    june = last_run()
+    assert returned(june) == ["Two days, [secret]: Castle, ['stops.txt']"]
+    assert not [name for name, text in read_files(june.path).items() if KEY in text]
     shutil.rmtree("trips")
-    assert minicomb("run", pipe, "-i", "june/input.json", "--out", "july") == 0
-    assert returned("july") == returned("june")
+    assert minicomb("run", pipe, "-i", str(june.path / "input.json")) == 0
+    assert last_run().path != june.path
+    assert returned(last_run()) == returned(june)
 
 
 def test_a_mistake_gives_exit_code_2_and_is_named_before_anything_starts(capsys):
@@ -209,13 +210,13 @@ async def pipe(ws, tone="plain"):
     note("started")
 """)
     file = pipe.partition(":")[0]
-    run = ("run", pipe, *given, "--out", "june")
+    run = ("run", pipe, *given)
 
     for arguments, named in (
-        (("run", "nowhere.py:pipe", *given, "--out", "june"), "nowhere.py"),
-        (("run", f"{file}:no_such_step", *given, "--out", "june"), "no_such_step"),
-        (("run", f"{file}:asyncio", *given, "--out", "june"), "asyncio"),
-        (("run", pipe, "no-items", "--out", "june"), "no-items"),
+        (("run", "nowhere.py:pipe", *given), "nowhere.py"),
+        (("run", f"{file}:no_such_step", *given), "no_such_step"),
+        (("run", f"{file}:asyncio", *given), "asyncio"),
+        (("run", pipe, "no-items"), "no-items"),
         ((*run, "-p", "Rain"), "takes no prompt"),
         ((*run, "--set", "pipeline.prompt=Rain"), "belongs to an item"),
         ((*run, "--settings", "nowhere.toml"), "nowhere.toml"),
@@ -224,9 +225,9 @@ async def pipe(ws, tone="plain"):
         ((*run, "--set", "sandbox.default.use=dokcer"), "dokcer"),
         ((*run, "--set", "provider.other.key_env=NO_SUCH_KEY"), "NO_SUCH_KEY"),
         ((*run, "--sett", "run.attempts=5"), "--sett"),
-        (("resume", "no-record"), "no-record"),
-        (("watch", "no-record"), "no-record"),
-        (("show", "no-record"), "no-record"),
+        (("resume", "no-such-run"), "no-such-run"),
+        (("watch", "no-such-run"), "no-such-run"),
+        (("show", "no-such-run"), "no-such-run"),
     ):
         assert minicomb(*arguments) == 2, arguments
         captured = capsys.readouterr()
@@ -236,17 +237,15 @@ async def pipe(ws, tone="plain"):
     assert calls() == []
 
     assert minicomb(*run) == 0
-    before = read_files(Path("june"))
+    before = read_files(Path("records"))
     for arguments, named in (
-        (run, "minicomb resume june"),
-        ((*run, "--dry"), "minicomb resume june"),
-        (("resume", "june", "nobody"), "nobody"),
-        (("resume", "june", "--redo", "no_step"), "no_step"),
-        (("resume", "june", "--redo", "pipe", "--set", "pipeline.tonne=dry"), "tonne"),
+        (("resume", "nobody"), "nobody"),
+        (("resume", "--redo", "no_step"), "no_step"),
+        (("resume", "--redo", "pipe", "--set", "pipeline.tonne=dry"), "tonne"),
     ):
         assert minicomb(*arguments) == 2, arguments
         assert named in capsys.readouterr().err, arguments
-    assert read_files(Path("june")) == before
+    assert read_files(Path("records")) == before
 
 
 def test_resume_goes_on_with_what_is_left_and_rejected_items_run_again_only_when_asked():
@@ -261,20 +260,20 @@ async def pipe(ws):
     if name == "broken" and not Path("fixed").exists():
         raise KeyError("habitat")
 """)
-    command = ("run", pipe, *given, "--out", "june")
+    command = ("run", pipe, *given)
 
     assert minicomb(*command) == 1
     assert calls() == ["bad", "broken", "good"]
-    assert minicomb("resume", "june") == 1, "one item failed again"
+    assert minicomb("resume") == 1, "one item failed again"
     assert calls() == ["bad", "broken", "broken", "good"]
 
     Path("fixed").touch()
-    assert minicomb("resume", "june") == 0, "only the items that it goes on with count"
-    assert minicomb("resume", "june") == 0, "and there is none left"
+    assert minicomb("resume") == 0, "only the items that it goes on with count"
+    assert minicomb("resume") == 0, "and there is none left"
     assert calls() == ["bad", "broken", "broken", "broken", "good"]
-    assert minicomb("watch", "june") == 1, "one item is still rejected"
+    assert minicomb("watch") == 1, "one item is still rejected"
 
-    assert minicomb("resume", "june", "--rejected") == 0
+    assert minicomb("resume", "--rejected") == 0
     assert calls() == ["bad", "bad", "broken", "broken", "broken", "good"]
 
 
@@ -293,10 +292,10 @@ async def pipe(ws, tone):
     await ws.write("page.md", f"{tone} {await ws.read('input/name.txt')}")
 """)
     looked = ["looked-at-a", "looked-at-b", "looked-at-c"]
-    run = start("run", pipe, *given, "--out", "june", "--set", "pipeline.tone=dry")
+    run = start("run", pipe, *given, "--set", "pipeline.tone=dry")
     try:
         wait_for_calls(run, looked)
-        while not all(item.kept.calls for item in open_record(Path("june")).state().items.values()):
+        while not all(item.kept.calls for item in last_run().state().items.values()):
             time.sleep(0.02)
     finally:
         run.kill()
@@ -305,11 +304,14 @@ async def pipe(ws, tone):
     Path("go-on").touch()
 
     def pages() -> dict[str, str]:
-        return {path.parts[2]: path.read_text() for path in Path("june").glob("items/*/output/page.md")}
+        record = last_run()
+        return {
+            id: path.read_text() for id in "abc" if (path := record.folder(name_of(id)) / "output/page.md").exists()
+        }
 
-    assert minicomb("resume", "june", "a") == 0
+    assert minicomb("resume", name_of("a")) == 0
     assert pages() == {"a": "dry a"}
-    assert minicomb("resume", "june") == 0
+    assert minicomb("resume") == 0
     assert pages() == {"a": "dry a", "b": "dry b", "c": "dry c"}
     assert calls() == looked, "no finished call is made again"
 
@@ -328,32 +330,33 @@ async def pipe(ws):
     await ws.write("photos/1.txt", "A photo.")
     await ws.write("scrap.md", "Not for others.")
 """)
-    assert minicomb("run", pipe, "-i", "inputs.json", "--out", "june") == 1
+    assert minicomb("run", pipe, "-i", "inputs.json") == 1
+    run, own, wren = last_run().path.name, name_of("owl"), name_of("wren")
     heron, owl = ({"page.md": name, "photos/1.txt": "A photo."} for name in ("heron", "owl"))
-    whole = {f"guide/{name}": text for name, text in heron.items()} | {f"owl/{n}": text for n, text in owl.items()}
+    whole = {f"guide/{name}": text for name, text in heron.items()} | {f"{own}/{n}": text for n, text in owl.items()}
     capsys.readouterr()
 
-    assert minicomb("export", "june", "--to", "out/all") == 0
+    assert minicomb("export", "--to", "out/all") == 0
     assert read_files(Path("out")) == {f"all/{name}": text for name, text in whole.items()}
     assert capsys.readouterr().out.splitlines() == [
-        "2 outputs are in out/all/, each in a folder of its own.",
+        f"2 outputs of {run} are in out/all/, each in a folder of its own.",
         "1 rejected item has none.",
     ]
 
-    assert minicomb("export", "june", "heron", "--to", "one") == 0
+    assert minicomb("export", name_of("heron"), "--to", "one") == 0
     assert read_files(Path("one")) == {f"guide/{name}": text for name, text in heron.items()}
     assert "one/guide/" in capsys.readouterr().out
 
-    write_files(Path("mine"), {"owl": "My notes on owls."})
+    write_files(Path("mine"), {own: "My notes on owls."})
     for command, problem in (
-        (["june", "--to", "mine"], "mine/owl is there already; choose another --to"),
-        (["june", "wren", "--to", "new"], "wren is rejected, and only an item that is done has an output"),
-        (["june", "--to", "june/items"], "june/items is in the record"),
-        (["june", "--version", "3f2a91c", "--to", "new"], "--version goes with an ITEM"),
+        ([run, "--to", "mine"], f"mine/{own} is there already; choose another --to"),
+        ([wren, "--to", "new"], f"{wren} is rejected, and only an item that is done has an output"),
+        ([run, "--to", "records/runs"], "records/runs is where the runs are"),
+        (["--version", "3f2a91c", "--to", "new"], f"{run} is a run, and only an item has versions"),
     ):
         assert minicomb("export", *command) == 2
         assert problem in capsys.readouterr().err
-    assert read_files(Path("mine")) == {"owl": "My notes on owls."}, "all of it is copied, or nothing"
+    assert read_files(Path("mine")) == {own: "My notes on owls."}, "all of it is copied, or nothing"
     assert not Path("new").exists()
 
 
@@ -375,12 +378,12 @@ async def pipe(ws):
         raise RuntimeError("not yet")
 """)
 
-    assert minicomb("run", pipe, "--out", "june") == 1
-    assert minicomb("resume", "june") == 1
+    assert minicomb("run", pipe) == 1
+    assert minicomb("resume") == 1
     assert calls() == ["first", "second"], "saved calls are reused"
 
     Path("fixed").touch()
-    assert minicomb("resume", "june", "--redo", "second") == 0
+    assert minicomb("resume", "--redo", "second") == 0
     assert calls() == ["first", "second", "second"]
 
 
@@ -391,9 +394,8 @@ def test_dry_checks_everything_and_starts_nothing(world, monkeypatch, capsys):
 async def pipe(ws):
     note("started")
 """)
-    command = ("run", pipe, *given, "--dry", "--out", "june")
+    command = ("run", pipe, *given, "--dry")
 
-    assert minicomb("run", pipe, *given, "--dry") == 0
     assert minicomb(*command, "--at-once", "7") == 0
     ready = "".join(capsys.readouterr())
     for part in ("pipe", "otter", "kestrel"):
@@ -409,7 +411,7 @@ async def pipe(ws):
         assert secret not in ready + captured.out + captured.err
     assert calls() == []
     assert world.sandboxes == []
-    assert not Path("june").exists()
+    assert not Path("records").exists()
 
 
 def test_without_a_terminal_run_prints_a_plain_line_for_each_change(world, capsys):
@@ -433,11 +435,11 @@ async def pipe(ws):
 
     world.agent("writer", writer)
 
-    assert minicomb("run", pipe, *given, "--out", "june") == 0
+    assert minicomb("run", pipe, *given) == 0
 
     output = capsys.readouterr().out
     assert "\x1b" not in output, "no colours and no moving of the cursor"
-    lines = [line for line in output.splitlines() if "otter" in line]
+    lines = [line for line in output.splitlines() if name_of("otter") in line]
     for change in (
         r"\brunning\b",
         r"\bdraft\b",
@@ -460,14 +462,14 @@ async def pipe(ws):
 
 def test_watch_follows_a_run_from_another_terminal_until_it_ends():
     given = items("otter")
-    run = start("run", pipeline(WAITING), *given, "--out", "june")
+    run = start("run", pipeline(WAITING), *given)
     try:
         wait_for_start(run)
-        watch = start("watch", "june")
+        watch = start("watch")
         try:
             assert watch.stdout
             shown = ""
-            while "otter" not in shown:
+            while name_of("otter") not in shown:
                 line = watch.stdout.readline()
                 assert line, f"watch ended before the run did:\n{shown}"
                 shown += line
@@ -489,10 +491,10 @@ def test_watch_waits_for_an_item_that_is_in_line(monkeypatch):
 
     given = items("a", "b", "c")
     monkeypatch.setattr("minicomb.cli.commands.time", SimpleNamespace(sleep=rest, monotonic=time.monotonic))
-    run = start("run", pipeline(WAITING), *given, "--out", "june", "--at-once", "1")
+    run = start("run", pipeline(WAITING), *given, "--at-once", "1")
     try:
         wait_for_start(run)
-        assert minicomb("watch", "june", "c") == 0
+        assert minicomb("watch", name_of("c")) == 0
         assert run.wait(timeout=10) == 0
     finally:
         run.kill()
@@ -504,28 +506,29 @@ def test_a_command_tells_how_its_own_items_ended_whatever_others_do_with_them_la
     pipe = pipeline("""
 import sys
 from tests.core.test_cli import WITH_A_WORLD
+from tests.support.world import name_of
 
 @step
 async def pipe(ws):
     if await ws.read("input/name.txt") == "b":
         Path("fixed").touch()
-        again = ["resume", "june", "a"]
+        again = ["resume", name_of("a")]
         other = await asyncio.create_subprocess_exec(sys.executable, "-c", WITH_A_WORLD, *again)
         note(f"exit-{await other.wait()}")
     elif not Path("fixed").exists():
         raise KeyError("habitat")
 """)
-    assert minicomb("run", pipe, *given, "--out", "june", "--at-once", "1") == 1
+    assert minicomb("run", pipe, *given, "--at-once", "1") == 1
     assert "\nFailed  1\n" in capsys.readouterr().out
     assert calls() == ["exit-0"]
-    assert minicomb("show", "june") == 0, "the record has the last word on the item itself"
+    assert minicomb("show") == 0, "the record has the last word on the item itself"
 
 
 def test_the_page_of_an_item_after_a_command_has_nothing_of_a_later_one(capsys, monkeypatch):
     def and_another_command(run, show):
         state = follow(run, show)
         Path("fixed").touch()
-        assert start("resume", "june", "a").wait(timeout=10) == 0
+        assert start("resume", name_of("a")).wait(timeout=10) == 0
         return state
 
     given = items("a")
@@ -535,15 +538,15 @@ async def pipe(ws):
     if not Path("fixed").exists():
         raise KeyError("habitat")
 """)
-    assert minicomb("run", fails, *given, "--out", "june") == 1
+    assert minicomb("run", fails, *given) == 1
     follow = commands._follow
     monkeypatch.setattr(commands, "_follow", and_another_command)
     capsys.readouterr()
-    assert minicomb("resume", "june", "a") == 1
+    assert minicomb("resume", name_of("a")) == 1
     shown = capsys.readouterr().out
     assert shown.count("started again") == 1
     assert "another command has taken the item since then" in shown and "/output/" not in shown
-    assert minicomb("show", "june", "a") == 0
+    assert minicomb("show", name_of("a")) == 0
     shown = capsys.readouterr().out
     assert shown.count("started again") == 2 and "/output/" in shown
 
@@ -551,7 +554,7 @@ async def pipe(ws):
 def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
     given = items("a")
     pipe = pipeline(WAITING)
-    run = start("run", pipe, *given, "--out", "june")
+    run = start("run", pipe, *given)
     try:
         wait_for_start(run)
         run.send_signal(signal.SIGINT)
@@ -561,10 +564,10 @@ def test_ctrl_c_stops_a_run_that_can_then_be_resumed():
 
     assert run.returncode != 0
     assert "Traceback" not in output
-    assert not open_record(Path("june")).live
+    assert not last_run().live
 
     Path("go-on").touch()
-    assert minicomb("resume", "june") == 0
+    assert minicomb("resume") == 0
     assert calls() == ["started", "started"]
 
 
@@ -586,30 +589,31 @@ async def pipe(ws):
     (await verify(ws, [about_a_bird])).require()
     return {"words": 271}
 """)
-    assert minicomb("run", pipe, *given, "--out", "june") == 1
+    assert minicomb("run", pipe, *given) == 1
     capsys.readouterr()
 
     def shown(*arguments: str) -> str:
-        assert minicomb("show", "june", *arguments) == 0
+        assert minicomb("show", *arguments) == 0
         return capsys.readouterr().out
 
+    heron, otter = name_of("heron"), name_of("otter")
     run = shown()
     assert "1 of 2 done" in run
-    assert re.search(r"Rejected +1\n +otter .*about_a_bird\n", run)
+    assert re.search(rf"Rejected +1\n +{otter} .*about_a_bird\n", run)
 
-    done = shown("heron")
-    for part in ("done", "draft", "271", "june/items/heron"):
+    done = shown(heron)
+    for part in ("done", "draft", "271", f"/{heron}/output"):
         assert part in done
 
-    rejected = shown("otter")
-    for part in ("rejected", "draft", "page.md is not about a bird", "june/items/otter"):
+    rejected = shown(otter)
+    for part in ("rejected", "draft", "page.md is not about a bird", f"/{otter}/workspace"):
         assert part in rejected
 
-    assert minicomb("watch", "june") == 1, "the run has ended, and one item is not done"
+    assert minicomb("watch") == 1, "the run has ended, and one item is not done"
     capsys.readouterr()
-    assert minicomb("show", "june", "nobody") == 2
+    assert minicomb("show", heron + "s") == 2
     captured = capsys.readouterr()
-    assert "heron" in captured.out + captured.err, "it names the items there are"
+    assert heron in captured.out + captured.err, "it names the item that was meant"
 
 
 def test_keys_are_read_from_the_env_file_beside_the_settings_and_real_variables_win(world, monkeypatch):
@@ -627,8 +631,31 @@ async def pipe(ws):
     return [await LLM("editor").ask("Is it clear?"), await LLM("judge").ask("Is it long?")]
 """)
 
-    assert minicomb("run", pipe, "--out", "june", "--settings", "conf/minicomb.toml") == 0
+    assert minicomb("run", pipe, "--settings", "conf/minicomb.toml") == 0
 
-    assert open_record(Path("june")).item("item").ended["value"] == ["Yes.", "No."]
+    [item] = last_run().state().items.values()
+    assert item.ended["value"] == ["Yes.", "No."]
     given = {endpoint.key: endpoint.options for endpoint in world.endpoints}
     assert given == {"from-the-file": {}, "from-the-environment": {"region": "eu"}}
+
+
+def test_the_env_file_that_minicomb_reads_gets_into_no_item(monkeypatch, capsys):
+    monkeypatch.setenv("SAIL_API_KEY", "")  # So that reading the file changes nothing for other tests.
+    pipe = pipeline("""
+@step(writes="input/")
+async def pipe(ws):
+    return await ws.files()
+""")
+    write_files(Path("conf"), {"minicomb.toml": SETTINGS, "keys": "SAIL_API_KEY=sail-0123456789"})
+    Path("conf/.env").symlink_to("keys")
+    write_files(Path(), {".env": "SAIL_API_KEY=sail-0123456789", "app/.env": "COLOUR=red"})
+    settings = ("--settings", "conf/minicomb.toml")
+
+    assert minicomb("run", pipe, ".", *settings) == 0
+    [item] = last_run().state().items.values()
+    assert "input/conf/minicomb.toml" in item.ended["value"]
+    assert [name for name in item.ended["value"] if name.endswith((".env", "/keys"))] == ["input/app/.env"]
+    assert not [name for name, text in read_files(last_run().path).items() if "sail-0123456789" in text]
+
+    assert minicomb("run", pipe, "conf/keys", *settings, "--dry") == 2
+    assert "conf/keys has your keys, so it cannot be an input" in capsys.readouterr().err

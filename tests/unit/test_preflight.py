@@ -9,6 +9,7 @@ import pytest
 import minicomb.harbor  # noqa: F401
 from minicomb import SettingsError, TransientError, step
 from minicomb.engine.inputs import Entry
+from minicomb.engine.names import find
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import check_agent
 from minicomb.engine.runner import How, check_run, resume, run_pipeline
@@ -31,7 +32,7 @@ async def pipeline(ws):
 
 async def check(text: str) -> None:
     Path("minicomb.toml").write_text(text)
-    await check_run(pipeline, [Entry()], load_settings(Path("minicomb.toml")))
+    await check_run(pipeline, [Entry()], Path("records"), load_settings(Path("minicomb.toml")))
 
 
 @pytest.fixture(autouse=True)
@@ -169,7 +170,7 @@ async def test_a_computer_that_cannot_hold_an_item_is_noticed_before_anything_is
 
     hows = dict(zip(state.items, [How(pipeline, fine), How(pipeline, refused)], strict=True))
     with pytest.raises(error, match="no rights"):
-        await resume(tmp_path / "july", hows, redo=["pipeline"])
+        await resume(find(tmp_path / "july")[0], hows, redo=["pipeline"])
     assert happened == ["paid", "tried", "paid", "paid", "tried"]
 
 

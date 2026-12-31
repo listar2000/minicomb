@@ -15,6 +15,7 @@ from minicomb import SettingsError
 from minicomb.cli import main
 from minicomb.providers import ProviderSettings
 from minicomb.settings import load_settings
+from tests.support.world import last_run
 
 KEY = "sk-secret-0123456789"
 WRITER = '[agent.writer]\nmodel = "{}:some/model"\n'
@@ -118,21 +119,23 @@ def test_the_key_nearest_to_the_run_wins_and_the_page_says_where_it_is(home, pro
         "    await ws.write('key', os.environ['PROXY_KEY'][::-1])\n"
     )
 
-    def used(record: str) -> str:
-        assert main(["run", "nearest.py:pipe", "--out", record]) == 0
+    def used() -> str:
+        assert main(["run", "nearest.py:pipe"]) == 0
         monkeypatch.delenv("PROXY_KEY")
-        return Path(record, "items/item/output/key").read_text()[::-1]
+        [key] = last_run().path.glob("*/output/key")
+        return key.read_text()[::-1]
 
     assert f"PROXY_KEY is in {home}/.env" in providers()[1]
-    assert used("machine") == "sk-of-the-machine"
-    recorded = json.loads(Path("machine/items/item/item.json").read_text())["settings"]
+    assert used() == "sk-of-the-machine"
+    [item] = last_run().path.glob("*/item.json")
+    recorded = json.loads(item.read_text())["settings"]
     assert recorded["providers"]["proxy"]["url"] == service
     Path(".env").write_text("PROXY_KEY=sk-of-the-folder")
     assert "PROXY_KEY is in .env" in providers()[1]
-    assert used("folder") == "sk-of-the-folder"
+    assert used() == "sk-of-the-folder"
     monkeypatch.setenv("PROXY_KEY", "sk-of-the-shell")
     assert "PROXY_KEY is in the environment" in providers()[1]
-    assert used("shell") == "sk-of-the-shell"
+    assert used() == "sk-of-the-shell"
 
 
 def test_adding_a_provider_again_changes_its_key_and_nothing_else(home, providers):

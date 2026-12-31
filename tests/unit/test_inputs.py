@@ -8,9 +8,9 @@ import pytest
 
 from minicomb import SettingsError, step
 from minicomb.engine.inputs import Entry, Needs, input_file, read_entries
-from minicomb.engine.record import open_record
-from minicomb.engine.runner import How, resume, run_pipeline
-from tests.support.world import KEY
+from minicomb.engine.record import Record
+from minicomb.engine.runner import How, resume
+from tests.support.world import KEY, write_files
 
 ANY = Needs("draw", "optional")
 PROMPT = Needs("draw", "needed")
@@ -228,22 +228,21 @@ async def test_an_input_is_where_the_pipeline_says(world, place, entry, files):
     async def draw(ws):
         return await ws.files()
 
-    state = await run_pipeline(draw, [Entry.of(entry)], world.out, world.settings)
+    state = await world.start_run(draw, [Entry.of(entry)])
     assert [item.ended["value"] for item in state.items.values()] == [files]
 
 
 async def test_the_input_file_of_a_record_starts_a_run_with_the_same_outputs(world):
-    """The copies of all folders have one name, and so the new items get other IDs."""
-
     @step
     async def draw(ws):
         pass
 
     given = [Entry(folder=Path("repos/csvq")), Entry(folder=Path("repos/regexp-tree"), output="input")]
-    await run_pipeline(draw, given, world.out, world.settings)
+    await world.start_run(draw, given, ["owl", "wren"])
     entries = read_entries([], [], world.out / "input.json", ANY)
-    assert [entry.output for entry in entries] == ["csvq", "input"]
-    await run_pipeline(draw, entries, world.folder / "again", world.settings)
+    assert [entry.output for entry in entries] == ["owl", "input"]
+    world.records = world.folder / "again"
+    assert (await world.start_run(draw, entries, ["heron", "newt"])).count("done") == 2
 
 
 def test_a_pattern_is_no_place_for_an_input():
@@ -257,23 +256,20 @@ def test_a_pattern_is_no_place_for_an_input():
 
 
 async def test_an_item_goes_on_only_with_a_pipeline_that_takes_its_input(world):
-    """Items have the same name if their folders have, so they get numbers."""
-
     @step
     async def draw(ws, prompt="a fox"):
         raise RuntimeError(prompt)
 
-    given = [Entry(folder=Path("repos/csvq")), Entry(folder=Path("repos/csvq")), Entry(file=Path("repos/CSVQ.pdf"))]
-    Path("repos/CSVQ.pdf").touch()
-    state = await run_pipeline(draw, given, world.out, world.settings)
-    assert {id: item.reason.split(" (")[0] for id, item in state.items.items()} == dict.fromkeys(
-        ("csvq", "csvq-2", "CSVQ-3"), "RuntimeError: a fox"
-    )
+    write_files(world.items, {"repo/main.go": "", "contracts.pdf": ""})
+    given = [Entry(folder=world.items / "repo"), Entry(file=world.items / "contracts.pdf")]
+    state = await world.start_run(draw, given, ["folder", "file"])
+    reasons = {id: item.reason.split(" (")[0] for id, item in state.items.items()}
+    assert reasons == dict.fromkeys(("folder", "file"), "RuntimeError: a fox")
 
     @step(input=f"{KEY}/")
     async def draw_folder(ws):
         pass
 
-    hows = dict.fromkeys(open_record(world.out).ids(), How(draw_folder, world.settings))
-    with pytest.raises(SettingsError, match=r"CSVQ-3: draw_folder needs a folder, for \[secret\]/"):
-        await resume(world.out, hows, "CSVQ-3")
+    hows = dict.fromkeys(Record(world.out).ids(), How(draw_folder, world.settings))
+    with pytest.raises(SettingsError, match=r"file: draw_folder needs a folder, for \[secret\]/"):
+        await resume(world.out, hows, "file")

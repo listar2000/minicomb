@@ -12,12 +12,11 @@ import pytest
 
 from minicomb import Agent, step
 from minicomb.engine.inputs import Entry
-from minicomb.engine.record import open_record
 from minicomb.engine.runner import run_pipeline
 from minicomb.harbor import Trials, solve
 from minicomb.settings import AgentSettings, ServiceSettings, Settings
 from tests.live.needs import GATEWAY, MODAL_KEYS, needs
-from tests.support.world import write_files
+from tests.support.world import last_run, write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900)]
 
@@ -39,8 +38,8 @@ def on_modal(tmp_path):
     async def on_modal(
         solver: Agent | None, times: int, files: dict[str, str] = TASK, **agents: AgentSettings
     ) -> Trials:
-        task, out = tmp_path / "hello-task", tmp_path / "run"
-        for folder in (task, out):
+        task, records = tmp_path / "hello-task", tmp_path / "records"
+        for folder in (task, records):
             shutil.rmtree(folder, ignore_errors=True)
         write_files(task, files)
         ran = []
@@ -53,8 +52,8 @@ def on_modal(tmp_path):
         settings = Settings(
             agents=agents, services={"harbor": harbor}, providers={GATEWAY.provider.name: GATEWAY.provider}
         )
-        await run_pipeline(pipeline, [Entry()], out, settings)
-        [item] = open_record(out).state().items.values()
+        await run_pipeline(pipeline, [Entry()], records, settings)
+        [item] = last_run(records).state().items.values()
         assert item.status == "done", item.reason
         return ran[0]
 
@@ -115,27 +114,30 @@ async def pipeline(ws):
     options = 'environment = { type = "docker" }\nn_concurrent_trials = 1\n'
     write_files(tmp_path, {"tasks.py": pipeline, "minicomb.toml": f"[service.harbor.options]\n{options}"})
     write_files(tmp_path / "items" / "hello", TASK)
-    command = [Path(sys.executable).with_name("minicomb"), "run", "tasks.py:pipeline", "items/hello", "--out", "june"]
+    minicomb = Path(sys.executable).with_name("minicomb")
 
     def ended() -> dict[str, str]:
         """When each trial that has a reward started."""
         found = {}
-        for path in tmp_path.glob("june/items/hello/services/harbor/call-1/jobs/from-1/*/result.json"):
+        for path in tmp_path.glob("records/runs/*/*/services/harbor/call-1/jobs/from-1/*/result.json"):
             trial = json.loads(path.read_text() or "{}")
             if trial.get("verifier_result"):
                 found[path.parent.name] = trial["started_at"]
         return found
 
     run = subprocess.Popen(
-        command, cwd=tmp_path, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler)
+        [minicomb, "run", "tasks.py:pipeline", "items/hello"],
+        cwd=tmp_path,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler),
     )
     while not ended() and run.poll() is None:
         time.sleep(0.2)
     first = ended()
     run.send_signal(how)
     run.wait()
-    subprocess.run(command, cwd=tmp_path, check=True)
+    subprocess.run([minicomb, "resume"], cwd=tmp_path, check=True)
 
-    assert open_record(tmp_path / "june").state().items["hello"].ended["value"] == 3
+    [item] = last_run(tmp_path / "records").state().items.values()
+    assert item.ended["value"] == 3
     assert len(first) < 3, "it was not interrupted in time"
     assert first.items() <= ended().items(), "a trial that had ended ran again"

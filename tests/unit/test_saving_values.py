@@ -186,8 +186,8 @@ def test_code_that_is_gone_or_does_not_fit_any_more_is_a_lookup_error(rules, nam
 
 async def test_a_path_to_nothing_neither_repeats_the_call_nor_keeps_a_key_in_its_result(world):
     (world.folder / "disk").mkdir()
-    world.out.symlink_to(world.folder / "disk")  # So one path can be spelled in two ways.
-    planned, made, got = world.out / "items/item/page.md", [], []
+    world.records.symlink_to(world.folder / "disk")  # So one path can be spelled in two ways.
+    planned, made, got = world.out / "item/page.md", [], []
 
     @step
     async def plan(ws):
@@ -205,7 +205,7 @@ async def test_a_path_to_nothing_neither_repeats_the_call_nor_keeps_a_key_in_its
 
 
 async def test_a_step_can_tell_two_spellings_of_a_path_in_the_record(world, monkeypatch):
-    folder, seen = world.out / "items/item", []
+    folder, seen = world.out / "item", []
     names = [folder / "calls/page.md", folder / "history/../calls/page.md", Path("calls/page.md")]
 
     @step

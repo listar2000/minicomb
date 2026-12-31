@@ -11,9 +11,8 @@ from pathlib import Path
 import pytest
 
 from minicomb.cli import main
-from minicomb.engine.record import open_record
 from minicomb.protocols import SandboxProvider
-from tests.support.world import write_files
+from tests.support.world import last_run, name_of, write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900)]
 
@@ -79,7 +78,7 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     sandbox = f'[sandbox.default]\nuse = "{use}"\nimage = "python:3.12-slim"\ncpus = 1\nlifetime_s = 900\n'
     write_files(tmp_path, {"follows.py": PIPELINE, "minicomb.toml": SETTINGS + sandbox})
     try:
-        ended = main(["run", "follows.py:pipe", "items/heron", "items/owl", "--out", "june"])
+        ended = main(["run", "follows.py:pipe", "items/heron", "items/owl"])
         told = capsys.readouterr().out
         assert (ended, "1 of 2 done" in told, "Rejected  1" in told) == (1, True, True), told
         look_at_all_versions(photo, provider, capsys)
@@ -88,21 +87,22 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
 
 
 def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> None:
-    record = open_record(Path("june"))
+    record = last_run()
     assert record.state().machines == {}, "all sandboxes are stopped"
-    for id, last in (("heron", "Rain.\nThe end.\n"), ("owl", "Rain.\nSnow.\n")):
-        main(["show", "june", id])
+    for item, last in (("heron", "Rain.\nThe end.\n"), ("owl", "Rain.\nSnow.\n")):
+        id = name_of(item)
+        main(["show", id])
         page = capsys.readouterr().out
-        main(["show", "june", id, "--json"])
+        main(["show", id, "--json"])
         versions = json.loads(capsys.readouterr().out)["versions"]
         assert [version["by"] for version in versions] == ["input", "command", "reply", "reply"]
         here = [file.read_bytes() for file in (record.history(id) / "data").iterdir()]
         assert b"Rain.\n" not in here, "`export` has to ask the save"
         pages = []
-        exported = versions if id == "heron" else versions[-1:]  # Each one starts a sandbox.
+        exported = versions if item == "heron" else versions[-1:]  # Each one starts a sandbox.
         for version in exported:
             started, to = time.monotonic(), Path(version["id"][:7], id)
-            assert main(["export", "june", id, "--version", version["id"][:7], "--to", str(to.parent)]) == 0
+            assert main(["export", id, "--version", version["id"][:7], "--to", str(to.parent)]) == 0
             page += f"{version['id'][:7]} exported in {time.monotonic() - started:.1f} s\n"
             assert (to / "photos/1.raw").read_bytes() == photo
             pages.append((to / "page.md").read_text() if (to / "page.md").exists() else None)
@@ -110,18 +110,18 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
                 assert os.access(to / "photos/show", os.X_OK)
             assert (to / "photos/cover").is_symlink() == (version["by"] == "command")
         assert pages == [None, None, "Rain.\n", last][-len(exported) :]
-        assert ("output" in record.folders(id)) == (id == "heron")
+        assert ("output" in record.folders(id)) == (item == "heron")
         capsys.readouterr()
         with capsys.disabled():
             print(page)
-    assert open_record(Path("june")).state().machines == {}, "what `export` starts is stopped, and not in the record"
+    assert last_run().state().machines == {}, "what `export` starts is stopped, and not in the record"
 
 
 async def leave_nothing(provider: SandboxProvider) -> None:
-    record = open_record(Path("june"))
+    record = last_run()
     for machines in record.state().machines.values():
         for id in machines:
             await provider.stop(id)
-    for id in ("heron", "owl"):
+    for id in record.ids():
         if save := record.item(id).kept.save:
             await provider.forget(save.id)

@@ -14,7 +14,7 @@ from minicomb.cli import main
 from minicomb.cli.display import _draw
 from minicomb.cli.graph_page import graph_page
 from minicomb.engine.events import Event, RunState, Status, fold
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.engine.stages import Name, Stage, Stages
 from tests.support.world import World, queued
 
@@ -26,7 +26,7 @@ def is_long(ws):
 
 
 def read(world: World) -> tuple[RunState, dict[Name, Stage]]:
-    events = open_record(world.out).events()
+    events = Record(world.out).events()
     state = fold(events)
     return state, Stages(events).read(state.items)
 
@@ -303,33 +303,33 @@ def test_a_card_says_what_is_known_about_its_stage():
 async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeypatch):
     monkeypatch.setenv("COLUMNS", "100")
     await six_stages(world, items=2)
-    out = str(world.out)
+    records = ("--records", str(world.records))
 
-    assert main(["show", out, "--graph"]) == 0
+    assert main(["show", "--graph", *records]) == 0
     assert "agent5" in capsys.readouterr().out
-    assert main(["watch", out, "--graph"]) == 1, "the items were rejected"
+    assert main(["watch", "the-only-run", "--graph", *records]) == 1, "the items were rejected"
     assert "agent5" in capsys.readouterr().out
-    assert main(["show", out, "item-1", "--graph"]) == 2
-    assert "it takes no item" in capsys.readouterr().err
+    assert main(["show", "item-1", "--graph", *records]) == 2
+    assert "item-1 is an item" in capsys.readouterr().err
 
-    assert main(["show", out, "--json"]) == 0
+    assert main(["show", "--json", *records]) == 0
     stage = json.loads(capsys.readouterr().out)["stages"][5]
     assert (stage["step"], stage["agent"], stage["items"]["item-1"]) == ("", "agent5", "done")
     assert stage["back"] == [{"step": "", "agent": "agent2", "times": 2}]
 
-    for path in world.out.glob("items/*/events.jsonl"):  # As if the process had died.
+    for path in world.out.glob("*/events.jsonl"):  # As if the process had died.
         path.write_text("".join(path.read_text().splitlines(keepends=True)[:9]))
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + 1000)
-    assert main(["show", out, "--json"]) == 0
+    assert main(["show", "--json", *records]) == 0
     assert all(stage["median_seconds"] < 100 for stage in json.loads(capsys.readouterr().out)["stages"])
 
 
 async def test_the_graph_is_drawn_while_the_run_goes_on(world):
     await six_stages(world, items=1)
-    *events, ends = open_record(world.out).events()
+    *events, ends = Record(world.out).events()
     screen = Console(file=io.StringIO(), width=100, height=40, force_terminal=True, legacy_windows=False)
-    with _draw(screen, events[:9], name="june", graph=True) as show:
+    with _draw(screen, events[:9], name=lambda: "june", graph=True) as show:
         for event in events[9:]:
             show(event)
     drawn = re.sub(r"\x1b\[[^a-zA-Z]*[a-zA-Z]", "", screen.file.getvalue())

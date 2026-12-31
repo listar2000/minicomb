@@ -223,7 +223,7 @@ async def pipeline(ws):
     await verify(ws, [hangs])
 """)
     entry = [sys.executable, "-c", "from minicomb.cli import entry; entry()"]
-    command = [*entry, "run", "pipeline.py:pipeline", "--out", "out"]
+    command = [*entry, "run", "pipeline.py:pipeline"]
 
     ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
 

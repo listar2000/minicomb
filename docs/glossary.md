@@ -19,21 +19,15 @@ The JSON file that lists the [inputs](#input) of a [run](#run) ([the input file]
 
 ## Item
 
-One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. Its ID is the name of its file, without the ending, or of its folder, or `item`, with a number if several would have the same. **Not** a [task](#task), which is always a Harbor task.
-
-**Proposed:** each item gets a name of its own, such as `happy-winter`. So one input can have several items, for example with different models.
+One [input](#input) on its way through a [pipeline](#pipeline), with a [workspace](#workspace) of its own. It has a [name](#name) of its own. So one input can be several items, for example to try it more than once. **Not** a [task](#task), which is always a Harbor task.
 
 ## Run
 
 What `minicomb run` starts: a [pipeline](#pipeline) called for each [item](#item). `minicomb resume` goes on with it, or with one of its items ([resuming](record.md#resuming)). Each `minicomb run` is a new run, with a new [record](#record). All that a run has of its own, such as its cost, is added up from its items.
 
-**Proposed:** only a list of the items that one command started.
-
 ## Record
 
-The folder that holds everything a [run](#run) did ([record](record.md)).
-
-**Proposed:** each item has a record of its own, with its input, output, settings and history. A run only points to them.
+The folder that holds everything a [run](#run) did, in `records/runs/`, with a folder in it for each [item](#item) ([record](record.md)).
 
 ## Step
 
@@ -160,13 +154,17 @@ The one [sandbox](#sandbox) that an [item](#item) has, with its [history](#histo
 
 An AI model, by the ID that its [provider](#provider) has for it. The settings write both, as `vercel:openai/gpt-6.3-astra`.
 
+## Name
+
+Three words such as `happy-winter-horse`, drawn at random for each [run](#run) and each [item](#item) ([names](cli.md#names)). Commands find both by it, and it is the name of their folder.
+
 ## Output
 
-The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it. `minicomb export` [copies it](cli.md#minicomb-export-record-item---to-folder) out of the record.
+The files that the [pipeline](#pipeline) `writes`, once its [item](#item) is done, in the item's folder in the [record](#record). Each item has one output, however many [tasks](#task) are in it. `minicomb export` [copies it](cli.md#minicomb-export-name---to-folder) out of the record.
 
 ## Part
 
-What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve` or a [service](#service). They are counted through the whole item, and `minicomb show RECORD ITEM ATTEMPT` takes that number for each of them.
+What gets a row on the [page of an item](cli.md#the-page-of-an-item): an [attempt](#attempt), or outside a [loop](#loop) a [reply](#reply), a `verify`, a `solve` or a [service](#service). They are counted through the whole item, and `minicomb show ITEM ATTEMPT` takes that number for each of them.
 
 ## Pattern
 

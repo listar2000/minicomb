@@ -19,6 +19,7 @@ from minicomb.engine.stages import Stage, Stages
 
 def run_data(record: Record, phase: Phase, state: RunState, stages: Stages, now: float) -> dict[str, Any]:
     return {
+        "run": record.path.name,
         "record": _plain(record.path),
         "phase": phase,
         "pipeline": state.pipeline,

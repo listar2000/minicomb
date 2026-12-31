@@ -39,21 +39,23 @@ from minicomb.cli.output import (
     print_note,
     width_here,
 )
-from minicomb.cli.providers import add_provider, describe_providers, load_keys
-from minicomb.cli.text import REPOSITORY, as_argument, path_here
+from minicomb.cli.providers import add_provider, describe_providers, key_files, load_keys
+from minicomb.cli.text import REPOSITORY, path_here
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.export import export
 from minicomb.engine.inputs import input_file, read_entries
+from minicomb.engine.names import RECORDS, find
 from minicomb.engine.parts import Parts
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import machines_to_try
-from minicomb.engine.record import Command, Record, check_unused, is_record, open_record
+from minicomb.engine.record import Command, Record
 from minicomb.engine.runner import (
     How,
     check_names,
     check_run,
     items_to_resume,
     load_pipeline,
+    private_files,
     resume,
     run_pipeline,
     secrets_of,
@@ -64,8 +66,24 @@ from minicomb.engine.step import needs_of
 from minicomb.errors import MinicombError, SettingsError, told_by
 from minicomb.settings import load_settings
 
-_RECORD = click.argument("record", type=Path)
-_ITEM = click.argument("item", required=False)
+
+def _folder_of_records(_: click.Context, __: click.Parameter, folders: Sequence[str]) -> Path:
+    if len(folders) > 1:  # Click would take the last.
+        raise SettingsError("--records is there more than once, and a command works in one folder of records")
+    folder = folders[0] if folders else str(RECORDS)
+    if not folder or folder[0] == "-":  # Click took the next option for it, as after an empty variable of the shell.
+        raise SettingsError("--records has no folder after it; one whose name begins with a dash is ./-folder")
+    return Path(folder)
+
+
+_NAME = click.argument("name", required=False)
+_RECORDS = click.option(
+    "--records",
+    metavar="FOLDER",
+    multiple=True,
+    callback=_folder_of_records,
+    help="The folder that has all records, if not records/.",
+)
 _GRAPH = click.option(
     "--graph", is_flag=True, help="Draw the stages of the pipeline, how its items stand in each and how they moved."
 )
@@ -120,43 +138,42 @@ def main(arguments: Sequence[str]) -> int:
 _AT_ONCE = click.option("--at-once", metavar="N", type=click.IntRange(1), help="Run this many items at the same time.")
 
 
-@_cli.command("run", options_metavar="--out RECORD [OPTIONS]", epilog=_MORE)
+@_cli.command("run", epilog=_MORE)
 @click.argument("name", metavar="PIPELINE")
 @click.argument("paths", metavar="[PATH...]", nargs=-1)
 @click.option("-p", "prompts", metavar="PROMPT", multiple=True, help="An item with this prompt. *")
 @click.option("-i", "inputs", metavar="FILE", multiple=True, help="Take the items from this input file.")
-@click.option("--out", metavar="RECORD", type=Path, help="A new folder that keeps everything the run does.")
 @click.option("--settings", "file", metavar="FILE", help="Read these settings instead of minicomb.toml.")
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting: run.attempts=5. *")
 @_AT_ONCE
+@_RECORDS
 @click.option("--dry", is_flag=True, help="Check everything and print the input file, start nothing.")
 def _run(
     name: str,
     paths: Sequence[str],
     prompts: Sequence[str],
     inputs: Sequence[str],
-    out: Path | None,
     file: str | None,
     changes: Sequence[str],
     at_once: int | None,
+    records: Path,
     dry: bool,
 ) -> int:
     """Run a pipeline.
 
     PIPELINE is a step, as file.py:name or package.module:name. Each PATH is a file or a folder, and one item. So is
     each PROMPT, but one with one PATH are an item together. Without any, the pipeline runs once, on an empty workspace.
+    The run and each item get a name of three words, by which the other commands find them.
 
     \b
     For example:
-      minicomb run pictures.py:draw -p "A cat" -p "A fox" --out runs/june
-      minicomb run trips.py:day_plan trips/*.json --out runs/june
-      minicomb run trips.py:day_plan -i inputs.json --out runs/june
+      minicomb run pictures.py:draw -p "A cat" -p "A fox"
+      minicomb run trips.py:day_plan trips/*.json
+      minicomb run trips.py:day_plan -i inputs.json
 
     The exit code is 0 if every item is done, 1 if one is not or you stop the run, and 2 for a mistake in the command
     or the settings. An option with a * can be repeated.
     """
-    if not out and not dry:
-        raise SettingsError("--out RECORD is missing. It names the folder that keeps the run, such as --out runs/june.")
     if len(inputs) > 1:  # Click would take the last.
         raise SettingsError("-i is there more than once, and a run has one input file; put all items into one")
     if any(name.endswith(("/", "/.")) for name in inputs):  # `Path` would forget that.
@@ -174,8 +191,10 @@ def _run(
         items = read_entries(prompts, paths, next(map(Path, inputs), None), needs_of(how.pipeline))
     except SettingsError as error:
         raise SettingsError(secrets.clean(str(error))) from None
+    # With other settings than usual, nobody reads the `.env` here. It has the keys of the usual ones all the same.
+    keys = [*key_files(_settings_of(command).parent), Path(".env").absolute()]
     if dry:
-        _until_stopped(check_run(how.pipeline, items, how.settings, out))
+        _until_stopped(check_run(how.pipeline, items, records, how.settings, key_files=keys))
         # Beside the input file, so that that can be saved.
         print_all(*describe_plan(how.pipeline.name, len(items), how.settings), Text(), stderr=True)
         for doubt in _doubts(how):
@@ -186,55 +205,62 @@ def _run(
             )
         print_json(secrets.clean(input_file(items)))
         return 0
-    assert out
-    check_unused(out)  # These two before the notes, which ask services.
-    check_names(items, secrets)
+    check_names(items, private_files(records, keys), secrets)  # Before the notes, which ask services.
     for doubt in _doubts(how):
         print_note(doubt)
     _tell_of_trying([how])
-    run = functools.partial(run_pipeline, how.pipeline, items, out, how.settings, command=how.command)
-    return _work(run, Record(out.absolute()))  # A step may change the current folder.
+    made: list[Path] = []
+    run = functools.partial(
+        run_pipeline, how.pipeline, items, records, how.settings, key_files=keys, command=how.command
+    )
+    return _work(functools.partial(run, on_run=made.append), lambda: Record(made[0]))
 
 
 @_cli.command("resume", epilog=_MORE)
-@_RECORD
-@_ITEM
+@_NAME
 @click.option("--rejected", is_flag=True, help="Also go on with rejected items.")
 @click.option("--redo", metavar="STEP", multiple=True, help="Make this step again, in every item that called it. *")
 @click.option("--set", "changes", metavar="KEY=VALUE", multiple=True, help="Override a setting from now on. *")
 @_AT_ONCE
+@_RECORDS
 def _resume(
-    record: Path, item: str | None, rejected: bool, redo: Sequence[str], changes: Sequence[str], at_once: int | None
+    name: str | None,
+    rejected: bool,
+    redo: Sequence[str],
+    changes: Sequence[str],
+    at_once: int | None,
+    records: Path,
 ) -> int:
     """Go on with a run or an item.
+
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
 
     It goes on with each item that was stopped or failed, and makes no finished call again. The pipeline and the
     settings are read again from where the run was started, so you can repair them before.
 
     \b
     For example:
-      minicomb resume runs/june
-      minicomb resume runs/june heron
-      minicomb resume runs/june --rejected
-      minicomb resume runs/june heron --redo draft
+      minicomb resume
+      minicomb resume brave-silver-otter --rejected
+      minicomb resume happy-winter --redo draft
 
     The exit code is 0 if every item that it goes on with is done, 1 if one is not or you stop it, and 2 for a mistake.
     An option with a * can be repeated.
     """
-    opened, item = _open("resume", record, item), item and _id(item)
-    events = opened.events(item)
+    record, item = _find(records, name)
+    events = record.events(item)
     state = fold(events)
-    commands = {id: command for id in state.items if (command := opened.command(id))}
+    commands = {id: command for id in state.items if (command := record.command(id))}
     if commands.keys() != state.items.keys():
-        raise SettingsError(f"{record} was not started from the command line, so nothing says how to go on with it")
+        raise SettingsError(f"{record.path.name} was not started by a command, so nothing says how to go on with it")
     # A project can be moved with its records.
     gone = {each.folder for each in commands.values() if not Path(each.folder).is_dir()}
     commands = {id: replace(each, folder=os.getcwd()) if each.folder in gone else each for id, each in commands.items()}
     if len(folders := sorted({each.folder for each in commands.values()})) > 1:  # Python imports a module only once.
         raise SettingsError(
-            f"the items of {record} belong to different folders, and a command can use the pipeline and the settings "
-            f"of only one: {', '.join(folders)}. Go on from the folder where the project is now, or with one item at a "
-            "time"
+            f"the items of {record.path.name} belong to different folders, and a command can use the pipeline and the "
+            f"settings of only one: {', '.join(folders)}. Go on from the folder where the project is now, or with one "
+            "item at a time"
         )
     for folder in sorted(gone):
         print_note(f"{folder} is gone, so the pipeline and the settings are read from {folders[0]}")
@@ -243,15 +269,15 @@ def _resume(
 
     hows: dict[str, How] = {}
     different: list[How] = []
-    for command, ids in _alike(commands, items_to_resume(record, item, rejected=rejected, redo=redo)):
+    for command, ids in _alike(commands, items_to_resume(record.path, item, rejected=rejected, redo=redo)):
         how = _load(_changed(command, changes), at_once)
         different.append(how)
         hows |= dict.fromkeys(ids, how)
         for doubt in _doubts(how, {id: state.items[id] for id in ids}):
             print_note(doubt)
     _tell_of_trying(different)
-    run = functools.partial(resume, record, hows, item, rejected=rejected, redo=redo, seen=state)
-    return _work(run, Record(record.absolute()), item, events)
+    run = functools.partial(resume, record.path, hows, item, rejected=rejected, redo=redo, seen=state)
+    return _work(run, lambda: record, item, events)
 
 
 def _alike(commands: Mapping[str, Command], ids: Iterable[str]) -> Iterable[tuple[Command, list[str]]]:
@@ -324,15 +350,25 @@ def _tell_of_trying(hows: Iterable[How]) -> None:
 
 
 def _work(
-    run: Callable[..., Awaitable[RunState]], record: Record, item: str | None = None, earlier: Sequence[Event] = ()
+    run: Callable[..., Awaitable[RunState]],
+    find_record: Callable[[], Record],
+    item: str | None = None,
+    earlier: Sequence[Event] = (),
 ) -> int:
-    """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that."""
+    """Call `run`, show how it goes, and return the exit code. With an `item`, it is only about that. From its first
+    event on, `find_record` gives what it works in."""
+    here = os.getcwd()
     try:
-        with display(earlier, name=path_here(record.path), item=item) as show:
-            state = _follow(run, show)
+        with display(earlier, name=lambda: find_record().path.name, item=item) as show:
+            try:
+                state = _follow(run, show)
+            finally:
+                # A step may have changed it, and what is printed from now on has paths that begin here. No item runs.
+                os.chdir(here)  # noqa: TID251
     except _Stopped:
-        _finish(record, item)
+        _finish(find_record(), item)
         return 1
+    record = find_record()
     # Not from the record, where other commands may have run some of its items again.
     if item:
         events, taken = _until_taken(record.events(item), state.items[item].queued_by)
@@ -348,12 +384,6 @@ def _until_taken(events: Sequence[Event], by: str) -> tuple[Sequence[Event], boo
     mine = next(n for n in queued if events[n].data["by"] == by)
     end = next((n for n in queued if n > mine), None)
     return events[:end], end is not None
-
-
-def _id(typed: str) -> str:
-    """The item that was meant, also when the shell completed the name of its folder."""
-    path = Path(typed)
-    return path.name if path.name and (len(path.parts) == 1 or path.is_dir()) else typed
 
 
 def _override(text: str) -> tuple[str, str]:
@@ -464,55 +494,41 @@ def _say(text: str) -> None:
         print(text, file=sys.stderr)
 
 
-def _open(command: str, named: Path, *of_it: str | None, graph: bool = False) -> Record:
-    """The record that was named, and perhaps an item and an attempt of it. For an item in the record's place, raise an
-    error with the command that was probably meant."""
-    given = [each for each in of_it if each]
-    if graph and given:
-        raise SettingsError("--graph draws a whole run, so it takes no item")
-    path = Path(os.path.abspath(named))  # Without `..`, because a folder around it may be a record.
-    if is_record(path):
-        return Record(named)
-    if given and is_record(Path(given[0])):
-        record, rest = Path(given[0]), [path.name, *given[1:]]
-    elif around := next((folder for folder in path.parents if is_record(folder)), None):
-        record, rest = around, [*path.relative_to(around).parts[1:2], *given]  # items/heron
-    else:
-        return open_record(named)  # It says what there is.
-    if command == "watch":
-        rest = rest[:1]  # It has no attempts.
-    meant = " ".join(["minicomb", command, path_here(record), *map(as_argument, rest)])
-    raise SettingsError(f"{named} is not a record. Did you mean this?\n\n  {meant}")
+def _find(records: Path, name: str | None, *, graph: bool = False) -> tuple[Record, str | None]:
+    """The run that has this name, or the item and its run. Without a name, it is the last run."""
+    run, item = find(records, name)
+    if graph and item:
+        raise SettingsError(f"--graph draws a whole run, and {item} is an item")
+    return Record(run), item
 
 
 @_cli.command("watch", epilog=_MORE)
-@_RECORD
-@_ITEM
+@_NAME
 @_GRAPH
-def _watch(record: Path, item: str | None, graph: bool) -> int:
+@_RECORDS
+def _watch(name: str | None, graph: bool, records: Path) -> int:
     """Follow a run or an item as it goes.
 
-    It works from another terminal, until the run ends. With an ITEM, you see what its agents do. Ctrl-C stops the
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last. It
+    works from another terminal, until the run ends. With an item, you see what its agents do. Ctrl-C stops the
     watching, not the run.
 
     \b
     For example:
-      minicomb watch runs/june
-      minicomb watch runs/june --graph
-      minicomb watch runs/june heron
+      minicomb watch
+      minicomb watch brave-silver-otter --graph
+      minicomb watch happy-winter
 
-    The exit code is that of the run. With an ITEM, it is 0 if that is done and 1 if not.
+    The exit code is that of the run. With an item, it is 0 if that is done and 1 if not.
     """
-    opened, item = _open("watch", record, item, graph=graph), item and _id(item)
-    reader = opened.follow(item)
+    record, item = _find(records, name, graph=graph)
+    reader = record.follow(item)
     events = reader.look()
     state = fold(events)
-    if item:
-        opened.item(item, state)  # Raises an error for an unknown one.
 
     if reader.goes_on(state):
         try:
-            with display(events[:-1], name=path_here(opened.path), item=item, graph=graph) as show:
+            with display(events[:-1], name=lambda: record.path.name, item=item, graph=graph) as show:
                 show(events[-1])  # It makes it draw what there is.
                 new: list[Event] = []
                 while True:
@@ -528,93 +544,94 @@ def _watch(record: Path, item: str | None, graph: bool) -> int:
         except KeyboardInterrupt:
             _say("The run goes on.")
             raise
-    return _finish(opened, item, graph=graph)
+    return _finish(record, item, graph=graph)
 
 
 @_cli.command("show", epilog=_MORE)
-@_RECORD
-@_ITEM
+@_NAME
 @click.argument("attempt", required=False)
 @_GRAPH
+@_RECORDS
 @click.option("--json", "as_json", is_flag=True, help="Print all of it as JSON, for a program.")
-def _show(record: Path, item: str | None, attempt: str | None, graph: bool, as_json: bool) -> int:
+def _show(name: str | None, attempt: str | None, graph: bool, records: Path, as_json: bool) -> int:
     """See how a run, an item or an attempt went.
 
-    With an ITEM, you see each of its attempts, what stopped it, what it returned and where its files are. With an
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
+
+    With an item, you see each of its attempts, what stopped it, what it returned and where its files are. With an
     ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found, or how the
     trials of a solver ended and where their files are.
 
     \b
     For example:
-      minicomb show runs/june
-      minicomb show runs/june --graph
-      minicomb show runs/june heron
-      minicomb show runs/june heron 2
-      minicomb show runs/june --json
+      minicomb show
+      minicomb show brave-silver-otter --graph
+      minicomb show happy-winter
+      minicomb show happy-winter 2
+      minicomb show --json
 
-    The exit code is 0, or 2 if there is no such record, item or attempt.
+    The exit code is 0, or 2 if there is no such run, item or attempt.
     """
-    opened, item = _open("show", record, item, attempt, graph=graph), item and _id(item)
-    phase, events, state = _read(opened, item)
-    if item:
-        opened.item(item, state)  # Raises an error for an unknown one.
+    record, item = _find(records, name, graph=graph)
+    if attempt and not item:
+        raise SettingsError(f"{record.path.name} is a run, and only an item has attempts")
+    phase, events, state = _read(record, item)
     history = Parts(item, events) if item else None
     if as_json:
         now = time.time()
         if history and attempt:
-            data = attempt_data(opened, history, numbered(history, attempt))
+            data = attempt_data(record, history, numbered(history, attempt))
         elif history:
-            data = history_data(opened, state.items[history.id], history, now)
+            data = history_data(record, state.items[history.id], history, now)
         else:
-            data = run_data(opened, phase, state, Stages(events), now)
+            data = run_data(record, phase, state, Stages(events), now)
         print_json(data)
     elif history and attempt:
-        print_all(*describe_part(opened, state, history, attempt))
+        print_all(*describe_part(record, state, history, attempt))
     elif history:
-        print_all(*describe_item(opened, state, history))
+        print_all(*describe_item(record, state, history))
     else:
-        print_all(*describe_run(opened, phase, state, Stages(events) if graph else None))
+        print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
     return 0
 
 
 @_cli.command("export", options_metavar="--to FOLDER [OPTIONS]", epilog=_MORE)
-@_RECORD
-@_ITEM
+@_NAME
 @click.option("--to", metavar="FOLDER", type=Path, required=True, help="Where each item gets a folder of its own.")
-@click.option("--version", metavar="VERSION", help="Copy all files that the ITEM had at this version instead.")
-def _export(record: Path, item: str | None, to: Path, version: str | None) -> int:
+@click.option("--version", metavar="VERSION", help="Copy all files that the item had at this version instead.")
+@_RECORDS
+def _export(name: str | None, to: Path, version: str | None, records: Path) -> int:
     """Copy the output of a run or an item to a folder.
 
-    Every item that is done gets a folder in FOLDER, with the name that the input file gives its output, or its ID.
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
+
+    Every item that is done gets a folder in FOLDER, with the name that the input file gives its output, or its own.
     Nothing that is there already is changed. If one of the folders is there, nothing is copied.
 
-    VERSION is an ID on the page of the ITEM, or the beginning of it. If the sandbox provider keeps the files, a sandbox
+    VERSION is an ID on the page of the item, or the beginning of it. If the sandbox provider keeps the files, a sandbox
     starts for this and is stopped afterwards.
 
     \b
     For example:
-      minicomb export runs/june --to guides
-      minicomb export runs/june heron --to guides
-      minicomb export runs/june heron --version 3f2a91c --to before
+      minicomb export --to guides
+      minicomb export brave-silver-otter --to guides
+      minicomb export happy-winter --version 3f2a91c --to before
 
     The exit code is 0, or 2 if there is nothing to copy, a folder is there already, or the files of a version are gone.
     """
-    opened, item = _open("export", record, item), item and _id(item)
-    if version is not None:
-        if not item:
-            raise SettingsError("--version goes with an ITEM, because each version belongs to one")
-        opened.item(item)  # Raises an error for an unknown one.
-        if begun := opened.command(item):  # The key of the sandbox provider is where the run found it.
+    record, item = _find(records, name)
+    if item and version is not None:
+        if begun := record.command(item):  # The key of the sandbox provider is where the run found it.
             load_keys(_settings_of(begun).parent)
         load_keys(Path())
-    done = _until_stopped(export(opened, to, item, version))
+    done = _until_stopped(export(record, to, item, version))
     if item:
         what = f"The output of {item} is" if version is None else f"The files of {item} are"
         print_all(f"{what} in {path_here(done.folders[item])}/")
     else:
         count = len(done.folders)
-        what = f"{count} outputs are" if count > 1 else "1 output is"
-        print_all(f"{what} in {path_here(to)}/, each in a folder of its own.")
+        what, are = ("outputs", "are") if count > 1 else ("output", "is")
+        print_all(f"{count} {what} of {record.path.name} {are} in {path_here(to)}/, each in a folder of its own.")
     for status, count in done.without.items():
         print_all(f"{count} {status} {'items have' if count > 1 else 'item has'} none.")
     for sandbox in done.left:

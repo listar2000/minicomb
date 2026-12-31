@@ -33,11 +33,11 @@ You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and o
 
 ```sh
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:build_app items/*/ --out runs/first
-minicomb show runs/first
+minicomb run pipeline.py:build_app items/*/
+minicomb show
 ```
 
-The finished tasks are in `runs/first/items/<item>/output/tasks/`. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
+The finished tasks are in `records/runs/<run>/<item>/output/tasks/`. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
 
 ## Source
 

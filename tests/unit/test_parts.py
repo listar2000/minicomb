@@ -16,7 +16,7 @@ from minicomb.cli import main
 from minicomb.cli.item_page import item_page, live_item_page, part_page
 from minicomb.engine.events import Event, ItemState, fold
 from minicomb.engine.parts import Part, Parts
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.harbor import solve
 from tests.support.world import World, queued, score
 
@@ -41,7 +41,7 @@ class Warm:
 
 
 def parts_of(world: World) -> list[Part]:
-    return Parts("item", open_record(world.out).events()).parts
+    return Parts("item", Record(world.out).events()).parts
 
 
 def did(part: Part) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -88,7 +88,7 @@ async def test_every_reply_loop_verify_and_solve_is_a_part_and_so_is_a_step_with
     world.trials(lambda trial: trial.number - 1)
     await world.run_one(pipeline)
 
-    events = open_record(world.out).events()
+    events = Record(world.out).events()
     parts = Parts("item", events).parts
     item = fold(events).items["item"]
 
@@ -210,7 +210,7 @@ async def test_each_problem_stands_with_the_check_that_found_it(world, capsys):
     await world.run_one(pipeline, {"rubric gives points/page.md": "Rain."})
 
     def show(*arguments: str) -> str:
-        assert main(["show", str(world.out), *arguments]) == 0
+        assert main(["show", *arguments, "--records", str(world.records)]) == 0
         return capsys.readouterr().out
 
     item = show("item")
@@ -248,12 +248,12 @@ async def test_each_version_stands_with_what_made_it(world, capsys):
 
     world.agent("writer", lambda reply: reply.write("page.md", "Rain."))
     await world.run_one(pipeline)
-    assert main(["show", str(world.out), "item"]) == 0
+    assert main(["show", "item", "--records", str(world.records)]) == 0
     page = capsys.readouterr().out
     made = re.findall(r"(\w+)(?: +\d:\d\d)?(?: +\$\S+)? +\+ (\S+)", page)
     assert made[:4] == [("code", "one.md"), ("code", "two.md"), ("command", "three.md"), ("writer", "page.md")]
     assert sorted(made[4:]) == [("checks", "a.log"), ("checks", "b.txt")]
-    assert main(["show", str(world.out), "item", "1"]) == 0
+    assert main(["show", "item", "1", "--records", str(world.records)]) == 0
     assert len(re.findall(r"^  version ", capsys.readouterr().out, re.MULTILINE)) == 3
 
 
@@ -264,7 +264,7 @@ async def test_what_a_command_and_the_code_after_it_changed_stands_in_that_order
         await ws.write("build.txt", "Sun.")
 
     await world.run_one(pipeline)
-    assert main(["show", str(world.out), "item"]) == 0
+    assert main(["show", "item", "--records", str(world.records)]) == 0
     assert re.findall(r"(\w+)(?: +\d:\d\d)? +([+~]) build.txt", capsys.readouterr().out) == [
         ("command", "+"),
         ("code", "~"),
@@ -350,14 +350,14 @@ async def test_the_pages_say_where_the_last_files_are_and_the_sessions_of_each_a
     await world.run_one(pipeline, rejected=True)
 
     def named(what: str, *attempt: str) -> str:
-        assert main(["show", str(world.out), "item", *attempt]) == 0
+        assert main(["show", "item", *attempt, "--records", str(world.records)]) == 0
         [folder] = re.findall(f"^  {what} +(.*?)/?\n", capsys.readouterr().out, re.MULTILINE)
         return folder
 
     assert (Path(named("last attempt")) / "page.md").read_text() == "Rain 2."
     sessions = [named("sessions", number) for number in ("1", "2", "3", "4")]
     assert sessions[0] == sessions[1] != sessions[2] == sessions[3]
-    assert main(["show", str(world.out), "item", "5"]) == 2
+    assert main(["show", "item", "5", "--records", str(world.records)]) == 2
     assert "item has no attempt 5; the last is 4" in capsys.readouterr().err
 
 
@@ -375,7 +375,7 @@ async def test_the_page_of_an_attempt_says_which_model_worked_and_where_all_that
     await world.run_one(pipeline)
 
     def show(number: str) -> tuple[str, dict[str, Path]]:
-        assert main(["show", str(world.out), "item", number]) == 0
+        assert main(["show", "item", number, "--records", str(world.records)]) == 0
         page = capsys.readouterr().out
         return page, {name: Path(path) for name, path in re.findall(r"^  (\w+) +(/.+)$", page, re.MULTILINE)}
 
@@ -477,5 +477,5 @@ async def test_when_only_the_points_in_all_are_too_few_the_pages_say_how_many_ar
 
     needed = "rubric gives 8 of 10 points. It needs 9 in all."
     for arguments in (["item"], ["item", "1"]):
-        assert main(["show", str(world.out), *arguments]) == 0
+        assert main(["show", *arguments, "--records", str(world.records)]) == 0
         assert capsys.readouterr().out.count(needed) == 1

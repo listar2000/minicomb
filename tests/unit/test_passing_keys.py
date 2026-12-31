@@ -8,7 +8,7 @@ import pytest
 
 from minicomb import Agent, Rubric, check, open_sandbox, step
 from minicomb.engine.inputs import Entry
-from minicomb.engine.runner import check_run, run_pipeline
+from minicomb.engine.runner import check_run
 from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import ReplyEvent
@@ -151,7 +151,7 @@ async def test_the_record_has_the_session_of_each_agent_without_keys(world, monk
     item = await world.run_one(pipeline, {"page.md": "It rains."})
 
     assert item.status == "done", item.reason
-    sessions = sorted(world.out.glob("items/item/calls/*/sessions/*"))
+    sessions = sorted(world.out.glob("item/calls/*/sessions/*"))
     assert [path.name for path in sessions] == ["01-deployer.jsonl", "02-judge.jsonl", "03-judge.jsonl"]
     deployer, judge, _ = [[json.loads(line) for line in path.read_text().splitlines()] for path in sessions]
     hidden, none = "[secret]", "none"
@@ -172,7 +172,7 @@ async def test_a_session_is_there_when_the_item_fails_after_the_reply(world):
     item = await world.run_one(pipeline)
 
     assert item.status == "failed"
-    (session,) = world.out.glob("items/item/calls/*/sessions/*")
+    (session,) = world.out.glob("item/calls/*/sessions/*")
     assert "[secret]" in session.read_text()
 
 
@@ -189,10 +189,10 @@ async def test_a_run_does_not_start_while_a_key_is_missing(world, monkeypatch, t
     monkeypatch.delenv(NAME)
 
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        await check_run(pipeline, [Entry()], settings)
+        await check_run(pipeline, [Entry()], world.records, settings)
     with pytest.raises(SettingsError, match=rf"{table}: .*{NAME}"):
-        await run_pipeline(pipeline, [Entry()], world.out, settings)
-    assert not world.out.exists()
+        await world.start_run(pipeline, settings=settings)
+    assert not world.records.exists()
 
 
 @pytest.mark.parametrize("setting", [{"pass_env": [NAME]}, {"env": {"BIRDS_REGION": "north"}}])
@@ -241,10 +241,10 @@ async def test_an_item_fails_if_a_key_may_be_left_in_a_folder_that_cannot_be_rea
 
     world.agent("solver")
     settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
-    await run_pipeline(pipeline, [Entry()], world.out, settings)
+    await world.start_run(pipeline, settings=settings)
 
     [item] = world.outcomes().values()
-    [folder] = world.out.glob("items/item/services/harbor/*/jobs/*/trial")
+    [folder] = world.out.glob("item/services/harbor/*/jobs/*/trial")
     folder.chmod(0o700)
     assert item.status == "failed"
     assert f"{folder.parents[2]} may still hold a key" in item.reason
@@ -267,7 +267,7 @@ async def test_the_keys_that_trials_got_are_gone_from_what_a_pipeline_and_the_re
 
     world.agent("solver")
     settings = replace(world.settings, services={"harbor": ServiceSettings("harbor", pass_env=[NAME])})
-    await run_pipeline(pipeline, [Entry()], world.out, settings)
+    await world.start_run(pipeline, settings=settings)
 
     [item] = world.outcomes().values()
     assert (item.value, got) == ("[secret] and [secret]", ["[secret] and [secret]"]), item.reason

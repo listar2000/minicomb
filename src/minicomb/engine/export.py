@@ -37,20 +37,20 @@ class Exported:
 
 async def export(record: Record, to: Path, item: str | None = None, version: str | None = None) -> Exported:
     """Copy the output of each item that is done, or of one `item`, to a folder of its own in `to`. Its name is that of
-    the item's output, which the input file can give. With a `version` of the `item`, copy all files that it had then,
-    however the item stands. `version` is an ID, or a beginning of it that no other has.
+    the item's output, which the input file can give, or else that of the item. With a `version` of the `item`, copy all
+    files that it had then, however the item stands. `version` is an ID, or a beginning of it that no other has.
 
     The folders come to `to` at the end, when all of them are whole. If anything goes wrong before, or this is
     cancelled, there is none. What is in `to` already is never changed: raise `SettingsError` when one of the folders is
     there. Raise `MinicombError` when there is nothing to export."""
     if version is not None and item is None:
-        raise SettingsError("a version goes with an item, because each version belongs to one")
+        raise SettingsError(f"{record.path.name} is a run, and only an item has versions")
     state = await in_thread(record.state, item)
     items = [record.item(item, state)] if item else [*state.items.values()]
     without = Counter[Status](each.status for each in items if version is None and each.status != "done")
     names = {each.id: record.output_name(each.id) for each in items if version is not None or each.status == "done"}
-    if to.resolve().is_relative_to(record.path.resolve()):
-        raise SettingsError(f"{to} is in the record; choose another --to")
+    if to.resolve().is_relative_to(record.path.parent.resolve()):  # The names in there would mean two things.
+        raise SettingsError(f"{to} is where the runs are; choose another --to")
     if to.exists() and not to.is_dir():
         raise SettingsError(f"{to} is not a folder; choose another --to")
     for id, name in [*names.items()]:
@@ -78,7 +78,7 @@ async def export(record: Record, to: Path, item: str | None = None, version: str
                 for id in [*names]:
                     group.create_task(copy(id))
         if not names:
-            told = f"{item} is {next(iter(without))}" if item else f"no item in {record.path} is done"
+            told = f"{item} is {next(iter(without))}" if item else f"no item in {record.path.name} is done"
             raise MinicombError(f"{told}, and only an item that is done has an output")
         await in_thread(_put, [(new / id, to / name) for id, name in names.items()])
     except ExceptionGroup as error:

@@ -1,0 +1,1 @@
+**Each run and each item gets a name of three words,** such as `happy-winter-horse`, and [every command finds it by that name](/docs/cli.md#names) or by a beginning that only one has. Without a name, `resume`, `watch`, `show` and `export` take the last run. `item.json` has the `name` of the item and of its `run`, and `show --json` has the name of the `run`.

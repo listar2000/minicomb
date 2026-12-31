@@ -8,7 +8,7 @@ import asyncio
 import pytest
 
 from minicomb import Agent, check, step
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.harbor import solve
 
 
@@ -83,7 +83,7 @@ async def test_a_loop_goes_on_from_the_last_reply_that_a_save_holds(world, saved
 
     async def scout(reply):
         if saved and len(world.replies("scout")) == 2:
-            while not open_record(world.out).item("item").kept.save:
+            while not Record(world.out).item("item").kept.save:
                 await asyncio.sleep(0.01)
             world.may_save.clear()
         facts = reply.read("facts.md") if reply.exists("facts.md") else ""
@@ -155,7 +155,7 @@ async def test_an_item_gives_up_only_when_new_machines_do_not_help(world):
     world.agent("writer", writer)
     goes_on = await world.run_one(pipeline, {"pages.json": "4"})
     pages = len(world.replies("writer"))
-    world.out = world.folder / "another"
+    world.records = world.folder / "another"
     gives_up = await world.run_one(pipeline, {"pages.json": "1"})
 
     assert goes_on.status == "done", goes_on.reason

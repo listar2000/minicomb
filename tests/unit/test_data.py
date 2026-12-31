@@ -38,7 +38,7 @@ class Votes:
 def show(world, capsys) -> Callable[..., Any]:
     def show(*arguments: str) -> Any:
         capsys.readouterr()
-        assert main(["show", str(world.out), *arguments, "--json"]) == 0
+        assert main(["show", *arguments, "--json", "--records", str(world.records)]) == 0
         return json.loads(capsys.readouterr().out)
 
     return show
@@ -152,7 +152,7 @@ async def test_json_says_where_an_item_is(world, show, capsys, monkeypatch):
     run, item = show(), show("heron")
     assert run["phase"] == "ended"
     assert (run["seconds"], run["cost_usd"]) == (item["seconds"], item["cost_usd"])
-    told = json.loads((world.out / "items/heron/item.json").read_text())
+    told = json.loads((world.out / "heron/item.json").read_text())
     assert (told["cost"], told["some_cost_unknown"]) == (item["cost_usd"], item["some_cost_unknown"])
     before, last = [(each["from"], each["to"]) for each in told["ran"]]
     assert run["started_at"] == before[0] < before[1] <= last[0] < last[1] == item["ended_at"]
@@ -164,5 +164,5 @@ async def test_json_says_where_an_item_is(world, show, capsys, monkeypatch):
     assert [Path(folder).is_dir() for folder in show("heron", "6")["kept"]["service"]] == [True]
 
     capsys.readouterr()
-    assert main(["show", str(world.out), "heron", "1"]) == 0
+    assert main(["show", "heron", "1", "--records", str(world.records)]) == 0
     assert "✓ rain         3" in capsys.readouterr().out

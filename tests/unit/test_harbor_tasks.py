@@ -10,7 +10,7 @@ import pytest
 
 from minicomb import Agent, MinicombError, Reject, SettingsError, TransientError, harbor, step, verify
 from minicomb.components.harbor import explain_failures, harden, proven
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import Usage
 from tests.support.fakes import FakeTrialRunner
@@ -329,15 +329,15 @@ async def test_a_saved_solve_stores_its_trials_once_and_runs_again_without_them(
 
     await world.run_one(pipeline, TASK)
     kept = {path.relative_to(world.out).as_posix(): path.stat().st_ino for path in world.out.rglob("reward.txt")}
-    world.out = world.out.rename(world.out.with_name("moved"))
+    world.records = world.records.rename(world.folder / "moved")
     await world.run_one(pipeline, TASK)
 
-    folder = "items/item/services/harbor/solver-1"
+    folder = "item/services/harbor/solver-1"
     assert kept.keys() == {f"{folder}/jobs/from-1/fake-1/reward.txt", f"{folder}/trial-1/reward.txt"}
     assert len({*kept.values()}) == 1, "two names of one file"
     assert (told, len(world.trial_runs)) == (["1.0", "1.0"], 1)
 
-    lose(world.out / "items/item/services/harbor")
+    lose(world.out / "item/services/harbor")
     world.trials([0.0])
     item = await world.run_one(pipeline, TASK)
 
@@ -363,7 +363,7 @@ async def test_trials_that_the_platform_spoiled_run_again_and_the_others_stay_in
     item = await world.run_one(pipeline, TASK)
 
     assert item.value == [None, 1.0], item.reason
-    folder = world.out / "items/item/services/harbor/solver-1/jobs"
+    folder = world.out / "item/services/harbor/solver-1/jobs"
     assert {path.relative_to(folder).as_posix(): path.read_text() for path in folder.rglob("reward.txt")} == {
         "from-1/fake-2/reward.txt": "None",
         "from-2/fake-3/reward.txt": "1.0",
@@ -387,7 +387,7 @@ async def test_a_person_sees_how_many_of_several_trials_have_ended(world, monkey
 
     await world.run_one(pipeline, TASK)
 
-    told = [event.data["text"] for event in open_record(world.out).events() if event.kind == "service_told"]
+    told = [event.data["text"] for event in Record(world.out).events() if event.kind == "service_told"]
     ended = ["1 of 2 trials ended", "1 of 1 trials passed, 1 invalid"]
     assert told == [*ended, "3 of 3 trials ended", "1 of 2 trials passed, 1 invalid"]
 
@@ -483,7 +483,7 @@ async def test_trials_that_start_anew_leave_no_replacement_of_an_earlier_start(w
         return sorted({path.split("/")[0] for path in await ran.logs.files("trial-*/**")})
 
     assert (await world.run_one(pipeline, TASK)).status == "failed"
-    assert list(world.out.glob("items/item/services/harbor/*/trial-3"))
+    assert list(world.out.glob("item/services/harbor/*/trial-3"))
     rewards += [1.0, 1.0]
 
     item = await world.run_one(pipeline, TASK)

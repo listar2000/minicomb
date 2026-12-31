@@ -6,9 +6,7 @@ from dataclasses import replace
 import pytest
 
 from minicomb import TransientError, check, open_sandbox, step, verify
-from minicomb.engine.inputs import Entry
-from minicomb.engine.record import open_record
-from minicomb.engine.runner import run_pipeline
+from minicomb.engine.record import Record
 from minicomb.settings import SandboxSettings
 from tests.support.fakes import FakeSandbox
 from tests.support.world import World, write_files
@@ -49,7 +47,7 @@ async def test_a_sandbox_of_the_pipeline_is_in_the_record_while_it_runs(world):
     """So that the next run stops it, if this one is killed."""
 
     def running():
-        return open_record(world.out).state().machines.get("item", {})
+        return Record(world.out).state().machines.get("item", {})
 
     @step
     async def pipeline(ws):
@@ -59,7 +57,7 @@ async def test_a_sandbox_of_the_pipeline_is_in_the_record_while_it_runs(world):
     use = "tests.support.fakes:FakeSandboxProvider"
     big = SandboxSettings("big", use=use)
     settings = replace(world.settings, sandboxes={**world.settings.sandboxes, "big": big})
-    state = await run_pipeline(pipeline, [Entry()], world.out, settings)
+    state = await world.start_run(pipeline, settings=settings)
 
     assert state.items["item"].ended["value"] == {"use": use, "options": {}}, state.items["item"].reason
     assert running() == {}
@@ -120,7 +118,7 @@ async def test_a_sandbox_is_stopped_even_when_cancelled_meanwhile(world, stops, 
     item = await world.run_one(pipeline)
 
     assert item.value == [True, 0], item.reason
-    assert open_record(world.out).state().machines == {}
+    assert Record(world.out).state().machines == {}
 
 
 async def test_a_build_in_the_settings_is_not_the_agents_to_repair(world, monkeypatch):

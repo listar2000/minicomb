@@ -21,7 +21,7 @@ import minicomb
 from minicomb.engine import layers
 from minicomb.engine.history import Bring, ViewSpec, Write
 from minicomb.engine.home import History
-from minicomb.engine.record import open_record
+from minicomb.engine.record import Record
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.store import name_of
 from minicomb.engine.trees import new_id
@@ -1113,5 +1113,5 @@ async def test_a_machine_whose_disk_is_full_counts_as_lost(world):
     finally:
         subprocess.run(["umount", "--lazy", disk], check=True)
     assert len(item.files) == 1000, item.reason
-    [lost] = [event.data["error"] for event in open_record(world.out).events() if event.kind == "machine_lost"]
+    [lost] = [event.data["error"] for event in Record(world.out).events() if event.kind == "machine_lost"]
     assert lost == "its disk of 0.2 GB is full, and 'run.log' has 0.2 GB of that"

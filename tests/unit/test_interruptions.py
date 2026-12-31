@@ -21,8 +21,8 @@ from minicomb.engine.call import current_call
 from minicomb.engine.context import save_reply, saved_call
 from minicomb.engine.inputs import Entry
 from minicomb.engine.kept import Kept
-from minicomb.engine.record import Record, is_record, open_record
-from minicomb.engine.runner import How, resume, run_pipeline
+from minicomb.engine.record import Record
+from minicomb.engine.runner import How, resume
 from minicomb.engine.store import Store, copy_file
 from minicomb.harbor import solve
 from tests.support.world import KEY, World, score, write_files
@@ -93,7 +93,7 @@ def killed(world, moment, files):
     writes = itertools.count(1)
 
     def watch(event, arguments):
-        in_record = event in WRITES and any(str(world.out) in str(argument) for argument in arguments[:2])
+        in_record = event in WRITES and any(str(world.records) in str(argument) for argument in arguments[:2])
         if in_record and next(writes) == moment:
             die()
 
@@ -112,19 +112,17 @@ def test_a_run_that_is_killed_at_any_write_goes_on_from_there(world):
         world.folder.mkdir()
         if not killed(world, moment, given):
             break
-        assert not [path for path in world.out.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()]
+        assert not [path for path in world.records.rglob("*") if path.is_file() and KEY.encode() in path.read_bytes()]
 
-        if not is_record(world.out):  # Nobody deletes what a killed start left, because it could be someone's own.
-            world.out = world.folder / "another record"
         item = asyncio.run(world.run_one(pipeline_in(world), given))
 
         assert item.files == {"page.md": "The key is [secret].", "given.md": "[secret]"}
         assert len({*item.value}) == 2 and all(draft.endswith(", twice") for draft in item.value), (moment, item)
-        calls = [call.name for call in open_record(world.out).item("item").kept.calls.values()]
+        calls = [call.name for call in Record(world.out).item("item").kept.calls.values()]
         assert calls == ["writer.work", "writer.work", "publish"]
         done = (world.folder / "work.log").read_text().splitlines()
         assert len(done) <= 5 + 1, (moment, done, "only the work that was interrupted is done again")
-        assert not [*world.out.rglob(".*"), *world.out.rglob("history/work/*")], "nothing unfinished is left"
+        assert not [*world.records.rglob(".*"), *world.out.rglob("history/work/*")], "nothing unfinished is left"
     assert moment > 50
 
 
@@ -258,7 +256,7 @@ def last_save(world):
 def note_what_is_there(world):
     """Write into `work.log` how many replies of each call never have to be paid for again: those whose commit has all
     its contents, in the record or in the last save."""
-    folder = world.out / "items/item/history"
+    folder = world.out / "item/history"
     commits = {path.stem: json.loads(path.read_text()) for path in folder.glob("commits/*.json")}
     save = last_save(world)
     held = json.loads((save / "safe.json").read_text()) if save and save.exists() else ()
@@ -289,8 +287,8 @@ def go_on(world, how, after_s, saves):
         if not saves:
             world.may_save.clear()
         pipeline = paid_pipeline_in(world)
-        start = run_pipeline(pipeline, [Entry(folder=world.items / "item")], world.out, world.settings)
-        if is_record(world.out):
+        start = world.start_run(pipeline, [Entry(folder=world.items / "item")])
+        if world.out.exists():
             start.close()
             start = resume(world.out, {"item": How(pipeline, world.settings)})
         running = asyncio.ensure_future(start)
@@ -352,7 +350,7 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
 
     first = new_world("whole")
     began = time.monotonic()
-    asyncio.run(run_pipeline(paid_pipeline_in(first), [Entry(folder=first.items / "item")], first.out, first.settings))
+    asyncio.run(first.start_run(paid_pipeline_in(first), [Entry(folder=first.items / "item")]))
     whole_s = time.monotonic() - began
     whole = first.outcomes()["item"]
     assert whole.status == "done", whole.reason
@@ -364,8 +362,6 @@ def test_an_item_that_breaks_off_again_and_again_ends_as_if_it_had_not(world):
         world = new_world(str(items))
         # A command that is killed after the item has ended leaves its lock file, and maybe a machine, to the next one.
         while not has_ended(world) or kept_in(world).machines or [*world.out.glob(".running-*")]:
-            if world.out.exists() and not is_record(world.out):  # Nobody deletes what a killed start left.
-                world.out = world.out.with_name(f"{world.out.name}+")
             go_on(world, choose.choice(["kill", "stop", "lose"]), choose.uniform(0, whole_s), choose.random() < 0.7)
             if choose.random() < 0.1 and (gone := last_save(world)) and not has_ended(world):
                 shutil.rmtree(gone) if gone.is_dir() else gone.unlink(missing_ok=True)

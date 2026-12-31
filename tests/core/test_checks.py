@@ -263,7 +263,7 @@ async def test_a_report_can_be_saved_as_json_and_can_be_required_to_pass(world):
         return ["recieve is misspelled"] if "recieve" in ws.read("draft.md") else None
 
     good, _ = await report_on(world, {"draft.md": "We receive."}, [spelled_right])
-    world.out = world.folder / "second"
+    world.records = world.folder / "second"
     bad, _ = await report_on(world, {"draft.md": "We recieve."}, [spelled_right])
 
     good.require()

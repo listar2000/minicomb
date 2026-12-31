@@ -21,7 +21,6 @@ from minicomb.cli.run_page import IN_ORDER, final_page, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
     READABLE,
-    as_argument,
     as_json,
     clean,
     flow,
@@ -36,6 +35,7 @@ from minicomb.cli.text import (
 )
 from minicomb.engine.events import RunState
 from minicomb.engine.kept import Machine
+from minicomb.engine.names import to_paste
 from minicomb.engine.parts import Part, Parts
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
 from minicomb.engine.stages import Stages
@@ -146,7 +146,7 @@ def _pairs(key: str, value: Any) -> list[str]:
 
 def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages | None = None) -> list[Text]:
     """The page of a run, and what went wrong with the run itself. With its `stages`, the page is their graph."""
-    name, now, width = path_here(record.path), time.time(), width_here()
+    name, now, width = record.path.name, time.time(), width_here()
     if stages:
         page = graph_page(state, stages.read(state.items), name, now, width)
     else:
@@ -157,7 +157,7 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
     elif phase == "ended" and state.no_more:
         notes += [Text(line, "yellow") for line in paragraphs(no_more(state), width)]
     if phase != "live" and state.machines:
-        notes += map(Text, paragraphs(_left_behind(state.machines), width))
+        notes += map(Text, paragraphs(_left_behind(record, state.machines), width))
     first = next((item.id for status in IN_ORDER for item in state.items.values() if item.status == status), "")
     lines = [Text(), *page, *([Text(), *notes] if notes else [])]
     return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
@@ -165,16 +165,18 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
 
 def _more(what: str, record: Record, *of_it: str) -> Text:
     """How to get from a page to one that has more about a part of it. No page offers any other command."""
-    return Text(f"{what}:  minicomb show {path_here(record.path)} {' '.join(map(as_argument, of_it))}", "dim")
+    return Text(f"{what}:  {to_paste('show', record.path, *of_it)}", "dim")
 
 
-def _left_behind(machines: Mapping[str, Mapping[str, Machine]]) -> str:
+def _left_behind(record: Record, machines: Mapping[str, Mapping[str, Machine]]) -> str:
     """The sandboxes that nobody has stopped, so that a person can do it."""
     told = [f"{id} of {clean(item)}, at {m.use}" for item, some in machines.items() for id, m in some.items()]
-    more = f"; and {len(told) - 10} more, which `minicomb show --json` names" if told[10:] else ""
+    show = to_paste("show", record.path, record.path.name, "--json")
+    resume = to_paste("resume", record.path, record.path.name)
+    more = f"; and {len(told) - 10} more, which `{show}` names" if told[10:] else ""
     hours = SandboxSettings.lifetime_s / 3600
     return (
-        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `minicomb resume` stops them. "
+        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `{resume}` stops them. "
         "Otherwise each stops by itself when its `lifetime_s` is over, which is "
         f"{hours:g} hours if the settings do not say otherwise."
     )
@@ -185,7 +187,7 @@ def describe_item(record: Record, state: RunState, history: Parts, *, taken: boo
     `taken` it since then, its folders are not named, because they have what that one made."""
     id, parts = history.id, history.parts
     item, folders = state.items[id], {} if taken else record.folders(id)
-    facts: list[tuple[str, str | Text]] = [("run", whole(path_here(record.path)))]
+    facts: list[tuple[str, str | Text]] = [("run", record.path.name)]
     if (value := item.ended.get("value")) is not None:
         pairs = value.items() if isinstance(value, dict) else ()
         told = ", ".join(f"{clean(str(name))}: {as_json(each)}" for name, each in pairs)
