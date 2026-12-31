@@ -52,7 +52,7 @@ async def environment(ws):
 
 In one of our runs, the idea was an invoice program whose totals are a few cents off, and Claude Haiku 5.5 had all three roles. This is how it went, as `minicomb show` prints it:
 
-![The page of the item odd-invoice, which is done after 6:21, for $0.057, with a pass rate of 1.0. The first version of the author passed, and so did 4 of 4 trials of the solver. The second version took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](docs/images/show.svg)
+![The page of the item odd-invoice, which is done after 6:21, for $0.057, with a pass rate of 1.0. The author passed at once, and so did 4 of 4 trials of the solver. To make the task harder, the author took three attempts: one was not fair, one was not open, and the third passed. Again, 4 of 4 trials passed.](docs/images/show.svg)
 
 All four solvers passed the first version, so the author added a trap with very large amounts. The judge sent it back twice: first the tests checked something that the instruction did not ask for, and then the instruction gave the trap away. The author reported that the solvers' approach would now fail, but all four passed again. So the task is sound and still too easy, and you know that because the pipeline measured it.
 
