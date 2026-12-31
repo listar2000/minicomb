@@ -196,6 +196,11 @@ async def save_start(value: Any) -> None:
     await current_call().save_start(value)
 
 
+def has_returned(value: Any) -> None:
+    """Say that the current call has its value, so that it is saved also if it is cancelled from here on."""
+    current_call().returned = (value,)
+
+
 def started() -> Any:
     """What `save_start` saved last in the current call, or None."""
     return current_call().started()
@@ -237,7 +242,11 @@ async def kept_folder(group: str, name: str, again: Path | None = None) -> Async
     finally:
         try:
             await in_thread(call.run.record.secrets.clean_files, folder)
-        except OSError as error:
+        except (OSError, asyncio.CancelledError) as error:
+            if not isinstance(error, asyncio.CancelledError) or error.__cause__:  # The cause is why it failed.
+                call.returned = ()  # What it returned may have files with a key.
+            if isinstance(error, asyncio.CancelledError):
+                raise
             raise MinicombError(f"{folder} may still hold a key, because minicomb cannot clean it: {error}") from error
 
 

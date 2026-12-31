@@ -67,6 +67,7 @@ async def office_work(
         raise Reject(f"{tester} still finds faults after {repairs} repairs", problems=findings)
     solved = await try_out(ws, tries=tries, oracle_tries=oracle_tries)
 
+    await ws.remove("task-*/")  # The input may have brought some, and they would be delivered too.
     await ws.copy("task", await folder_name(ws, item["occupation"]["title"]))
     report = {"filter": filtered, "attacks": attacks, **solved}
     await ws.write_json("report.json", report)

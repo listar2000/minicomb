@@ -42,9 +42,10 @@ type EventKind = Literal[
     "checks_started",
     "checks_ended",  # passed: bool, problems: list[str], results: list, as `Report.as_json` gives them
     "service_started",  # agent: str, the agent that a service runs, or the service, model: str, or empty for that
-    "service_files",  # folder: str, in that of the item, where the service writes
+    "service_files",  # folder: str, in that of the item, where the service writes, and resumes: bool, whether a later
+    # run goes on there
     "service_told",  # text: str, how it goes, in place of the last one
-    "service_ended",
+    "service_ended",  # returned: bool, or it broke off, as when the item was stopped, and may go on by itself
     "retry_started",  # retry: int, retries: int, wait_s: float, error: str
     "retry_ended",
     "usage",  # agent and model: str, whose reply or trials it was, input_tokens, output_tokens, cache_read_tokens and
@@ -160,7 +161,7 @@ class ItemState(Spent):
     """The end of what has been written in this reply, at most 2,000 characters. A tool that the agent used is a line of
     its own, starting with `→ `."""
     told: str = ""
-    """What the service that is shown says about how it goes."""
+    """What the service that is shown says about how it goes, and what others say that work at the same time."""
     waits_outside: bool = False
     """Whether a service works for it, also when something beside it is shown."""
     problems: tuple[str, ...] = ()
@@ -206,6 +207,9 @@ class ItemState(Spent):
     """For an item that is paused or waits because it was stopped before it had ended."""
     died: bool = False
     """Whether it was cut off because its process died, also if someone has paused it since."""
+    left_services: dict[str, bool] = field(default_factory=dict)
+    """The folders of the services that worked for it when its process died, and whether a later run can go on there.
+    They may still be working, until one has gone on there and returned."""
     pauses: int = 0
     """How often it was paused, also when it was already."""
     pipeline: str = ""
@@ -225,6 +229,8 @@ class ItemState(Spent):
     _told: dict[_Reply, str] = field(default_factory=dict, repr=False)
     """What goes on in each reply, because several can at once, also in one step: whose it is, the text, the retry and
     what a service told."""
+    _services: dict[_Reply, tuple[str, bool]] = field(default_factory=dict, repr=False)
+    """Where the service of a reply writes, and whether a later run can go on there."""
     _loops: dict[_Call, str] = field(default_factory=dict, repr=False)
     _checks: dict[_Call, bool] = field(default_factory=dict, repr=False)
     _attempts: dict[_Call, tuple[int, int]] = field(default_factory=dict, repr=False)
@@ -279,6 +285,9 @@ class ItemState(Spent):
             case "reply_ended" | "service_ended":
                 self._replies.pop(reply, None)
                 self._told.pop(reply, None)
+                folder, _ = self._services.pop(reply, ("", False))
+                if data.get("returned"):
+                    self.left_services.pop(folder, None)
                 if call not in self._loops:
                     self._texts.pop(reply, None)
             case "text" | "tool":
@@ -294,6 +303,8 @@ class ItemState(Spent):
                 self.checks = tuple(data.get("results", ()))
                 _set_last(self._problems, event.step, tuple(data["problems"]))
                 self._forget(*call)  # Or the next attempt starts at once.
+            case "service_files":
+                self._services[reply] = data["folder"], data["resumes"]
             case "service_told":
                 self._told[reply] = data["text"]
                 _set_last(self._replies, reply, self._replies[reply])
@@ -331,10 +342,16 @@ class ItemState(Spent):
         self.attempt, self.attempts = self._attempts.get(shown[:2], (0, 0))
         self.text = next((text for reply, text in self._texts.items() if reply[: len(shown)] == shown), "")
         self.retrying, self.retry = self._retries.get(shown, (None, 0))
-        self.told = self._told.get(shown, "")
+        told = [(self._replies[each], text) for each, text in self._told.items() if text and shown in self._told]
+        self.told = ", ".join(text if len(self._told) == 1 else f"{who}: {text}" for who, text in told)
         self.waits_outside = bool(self._told)
         self.checking = shown[:2] in self._checks and not self.agent
         self.place = Place(shown[0] or "", self.agent, self.attempt, self.attempts, self.checking)
+
+    def on_their_own(self) -> dict[str, bool]:
+        """Those of `left_services` for which no command waits now."""
+        waited_for = {folder for folder, _ in self._services.values()}
+        return {folder: resumes for folder, resumes in self.left_services.items() if folder not in waited_for}
 
     def whose(self, event: Event) -> str:
         """Whose reply it was in which something happened."""
@@ -355,6 +372,7 @@ class ItemState(Spent):
             kept=self.kept,
             pipeline=self.pipeline,
             queued_by=self.queued_by,
+            left_services=self.left_services | dict(self._services.values()),
             pauses=self.pauses,
             models=self.models,
             without_price=self.without_price,

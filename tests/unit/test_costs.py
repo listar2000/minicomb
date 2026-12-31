@@ -134,3 +134,7 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     assert main(["show", "--json", "--records", str(world.records)]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert (shown["without_price"], shown["some_cost_estimated"]) == (["painter/bird"], True)
+    for name in world.out.name, "item":
+        assert main(["show", name, "--records", str(world.records)]) == 0
+        told = " ".join(capsys.readouterr().out.split())
+        assert "The + means that more may have been spent: no price is known for painter/bird." in told

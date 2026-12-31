@@ -33,8 +33,10 @@ from minicomb import (
 )
 from minicomb.cli import main
 from minicomb.engine import plugins
+from minicomb.engine.context import at_end
 from minicomb.engine.preflight import check_settings
 from minicomb.engine.record import Record
+from minicomb.engine.secrets import Secrets
 from minicomb.protocols import Usage
 from minicomb.settings import ServiceSettings
 from tests.support.world import last_run
@@ -332,19 +334,82 @@ def test_a_service_does_not_go_on_with_what_may_hold_a_key_that_it_had_before(tm
         '[provider.here]\nurl = "http://127.0.0.1:9/v1"\nkey_env = "MODEL_KEY"\n'
     )
 
-    def minicomb(*arguments: str, **variables: str) -> int:
+    def minicomb(*arguments: str, **variables: str) -> tuple[int, str]:
         command = [sys.executable, "-c", "from minicomb.cli import entry; entry()", *arguments]
         keys = {"LAB_KEY": "lab-0123456789", "MODEL_KEY": "model-0123456789"}
-        return subprocess.run(command, cwd=tmp_path, env={**os.environ, **keys, **variables}).returncode
+        env = {**os.environ, **keys, "COLUMNS": "400", **variables}
+        ran = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True)
+        return ran.returncode, ran.stdout + ran.stderr
 
-    assert minicomb("run", "lab.py:pipe", START="first") == 9
-    assert minicomb("resume", START="second", **{changed: "another-0123456789"}) == 0
+    assert minicomb("run", "lab.py:pipe", START="first")[0] == 9
+    [id] = last_run(tmp_path / "records").ids()
+    left = f"The service lab worked for {id} when the command that started it was killed."
+    for command, expected in (["show"], 0), (["show", id], 0), (["pause"], 1):
+        code, told = minicomb(*command)
+        assert code == expected
+        assert left in told and "goes on with that work if" in told
+    code, told = minicomb("resume", START="second", **{changed: "another-0123456789"})
+    assert code == 0 and "a key has changed, so it starts anew in solver-2" in told
+    assert left in told and "goes on with that work" not in told, "nobody waits for the first one any more"
 
     record = last_run(tmp_path / "records")
     [item] = map(record.folder, record.ids())
     ended = json.loads((item / "item.json").read_text())
     assert ended["value"] == "second: [secret] [secret]"
     assert "0123456789" not in (item / "events.jsonl").read_text()
+
+
+@pytest.mark.parametrize(("is_clean", "twice"), [(True, False), (False, False), (False, True)])
+async def test_a_result_that_was_returned_before_a_cancellation_is_kept_if_it_is_clean(
+    world, monkeypatch, is_clean, twice
+):
+    """The second cancellation takes the place of the first one, which had said that cleaning failed."""
+    asked, went_on, cleaning, may_end = [], [], threading.Event(), threading.Event()
+    clean_files = Secrets.clean_files
+
+    def slowly(self, folder):
+        if "services" in folder.parts:
+            cleaning.set()
+            may_end.wait(10)
+            if not is_clean and len(asked) == 1:
+                raise PermissionError(folder)
+        clean_files(self, folder)
+
+    class Asks(Service[dict]):
+        name = "asks"
+
+        async def run(self, job: Job) -> int:
+            asked.append(1)
+            if not is_clean and len(asked) == 1:
+                at_end(cancel)  # So that it comes when cleaning has failed already.
+                if twice and (task := asyncio.current_task()):
+                    asyncio.get_running_loop().call_soon(task.cancel)  # And this one while it cleans.
+            return len(asked)
+
+    async def cancel():
+        run.cancel()
+
+    asks = Asks()
+
+    @step
+    async def pipeline(ws):
+        value = await asks(ws)
+        went_on.append(value)
+        return value
+
+    monkeypatch.setattr(Secrets, "clean_files", slowly)
+    run = asyncio.create_task(world.run_one(pipeline))
+    await asyncio.to_thread(cleaning.wait, 10)
+    if is_clean:
+        run.cancel()
+        await asyncio.sleep(0)
+    may_end.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert not went_on
+    last = 1 if is_clean else 2
+    assert (await world.run_one(pipeline)).value == last
+    assert (went_on, len(asked)) == ([last], last)
 
 
 def told_with(key: str) -> object:

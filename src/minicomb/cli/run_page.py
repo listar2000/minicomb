@@ -14,6 +14,7 @@ from rich.text import Text
 from minicomb.cli.text import (
     MARKS,
     READABLE,
+    about_plus,
     clean,
     cost,
     costs,
@@ -54,7 +55,8 @@ def head(state: RunState, name: str, now: float, width: int) -> list[Text]:
         figures.append(Text(f"{many(lost, 'machine')} lost", "yellow"))
     if unsaved := sum(bool(item.unsaved) for item in state.items.values()):
         figures.append(Text(f"{many(unsaved, 'item')} not saved", "yellow"))
-    return [*flow([Text(name, "bold"), Text(clean(state.pipeline))], width), *flow(figures, width)]
+    named = flow([Text(name, "bold"), Text(clean(state.pipeline))], width)
+    return [*named, *flow(figures, width), *about_plus(state.spent, state.without_price, width)]
 
 
 # While it goes on
