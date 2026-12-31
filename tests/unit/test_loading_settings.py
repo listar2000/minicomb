@@ -44,7 +44,7 @@ def load(tmp_path):
         ('[provider]\nurl = "https://host/v1"', "[provider.vercel]"),
         ('[provider.lab]\n[agent.writer]\nmodel = "lab:some/model"', 'url = "https://host/v1"'),
         ('[provider.vercel]\nurl = "https://host/v1"\n[llm.judge]\nmodel = "vercel:a/b"', 'use = "proxy"'),
-        ('[provider.vercel]\nregion = "eu"\n[llm.judge]\nmodel = "vercel:a/b"', "only bedrock has regions"),
+        ('[provider.vercel]\nregion = "eu"\n[llm.judge]\nmodel = "vercel:a/b"', "vercel has no regions"),
     ],
 )
 def test_a_mistake_says_what_would_work(load, text, would_work):

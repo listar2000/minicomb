@@ -12,7 +12,7 @@ model = "vercel:your/model"
 | --- | --- | --- |
 | Models | Any | Claude, or any that the provider offers through Anthropic's Messages API |
 | Tokens and cost show up | After each request to the model | When a reply ends |
-| It has its own prices | With `vercel` and `bedrock`, for each model in Pi's list | For Claude models |
+| It has its own prices | With the [built-in providers](../providers/README.md), for each model in Pi's list | For Claude models |
 
 Without a price of the harness, minicomb [estimates the cost](../providers/README.md#what-it-costs). You can also [write your own](custom.md) harness.
 
@@ -27,6 +27,7 @@ Pi and Claude Code each know some services: how to sign in, which models there a
 | Provider | `pi` | `claude-code` |
 | --- | --- | --- |
 | [`vercel`](../providers/vercel.md) | Knows it | Calls its address, with Anthropic's Messages API |
+| [`openrouter`](../providers/openrouter.md) | Knows it | Calls its address, with Anthropic's Messages API |
 | [`bedrock`](../providers/bedrock.md) | Knows it | Knows it |
 | A [`proxy`](../providers/proxy.md) | Calls its address, with the OpenAI-compatible chat completions API | Calls its address, with Anthropic's Messages API |
 

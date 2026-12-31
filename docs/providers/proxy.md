@@ -1,6 +1,6 @@
 # Proxy
 
-A provider of the kind `proxy` is any address with an OpenAI-compatible API: a service such as OpenRouter, a model on your own machine, or a proxy in front of your plans. [Subscription plans](plans.md) shows the whole way for the last one.
+A provider of the kind `proxy` is any address with an OpenAI-compatible API: a service that is not [built in](README.md), a model on your own machine, or a proxy in front of your plans. [Subscription plans](plans.md) shows the whole way for the last one.
 
 ```sh
 minicomb providers add proxy --url http://127.0.0.1:8317/v1
@@ -28,12 +28,12 @@ For an agent in a sandbox, the proxy needs an address that the sandbox can reach
 
 ## Which API it needs
 
-An LLM and the harness `pi` use OpenAI's chat completions, and `claude-code` uses Anthropic's Messages API. CLIProxyAPI, OpenRouter and Vercel AI Gateway have both.
+An LLM and the harness `pi` use OpenAI's chat completions, and `claude-code` uses Anthropic's Messages API. CLIProxyAPI has both.
 
 ### GPT models
 
-From GPT-5.4 on, [OpenAI's own chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. An agent needs tools, so with `pi` it cannot use these models at an address that passes this limit on, such as OpenAI's. CLIProxyAPI translates the requests, and `pi` works there with GPT-6.3 and a `defaultThinkingLevel`. So does the provider [`vercel`](vercel.md). An LLM uses no tools, so the limit does not concern it.
+From GPT-5.4 on, [OpenAI's own chat completions](https://developers.openai.com/api/docs/guides/migrate-to-responses) take tools only when reasoning is off. An agent needs tools, so with `pi` it cannot use these models at an address that passes this limit on, such as OpenAI's. CLIProxyAPI translates the requests, and `pi` works there with GPT-6.3 and a `defaultThinkingLevel`. So do the providers [`vercel`](vercel.md) and [`openrouter`](openrouter.md). An LLM uses no tools, so the limit does not concern it.
 
 ## Cost
 
-If the proxy says what a request cost, as OpenRouter does, minicomb shows that for an LLM. CLIProxyAPI does not, because a request on a plan has no price. Then, and for every agent, the cost is [an estimate](README.md#what-it-costs): what the same tokens would cost through an API. It helps to compare models and roles, and is not what you pay for the plan.
+If the proxy says what a request cost, minicomb shows that for an LLM. CLIProxyAPI does not, because a request on a plan has no price. Then, and for every agent, the cost is [an estimate](README.md#what-it-costs): what the same tokens would cost through an API. It helps to compare models and roles, and is not what you pay for the plan.

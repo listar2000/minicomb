@@ -79,7 +79,7 @@ What is closer to the run counts more. Minicomb looks in this order and takes th
 | 2. The environment | | Variables that are already set |
 | 3. The run's folder | `minicomb.toml`, or the file that `--settings` names | `.env` beside it |
 | 4. This machine | `~/.minicomb/providers.toml` | `~/.minicomb/.env` |
-| 5. Minicomb itself | The built-in value of each key, and the providers `vercel` and `bedrock` | |
+| 5. Minicomb itself | The built-in value of each key, and the [built-in providers](providers/README.md) | |
 
 - **The environment has only keys,** and the file of the machine only providers. So the settings file and the command say everything about a run, on every machine. `MINICOMB_HOME` names another folder than `~/.minicomb`.
 - **A `[provider.<name>]` table counts as a whole.** One in `minicomb.toml` takes nothing from one with the same name on the machine, so an address never gets the key of another.

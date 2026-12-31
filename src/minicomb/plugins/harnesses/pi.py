@@ -77,6 +77,7 @@ END
     run = f"""\
 case $MODEL_PROVIDER in  # Pi has its own name for it, and looks for the key in a variable that belongs to it.
     vercel) MODEL_PROVIDER=vercel-ai-gateway MODEL_KEY_NAME=AI_GATEWAY_API_KEY ;;
+    openrouter) MODEL_KEY_NAME=OPENROUTER_API_KEY ;;
     bedrock) MODEL_PROVIDER=amazon-bedrock MODEL_KEY_NAME=AWS_BEARER_TOKEN_BEDROCK; export AWS_REGION=$MODEL_REGION ;;
     *) MODEL_PROVIDER=minicomb MODEL_KEY_NAME= ;;  # An address. `pi_extension.ts` tells Pi what is there.
 esac

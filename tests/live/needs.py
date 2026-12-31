@@ -39,6 +39,8 @@ class Service:
 GATEWAY = Service(ProviderSettings("vercel").completed(), "MINICOMB_LIVE_MODEL", says_cost=True)
 """Vercel AI Gateway. Claude Code needs its model to be a Claude model."""
 
+OPENROUTER = Service(ProviderSettings("openrouter").completed(), "MINICOMB_LIVE_OPENROUTER_MODEL", says_cost=True)
+
 BEDROCK = Service(ProviderSettings("bedrock").completed(), "MINICOMB_LIVE_BEDROCK_MODEL", says_cost=False)
 
 
@@ -66,5 +68,5 @@ def needs(*names: str) -> pytest.MarkDecorator:
 
 SERVICES = [
     pytest.param(service, id=name, marks=needs(service.key_env, service.model_env))
-    for name, service in {"gateway": GATEWAY, "bedrock": BEDROCK}.items()
+    for name, service in {"gateway": GATEWAY, "openrouter": OPENROUTER, "bedrock": BEDROCK}.items()
 ]

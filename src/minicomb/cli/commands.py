@@ -64,6 +64,7 @@ from minicomb.engine.secrets import SECRET
 from minicomb.engine.stages import Stages
 from minicomb.engine.step import needs_of
 from minicomb.errors import MinicombError, SettingsError, told_by
+from minicomb.providers import KINDS
 from minicomb.settings import load_settings
 
 
@@ -681,12 +682,12 @@ def _providers(context: click.Context) -> int:
 @click.argument("name")
 @click.option("--url", metavar="URL", help="The address of an API like OpenAI's, such as https://plans.example.com/v1.")
 @click.option("--region", metavar="REGION", help="The AWS region, for bedrock.")
-@click.option("--use", metavar="KIND", help="vercel, bedrock or proxy, if the name does not say it.")
+@click.option("--use", metavar="KIND", help=f"One of {', '.join(KINDS)}, if the name does not say it.")
 def _add_provider(name: str, **given: str | None) -> int:
     """Register a provider, or give it another key.
 
-    NAME is what you will write in front of its models, such as proxy. For vercel and bedrock, a key is enough. You are
-    asked for it, and it is not shown. A program can write it to the standard input.
+    NAME is what you will write in front of its models, such as proxy. For a service that minicomb knows, such as
+    vercel, a key is enough. You are asked for it, and it is not shown. A program can write it to the standard input.
     """
     print_all(*add_provider(name, {name: value for name, value in given.items() if value}))
     return 0

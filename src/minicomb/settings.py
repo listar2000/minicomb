@@ -15,7 +15,7 @@ from types import NoneType, UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from minicomb.errors import SettingsError, instead, misspelling_of
-from minicomb.providers import BUILT_IN, ProviderSettings, home, is_alias
+from minicomb.providers import BUILT_IN, KINDS, ProviderSettings, home, is_alias
 
 DEFAULT = "default"
 """The table used for a name that has no table of its own."""
@@ -34,7 +34,7 @@ _BUILT_IN = {
         "claude-code": "minicomb.plugins.harnesses.claude_code:ClaudeCodeHarness",
         "pi": "minicomb.plugins.harnesses.pi:PiHarness",
     },
-    "provider": dict.fromkeys(("vercel", "bedrock", "proxy"), "minicomb.plugins.endpoint:OpenAIEndpoint"),
+    "provider": dict.fromkeys(KINDS, "minicomb.plugins.endpoint:OpenAIEndpoint"),
     "sandbox": {
         "docker": "minicomb.plugins.sandboxes.docker:DockerProvider",
         "modal": "minicomb.plugins.sandboxes.modal:ModalProvider",

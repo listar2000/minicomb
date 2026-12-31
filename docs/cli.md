@@ -133,7 +133,7 @@ Shows the [providers](providers/README.md) that every run on this machine can us
 | --- | --- |
 | `--url URL` | The address of an OpenAI-compatible API. A [proxy](providers/proxy.md) needs one. |
 | `--region REGION` | The AWS region, for `bedrock`. |
-| `--use KIND` | `vercel`, `bedrock` or `proxy`, when the name does not say it, such as for a second account. |
+| `--use KIND` | [The kind](providers/README.md), such as `vercel`, when the name does not say it, as for a second account. |
 
 The exit code is 0, or 2 for a mistake. Then nothing is written.
 

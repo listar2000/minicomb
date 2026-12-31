@@ -8,7 +8,7 @@ harness = "claude-code"
 model = "vercel:anthropic/claude-opus-5.5"
 ```
 
-The [provider](../providers/README.md) is `vercel`, `bedrock`, or a [proxy](../providers/proxy.md) that also answers Anthropic's Messages API at its address, as OpenRouter does.
+The [provider](../providers/README.md) is a built-in one, or a [proxy](../providers/proxy.md) that also answers Anthropic's Messages API at its address.
 
 What it has in common with the other harnesses is on [their page](README.md).
 
