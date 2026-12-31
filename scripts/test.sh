@@ -7,11 +7,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The image has Python without its compiled files, so each start of it would take 0.3 seconds instead of 0.1.
 docker build --quiet --tag tests-of-minicomb - > /dev/null << 'END'
 FROM ghcr.io/astral-sh/uv:0.13.6-python3.12-trixie-slim
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl e2fsprogs git iproute2 iptables procps
-RUN python3 -m compileall -q -j 0 /usr/local/lib/python3.12
 END
 
 terminal=()
