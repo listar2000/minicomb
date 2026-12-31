@@ -110,9 +110,7 @@ class Record:
 
     def events(self, id: str | None = None) -> list[Event]:
         """Every event so far, of all items or of one. Raise `SettingsError` if the record has another format."""
-        reader = self.follow(id)
-        # The second look is short. It has what happened to the first items while the others were read.
-        return [*reader.look(), *reader.look()]
+        return self.follow(id).look_twice()
 
     def state(self, id: str | None = None) -> RunState:
         return fold(self.events(id))
@@ -214,6 +212,10 @@ class Follower:
         new = [self._look(id) for id in self._record.ids() if self._only in (None, id)]
         # Not sorted, because a clock can be set back, and the events of an item have to stay in their order.
         return [*heapq.merge(*new, key=lambda event: event.at)]
+
+    def look_twice(self) -> list[Event]:
+        """The same, with what happened to the first items while the others were read. The second look is short."""
+        return [*self.look(), *self.look()]
 
     def goes_on(self, state: RunState) -> bool:
         """Whether more is to come for `state`, which has the events up to the last look. A record goes on while a
@@ -322,22 +324,33 @@ class ItemWriter:
         return True
 
     def write(self, event: Event) -> Event:
-        """Write an event, and return it without keys. A stream of text becomes one event for each second of it. What is
-        left waits for the next event, and is written before that."""
+        """Write an event, and return it without keys. A stream of text becomes one event for each second of it, with
+        the time at which that began. What is left waits for the next event, and is written before that."""
         event = replace(event, data=self._record.secrets.clean(event.data))
-        if event.kind == "text":
-            of = event.step, event.call, event.reply
-            before = self._texts.pop(of).data["text"] if of in self._texts else ""
-            self._texts[of] = replace(event, data={"text": before + event.data["text"]})
-            if 0 <= self._text_until - event.at <= _TEXT_S:  # A clock can be set back.
-                return event
-        texts, self._texts = self._texts, {}
-        for text in texts.values():
-            self._append(text)
-        self._text_until = event.at + _TEXT_S if event.kind == "text" else 0
         if event.kind != "text":
+            self._write_texts()
             self._append(event)
+            self._text_until = 0
+            return event
+        until = self._text_until
+        waits = is_early = until - _TEXT_S <= event.at <= until  # A clock can be set back.
+        if not is_early:
+            waits = bool(self._texts) and until < event.at <= until + _TEXT_S
+            self._write_texts()
+        if waits:
+            of = event.step, event.call, event.reply
+            before = self._texts.get(of, replace(event, data={"text": ""}))
+            self._texts[of] = replace(before, data={"text": before.data["text"] + event.data["text"]})
+        else:
+            self._append(event)  # After a break, a person sees it at once.
+        if not is_early:
+            self._text_until = event.at + _TEXT_S
         return event
+
+    def _write_texts(self) -> None:
+        for of in list(self._texts):
+            self._append(self._texts[of])
+            del self._texts[of]  # Only now, so that the next event writes it if this could not.
 
     def _append(self, event: Event) -> None:
         assert self._events
