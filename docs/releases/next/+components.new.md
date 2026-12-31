@@ -1,1 +1,1 @@
-Pipelines can import [`prompts`, `pack` and `proven`](/docs/pipelines.md#components) from `minicomb.components` to fill in prompts, put together Harbor tasks and check them.
+Pipelines can use [`prompts` and `pack`](/docs/pipelines.md#prompts-and-task-files) from `minicomb.components` to fill in prompts and put together task files. [`proven`](/docs/pipelines.md#harbor-tasks) from `minicomb.harbor` gives the checks for a task.

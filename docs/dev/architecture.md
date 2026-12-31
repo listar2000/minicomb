@@ -18,7 +18,7 @@ Ten files are shared by everything else: `archive.py`, `errors.py`, `folders.py`
 | Where | What it holds | What it may import |
 | --- | --- | --- |
 | `cli/` | The command line. | `engine/` and the shared files |
-| `components.py` | Functions that authors can copy into a pipeline. | The public names of `minicomb` and `minicomb.harbor` |
+| `components.py` | Filling in prompts and putting together task files. | The public names of `minicomb` |
 | `harbor.py` | What a pipeline uses for Harbor tasks. | The public names of `minicomb`, three types of the shared files, and its own runner in `plugins/trials/` |
 | `pipeline/` | What any pipeline is written with. | `engine/` and the shared files |
 | `engine/` | Running a pipeline, and saving and resuming its calls. | The shared files |

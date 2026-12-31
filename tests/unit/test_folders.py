@@ -23,7 +23,7 @@ MAY_IMPORT = {
     **{f"{name}.py": rf"({SHARED})\b" for name in SHARED.split("|")},
     "engine": rf"({SHARED}|engine)\b",
     "pipeline": rf"({SHARED}|engine|pipeline)\b",
-    "components.py": rf"({'|'.join(minicomb.__all__)}|harbor\.(valid|oracle_passes|noop_fails|solution_fails))$",
+    "components.py": rf"({'|'.join(minicomb.__all__)})$",
     "harbor.py": rf"({'|'.join(minicomb.__all__)}|{NEEDED}|plugins\.trials\.harbor\.HarborRunner)$",
     "cli": rf"({SHARED}|engine|cli)\b",
     **{f"cli/{name}.py": rf"({SHARED}|engine\.{EVENTS}|cli)\b" for name in PAGES},

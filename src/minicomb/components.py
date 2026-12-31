@@ -1,19 +1,18 @@
-"""Prompts and Harbor tasks. Copy a function into your pipeline if you need to change it."""
+"""Fill in prompts and put together task files. Copy a function into your pipeline if you need to change it."""
 
 from __future__ import annotations
 
 import json
 import posixpath
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from string import Template
 
-from minicomb import Check, Workspace
-from minicomb.harbor import noop_fails, oracle_passes, solution_fails, valid
+from minicomb import Workspace
 
-__all__ = ["pack", "prompts", "proven"]
+__all__ = ["pack", "prompts"]
 
 
 def prompts(folder: Path) -> _Prompts:
@@ -103,17 +102,3 @@ async def pack(
 
     for name, source in files.items():
         await out.copy(source, name, of=ws if isinstance(source, str) else None)
-
-
-def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | tuple[Check, ...]]:
-    """Check that the Harbor task in `task` is valid, then try the solutions at the same time.
-
-    The task's solution has to pass. Doing nothing and each solution in `wrong` have to fail. Give one name or
-    several, each a script or a solution folder relative to the workspace. Missing files raise no error here.
-    The checks report problems when you pass the list to `verify` or `until`.
-    """
-    names = (wrong,) if isinstance(wrong, str) else wrong
-    return [
-        valid.at(task),
-        (oracle_passes.at(task), noop_fails.at(task), *(solution_fails(name, task=task) for name in names)),
-    ]

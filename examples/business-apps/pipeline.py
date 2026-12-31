@@ -8,8 +8,8 @@ from pathlib import Path
 from checks import fits_the_database, loads, packaged, scripts_run, serves_its_interface, verifier_runs
 
 from minicomb import Agent, Reject, json_matches, step
-from minicomb.components import prompts, proven
-from minicomb.harbor import solve
+from minicomb.components import prompts
+from minicomb.harbor import proven, solve
 
 HERE = Path(__file__).parent
 

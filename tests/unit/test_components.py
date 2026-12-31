@@ -1,11 +1,11 @@
-"""The prompts, task files and groups of checks that a pipeline gets from minicomb.components."""
+"""Filling in prompts and putting together task files with minicomb.components."""
 
 import tomllib
 
 import pytest
 
 from minicomb import step
-from minicomb.components import pack, prompts, proven
+from minicomb.components import pack, prompts
 from tests.support.world import write_files
 
 
@@ -81,16 +81,3 @@ async def test_pack_reports_a_bad_task_template(world, tmp_path, text, fill, pro
             await pack(ws, template, "task", fill=fill)
 
     await world.in_step(use)
-
-
-@pytest.mark.parametrize("wrong", ["typo.sh", ["typo.sh", "wrong/"]])
-def test_proven_groups_all_the_solutions_after_valid(wrong):
-    first, group = proven("task", wrong=wrong)
-    assert (first.name, first.sees) == ("valid", ("task/",))
-    assert isinstance(group, tuple)
-    names = ["typo.sh"] if isinstance(wrong, str) else wrong
-    assert [(check.name, check.sees) for check in group] == [
-        ("oracle_passes", ("task/",)),
-        ("noop_fails", ("task/",)),
-        *(("solution_fails", (name, "task")) for name in names),
-    ]
