@@ -9,10 +9,6 @@ permissions:
 
 jobs:
   layers:
-    strategy:
-      fail-fast: false
-      matrix:
-        workers: [4, 8, 12]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -27,36 +23,20 @@ jobs:
       - run: uv sync --locked --all-extras
       - run: |
           .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
-      - run: time sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n ${{ matrix.workers }} --durations=60 -k layers tests/core tests/unit
-  docker:
-    strategy:
-      fail-fast: false
-      matrix:
-        tests: ["test_sandbox.py -n 4", "test_harness.py -n 4", "test_docker.py", "test_sandbox.py"]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: 0.13.6
-          enable-cache: true
-      - run: uv sync --locked
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: time uv run pytest tests/live/${{ matrix.tests }} -k docker --durations=30
-  checks:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: 0.13.6
-          enable-cache: true
-          cache-suffix: extras
-      - run: uv sync --locked --all-extras
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: time uv run pytest -n auto tests/unit --durations=30
+          sudo apt-get install -qq acct > /dev/null
+          lscpu | grep -E "Model name|^CPU\(s\)"; which python3; python3 -V
+          sudo touch /var/log/pacct; sudo accton /var/log/pacct
+      - run: |
+          tests="sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest"
+          $tests --collect-only -q -k layers tests/core tests/unit | grep :: | awk 'NR % 3 == 0' > third
+          time $tests -n auto --durations=15 @third
+          sudo accton off
+          echo "by command: calls, real, cpu minutes"; sudo sa -a --separate-times /var/log/pacct | head -30
+      - run: |
+          mkdir -p /tmp/h/minicomb/engine
+          for m in errors folders patterns engine/on_machine engine/secrets engine/store engine/trees; do cp src/minicomb/$m.py /tmp/h/minicomb/$m.py; done
+          touch /tmp/h/minicomb/__init__.py /tmp/h/minicomb/engine/__init__.py
+          run="python3 -X utf8 -S -E -c 'import sys; sys.path.insert(0, \"/tmp/h\"); from minicomb.engine import on_machine'"
+          for n in 1 2 3; do time bash -c "for i in {1..20}; do $run; done"; done
+          python3 -X importtime -X utf8 -S -E -c 'import sys; sys.path.insert(0, "/tmp/h"); from minicomb.engine import on_machine' 2>&1 | sort -t'|' -k2 -n | tail -40
+          time bash -c 'for i in {1..20}; do python3 -S -E -c pass; done'
