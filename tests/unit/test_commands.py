@@ -506,7 +506,6 @@ def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(ca
     writer, judge = '[agent.writer]\nmodel = "bird:a/b"\n', '[llm.judge]\nmodel = "bird:a/b"\n'
     provider = '[provider.bird]\nuse = "tests.support.fakes:FakeEndpoint"\n'
     assert told(writer + judge + provider) == []
-    assert told(writer + 'sandbox = "big"\n' + judge + provider) == [lacks.format("[sandbox.big]")]
     default = writer.replace("writer", "default")
     misspelt = 'note: the settings have agent "writter", but misses.py has "writer"'
     assert told(writer.replace("writer", "writter") + default + judge + provider) == [misspelt]

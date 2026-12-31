@@ -712,7 +712,7 @@ class Starts:
             Layers,
             folder=self.record,
             provider=self.provider,
-            spec=lambda _: SandboxSpec(memory_mb=self.memory_mb),
+            spec=lambda: SandboxSpec(memory_mb=self.memory_mb),
             secrets=Secrets(self.keys),
             repeat=repeat,
             saved=self.saves[-1] if self.saves else None,

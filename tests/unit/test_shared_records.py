@@ -90,7 +90,7 @@ async def test_what_another_command_did_since_the_plan_was_made_is_not_paid_agai
         hows = dict.fromkeys("ab", How(pipeline, world.settings))
         return asyncio.create_task(resume(world.out, hows, item, redo=["pipeline"]))
 
-    async def check_while_another_runs(plugins):
+    async def check_while_another_runs(plugins, may_start):
         monkeypatch.setattr(runner, "check_settings", check)
         go_on.set()
         await (other if in_line else redo("b"))

@@ -153,7 +153,7 @@ class _Item:
                 self._run.publish("machine_stopped", item.id, id=id)
 
         def note_save(save: str, settings: str, seconds: float) -> None:
-            about: dict[str, Any] = {"settings": settings, "until": time.time() + KEPT_S, "seconds": seconds}
+            about: dict[str, Any] = {"settings": settings, "until": time.time() - seconds + KEPT_S, "seconds": seconds}
             self._run.publish("machine_saved", item.id, save=save, **about, **machine)
 
         def note_unsaved(why: str) -> None:

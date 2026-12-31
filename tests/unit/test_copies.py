@@ -73,7 +73,7 @@ async def opened(tmp_path):
         Copies,
         folder=tmp_path / "record",
         provider=provider,
-        spec=lambda name: SandboxSpec(),
+        spec=lambda: SandboxSpec(),
         secrets=Secrets([]),
         repeat=once,
         saved=None,

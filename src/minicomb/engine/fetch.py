@@ -90,12 +90,13 @@ async def _try(record: Record, id: str, save: Save | None, commit: CommitId, to:
 
     provider = load_plugin("sandbox", save.machine.use, save.machine.options) if save else None
     make = item.history_for(provider) if provider else partial(History, Copies)
-    # A provider that keeps the size and the image of what was saved does not look at these.
-    spec = spec_of(SandboxSettings(image="python:3.12-slim", cpus=1, memory_mb=1024, lifetime_s=LIFETIME_S))
+    # A provider that keeps the size and the image of what was saved does not look at these. The image is the one that
+    # most runs have, so Docker need not fetch it.
+    spec = spec_of(SandboxSettings(cpus=1, memory_mb=1024, lifetime_s=LIFETIME_S))
     history = make(
         folder=record.history(id),
         provider=provider,
-        spec=lambda _: spec,
+        spec=lambda: spec,
         secrets=Secrets([]),
         repeat=_repeat,
         saved=(save.id, save.settings) if save else None,

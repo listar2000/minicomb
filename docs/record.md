@@ -53,10 +53,7 @@ for version in record.versions("otter"):
 await fetch(record, "otter", "b6d0852", Path("otter-b6d0852"))
 ```
 
-The record always has the names, sizes and hashes of the files of each version. Where their contents are depends on the [sandbox provider](sandboxes/README.md) in `[sandbox.default]`:
-
-- **With Docker,** they are in the record, in `history/data/`, each content once, and stay there.
-- **With Modal and Sail,** they are on the item's [machine](glossary.md#machine). The provider saves them in the background, usually seconds after a change, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine.
+The record always has the names, sizes and hashes of the files of each version. Their contents are on the item's [machine](glossary.md#machine). The [sandbox provider](sandboxes/README.md) saves them in the background, usually seconds after a change, and keeps the last save for 30 days, also when the item has ended. What no save has is lost with the machine. With Docker, the save is [a volume on your computer](sandboxes/docker.md#where-the-files-are).
 
 ## Resuming
 
@@ -75,7 +72,7 @@ No other setting counts, so you can raise `reply_timeout_s`, use the same model 
 
 A loop that was cut off continues from the last reply that the agent finished. Those files are checked first. If the checks refuse them, the agent goes on and has the attempts that were left.
 
-With Modal and Sail, an agent whose session was open [goes on in it](#sessions-that-go-on). With Docker, a new session starts with the files.
+An agent whose session was open [goes on in it](#sessions-that-go-on).
 
 A service that was cut off starts anew, or [goes on with what it had written](services.md#when-it-is-interrupted) if it can.
 
@@ -84,11 +81,11 @@ Two options make more again:
 - **`--rejected`** gives rejected items a new chance. A rejected loop continues from its last attempt's files, checked first, with all its attempts. A rejected step runs again, and so does a `verify` that found problems. The rest is reused.
 - **`--redo STEP`** makes the calls in that step again, in each item that called it, even one that is done. What came before that step is kept, so name the innermost step that you want again.
 
-### With Modal and Sail
+### When a machine is lost
 
 If a machine is lost during the run, its item starts again from the last save at once. When a save fails, the page of the item says why, because a new machine would lack what came after the save before. The next version tries again. The item fails when three starts, one after the other, found nothing more to reuse than the one before.
 
-A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew, and `resume` says before it starts how many these are.
+A run that goes on starts each item from its last save, so it needs the same `use` in `[sandbox.default]`. If the save is gone, the item makes and pays for all its calls anew. When that is because 30 days are over, `resume` says before it starts how many these are.
 
 A run that is killed cannot stop its sandboxes. `show` lists them, and `minicomb resume RECORD` stops them, also those of items that it does not go on with. Before an item starts again, its old sandbox is stopped. Without that, each ends by itself after its `lifetime_s`. A killed run also leaves folders called `minicomb-...` in the temporary folder of your system, which you can delete.
 

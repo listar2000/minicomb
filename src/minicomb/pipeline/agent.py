@@ -169,7 +169,7 @@ class Session:
 
 @dataclass(frozen=True)
 class Agent:
-    """A model that works in a sandbox. The settings table `agent.<name>` says which model, harness and sandbox."""
+    """A model that works in a sandbox. The settings table `agent.<name>` says which model and harness."""
 
     name: str
 
@@ -458,7 +458,6 @@ class _OpenAgent:
             sees=self._sees,
             writes=self._writes,
             evidence=self._evidence,
-            sandbox=mine.sandbox,
             reading=self._reading,
             env=variables_for(mine),
             privileged=mine.privileged,

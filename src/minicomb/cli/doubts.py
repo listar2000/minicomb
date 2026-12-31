@@ -44,13 +44,9 @@ def doubts(pipeline: Step, settings: Settings, file: Path, overrides: Iterable[s
         found.append(f'the settings have service "{name}", but {source.name} has {has}')
 
     missing: dict[str, None] = {}
-    for kind, name in needed:  # It grows, because an agent needs a sandbox too.
-        table = tables[kind].get(name) or tables[kind].get(DEFAULT)
-        if table is None:
+    for kind, name in needed:
+        if name not in tables[kind] and DEFAULT not in tables[kind]:
             missing[f"[{kind}.{name}]"] = None
-        # Without a table of its own, `default` may be missing: a solver has that value too, and uses none.
-        elif kind == "agent" and table.sandbox != DEFAULT:
-            needed.append(("sandbox", table.sandbox))
     for name in services.keys() - settings.services.keys():
         try:
             services[name].in_run({}, {}).check()

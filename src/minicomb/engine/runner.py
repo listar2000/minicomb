@@ -73,9 +73,11 @@ class How:
     """What someone typed to start it. The record keeps it, so that the command line can go on with the item."""
 
 
-async def check_run(pipeline: Step, items: Sequence[Entry], settings: Settings, out: Path | None = None) -> Plugins:
-    """Start nothing, and raise `SettingsError` for what `run_pipeline` would. `out` may be None if nobody has chosen it
-    yet."""
+async def check_run(
+    pipeline: Step, items: Sequence[Entry], settings: Settings, out: Path | None = None, *, may_start: bool = False
+) -> Plugins:
+    """Raise `SettingsError` for what `run_pipeline` would. `out` may be None if nobody has chosen it yet. Without
+    `may_start`, start nothing, so what only a try shows stays open."""
     if out:
         check_unused(out)
     plugins = _plugins_for(pipeline, settings)
@@ -86,7 +88,7 @@ async def check_run(pipeline: Step, items: Sequence[Entry], settings: Settings, 
             told = f"{out} is in {entry.folder}, and gets a copy of it; choose another --out"
             raise SettingsError(secrets.clean(told))
     await in_thread(check_names, items, secrets)
-    await check_settings(plugins)
+    await check_settings(plugins, may_start=may_start)
     return plugins
 
 
@@ -178,7 +180,7 @@ async def run_pipeline(
     `pass_env` is not set, when a provider or the service of a sandbox cannot be made, or when the settings cannot work
     together.
     """
-    plugins = await check_run(pipeline, items, settings, out)
+    plugins = await check_run(pipeline, items, settings, out, may_start=True)
     entries = dict(zip(_ids_for(items), items, strict=True))
     how = How(pipeline, settings, command)
     secrets = secrets_of([plugins])
@@ -230,7 +232,7 @@ async def resume(
     for id in plan.items:  # The pipeline may have changed.
         _check_input(hows[id].pipeline, await in_thread(Record(out).entry, id), secrets, f"{id}: ")
     for each in plugins:
-        await check_settings(each)
+        await check_settings(each, may_start=True)
     return await _go_on(out, state, plan, hows, plugins, on_event=on_event, rejected=rejected, redo=redo)
 
 

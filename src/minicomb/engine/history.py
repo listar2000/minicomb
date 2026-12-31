@@ -73,8 +73,6 @@ class ViewSpec:
     """What each check of the loop may write. The view shows it too, and may write it only if `writes` covers it."""
     folder: str = "."
     """Which folder of the commit is `/workspace`. The patterns are relative to it."""
-    sandbox: str = "default"
-    """The settings table that says what it runs on: the image, and how much of the machine it may use."""
     reading: Mapping[str, Path | Reading] = field(default_factory=dict)
     env: Mapping[str, str] = field(default_factory=dict)
     """Variables for every command in the view. No other view can read them."""

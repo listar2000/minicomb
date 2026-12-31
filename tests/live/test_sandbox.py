@@ -113,12 +113,13 @@ async def test_an_output_arrives_whole_while_the_sandbox_is_saved(provider):
         pytest.skip("it does not save")
     sandbox = await provider.create(SandboxSpec(image=IMAGE, lifetime_s=600, kept="/tmp"))
     try:
-        await check_an_output_while_it_is_saved(provider, sandbox)
+        saved = await check_an_output_while_it_is_saved(provider, sandbox)
     finally:
         await sandbox.stop()
+    await provider.forget(saved)  # Docker keeps a volume as long as a container has it.
 
 
-async def check_an_output_while_it_is_saved(provider, sandbox):
+async def check_an_output_while_it_is_saved(provider, sandbox) -> str:
     pieces: list[str] = []
     running = asyncio.create_task(
         sandbox.exec("for _ in {1..100}; do seq 1 30000; sleep 0.1; done", on_output=pieces.append)
@@ -126,7 +127,7 @@ async def check_an_output_while_it_is_saved(provider, sandbox):
     while not pieces:
         await asyncio.sleep(0.1)
     for _ in range(5):
-        await provider.forget(await sandbox.save("/tmp", keep_s=600))
+        await provider.forget(saved := await sandbox.save("/tmp", keep_s=600))
     assert not running.done()
 
     whole = "".join(f"{n}\n" for n in range(1, 30_001)) * 100
@@ -134,6 +135,7 @@ async def check_an_output_while_it_is_saved(provider, sandbox):
     assert result.exit_code == 0
     assert result.stdout == whole
     assert "".join(pieces) == whole
+    return saved
 
 
 def listing(folder: Path) -> dict[str, tuple[str, object]]:

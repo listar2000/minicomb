@@ -42,7 +42,7 @@ class Kind(Protocol):
         home: Home,
         *,
         provider: SandboxProvider,
-        spec: Callable[[str], SandboxSpec],
+        spec: Callable[[], SandboxSpec],
         saved: str | None,
         on_machine: Callable[[str, bool], None],
         on_saved: Callable[[str, float], None],
