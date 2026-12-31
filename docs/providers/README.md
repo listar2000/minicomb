@@ -84,7 +84,7 @@ On a server or in CI, the built-in providers need only their key in the environm
 
 ## One company for each session
 
-Behind Vercel AI Gateway and OpenRouter, several companies may run the same model. Only the one that answered a session's last request has it in its cache, and there, what it has read before costs much less. So you name no company, and a session still stays with the one that it began with. If that one fails, the service takes another. Even the same company sometimes misses its cache.
+Behind Vercel AI Gateway and OpenRouter, several companies may run the same model. Only the one that answered a session's last request has it in its cache, and there, what it has read before costs much less. So you name no company, and a session still stays with the one that it began with. If that one fails, the service takes another. Even the same company sometimes misses its cache. The questions of an LLM that `minicomb resume` asks again count as a new session.
 
 For this, each request of an agent or an LLM says in a header to which session it belongs. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
 

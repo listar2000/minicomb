@@ -87,7 +87,7 @@ They check that:
 - a reply reports each step and its tokens, and no cost that is wrong
 - instructions in the workspace, such as `AGENTS.md`, do not reach the model; add the files that only your program reads to `CONFIGURING` in that test file
 - the session remembers a reply that failed or was stopped, as far as it got
-- each request says to which session it belongs
+- each request says in the header `x-session-id` to which session it belongs
 - a service that is down counts as a failure that may pass, after at most nine tries
 
 To your harness, the model is behind a [proxy](../providers/proxy.md). The script speaks the chat completions API and Anthropic's Messages API, always as a stream. It expects:

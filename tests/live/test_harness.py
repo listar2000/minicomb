@@ -38,9 +38,9 @@ URL = f"http://127.0.0.1:{scripted_model.PORT}/v1"
 PAID = Usage(scripted_model.INPUT_TOKENS, scripted_model.OUTPUT_TOKENS, scripted_model.COST_USD)
 THINKS_HARD = {"pi": {"defaultThinkingLevel": "high"}, "claude-code": {"effortLevel": "high"}}
 """A setting of each program that changes its requests."""
-SESSION = {"pi": "x-session-id", "claude-code": "x-claude-code-session-id"}
-"""The header in which each program says to which session a request belongs. CLIProxyAPI, Vercel AI Gateway and
-OpenRouter know both."""
+SESSION = {"claude-code": "x-claude-code-session-id"}
+"""The header in which a program says to which session a request belongs, if it is not `x-session-id`. CLIProxyAPI,
+Vercel AI Gateway and OpenRouter know both."""
 PI_KNOWS = {"providers": {"vercel-ai-gateway": {"baseUrl": URL.removesuffix("/v1")}, "openrouter": {"baseUrl": URL}}}
 """A `models.json` with which Pi calls the script, or the relay, where it would call a service that it knows."""
 CONFIGURING = {
@@ -164,8 +164,6 @@ async def test_a_reply_that_failed_or_was_stopped_is_remembered(agent):
 
 
 async def test_a_service_can_tell_sessions_apart_that_begin_in_the_same_way(agent):
-    if agent.name not in SESSION:
-        pytest.skip("nobody knows its header")
     for use in ("proxy", "vercel", "openrouter"):
         for _ in range(2):  # Each agent has a sandbox of its own, which costs time here.
             await agent.sandbox.exec(f"rm -rf {MEMORY}/*; mkdir -p {MEMORY}/pi")
@@ -176,7 +174,7 @@ async def test_a_service_can_tell_sessions_apart_that_begin_in_the_same_way(agen
 
     requests = await agent.requests("headers")
     assert not [name for headers in requests for name in headers if "_" in name], "some services refuse such a name"
-    sessions = [headers[SESSION[agent.name]] for headers in requests]
+    sessions = [headers[SESSION.get(agent.name, "x-session-id")] for headers in requests]
     assert sessions[::2] == sessions[1::2]
     assert len(set(sessions)) == 6
 
@@ -197,11 +195,13 @@ async def test_a_service_that_is_down_may_come_back(agent, answer):
 
 
 @pytest.mark.timeout(600)
+@pytest.mark.parametrize("cloud", [pytest.param(cloud, marks=needs(*keys)) for cloud, keys in CLOUDS.items()])
 @pytest.mark.parametrize("service", SERVICES)
-async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(name, service: Service, provider, tmp_path):
+async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(name, service: Service, cloud: str, tmp_path):
     if service is BEDROCK:
         pytest.skip("Amazon runs all of its models itself")
     setup = setup_of([load_plugin("harness", name, {})])
+    provider: SandboxProvider = load_plugin("sandbox", cloud, {})
     sandbox = await provider.create(SandboxSpec(image=IMAGE, setup=setup, lifetime_s=600))
     try:
         await _start(relay, sandbox, tmp_path, service.provider.url)
@@ -215,11 +215,11 @@ async def test_a_session_stays_with_the_company_that_has_it_in_its_cache(name, s
 
     print(*answers, sep="\n")
     assert len(answers) >= 6
-    [session] = {answer["session"] for answer in answers}
+    [session], [company] = [{answer[part] for answer in answers} for part in ("session", "company")]
     assert session
-    assert len({answer["company"] for answer in answers}) == 1
-    # Not each of them, because even the same company may miss its cache.
-    assert any(answer["cached"] > answer["input"] / 2 for answer in answers)
+    assert company
+    # Not all of them, because even the same company may miss its cache. The first may find what other sessions left.
+    assert any(answer["cached"] > answer["input"] / 2 for answer in answers[1:])
 
 
 @pytest.mark.timeout(600)
