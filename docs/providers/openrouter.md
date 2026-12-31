@@ -39,7 +39,9 @@ OpenRouter says with each answer what it took from your account, and minicomb sh
 
 ## If you had it as a proxy
 
-A `[provider.openrouter]` table with a `url` and no `use` is refused. Take out the `url` to use the built-in provider. A `key_env` can stay. With `use = "proxy"`, the table still means that address, and not the built-in provider.
+A `[provider.openrouter]` table with a `url` and no `use` is refused. With `use = "proxy"`, the table still means that address, and not the built-in provider.
+
+Without the `url`, it means the built-in provider, which sends the key to `openrouter.ai`. So if the `url` was that of another service, take out its `key_env` too, and see that `OPENROUTER_API_KEY` is a key of OpenRouter.
 
 ## Before a run
 

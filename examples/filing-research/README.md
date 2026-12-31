@@ -8,13 +8,13 @@ One of the tasks that it made asks: "On what date was Company B's newly recruite
 
 ![From a company to a Harbor task: one agent writes clues, code and a verifier check them, other agents find the second company, Harbor tries the right and the halfway answer, and a solver tries the task](flow.svg)
 
-Code searches the reports with each sentence, as a solver would. If one search is enough to find the place, the clues are too direct.
+Code searches the reports with each sentence, as a solver would. If one search is enough to find the place, the clues are too direct. [The steps](NOTES.md#the-steps) explain how the pipeline tests each draft and builds the task.
 
 ## Roles and models
 
 | Role | What it does | Default model | Setting |
 | --- | --- | --- | --- |
-| Author | Three agents: one writes, one finds the second company, and one collects other places with the same facts | `openai/gpt-6.2-sol` | `[agent.default]` |
+| Author | The `explorer` writes clues and questions, the `bridger` finds the next company, and the `collector` finds other chunks with the same facts | `openai/gpt-6.2-sol` | `[agent.default]` |
 | Verifier | Copies out the words that prove each clue and the answer, or contradict them | `google/gemini-4-neon` | `[llm.verifier]` |
 | Solver | Tries the finished task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
@@ -39,7 +39,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then in a folder such as `tasks/filings-1/task-filings-<id>/`. A solver may see this name, so it gives no company away. `research.json` beside it has them. With the default models, one input took 8 to 12 minutes and between $0.90 and $2.30.
+A finished task is then in a folder such as `tasks/filings-1/task-filings-<id>/`. A solver may see this name, so it gives no company away. `research.json` beside it has them. With the default models, our five runs on Getty Realty took 8 to 12 minutes and cost $0.85 to $2.30 each.
 
 ## Source
 
@@ -47,7 +47,7 @@ Chroma trained and tested its search model [Context-1](https://www.trychroma.com
 
 ## Good to know
 
-- **The tasks are easy.** The solver passed all 16 tries on the four tasks of our main run, and all 12 on three made with the default models.
+- **The tasks are easy.** The solver passed all 16 tries on the four tasks of our main run and every try on the five tasks made with the default models.
 - **A clue can be wrong.** Code tests that the verifier's quotes exist, not that they cover the whole clue. Nothing checks that the clues fit only one company.
 - **Our main run had other models:** GLM 5.4 as the author and GPT-6.2 Sol as the verifier. [The notes](NOTES.md#what-one-run-made) have its results.
 - **A finished task contains the reports.** Look at [their licence](NOTES.md#licences) before you pass one on.

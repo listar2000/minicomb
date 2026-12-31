@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from jsonschema import ValidationError, validate
 
 from minicomb import LLM, Agent, MinicombError, step
 from minicomb.protocols import Completion
@@ -103,6 +104,24 @@ async def test_a_reply_that_breaks_its_schema_goes_back_with_what_is_wrong(world
     assert [reply.session for reply in replies] == [1, 1, 1]
     assert "size" in replies[0].message, "a harness takes no schema, so the message has to say what is wanted"
     assert "size" in replies[2].message
+
+
+@pytest.mark.parametrize("reply", ['{"value": ["heron", "owl"]}', '["heron", "owl"]'])
+async def test_a_list_can_be_asked_of_a_service_that_gives_only_objects(world, reply):
+    @step
+    async def pipeline(ws):
+        birds = {"type": "array", "items": {"$ref": "#/$defs/bird"}, "$defs": {"bird": {"enum": ["heron", "owl"]}}}
+        return await LLM("editor").ask("Which birds?", schema=birds)
+
+    world.llm("editor", [reply])
+    item = await world.run_one(pipeline)
+
+    assert item.value == ["heron", "owl"], item.reason
+    [request] = world.requests("editor")
+    assert request.schema["type"] == "object"
+    validate({"value": ["heron", "owl"]}, request.schema)
+    with pytest.raises(ValidationError):
+        validate({"value": ["eagle"]}, request.schema)
 
 
 async def test_a_model_that_never_matches_the_schema_is_an_error(world):

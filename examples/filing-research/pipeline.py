@@ -1,28 +1,15 @@
 """Turn a company's SEC filings into a research task that leads from this company to a second one.
 
-The stages, prompts and numbers are those of the data generator behind Chroma's search model Context-1. NOTES.md says
+The stages, prompts and numbers follow the data generator behind Chroma's search model Context-1. NOTES.md says
 where we differ.
 """
 
 import random
-from asyncio import gather
 
+import checks
 import corpus
-from checks import (
-    ALSO,
-    BRIDGE,
-    bridge_can_be_used,
-    bridge_quotes_are_found,
-    clues_can_be_used,
-    clues_schema,
-    one_search_is_not_enough,
-    prompt,
-    quoted,
-    quotes_are_found,
-)
+from evidence import clues_so_far, collect, facts_for, hop_files, prompt, summary
 from harbor_task import package
-from tool.filings import ranked
-from tool.try_draft import states
 
 from minicomb import LLM, Agent, Reject, SettingsError, json_matches, step, verify
 from minicomb.components import name_task
@@ -32,11 +19,12 @@ from minicomb.harbor import solve
 KINDS = ("location", "number", "date")
 ROUNDS = 3
 """How often a hop may be written, if the filings turn out to contradict it."""
-MOST = 40
-"""How many of the chunks that merely have the words of the truth the verifier looks at."""
 
-explorer, bridger, collector = Agent("explorer"), Agent("bridger"), Agent("collector")
-verifier, solver = LLM("verifier"), Agent("solver")
+explorer = Agent("explorer")
+verifier = LLM("verifier")
+collector = Agent("collector")
+bridger = Agent("bridger")
+solver = Agent("solver")
 
 
 @step(input="company.json", writes=["task-*/", "research.json"])
@@ -58,10 +46,10 @@ async def research(ws, extensions: int = 1, tries: int = 4) -> dict:
 
     found = await summary(ws, tickers, kinds)
     await package(ws, found)
-    report = await verify(ws, proven("task", wrong="wrong/first-answer"))
-    report.require()
-    tried = await solve(ws.at("task"), solver, times=tries, replacements=2)
-    rewards = [await tried.logs.json(name) for name in await tried.logs.files("*/verifier/reward.json")]
+    (await verify(ws, proven("task", wrong="wrong/first-answer"))).require()
+    trials = await solve(ws.at("task"), solver, times=tries, replacements=2)
+    rewards = [await trials.logs.json(name) for name in await trials.logs.files("*/verifier/reward.json")]
+    # grade.py also measures how much of the evidence the solver found.
     measured = {name: round(sum(each[name] for each in rewards) / len(rewards), 2) for name in rewards[0]}
     # A solver may see the name of its task, so this one says nothing about the companies.
     await ws.copy("task", await name_task(ws, "filings"))
@@ -71,30 +59,128 @@ async def research(ws, extensions: int = 1, tries: int = 4) -> dict:
         "answer": found["hops"][-1]["truth"],
         "evidence": [len(fact["chunks"]) for hop in found["hops"] for fact in hop["facts"]],
         "attempts": attempts,
-        "pass_rate": tried.pass_rate,
+        "pass_rate": trials.pass_rate,
     }
 
 
 @step
 async def add_hop(ws, hop: int, tickers: list[str], kind: str, chunks: list[str]) -> tuple[str, list[dict]]:
-    """Write one hop. If the filings contradict a clue, write it again. Return its company, and the attempts it took."""
+    """Write one hop and return its company and the attempts it took.
+
+    `tickers` holds the starting company for the first hop and the companies so far for each later hop.
+    If the filings contradict only the clues, keep the bridge and rewrite the clues.
+    """
     ticker, about_bridge, about_clues, rounds = tickers[0], [], [], []
     for n in range(ROUNDS):
         attempts = {}
-        if hop > 1 and (n == 0 or about_bridge):  # Another bridge may lead to another company, which needs new clues.
-            await ws.remove(f"hop-{hop}/clues.json")
-            ticker, attempts["bridge"] = await bridge(ws, hop, tickers, about_bridge)
-            about_clues = []
         if hop == 1:
             attempts["explore"] = await explore(ws, ticker, kind, chunks, about_clues)
         else:
+            if n == 0 or about_bridge:  # Another bridge may lead to another company, which needs new clues.
+                await ws.remove(hop_files(hop).clues)
+                ticker, attempts["bridge"] = await bridge(ws, hop, tickers, about_bridge)
+                about_clues = []
             attempts["extend"] = await extend(ws, hop, [*tickers, ticker], kind, about_clues)
         rounds.append(attempts)
-        about_bridge, about_clues = await collect(ws, hop, ticker)
+        about_bridge, about_clues = await collect(ws, hop, ticker, collector=collector, verifier=verifier)
         if not about_bridge and not about_clues:
             return ticker, rounds
     against = [*about_bridge, *about_clues]
     raise Reject(f"after {ROUNDS} rounds, the filings still contradict the clues of hop {hop}: {against}")
+
+
+@step
+async def explore(ws, ticker: str, kind: str, chunks: list[str], against: list[str]) -> int:
+    file, company = hop_files(1).clues, corpus.COMPANIES[ticker]["name"]
+    message = prompt(
+        "explore", company=company, ticker=ticker, kind=kind, chunks=corpus.shown(chunks), file=file, tried=tried(file)
+    )
+    work = await explorer.work(
+        ws,
+        message + again(file, against),
+        writes=file,
+        # With `everyone` the explorer can test whether one search gives the answer away.
+        reading=corpus.folders(ticker) | {"everyone": corpus.EVERYONE},
+        until=[
+            json_matches(file, checks.clues_schema(chunks=3)),
+            checks.clues_can_be_used.bind(file=file, tickers=[ticker], kind=kind),
+            checks.one_search_is_not_enough.bind(file=file),
+            # This check saves the verifier's quotes, including `truth_quotes`, in quotes.json for `facts_for`.
+            checks.quotes_are_found.bind(file=file, verifier=verifier),
+        ],
+    )
+    return work.attempts
+
+
+@step
+async def bridge(ws, hop: int, tickers: list[str], against: list[str]) -> tuple[str, int]:
+    """Find a fact about another company that connects to the last answer. Return this company's ticker."""
+    file, earlier = hop_files(hop).bridge, await so_far(ws, hop)
+    facts = await facts_for(ws, hop - 1)
+    truth_chunk = next(corpus.text_of(fact["chunk_id"]) for fact in facts if fact["truth_quotes"])
+    others = corpus.folders(*(ticker for ticker in corpus.COMPANIES if ticker not in tickers))
+    work = await bridger.work(
+        ws,
+        prompt("bridge", letter=letter(hop), earlier=earlier, truth_chunk=truth_chunk, file=file, tried=tried(file))
+        + again(file, against),
+        writes=file,
+        reading=others | {"everyone": corpus.EVERYONE},
+        until=[
+            json_matches(file, checks.BRIDGE),
+            checks.bridge_can_be_used.bind(file=file, tickers=tickers, solved=await solved(ws, hop)),
+            checks.one_search_is_not_enough.bind(file=file),
+            checks.bridge_quotes_are_found.bind(file=file, verifier=verifier, earlier=earlier, truth_chunk=truth_chunk),
+        ],
+    )
+    return corpus.company_of((await ws.json(file))["chunk_id"]), work.attempts
+
+
+@step
+async def extend(ws, hop: int, tickers: list[str], kind: str, against: list[str]) -> int:
+    """Add two clues and a new question about the company that the bridge leads to."""
+    files, ticker = hop_files(hop), tickers[-1]
+    file, link = files.clues, await ws.json(files.bridge)
+    message = prompt(
+        "extend",
+        letter=letter(hop),
+        company=corpus.COMPANIES[ticker]["name"],
+        ticker=ticker,
+        kind=kind,
+        earlier=await so_far(ws, hop),
+        bridge_clue=link["clue"],
+        bridge_chunk=corpus.shown([link["chunk_id"]]),
+        file=file,
+        tried=tried(file),
+    )
+    work = await explorer.work(
+        ws,
+        message + again(file, against),
+        writes=file,
+        reading=corpus.folders(ticker) | {"everyone": corpus.EVERYONE},
+        until=[
+            json_matches(file, checks.clues_schema(chunks=2)),
+            checks.clues_can_be_used.bind(
+                file=file, tickers=tickers, kind=kind, solved=await solved(ws, hop), bridge=link["chunk_id"]
+            ),
+            checks.one_search_is_not_enough.bind(file=file),
+            checks.quotes_are_found.bind(file=file, verifier=verifier, before=link["clue"]),
+        ],
+    )
+    return work.attempts
+
+
+async def so_far(ws, hop: int) -> str:
+    """The clues of all hops before this one, with the last question and its answer."""
+    last = await ws.json(hop_files(hop - 1).clues)
+    return f"Clues: {await clues_so_far(ws, hop - 1)}\n\nQuestion: {last['question']}\n\nAnswer: {last['truth']}"
+
+
+async def solved(ws, hop: int) -> tuple[str, ...]:
+    return tuple([(await ws.json(hop_files(n).clues))["truth"] for n in range(1, hop)])
+
+
+def letter(hop: int) -> str:
+    return chr(ord("A") + hop - 1)
 
 
 def tried(file: str) -> str:
@@ -122,215 +208,3 @@ def starting_chunks(ticker: str, draw: random.Random) -> list[str]:
         chunks = [chunk_id for chunk_id in forms[form] if chunk_id.startswith(f"{filing}_")]
         chosen += draw.sample(chunks, min(3, len(chunks)))
     return chosen
-
-
-@step
-async def explore(ws, ticker: str, kind: str, chunks: list[str], against: list[str]) -> int:
-    file, company = "hop-1/clues.json", corpus.COMPANIES[ticker]["name"]
-    work = await explorer.work(
-        ws,
-        prompt(
-            "explore",
-            company=company,
-            ticker=ticker,
-            kind=kind,
-            chunks=corpus.shown(chunks),
-            file=file,
-            tried=tried(file),
-        )
-        + again(file, against),
-        writes=file,
-        reading=corpus.folders(ticker) | {"everyone": corpus.EVERYONE},
-        until=[
-            json_matches(file, clues_schema(chunks=3)),
-            clues_can_be_used.bind(file=file, tickers=[ticker], kind=kind),
-            one_search_is_not_enough.bind(file=file),
-            quotes_are_found.bind(file=file, verifier=verifier),
-        ],
-    )
-    return work.attempts
-
-
-@step
-async def bridge(ws, hop: int, tickers: list[str], against: list[str]) -> tuple[str, int]:
-    """Find a fact about another company that connects to the last answer. Return this company's ticker."""
-    file, earlier = f"hop-{hop}/bridge.json", await so_far(ws, hop)
-    truth_chunk = next(corpus.text_of(fact["chunk_id"]) for fact in await evidence(ws, hop - 1) if fact["truth_quotes"])
-    others = corpus.folders(*(ticker for ticker in corpus.COMPANIES if ticker not in tickers))
-    work = await bridger.work(
-        ws,
-        prompt("bridge", letter=letter(hop), earlier=earlier, truth_chunk=truth_chunk, file=file, tried=tried(file))
-        + again(file, against),
-        writes=file,
-        reading=others | {"everyone": corpus.EVERYONE},
-        until=[
-            json_matches(file, BRIDGE),
-            bridge_can_be_used.bind(file=file, tickers=tickers, solved=await solved(ws, hop)),
-            one_search_is_not_enough.bind(file=file),
-            bridge_quotes_are_found.bind(file=file, verifier=verifier, earlier=earlier, truth_chunk=truth_chunk),
-        ],
-    )
-    return corpus.company_of((await ws.json(file))["chunk_id"]), work.attempts
-
-
-@step
-async def extend(ws, hop: int, tickers: list[str], kind: str, against: list[str]) -> int:
-    """Add two clues and a new question about the company that the bridge leads to."""
-    file, found, ticker = f"hop-{hop}/clues.json", await ws.json(f"hop-{hop}/bridge.json"), tickers[-1]
-    message = prompt(
-        "extend",
-        letter=letter(hop),
-        company=corpus.COMPANIES[ticker]["name"],
-        ticker=ticker,
-        kind=kind,
-        earlier=await so_far(ws, hop),
-        bridge_clue=found["clue"],
-        bridge_chunk=corpus.shown([found["chunk_id"]]),
-        file=file,
-        tried=tried(file),
-    )
-    work = await explorer.work(
-        ws,
-        message + again(file, against),
-        writes=file,
-        reading=corpus.folders(ticker) | {"everyone": corpus.EVERYONE},
-        until=[
-            json_matches(file, clues_schema(chunks=2)),
-            clues_can_be_used.bind(
-                file=file, tickers=tickers, kind=kind, solved=await solved(ws, hop), bridge=found["chunk_id"]
-            ),
-            one_search_is_not_enough.bind(file=file),
-            quotes_are_found.bind(file=file, verifier=verifier, before=found["clue"]),
-        ],
-    )
-    return work.attempts
-
-
-async def so_far(ws, hop: int) -> str:
-    """The clues of all hops before this one, with the last question and its answer."""
-    last = await ws.json(f"hop-{hop - 1}/clues.json")
-    return f"Clues: {await clues(ws, hop - 1)}\n\nQuestion: {last['question']}\n\nAnswer: {last['truth']}"
-
-
-async def clues(ws, hops: int) -> str:
-    """What the solver reads before the question: a paragraph for each hop, which begins with the bridge to it."""
-    paragraphs = [(await ws.json("hop-1/clues.json"))["clues"]]
-    for hop in range(2, hops + 1):
-        bridge, task = await ws.json(f"hop-{hop}/bridge.json"), await ws.json(f"hop-{hop}/clues.json")
-        paragraphs.append(f"{bridge['clue']} {task['clues']}")
-    return "\n\n".join(paragraphs)
-
-
-async def solved(ws, hop: int) -> tuple[str, ...]:
-    return tuple([(await ws.json(f"hop-{n}/clues.json"))["truth"] for n in range(1, hop)])
-
-
-def letter(hop: int) -> str:
-    return chr(ord("A") + hop - 1)
-
-
-@step
-async def collect(ws, hop: int, ticker: str) -> tuple[list[str], list[str]]:
-    """For each chunk of this hop, find the others that state the same facts. Those count as evidence too.
-
-    Return what in these others contradicts the bridge, and what contradicts the clues.
-    """
-    await ws.remove(f"hop-{hop}/also.json")  # What the verifier said in the round before, about the old clues.
-    facts = await evidence(ws, hop)
-    also = await gather(*(collect_one(ws, hop, ticker, fact) for fact in facts))
-    await ws.write_json(f"hop-{hop}/also.json", also)
-    against = [
-        [
-            f"the clue {' '.join(fact['clue_quotes'])!r}: chunk {other['chunk_id']} says {other['contradicts']}. "
-            f"The verifier says: {other['reasoning']}"
-            for other in others
-            if other["contradicts"]
-        ]
-        for fact, others in zip(facts, also, strict=True)
-    ]
-    about_bridge = against.pop(0) if hop > 1 else []
-    return about_bridge, [problem for problems in against for problem in problems]
-
-
-async def evidence(ws, hop: int) -> list[dict]:
-    """The bridge if there is one, and the supporting chunks, each with the verifier's quotes."""
-    task, quotes = await ws.json(f"hop-{hop}/clues.json"), await ws.json(f"hop-{hop}/quotes.json")
-    items = task["supporting_items"]
-    if hop > 1:
-        items.insert(0, await ws.json(f"hop-{hop}/bridge.json"))
-        quotes.insert(0, await ws.json(f"hop-{hop}/bridge-quotes.json"))
-    return [item | found for item, found in zip(items, quotes, strict=True)]
-
-
-@step(writes=())
-async def collect_one(ws, hop: int, ticker: str, fact: dict) -> list[dict]:
-    """The other chunks that may state the same fact, with the verifier's quotes. The files end with the step."""
-    file, task = "also.json", await ws.json(f"hop-{hop}/clues.json")
-    states_truth = bool(fact["truth_quotes"])
-    about = {
-        "clues": await clues(ws, hop),
-        "question": task["question"],
-        "truth": task["truth"],
-        "clue_quotes": listed(fact["clue_quotes"]),
-        "chunk_quotes": listed([*fact["chunk_quotes"], *fact["truth_quotes"]]),
-    }
-    rule = "The original also states the truth, so a chunk is relevant only if it states the truth too."
-    await collector.work(
-        ws,
-        prompt(
-            "collect",
-            **about,
-            chunk=corpus.shown([fact["chunk_id"]]),
-            ticker=ticker,
-            file=file,
-            truth_rule=rule if states_truth else "",
-        ),
-        writes=file,
-        reading=corpus.folders(ticker),
-        until=[json_matches(file, ALSO)],
-    )
-    rule = "the words that state the truth itself." if states_truth else "leave this list empty."
-    candidates = {item["chunk_id"] for item in await ws.json(file)} & corpus.chunks(ticker).keys()
-    if states_truth:  # The agent may have missed one, and a solver who cites it is right.
-        having = [{"id": i, "text": text} for i, text in corpus.chunks(ticker).items() if states(text, task["truth"])]
-        [best] = ranked(having, [f"{task['question']} {task['truth']}"])
-        candidates |= {chunk["id"] for chunk in best[:MOST]}
-    candidates = sorted(candidates - {fact["chunk_id"]})
-    found = await gather(
-        *(
-            quoted(
-                verifier,
-                prompt("verify-collected", **about, chunk_id=i, chunk=corpus.text_of(i), truth_rule=rule),
-                " ".join(fact["clue_quotes"]),
-                corpus.text_of(i),
-                needs_truth=states_truth,
-            )
-            for i in candidates
-        )
-    )
-    # A chunk that fails is left out, and the task goes on without it, unless it contradicts the clue.
-    return [{"chunk_id": i} | quotes for i, quotes in zip(candidates, found, strict=True)]
-
-
-def listed(quotes: list[str]) -> str:
-    return "\n".join(f"- {quote}" for quote in quotes)
-
-
-async def summary(ws, tickers: list[str], kinds: list[str]) -> dict:
-    """The whole question, and for each hop what proves it."""
-    hops = []
-    for hop, (ticker, kind) in enumerate(zip(tickers, kinds, strict=True), 1):
-        task, also = await ws.json(f"hop-{hop}/clues.json"), await ws.json(f"hop-{hop}/also.json")
-        facts = [
-            {
-                "clue": fact["clue_quotes"],
-                "proof": fact["chunk_quotes"],
-                "states_truth": bool(fact["truth_quotes"]),
-                "chunks": [fact["chunk_id"], *(other["chunk_id"] for other in others if not other["fault"])],
-            }
-            for fact, others in zip(await evidence(ws, hop), also, strict=True)
-        ]
-        hops.append(
-            {"company": ticker, "question": task["question"], "truth": task["truth"], "kind": kind, "facts": facts}
-        )
-    return {"clues": await clues(ws, len(tickers)), "question": hops[-1]["question"], "hops": hops}

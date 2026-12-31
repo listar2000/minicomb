@@ -6,4 +6,4 @@ Changed: the search tools are one command, the results are files, and the wordin
 
 Added: the clues say nothing that their chunks do not support, and they say as of when a fact holds. Together they fit one company, and a bridge singles out one. The clues have a limit in words. The verifier also copies out what contradicts a clue, and the collector lists such chunks. [`tried.md`](tried.md) is new.
 
-`$name` stands for a value that the pipeline fills in, and `$$` for a dollar sign.
+`$name` stands for a value that [the pipeline](../pipeline.py) fills in, and `$$` for a dollar sign. [The draft checks](../checks.py) use [`verify.md`](verify.md) and [`verify-bridge.md`](verify-bridge.md). [`collect_one`](../evidence.py) uses [`collect.md`](collect.md) and [`verify-collected.md`](verify-collected.md) to look for the same fact elsewhere.
