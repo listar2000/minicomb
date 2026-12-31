@@ -244,8 +244,6 @@ A service does work outside the item's sandboxes, on a copy of one folder, such 
 
 `minicomb.harbor` has checks for tasks, as in `until=[valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]`. `valid` only reads the files, so put it first. The others run a trial each. `oracle_passes` wants the full reward for the task's own solution. `noop_fails` and `solution_fails` want less for a solution that does nothing, and for a wrong one that you wrote. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks.
 
-`proven` from `minicomb.harbor` gives you this list of checks. With `until=proven("task", wrong="near-miss.sh")`, `valid` checks `task/` first, then the trials run at the same time. Leave out `wrong` or give several names. Put your own checks beside them, as in `until=[packaged, *proven("task")]`.
-
 `trials = await solve(ws.at("task"), solver, times=4)` has a model try the task four times, and `trials.pass_rate` is the share of trials that passed. [Settings](settings.md#solvers) says how to describe a solver. A trial with no reward says nothing about the task and does not count. `replacements` allows more in its place.
 
 A task reads only those of your environment variables that you [name for Harbor](harbor.md#keys). But when trials run in `docker`, a `docker-compose.yaml` can mount a folder of your machine, so look at it first or use `modal`.
@@ -259,11 +257,17 @@ await writer.work(ws, ask, writes="task/", until=checks, reading={"trials": tria
 
 `summary.md` says how each trial ended. Beside it is all that Harbor wrote, and the files that the solver made if you [ask for them](harbor.md#options).
 
-## Prompts and task files
+## Prompts, task files and checks
 
-Import what you need from [`minicomb.components`](../src/minicomb/components.py), or copy a function into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
+Import what you need from [`minicomb.components`](../src/minicomb/components/), or copy a function into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
+
+```python
+from minicomb.components import pack, prompts
+from minicomb.components.harbor import proven
+```
 
 - With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. Write `$$` for a dollar sign. Braces in JSON need no change.
 - `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged. Give the task a folder of its own.
+- `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Once `valid` passes, the trials run at the same time. Leave out `wrong` or give several names. Put your own checks beside them, as in `until=[packaged, *proven("task")]`.
 
 Both `prompts` and `pack` refuse missing and unused values. In `task.toml`, put placeholders inside double quotes. Write `"$${API_KEY}"` in the template to leave `"${API_KEY}"` for [Harbor](harbor.md#keys). Passing the key in `fill` would write it into the task.

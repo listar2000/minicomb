@@ -1,5 +1,4 @@
-"""Checks and solver trials for Harbor tasks. Use `proven` for a list of checks on one task,
-or give individual checks a subfolder with `at`.
+"""Checks and solver trials for Harbor tasks. Each works on a workspace that is a task; use `at` for a subfolder.
 
 This file uses only what every pipeline can use, so `solve` is also the example for a service of your own."""
 
@@ -296,20 +295,6 @@ def solution_fails(name: str, *, task: str = ".") -> Check:
     `solution/`, and `task` is the task's folder. Both are relative to the workspace."""
     sees = None if PurePosixPath(task) == PurePosixPath(".") else (name, task)
     return replace(_solution_fails.bind(name=name, task=task), name="solution_fails", sees=sees)
-
-
-def proven(task: str = ".", *, wrong: str | Sequence[str] = ()) -> list[Check | tuple[Check, ...]]:
-    """Return checks for the task in `task`. After `valid` passes, the solution trials run at the same time.
-
-    The task's solution has to pass. Doing nothing and each solution in `wrong` have to fail. Give one name or
-    several, each a script or a solution folder relative to the workspace. Missing files raise no error here.
-    The checks report problems when you pass the list to `verify` or `until`.
-    """
-    names = (wrong,) if isinstance(wrong, str) else wrong
-    return [
-        valid.at(task),
-        (oracle_passes.at(task), noop_fails.at(task), *(solution_fails(name, task=task) for name in names)),
-    ]
 
 
 @check

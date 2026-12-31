@@ -9,7 +9,8 @@ from checks import fits_the_database, loads, packaged, scripts_run, serves_its_i
 
 from minicomb import Agent, Reject, json_matches, step
 from minicomb.components import prompts
-from minicomb.harbor import proven, solve
+from minicomb.components.harbor import proven
+from minicomb.harbor import solve
 
 HERE = Path(__file__).parent
 
