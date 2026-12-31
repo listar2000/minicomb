@@ -115,6 +115,6 @@ For a [service](../../write/services.md#what-it-costs) such as [Harbor](../../wr
 
 A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. A company behind Vercel AI Gateway or OpenRouter may ask more or less: in our tries with models that are not Claude, from a sixth of the public price to one and a half times as much.
 
-Without a public price, the cost is not counted, and the totals name the model. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
+Without a public price there is no estimate, and the totals name the model. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
 
 Many models cost more for a very long request. Where minicomb knows only the sum of several requests, as for the subagents of Claude Code, its estimate leaves that out.

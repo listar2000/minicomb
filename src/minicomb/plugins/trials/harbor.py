@@ -274,12 +274,14 @@ class HarborRunner:
         """What Harbor says that the solver spent in `out`. A None stands for what it doesn't know. Harbor deletes a
         trial that it repeats, and only the total still has what that one cost."""
         each = [trial.usage for trial in trials]
-        total = None
-        with suppress(TransientError):
+        unknown = [usage for usage in each if usage is None or usage.cost_usd is None]
+        try:
             total = _usage([_read_result(out)["stats"]])
-        if total is None or total.cost_usd is None:
+        except TransientError:
             return each
-        return [total] if all(usage and usage.cost_usd is not None for usage in each) else [total, None]
+        if total.cost_usd is None:
+            return [total] if len(unknown) == len(each) else each
+        return [total, None] if unknown else [total]
 
 
 async def _check_compose() -> None:

@@ -13,7 +13,7 @@ from minicomb.errors import MinicombError, SettingsError
 from minicomb.harbor import Trial, solve
 from minicomb.protocols import ReplyEvent
 from minicomb.settings import ServiceSettings
-from tests.support.fakes import FakeHarness
+from tests.support.fakes import FakeHarness, FakeTrialRunner
 from tests.support.world import KEY, score, write_files
 
 NAME = "MINICOMB_TEST_TOKEN"
@@ -212,15 +212,11 @@ def telling(monkeypatch):
     monkeypatch.setattr("minicomb.harbor._runner_class", lambda: TellingTrials)
 
 
-class TellingTrials:
+class TellingTrials(FakeTrialRunner):
     """A trial runner whose trials write down every key that it has."""
 
     def __init__(self, *, env):
         self._env = env
-
-    async def check(self, *_): ...
-
-    def check_place(self): ...
 
     async def run(self, task, solver, endpoint, *, times, out, forget, on_ended):
         told = f"{self._env[NAME]} and {endpoint.key}"
