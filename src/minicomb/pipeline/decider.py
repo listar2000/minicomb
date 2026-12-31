@@ -59,27 +59,33 @@ class Decider:
         # The text loses its keys before it is cut, because a part of a key is not recognised later.
         shown = " ".join(secrets().clean(text)[: 2 * _SHOWN].split())
         shown = shown if len(shown) <= _SHOWN else f"{shown[: _SHOWN - 1]}…"
-        emit("decided", agent=mine.name, model=mine.model, seconds=time.monotonic() - started, text=f"{shown}: {told}")
+        problem = next((why for name in questions if (why := _problem(name, answers.get(name), questions[name]))), None)
+        seconds, text = time.monotonic() - started, f"{shown}: {told}"
+        emit("decided", agent=mine.name, model=mine.model, seconds=seconds, text=text, error=problem)
         emit_usage(mine, made.usage)
         found = {name: answer.value for name, answer in answers.items()}
         remember(
             Message("user", json.dumps({"about": about, "questions": asked}, ensure_ascii=False)),
             Message("assistant", json.dumps(found, ensure_ascii=False)),
         )
-        for name, question in questions.items():
-            if name not in answers:
-                raise MinicombError(f'decider.{self.name}: the model did not answer the question "{name}"')
-            if not _fits(answers[name], question):
-                got = answers[name].value
-                raise MinicombError(f'decider.{self.name}: {got!r} is no answer to the question "{name}"')
+        if problem:
+            raise MinicombError(f"decider.{self.name}: {problem}")
         return answers
 
 
 def _short(answer: Answer) -> str:
-    return answer.value if isinstance(answer.value, str) else f"{answer.value:.2f}"
+    return answer.value if isinstance(answer.value, str) else f"{answer.value:.4g}"
+
+
+def _problem(name: str, answer: Answer | None, question: Question) -> str | None:
+    if answer is None:
+        return f'the model did not answer the question "{name}"'
+    return None if _fits(answer, question) else f'{answer.value!r} is no answer to the question "{name}"'
 
 
 def _fits(answer: Answer, question: Question) -> bool:
+    if isinstance(answer.value, bool):  # To Python, it is a number.
+        return False
     match question, answer.kind, answer.value:
         case YesNo(), "yes", float() | int() as value:
             return 0 <= value <= 1
