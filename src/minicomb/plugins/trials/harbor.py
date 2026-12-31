@@ -268,8 +268,18 @@ class HarborRunner:
         ]
         if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
             raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
-        trials = _with_repeated(trials, _read_result(out)["stats"].get("cost_usd") or 0)
         return await _with_build_logs(trials, variables)
+
+    def spent(self, out: Path, trials: Sequence[Trial]) -> Sequence[Usage | None]:
+        """What Harbor says that the solver spent in `out`. A None stands for what it doesn't know. Harbor deletes a
+        trial that it repeats, and only the total still has what that one cost."""
+        each = [trial.usage for trial in trials]
+        total = None
+        with suppress(TransientError):
+            total = _usage([_read_result(out)["stats"]])
+        if total is None or total.cost_usd is None:
+            return each
+        return [total] if all(usage and usage.cost_usd is not None for usage in each) else [total, None]
 
 
 async def _check_compose() -> None:
@@ -441,18 +451,6 @@ def _last_error(log: Path) -> str:
     return last.get("errorMessage") or "" if last.get("stopReason") == "error" else ""
 
 
-def _with_repeated(trials: Sequence[Trial], cost_usd: float) -> Sequence[Trial]:
-    """The trials, with all that Harbor says they cost together. It deletes a trial that it repeats, and only its total
-    still has what that one cost. So the rest goes to the first trial with a cost."""
-    costs = [trial.usage.cost_usd if trial.usage else None for trial in trials]
-    rest = cost_usd - sum(filter(None, costs))
-    for n, (trial, cost) in enumerate(zip(trials, costs, strict=True)):
-        if rest > 0 and trial.usage and cost is not None:
-            whole = replace(trial, usage=replace(trial.usage, cost_usd=cost + rest))
-            return [*trials[:n], whole, *trials[n + 1 :]]
-    return trials
-
-
 async def _with_build_logs(trials: Sequence[Trial], variables: Mapping[str, str]) -> Sequence[Trial]:
     """The trials, whose errors also say why Modal could not build the task's image.
 
@@ -514,9 +512,10 @@ def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage:
     return Usage(
         sum(step.get("n_input_tokens") or 0 for step in steps),
         sum(step.get("n_output_tokens") or 0 for step in steps),
-        cost_usd=None if None in costs else sum(costs),
+        cost_usd=sum(costs) if costs and None not in costs else None,
         is_estimate=True,  # Mostly from a list of prices.
         cache_read_tokens=sum(step.get("n_cache_tokens") or 0 for step in steps),
+        is_sum=True,
     )
 
 
@@ -550,4 +549,5 @@ def _judge_usage(spent: Any) -> Usage:
         is_estimate=True,  # Mostly from a list of prices.
         cache_read_tokens=number("cache_read_input_tokens") or 0,
         cache_write_tokens=number("cache_creation_input_tokens") or 0,
+        is_sum=True,
     )

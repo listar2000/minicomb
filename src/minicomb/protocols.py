@@ -52,8 +52,9 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None
-    """None when nobody says what it cost, also when only a part of the cost is known. Of an agent, LLM or decider,
-    minicomb then works it out from the tokens and public prices, if there is one for the model."""
+    """None when nobody says what it cost, also when only a part of the cost is known. For an
+    agent, LLM or decider that it runs itself, minicomb then works it out from the tokens and the public price, if there
+    is one."""
     is_estimate: bool = False
     """Whether `cost_usd` may differ from what the service asks, because it comes from someone else's list of prices."""
     cache_read_tokens: int = 0

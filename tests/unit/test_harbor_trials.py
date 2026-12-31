@@ -95,7 +95,7 @@ def spent(
 
 def told(input_tokens: int, output_tokens: int, cost_usd: float | None, cached: int = 0) -> Usage:
     """What a trial says about it."""
-    return Usage(input_tokens, output_tokens, cost_usd, cache_read_tokens=cached, is_estimate=True)
+    return Usage(input_tokens, output_tokens, cost_usd, cache_read_tokens=cached, is_estimate=True, is_sum=True)
 
 
 SPENT = spent(500, 90, 0.5)
@@ -421,8 +421,11 @@ for trial in folder.glob("task__*"):
     [broken, _] = await run(f"{script}    file.write_text({details[:-1]!r})")
     [linked, _] = await run(f"{script}    file.symlink_to({str(tmp_path / 'own.json')!r})")
 
-    gpt = "openai/gpt", Usage(900, 30, 0.5, is_estimate=True, cache_read_tokens=800)
-    others = [("jev", Usage(9, cost_usd=0.0, is_estimate=True)), ("", Usage(is_estimate=True))]
+    gpt = "openai/gpt", Usage(900, 30, 0.5, is_estimate=True, is_sum=True, cache_read_tokens=800)
+    others = [
+        ("jev", Usage(9, cost_usd=0.0, is_estimate=True, is_sum=True)),
+        ("", Usage(is_estimate=True, is_sum=True)),
+    ]
     assert trial.judged == (gpt, gpt, *others)
     assert broken.judged == linked.judged == (), "nothing from outside the trial"
 
@@ -448,12 +451,16 @@ while not Path({str(heard)!r}).exists() and time.time() < give_up:
     assert told in ([1], [1, 2]), "both trials can end just before Harbor does"
 
 
-@pytest.mark.parametrize(("cost", "costs"), [(0.5, [1.25, 0.5]), (None, [None, None])])
-async def test_what_a_repeated_trial_cost_is_in_the_sum(run, cost, costs):
+@pytest.mark.parametrize(
+    ("cost", "total", "counted"), [(0.5, 1.75, [1.75]), (None, 1.75, [1.75, None]), (0.5, None, [0.5, 0.5])]
+)
+async def test_the_total_of_harbor_counts_and_not_what_is_left_of_it(run, tmp_path, cost, total, counted):
     # Harbor deletes a trial before it repeats it, and only the total of the job still has its cost.
-    script = result({"reward": 1}, agent=spent(500, 90, cost)).removesuffix(")") + ", cost_usd=1.75)"
+    script = result({"reward": 1}, agent=spent(500, 90, cost)).removesuffix(")") + f", cost_usd={total})"
+    trials = await run(script)
 
-    assert [trial.usage and trial.usage.cost_usd for trial in await run(script)] == costs
+    assert [usage and usage.cost_usd for usage in HarborRunner().spent(tmp_path / "out/0", trials)] == counted
+    assert [trial.usage and trial.usage.cost_usd for trial in trials] == [cost, cost], "each has its own"
 
 
 @pytest.mark.parametrize(

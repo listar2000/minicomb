@@ -219,7 +219,7 @@ class ItemState(Spent):
     models: dict[str, list[str]] = field(default_factory=dict)
     """The agents, LLMs and solvers that worked with each model, over all runs."""
     without_price: list[str] = field(default_factory=list)
-    """The models for which there is no public price, although it was needed. What they cost is not counted."""
+    """The models of which some cost is unknown: no service said it, and minicomb found no public price."""
     _since: float | None = field(default=None, repr=False)
     """When what `used_s` counts began, while that goes on."""
     _stopping: Place | None = field(default=None, repr=False)
@@ -487,7 +487,7 @@ class RunState:
 
     @property
     def without_price(self) -> list[str]:
-        """The models for which there is no public price, although it was needed. What they cost is not counted."""
+        """The models of which some cost is unknown: no service said it, and minicomb found no public price."""
         return [*dict.fromkeys(model for item in self.items.values() for model in item.without_price)]
 
     @property

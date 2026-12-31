@@ -106,15 +106,15 @@ Minicomb looks only at the reason, so a mistake in your pipeline that fails ever
 
 ## What it costs
 
-Minicomb shows what each item, agent and attempt cost. For an agent, LLM or decider, it takes what the service says, and otherwise an estimate:
+Minicomb shows what each item, agent and attempt cost. For agents, LLMs and deciders that it runs itself, it takes what the service says, and otherwise an estimate:
 
 1. **The service.** Vercel AI Gateway and OpenRouter say with each answer what it cost, and so do some proxies. Claude Code drops that for its subagents and for summing up a session. So when a reply ends, minicomb asks these two services again what those answers cost. It gives them up to half a minute, and then estimates.
 2. **Public prices.** Minicomb takes the tokens, and the prices in [genai-prices](https://github.com/pydantic/genai-prices). What the service still had in its cache counts at its own, lower price if they list one.
 
-The cost of a [service](../../write/services.md#what-it-costs) is what the service says, and that of a solver is [what Harbor says](../../write/harbor.md#cost).
+For a [service](../../write/services.md#what-it-costs) such as [Harbor](../../write/harbor.md#cost), minicomb shows only what that says.
 
 A `≈` in front of a cost means that it is an estimate, at least in part: what the tokens would cost through the API of the company that made the model. On a subscription plan, that is not what you pay. A company behind Vercel AI Gateway or OpenRouter may ask more or less: in our tries with models that are not Claude, from a sixth of the public price to one and a half times as much.
 
-A model without a public price is not counted, and the totals name it. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
+Without a public price, the cost is not counted, and the totals name the model. Minicomb never takes the price of a model with a similar name, such as that of `claude-opus-5.5` for its `-batch` or `-fast` variant.
 
 Many models cost more for a very long request. Where minicomb knows only the sum of several requests, as for the subagents of Claude Code, its estimate leaves that out.
