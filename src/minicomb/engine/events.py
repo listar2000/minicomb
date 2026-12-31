@@ -23,6 +23,7 @@ type EventKind = Literal[
     # that need them, so they are made again
     "step_started",
     "step_ended",  # outcome: "done" | "rejected" | "failed"
+    "call_started",  # key and place: str, as in `kept.Kept.places`, unless the record has it with the same place
     "call_reused",  # name: str
     "call_saved",  # the fields of `kept.SavedCall`, in place of the one with the same folder
     "committed",  # the fields of `history.Committed`, where changed, added, deleted, put_back and left_out each have a

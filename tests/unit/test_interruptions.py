@@ -270,10 +270,11 @@ def note_what_is_there(world):
         return here and (not (parent := commits[commit]["parent"]) or is_there(parent))
 
     there, whole = {}, {commit for commit in commits if is_there(commit)}
-    for call in kept_in(world).calls.values():
+    kept = kept_in(world)
+    for call in kept.calls.values():
         if left := call.left_with(whole):
             # A service that was cut off has only started.
-            there[call.place] = len(left.replies) or int(left.outcome != "cut off")
+            there[kept.places[call.key]] = len(left.replies) or int(left.outcome != "cut off")
     with (world.folder / "work.log").open("a") as lines:
         lines.write(f"there {json.dumps(there)}\n")
 

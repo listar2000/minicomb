@@ -415,6 +415,34 @@ async def test_redo_starts_the_items_that_called_the_step_again_even_when_done(w
     assert world.state.items["facts"].started_at == started, "it never called the step"
 
 
+async def test_redo_leaves_the_result_of_an_equal_call_in_another_step(world):
+    @step
+    async def report(ws):
+        await ws.write("total", totals[-1])
+
+    @step
+    async def left(ws):
+        await report(ws)
+
+    @step
+    async def right(ws):
+        await report(ws)
+
+    @step
+    async def pipeline(ws):
+        forks = ws.fork(), ws.fork()
+        await left(forks[0])
+        await right(forks[1])
+        return [await fork.read("total") for fork in forks]
+
+    totals = ["wrong"]
+    await world.run_one(pipeline)
+    totals.append("correct")
+    item = await world.run_one(pipeline, redo=["left"])
+
+    assert item.value == ["correct", "wrong"], item.reason
+
+
 @pytest.mark.parametrize("asked", [{"redo": ["write"]}, {"again": ["rejected"]}])
 async def test_what_was_asked_for_again_is_not_forgotten_when_that_run_breaks_off(world, asked):
     @check

@@ -240,6 +240,8 @@ class Call:
             self.key, self.saved = self.item.claim(
                 alike, self.place, lambda saved: saved.uses == self._versions(saved.uses)
             )
+            if self.item.kept.places.get(self.key) != self.place:
+                self.publish("call_started", key=self.key, place=self.place)
         if self.saved and self.saved.outcome == "cut off":
             self.replies = [*self.saved.replies]
             self.uses |= self.saved.uses.keys()
@@ -417,7 +419,6 @@ class Call:
             folder,
             self.name,
             self.step or "",
-            self.place,
             self.key,
             self._versions(self.uses),
             outcome,

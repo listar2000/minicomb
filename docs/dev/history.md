@@ -90,7 +90,7 @@ When a reply ends, `View.commit` ends the box in which it ran (W10), and sorts w
 - **R3.** A saved call counts only if the commits that it needs are in the history: its end, if it changed something, and every version in its value or its `Reject`.
 - **R4.** A loop keeps the commit of each of its replies. If it was cut off, or if its end is not in the history, it goes on from the newest one that is.
 - **R5.** `ws.run` is saved if it ended with exit code 0. Otherwise it runs again with its step, like the pipeline's own code. A step in which nothing but such commands ran is still saved as one call.
-- **R6.** Equal calls are numbered, and the number belongs to the key. When the item starts again, each takes over one of the keys with all that belongs to it, the saved call and the sessions, and no two take the same.
+- **R6.** Equal calls are numbered, and the number belongs to the key. From the moment when a call starts, the record has its key and its place, also if nothing is saved or `--redo` took it away. When the item starts again, a call gets the key that it had at its place, or that of an equal call at another place if it had none, with all that belongs to it: the saved call and the sessions. No two get the same.
 
 ## Sessions with agents
 
