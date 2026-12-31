@@ -70,7 +70,8 @@ image = "python:3.12-slim"
     run.wait()
     record = last_run(tmp_path / "records")
     [paused] = record.state().items.values()
-    assert (paused.status, paused.unsaved, paused.kept.machines) == ("paused", [], [])
+    assert paused.status == "paused"
+    assert not paused.unsaved and not paused.kept.machines
 
     subprocess.run([minicomb, "resume"], cwd=tmp_path, check=True)
     [id] = record.ids()
