@@ -10,8 +10,6 @@ model = "vercel:anthropic/claude-opus-5.5"
 
 The [provider](../providers/README.md) is a built-in one, or a [proxy](../providers/proxy.md) that also answers Anthropic's Messages API at its address.
 
-What it has in common with the other harnesses is on [their page](README.md).
-
 ## What the agent sees
 
 To Claude Code, the files in the workspace are only files. It uses no settings, hooks, MCP servers, skills or `CLAUDE.md` from there or from the home folder, because a workspace may come from anywhere, and those could send keys away. Put what the agent should know in the pipeline's prompt. Only settings for the whole system, in the image's `/etc/claude-code`, still count.

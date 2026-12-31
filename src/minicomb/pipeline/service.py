@@ -177,7 +177,8 @@ class Service[O](ABC):
     async def run(self, job: Job, *args: Any, **kwargs: Any) -> Any:
         """Do the work, with any arguments and any result that a saved call can have. A version can be an argument only
         if a service made it, because any other is on the machine of the item, which may be lost by then. What a
-        service made for another item has to be copied into the workspace first, with `ws.copy`.
+        service made for another item has to be copied into the workspace first, with `ws.copy`. A result that cannot be
+        saved is an error, also in a check, and so is a dictionary in which replacing keys makes two names equal.
 
         Raise `TransientError` for what may pass, and minicomb calls it again with a new copy.
 
@@ -200,7 +201,7 @@ class Service[O](ABC):
     ) -> NotAwaited[T]:
         """Send a copy of `files`, and return what `run` returns. A finished call is reused like any other.
 
-        Nothing reaches the workspace, and the call goes on when the machine of the item is lost.
+        The call goes on when the machine of the item is lost.
         """
         return _call(self, files, *args, **kwargs)
 

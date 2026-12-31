@@ -1,10 +1,8 @@
 # Writing a pipeline
 
-For anyone writing a pipeline. This page says which call to use for what, and how they work together. The [API reference](../api/README.md) has the rules of each, and so has `minicomb api ws.copy` in a terminal. [Under the hood](under-the-hood.md) says in less than ten minutes what happens while a pipeline runs, and which way of writing one makes good use of it.
+Which call to use for what, and how they work together. The [API reference](../api/README.md) has the rules of each, and so has `minicomb api ws.copy` in a terminal. [Under the hood](under-the-hood.md) says what happens meanwhile.
 
-A pipeline is an async function over a folder. Agents edit files in the folder, and checks read them. You say which agent does what, what it `sees` and what it `writes`. Minicomb takes care of the rest.
-
-In this one, an agent writes a question about a text, and two others answer it at the same time. Neither finds the other's answer. If they agree, the question is clear:
+A pipeline is an async function over a folder. Agents edit files in the folder, and checks read them. In this one, an agent writes a question about a text, and two others answer it at the same time. Neither finds the other's answer. If they agree, the question is clear:
 
 ```python
 from asyncio import gather
@@ -42,9 +40,7 @@ A file that is missing or does not parse raises `FileProblem`. Inside a check th
 
 A name stands for a file, or for a folder with everything in it. [Patterns](../api/pipelines.md#class-workspace) with `*` and `!` do more: `ws.files("**/*.md", "!notes/")` finds the Markdown files at every depth, except in `notes/`. `ws.at("task")` is the same files, seen from a subfolder.
 
-For `copy`, a string names something in the workspace or in a version, and a `Path` something on your computer. A `Path` means the same for `reading`, services and `open_sandbox`, which also take a workspace or a version. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. [`ws.copy`](../api/pipelines.md#wscopy) says what each kind costs.
-
-Python code that needs real files, such as a library that draws, gets a copy of them on your computer with [`ws.fetch`](../api/pipelines.md#wsfetch).
+A string names something in the workspace, and a `Path` something on your computer. So to start from a folder beside your pipeline, write `await ws.copy(Path(__file__).parent / "template", "task")`. For Python code that needs real files, such as a library that draws, [`ws.fetch`](../api/pipelines.md#wsfetch) copies them to your computer. `reading`, a service and `open_sandbox` take no string. For a folder of the workspace, give them `ws.at("task")`.
 
 ## Inputs
 
@@ -74,8 +70,8 @@ This counts only for the step that you run. When another step calls it, `input=`
 
 ## What a call sees and writes
 
-- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, and what its checks may write as evidence.
-- **`writes`** is what is kept. If an agent changes or removes another file, minicomb puts it back. If it adds one elsewhere, the workspace never gets it. You need no check for it. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
+- **`sees`** is what is there. An agent finds no trace of any other file, not even its name, so hide what would give an answer away. It also sees what it may write, and what its checks may write, even before they run.
+- **`writes`** is what is kept. Another file that an agent changes is put back, and one that it adds never reaches the workspace, so you need no check for that. For a folder with Python code, write `writes=["app/", "!**/__pycache__/"]`.
 
 Without `sees`, everything is there. Without `writes`, everything that an agent does is kept, and nothing that a check, a judge or a command does. An agent with `sees` [needs `writes` too](../api/pipelines.md#agentwork).
 
@@ -103,7 +99,7 @@ else:
     raise Reject("the review still finds problems", problems=problems)
 ```
 
-When a step ends, minicomb cancels the calls that are still running inside it, so do not catch `asyncio.CancelledError` and go on. Raise `Reject("why")` to give an item up.
+Raise `Reject("why")` to give an item up. When a step ends, minicomb cancels the calls that are still running inside it, so do not catch `asyncio.CancelledError` and go on.
 
 ## Loops
 
@@ -120,7 +116,7 @@ The agent works until it stops, then the checks run. That is an attempt. If they
 
 If the last attempt still has problems, the call raises `Reject`, and the workspace stays as it was. A pipeline can catch [the rejection](../api/pipelines.md#class-reject), and keep part of the agent's last version.
 
-[`agent.work`](../api/pipelines.md#agentwork) can also skip an agent whose files already pass, give up early, and show the agent a folder of your computer.
+[`agent.work`](../api/pipelines.md#agentwork) can also skip an agent whose files already pass, give up early, and show the agent a folder of your computer. It returns the last reply and, as `work.report`, what the checks found.
 
 ## Working at the same time
 
@@ -196,44 +192,42 @@ The judge finds only the files that `sees` names, so leave out what it should no
 
 A careful judge finds some small fault in almost everything, so with one point, a criterion such as "nothing in page.md is wrong" hardly ever gets it. Give it two or three, and say in the criterion what each number means, as in "1: only small slips. 2: nothing is wrong."
 
-`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its [`results`](../api/pipelines.md#class-report), which also have the judge's scores and reasons. After a loop, `work.report` is the last report.
+`await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its [`results`](../api/pipelines.md#class-report), which also have the judge's scores and reasons.
 
-## Deciders
+## Other ways to ask, and other places to work
 
-To sort, filter or route many texts, ask a [`Decider`](../api/pipelines.md#class-decider). It answers questions such as "Can a script solve it?" with a probability, for far less than an LLM costs. [Deciders](deciders.md) says how to use one.
+| You want | Use |
+| --- | --- |
+| To sort, filter or route many texts, for far less than an LLM costs | A [decider](deciders.md) |
+| To ask an LLM one question | [`llm.ask(...)`](../api/pipelines.md#llmask) |
+| To drive a conversation yourself | [A session](#sessions) |
+| Work outside the item's sandboxes, such as a renderer or a machine to train on | [A service](services.md) |
+| A model to try a Harbor task, and checks for one | [`solve`](harbor.md) and [its checks](../api/harbor.md), such as `until=[valid, (oracle_passes, noop_fails)]` |
 
-## Sessions
+**All of these checks but `valid` run trials,** and so do `solve`, `proven` and `harden`. Trials run where `[service.harbor.options]` says, and by default that is Docker on your computer, wherever your agents work. There, a task's Compose file can mount your folders, so [read this](harbor.md#keys) before you run tasks that you don't trust.
 
-[`agent.session(ws)`](../api/pipelines.md#agentsession) and [`llm.session()`](../api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. [`llm.ask(...)`](../api/pipelines.md#llmask) is for one question. Pass `schema=` to get JSON back.
+### Sessions
+
+[`agent.session(ws)`](../api/pipelines.md#agentsession) and [`llm.session()`](../api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. Pass `schema=` to get JSON back.
 
 A step with a session in it runs again from the top when it was interrupted. An agent then [goes on in its session](../run/record.md#sessions-that-go-on), and does not repeat a reply that a save has, as long as your code sends the same messages.
 
-## Services
-
-A service does work outside the item's sandboxes, on a copy of one folder, such as `pictures = await render(ws.at("site"), width=800)`. Its result is saved like that of other calls. [Write a service](services.md) says how to make one.
-
-## Harbor tasks
-
-`minicomb.harbor` has [checks for tasks](../api/harbor.md), as in `until=[valid, (oracle_passes, noop_fails, solution_fails("wrong/typo.sh"))]`. `valid` only reads the files, so put it first. The others run a trial each. A task that [a model grades](harbor.md#tasks-that-a-model-grades) needs other checks.
-
-`trials = await solve(ws.at("task"), solver, times=4)` has a model try the task four times, and `trials.pass_rate` is the share of trials that passed. [Settings](../run/settings.md#solvers) says how to describe a solver, and [`solve`](../api/harbor.md#solve) how to give an agent the trials to read. Before you run tasks that you don't trust, read [what a task can reach](harbor.md#keys).
-
 ## Prompts, task files and checks
 
-Import what you need from [`minicomb.components`](../api/components.md), or copy [a function](../../src/minicomb/components/) into your pipeline and change it. See [Business apps](../../examples/business-apps/pipeline.py) for an example.
+Import what you need from [`minicomb.components`](../api/components.md), or copy [a function](../../src/minicomb/components/) into your pipeline and change it. [Business apps](../../examples/business-apps/pipeline.py) uses most of them.
 
 ```python
 from minicomb.components import name_task, pack, prompts
 from minicomb.components.harbor import explain_failures, proven
+
+prompt_from = prompts(HERE / "prompts")
 ```
 
-- With `prompt = prompts(HERE / "prompts")`, `prompt("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. If the pipeline [takes a prompt](#inputs), call the reader `prompt_from` as in [Thread mining](../../examples/thread-mining/pipeline.py).
+- `prompt_from("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`.
 - `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged.
-- `await ws.copy("task", await name_task(ws, "Course Enrollment"))` copies the finished task to a folder such as `task-course-enrollment-1a2b3c4d`. Choose a title that gives nothing away if the solver can see the folder name.
-- `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Put your own beside them, as in `until=[packaged, *proven("task")]`.
+- `until=proven("task", wrong="near-miss.sh")` has the task's own solution pass, and no work and the near miss fail. Put your own checks beside them, as in `until=[packaged, *proven("task")]`.
 - After `solve`, `why = await explain_failures(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. Never show the reasons to a solver. They can give the solution away.
-
-[The reference](../api/components.md) has the rules of each, such as how prompts share values, and how a template keeps a dollar sign or a key.
+- `await ws.copy("task", await name_task(ws, "Course Enrollment"))` copies the finished task to a folder such as `task-course-enrollment-1a2b3c4d`. Choose a title that gives nothing away if the solver can see the folder name.
 
 ### Revising a task
 
@@ -250,16 +244,8 @@ async def revise(ws, reminder, now):
 end = await harden(ws, solver, revise, judge=judge)
 ```
 
-With an agent as solver, budget for `times` trials per round, the judge and a revision between rounds. If a step takes `now`, raising `rounds` changes `now.of` and the step runs again.
+With an agent as solver, budget for `times` trials per round and up to as many again that replace invalid ones, the judge and a revision between rounds. If no round holds, `harden` raises `Reject`, unless `otherwise` chooses one, such as `lambda now: now` for the last.
 
-`end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds. Only the task folder from the chosen round comes back. Notes outside it stay on the fork. For both `explain_failures` and `harden`, use `task="."` if the whole workspace is the task.
+You can give a [rule of your own](../api/components.md#harden) with `until`, such as `lambda now: 1 <= now.trials.passes <= 2`, and functions in place of the solver and the judge.
 
-| Argument | What you can change |
-| --- | --- |
-| `solver` | Give an agent or an async function `solver(ws)` that returns `Trials` with at least one valid trial. It can choose a variant and leave it in the task. |
-| `judge` | Give an agent for `explain_failures` or an async function `judge(ws, now)` that returns the same kind of answer. The function can revise the task even when all trials passed. |
-| `revise` | Prepare the next round as above, or pass `None` if the judge revises or there is only one round. |
-| `until` | Give a plain function of the current `Round` that returns a bool, such as `lambda now: 1 <= now.trials.passes <= 2`. With your own rule you can leave out the judge or allow more passes when `now.is_last`. |
-| `remind` | A rule with a lower limit needs its own `remind(now)` because `what_was_wrong` treats any mixed result as too easy unless the judge blames the task. |
-| `otherwise` | If the last round still fails your rule, `harden` raises `Reject` unless you give a function that chooses a round, such as `lambda now: now` for the last. If a call raises, `otherwise` is skipped. |
-| `times`, `rounds`, `task` | Try `"task"` for at most three rounds. Only an agent uses `times`, by default four trials with up to four replacements. |
+`end.task` is a version of the whole workspace after the solver and before the judge. Follow `end.before` for earlier rounds. Only the task folder from the chosen round comes back. Notes outside it stay on the fork.

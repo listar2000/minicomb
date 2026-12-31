@@ -46,7 +46,7 @@ Each finished task is a folder such as `tasks/contracts/task-03-<name>-<id>/`. `
 
 ## Good to know
 
-- **The tasks are easy.** The solver passed every trial that could start on the 60 tasks of [our six runs](NOTES.md#what-our-runs-made).
+- **The tasks are easy.** The solver passed every trial that could start on the 60 tasks of [our runs](NOTES.md#what-our-runs-made).
 - **The tests can be too strict.** Some refused correct work with a harmless note.
 - **One author writes the app, the tasks and the tests.** The proof in Harbor does not find a misunderstanding that is in all three.
 - **With the default author, we ran only `contracts` in full.**

@@ -1,6 +1,6 @@
 # Under the hood
 
-For anyone who writes a pipeline and wants it to run well. In less than ten minutes, it says what happens while a pipeline runs, and what that means for how you write one. To learn the calls themselves, start with [Pipelines](pipelines.md).
+What happens while a pipeline runs, and what that means for how you write one. To learn the calls themselves, start with [Pipelines](pipelines.md).
 
 This small pipeline is the example on the whole page:
 
@@ -21,7 +21,9 @@ async def chapter(ws, topic):
 
 ![Your computer runs the pipeline, the item's machine holds the files and the agents, and a save is a copy at the provider](images/three-places.svg)
 
-Your Python code runs on your computer: the steps, and the checks that you write. Agents and commands work in a sandbox, usually at Modal or Sail, which we call the item's **machine**. Each item has one, for all its agents. The files stay there, and only their names, sizes and hashes come to your computer. What is in a file comes when your code reads it. Only [Harbor's trials](harbor.md) and [`open_sandbox`](pipelines.md#running-commands) use sandboxes of their own, and a [service](services.md) works wherever its author wants. ([With Docker](#with-docker), the machine is a container on your computer.)
+Your Python code runs on your computer: the steps, and the checks that you write. Agents and commands work in a sandbox, which we call the item's **machine**. Each item has one, for all its agents. The files stay there, and only their names, sizes and hashes come to your computer. What is in a file comes when your code reads it.
+
+At Modal or Sail, the machine is in the cloud. With Docker, it is a container on your computer, and all items share your computer's memory, processors and disk. Only [Harbor's trials](harbor.md) and [`open_sandbox`](pipelines.md#running-commands) use sandboxes of their own, and a [service](services.md) works wherever its author wants.
 
 **So for you:**
 
@@ -65,7 +67,7 @@ So the writer of the prices, when it is sent back, still knows what it tried. Th
 
 ## What survives a crash
 
-When a call has finished, the record has its result. If the run stops or you [pause](../run/record.md#pausing) it, `minicomb resume` goes on: your steps run again from the top, and each call that had finished gives its saved result at once, without paying again. That needs the files of the call, from the record or from [a save](#saves).
+When a call has finished, the record has its result. If the run stops or you [pause](../run/record.md#pausing) it, `minicomb resume` goes on: your steps run again from the top, and each call that had finished gives its saved result at once, without paying again.
 
 | What was going on | When the run goes on |
 | --- | --- |
@@ -75,9 +77,7 @@ When a call has finished, the record has its result. If the run stops or you [pa
 | A service at work | It starts anew, or [goes on](services.md#when-it-is-interrupted) if it can. A `solve` runs only the trials that are missing. |
 | Your own code in a step | It runs again. |
 
-### Saves
-
-The files are on the item's machine, and the machine can get lost. Therefore its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. While an agent works, it also asks for one about every five minutes. If the machine is lost, the item starts again on a new one by itself. If you start the run again, each item goes on from its save too. A finished call is made and paid for again if files that it needs are neither in the record nor in the last save: they were newer, saving failed, or the save is older than 30 days. If three starts in a row get no further, the item fails.
+The files are on the item's machine, and the machine can get lost. So its provider keeps a **save**, a copy that minicomb renews in the background, usually seconds after a new version. If the machine is lost, [the item goes on](../run/record.md#when-a-machine-is-lost) from the save on a new one, by itself. A saved call whose files are neither in the record nor in the save is made and paid for again.
 
 We once ended a machine on purpose while 20 agents worked on it. Eight had finished and were saved. The other twelve worked again a few seconds later, and $0.90 of the item's $3.50 was paid twice.
 
@@ -92,21 +92,9 @@ We once ended a machine on purpose while 20 agents worked on it. Eight had finis
 
 ## What comes to your computer
 
-When the item is done, the files that the pipeline's own step `writes` are copied to the item's `output/` in the record, here `report/` and not `clean.csv`. They are ordinary files. A link that an agent made stays one only if it leads to another of these files.
+When the item is done, the files that the pipeline's own step `writes` are copied to the item's `output/` in the record, here `report/` and not `clean.csv`. So name in the pipeline's `writes` only what you want to pass on. Large files in between may stay in the folder, and never travel.
 
-To pass on single folders, deliver them by a pattern with `*` and a slash at its end, such as `writes="tasks/*/"`. Then each folder that it matches stands alone, also one inside another. A link stays as it is if it works within its folder, because installed programs need them. A link to a file or folder outside becomes a copy, and a second link to the same folder another one. In a copy, a link back to the copied folder leads to the copy, so a circle of links ends. Without such a pattern, as with `writes=["one/", "two/"]`, a link from one folder to the other stays a link.
-
-A copy of a folder goes without what a pattern with `!` leaves out. A link right to such a file or folder does bring it, so with `!input/` a folder still gets the one file of `input/` that it links to.
-
-A link out of the workspace is left out, and so is one to the whole workspace from a folder that stands alone. An item fails if links add more than 200,000 files to one such folder, or more than 64 copies of folders in each other, because folders full of links to each other could fill your disk.
-
-The record also has a list of the files of every version. The provider keeps the last save for 30 days. `minicomb export --version` gets the versions still available. For `agent.work`, the record can also have the thoughts and commands of the latest session, as the harness reports them.
-
-**So for you:** name in the pipeline's `writes` only what you want to pass on. Large files in between may stay in the folder, and never travel.
-
-## With Docker
-
-Only the places change. An item's machine is a container on your computer, and keeps its files in a Docker volume. The volume stays when the container is gone, so it is also the save. All items share your computer's memory, processors and disk.
+If a pipeline makes several folders that each have to work alone, such as tasks, deliver them with `writes="tasks/*/"`. What a link in them leads to [comes along](../run/record.md#links-in-the-output).
 
 ## Before you start a large run
 

@@ -49,8 +49,8 @@ class Rubric:
     criterion needs full points. A mapping as `minimum_each` gives single criteria a minimum, and the others none.
     When the rubric fails, each criterion below full points is a problem, with the judge's reason and the passages it
     quoted. Those that the rubric fails for come first. The `note` has the points in all, what is needed, and the
-    reasons of the others. Once the judge has answered, the `CheckResult` has the points and the reasons, also when
-    the rubric passes.
+    reasons of the others. Once the judge has answered, the `CheckResult` has all
+    scores and reasons, also when the rubric passes.
 
     The judge answers with one JSON object, its verdict:
 

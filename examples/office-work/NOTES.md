@@ -17,7 +17,7 @@ What [the picture](README.md#how-it-works) leaves out:
   - Work that this judge refuses has 80 percent of the points and misses nothing decisive.
   - The grader refuses work that serves the purpose.
   - A doubt of the attacker without the rubric changes a main result.
-- **A task that goes back** from the filter or the attack is repaired, with ten new rounds at the gate, and filtered and attacked again. After three such repairs, it is rejected.
+- **A task that goes back** from the filter or the attack is repaired, with ten new rounds at the gate, and filtered and attacked again. If one of them still finds a fault after three such repairs, the task is rejected.
 - **The proof.** The golden deliverables have to pass five times out of five, which also shows whether the grader is steady.
 
 ### How a finished task is graded

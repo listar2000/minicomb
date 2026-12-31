@@ -37,11 +37,9 @@ An LLM with a Claude model reads [nothing from a cache](README.md#one-company-fo
 
 OpenRouter says with each answer what it took from your account, and minicomb shows that. If you gave OpenRouter a key of your own for the company behind a model, what that company asks is not in it.
 
-## If you had it as a proxy
+## The name `openrouter` for a proxy
 
-A `[provider.openrouter]` table with a `url` and no `use` is refused. With `use = "proxy"`, the table still means that address, and not the built-in provider.
-
-Without the `url`, it means the built-in provider, which sends the key to `openrouter.ai`. So if the `url` was that of another service, take out its `key_env` too, and see that `OPENROUTER_API_KEY` is a key of OpenRouter.
+A `[provider.openrouter]` table with a `url` needs `use = "proxy"`. Without a `url`, it means the built-in provider, which sends the key to `openrouter.ai`. So before you take out the `url` of another service, take out its `key_env` too, and see that `OPENROUTER_API_KEY` is a key of OpenRouter: the built-in provider sends that variable by default.
 
 ## Before a run
 

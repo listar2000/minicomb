@@ -8,12 +8,17 @@ A provider is a service that has the models. You register it once on your machin
 minicomb providers add vercel
 ```
 
-**In each run**, write the provider's name in front of a model in `minicomb.toml`:
+**In each run**, write the provider's name in front of a model in `minicomb.toml`. Each agent, LLM and [decider](../../write/deciders.md) can have its own:
 
 ```toml
 [agent.default]
 model = "vercel:openai/gpt-6.3-astra"
+
+[agent.judge]
+model = "vercel:google/gemini-4-neon"
 ```
+
+What comes after the first colon is the model's ID, as the provider writes it. To try another one for a single run, add `--set agent.judge.model=vercel:anthropic/claude-haiku-5.5` to the command.
 
 These are the kinds. All but the last are built in, so minicomb knows their address:
 
@@ -26,23 +31,6 @@ These are the kinds. All but the last are built in, so minicomb knows their addr
 | [`proxy`](proxy.md) | Any other address with an OpenAI-compatible API, such as a model on your own machine, or a proxy in front of your [subscription plans](plans.md). | A URL, and mostly a key |
 
 For a service with an API of its own, you can [write a plug-in](custom.md).
-
-## Who uses which
-
-Each agent, LLM and [decider](../../write/deciders.md) has its own model, so each can have its own provider:
-
-```toml
-[agent.default]
-model = "vercel:openai/gpt-6.3-astra"
-
-[agent.judge]
-model = "proxy:gemini-4-neon"
-
-[llm.editor]
-model = "bedrock:us.moonshotai.kimi-k3.1"
-```
-
-What comes after the first colon is the model's ID, as the provider writes it. To try another one for a single run, add `--set agent.judge.model=vercel:google/gemini-4-neon` to the command.
 
 ## The providers of your machine
 
@@ -78,9 +66,7 @@ key_env = "LAB_KEY"
 
 ## On a machine without that file
 
-On a server or in CI, the built-in providers need only their key in the environment. A run can also bring a provider in its own `minicomb.toml`, with the same `[provider.<name>]` table. That helps when others should run it without registering anything. The run then uses this table and nothing of one with the same name on the machine, so an address never gets the key of another.
-
-[Settings](../../run/settings.md#what-overrides-what) says in which order minicomb looks.
+On a server or in CI, the built-in providers need only their key in the environment. A run can also bring a provider in its own `minicomb.toml`, with the same `[provider.<name>]` table. That helps when others should run it without registering anything. [Settings](../../run/settings.md#what-overrides-what) says which table and which key counts.
 
 ## One company for each session
 
@@ -89,20 +75,6 @@ Behind Vercel AI Gateway and OpenRouter, several companies may run the same mode
 For this, minicomb adds a header to each request of an agent or an LLM that says to which session it belongs. A [proxy](proxy.md) gets it too, and can keep each session on one of your accounts.
 
 Most models cache by themselves. Claude models cache only what a request marks. Pi marks it with the built-in providers, and Claude Code always does. An LLM does not, because most of its sessions are a single question, and marking costs more. If yours are long, turn it on in the LLM's `options`, in the way of [Vercel AI Gateway](vercel.md#a-cache-for-claude-models) or [OpenRouter](openrouter.md#a-cache-for-claude-models).
-
-## When a provider stops answering
-
-A plan can be used up in the middle of a run, a key can be withdrawn, or a service can be down for longer than the [retries](../../run/settings.md) take. Each further item would then only fail in the same way. So after three items in a row that failed for the same reason, no more start. Those that run go on as far as they can, and then the run ends with that reason:
-
-```text
-No more items start, because several in a row failed like this: https://plans.example.com/v1: HTTP 429, come back in
-1:57:32: The usage limit has been reached (trips.py:31, in draft)
-380 items are left.
-```
-
-`minicomb resume` goes on later: first with the items that are left, and then with those that failed. Minicomb does not wait for a plan by itself, because that can take days. A pipeline that catches the error and asks another model is not affected.
-
-Minicomb looks only at the reason, so a mistake in your pipeline that fails every item also ends the run early.
 
 ## What it costs
 

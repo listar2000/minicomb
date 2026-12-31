@@ -1,6 +1,6 @@
 # Harnesses
 
-A harness is the program that lets a model work in a sandbox. This page is for choosing one, and says what they all have in common. You name it in the settings of an agent:
+A harness is the program that lets a model work in a sandbox. You name it in the settings of an agent:
 
 ```toml
 [agent.default]
@@ -12,15 +12,11 @@ model = "vercel:your/model"
 | --- | --- | --- |
 | Models | Any | Claude, or any that the provider offers through Anthropic's Messages API |
 
-You can also [write your own](custom.md) harness.
-
-A pipeline does not know which harness its agents have. The prompt, the checks, and the problems that go back to the agent are the same with each.
+You can also [write your own](custom.md) harness. A pipeline does not know which one its agents have.
 
 ## How it finds the model
 
-The program in the harness writes the requests to the model by itself. Minicomb gives it the model's ID, and an address in the sandbox. From there, it passes each request on to the agent's [provider](../providers/README.md).
-
-Pi and Claude Code each know some services: how to sign in, which models there are and what these can do.
+The program writes the requests to the model by itself. Minicomb gives it the model's ID, and an address in the sandbox. From there, it passes each request on to the agent's [provider](../providers/README.md). Some services the program knows: how to sign in, which models there are and what these can do.
 
 | Provider | `pi` | `claude-code` |
 | --- | --- | --- |
@@ -33,9 +29,7 @@ The requests are the program's own, so you cannot add a field to them, as an LLM
 
 ## Where it runs
 
-Every harness is installed and runs in a sandbox, with any [sandbox provider](../sandboxes/README.md). You install nothing. Your machine only starts it and reads what it prints, so a small one can look after many agents.
-
-The agents of an item share one sandbox, but each works in a [view](../../write/under-the-hood.md#what-happens-in-an-attempt) of its own. It finds neither the files nor the processes, ports, variables and temporary files of another.
+A harness runs in the item's sandbox, and you install nothing. The agents of an item share the sandbox, but each works in a [view](../../write/under-the-hood.md#what-happens-in-an-attempt) of its own. It finds neither the files nor the processes, ports, variables and temporary files of another.
 
 The harnesses of all agents in your settings are installed when the first sandbox starts. The sandbox provider keeps the result for the next run. Each version of minicomb installs a fixed version of the program.
 
@@ -43,7 +37,7 @@ The image needs bash and glibc, and either `curl` or `apt-get`. The usual images
 
 ## What an agent finds
 
-Each session with an agent, and so each loop, has one view from its first reply to its last. In it are:
+A session, and so a loop, has one view from its first reply to its last. In it are:
 
 | What | How long it stays |
 | --- | --- |

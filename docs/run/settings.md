@@ -1,16 +1,16 @@
 # Settings
 
-For anyone running a pipeline. `minicomb run` reads `minicomb.toml` from the current folder, or the file that `--settings` names.
+`minicomb run` reads `minicomb.toml` from the current folder, or the file that `--settings` names.
 
-A pipeline names its agents, LLMs, deciders and sandboxes. The settings say what each name means. A name without a table uses the table called `default`. So the shortest file has one line:
+A pipeline names its agents, LLMs, deciders and sandboxes. The settings say what each name means. A name without a table uses the one called `default`, but a table that is there takes nothing from it: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says. The shortest file has one line:
 
 ```toml
 agent.default.model = "vercel:your/model"
 ```
 
-`vercel` is a [provider](../setup/providers/README.md), which has models. You register it once on your machine. What you can choose, and what each choice needs, is in the guides to [providers](../setup/providers/README.md), [harnesses](../setup/harnesses/README.md) and [sandboxes](../setup/sandboxes/README.md).
+`vercel` is a provider, which has models. You register it once on your machine. What you can choose is in the guides to [providers](../setup/providers/README.md), [harnesses](../setup/harnesses/README.md) and [sandboxes](../setup/sandboxes/README.md).
 
-This file has all the tables. Leave out what you do not need:
+This file has all the tables, with the built-in values of `[run]`, `[sandbox.default]` and `[agent.default]`. Only `item_timeout_s` and `model` have none. Leave out what you do not need:
 
 ```toml
 [run]
@@ -66,11 +66,11 @@ All agents and commands of an item [share the sandbox](../write/under-the-hood.m
 
 On your own computer, minicomb needs about 50 MB of memory, and half a megabyte more for each thousand files that a running item keeps. So 35 items with 20,000 files each take about 400 MB. Lower `at_once` for much larger folders.
 
-A key that you leave out has its built-in value. For `[run]`, `[sandbox.default]` and `[agent.default]`, those are the values above, but `item_timeout_s` and `model` have none. No table inherits from `default`: `[agent.judge]` has the built-in `reply_timeout_s`, whatever `[agent.default]` says.
+What an agent's `options` can be is on the pages of [Pi](../setup/harnesses/pi.md#settings) and [Claude Code](../setup/harnesses/claude-code.md#settings). For a [service](../write/services.md), its class says so. The record shows all `options` and `env`, so never put a key there.
 
-`options` is passed to the plug-in. For a [service](../write/services.md), it holds what its class asks for. For an LLM or a [decider](../write/deciders.md), it goes into each request to the model. For an agent, it holds the own settings of the harness's program, for [Pi](../setup/harnesses/pi.md#settings) or [Claude Code](../setup/harnesses/claude-code.md#settings). `env` has variables for its sandbox. The record shows them, so never put a key there.
+The table of an agent that Harbor runs has [other keys](../write/harbor.md#solvers).
 
-`--set agent.judge.model=vercel:some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`, and if they have one with much the same name, `run` asks whether you meant that. In a sandbox table, overriding `image` or `build` replaces the other one.
+`--set agent.judge.model=vercel:some/model` overrides one value. It can be repeated. If the settings have no `[agent.judge]`, the other values are those of `default`. In a sandbox table, overriding `image` or `build` replaces the other one.
 
 ## What overrides what
 
@@ -91,31 +91,22 @@ What is closer to the run counts more. Minicomb looks in this order and takes th
 
 ## What is checked before a run starts
 
-Settings that cannot work are refused before anything starts, by `run` and by `run --dry`, with an error that says what to change. Every table counts, also one that the pipeline does not use.
+Settings that cannot work are refused by `run` and by `run --dry` before anything starts, with an error that says what to change. Every table counts, also one that the pipeline does not use.
 
-- **A table by itself:** a key that minicomb does not know, a wrong type, a number that cannot work, such as `at_once = 0`, or both `image` and `build`.
-- **An agent with its harness:** an option that Pi does not have, or Claude Code on Bedrock with a model of another company.
-- **An agent with its sandbox:** a provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. All agents of an item work in the sandbox of `[sandbox.default]`. Docker has to answer and to have as many CPUs as it asks for. `run` also tries a container of an item for a moment, and `run --dry` does not. If an agent could also be a [solver](#solvers), a problem with its sandbox may show only when it starts. Another `[sandbox.<name>]` is for [`open_sandbox`](../write/pipelines.md#running-commands), and needs a `[sandbox.default]` beside it.
-- **An LLM with its provider:** nothing answers at the address, or the service refuses the model or the key. If the service's list leaves a doubt, minicomb asks the model for a word.
-- **A decider with its provider:** the provider [has no decision models](../write/deciders.md#which-providers-have-them), nothing answers there, or the service refuses the model or the key.
-- **A service:** its options lack one that it needs or have one that it does not know, a key that it needs is not in `pass_env`, or the service itself refuses them.
-- **An agent that a service runs:** the pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or Docker Compose does not work.
-
-What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-path). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it.
-
-## Solvers
-
-[Harbor](../write/harbor.md) runs the agent that you give to `solve`. So its table says `service = "harbor"`, and some other keys mean something else:
-
-| Key | For a solver |
+| What | Refused |
 | --- | --- |
-| `model` | The same as for other agents. Harbor's agent gets the provider's address and key. |
-| `harness` | A Harbor agent: its name, such as `terminus-2`, or `package.module:Class`. |
-| `reply_timeout_s` | How long it may work on the task, or on each of its steps. A shorter limit of the task holds, unless only some of its steps have one. |
-| `options` | Arguments of the Harbor agent. |
-| `env`, `pass_env`, `privileged` | An error, because Harbor makes the sandbox, as the task describes it. `[service.harbor]` says where, and has [a `pass_env` of its own](../write/harbor.md#keys) for the keys that Harbor needs. |
+| A table by itself | A key that minicomb does not know, a wrong type, a number that cannot work, such as `at_once = 0`, or both `image` and `build` |
+| An agent with its harness | An option that Pi does not have, or Claude Code on Bedrock with a model of another company |
+| An agent with its sandbox | A provider at `localhost`, which means the sandbox there, or `network = false` where the sandbox could not reach the model. With Docker: it does not answer, or has fewer CPUs than the settings ask for. |
+| An LLM or a decider with its provider | Nothing answers at the address, the service refuses the model or the key, or it [has no decision models](../write/deciders.md#which-providers-have-them) |
+| A service | An option that is missing or unknown, a key that is not in `pass_env`, or anything else that the service itself refuses |
+| An agent that a service runs | The pipeline has no such service, or the service cannot run it. For Harbor, that is an agent or an option that Harbor does not know, or a Docker Compose that does not work. |
 
-[Harbor](../write/harbor.md) says which of its agents to choose, where trials run, and which keys Harbor gets.
+- **This can ask a model something.** Minicomb asks each decider one short question, and an LLM for a word if the service's list of models leaves a doubt.
+- **`run` also starts a container** of an item for a moment, if the sandbox is Docker. `run --dry` does not.
+- **All agents of an item** work in the sandbox of `[sandbox.default]`. Another `[sandbox.<name>]` is for [`open_sandbox`](../write/pipelines.md#running-commands), and needs a `[sandbox.default]` beside it.
+
+What is probably a mistake, but not certainly, is only [a `note:`](cli.md#minicomb-run-pipeline-path). What minicomb cannot find out, such as a wrong key for a service that shows its list to everybody, fails the first item that needs it. So does a problem with the sandbox of an agent that could also be a [solver](../write/harbor.md#solvers).
 
 ## Keys
 

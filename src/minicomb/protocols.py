@@ -112,7 +112,7 @@ class SandboxSpec:
     env: Mapping[str, str] = field(default_factory=dict)
     setup: str = ""
     """A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the
-    next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`."""
+    next sandbox with the same image and script. The script does not get `env`."""
     lifetime_s: float = 6 * 3600
     """The provider stops the sandbox after this long, even if minicomb has died."""
     saved: str | None = None
@@ -391,8 +391,7 @@ class DecisionEndpoint(Protocol):
 class ReplyEvent:
     """What happened in an agent's reply.
 
-    - `text`: the agent wrote `text`. A whole message at a time is enough. Word by word, the output of a few hundred
-      agents keeps a processor busy.
+    - `text`: the agent wrote `text`. A whole message at a time is enough.
     - `tool`: the agent uses a tool, and `text` describes it.
     - `usage`: what the program says that it spent since the last such event. It counts only if the program did not use
       `MODEL_URL`, because minicomb sees for itself what went through there.

@@ -14,7 +14,7 @@ What [the picture](README.md#how-it-works) leaves out:
 - **Failures.** If any of the four tries of a request fails, the investigator [compares them all](prompts/why_it_failed.md) to tell a hard task from a flaw. Of requests that are solved equally often, the one with fewer hints becomes the task.
 - **Harder.** The author reads the tries and [makes the specification harder](prompts/make_harder.md), and it is graded and built again. If that task is always solved too, the thread is rejected.
 
-Two [shared functions](../../docs/api/components.md) do not fit here: `explain_failures` judges each failed trial on its own, and `harden` does not return the harder `spec.md`, which the next round needs.
+Two [shared functions](../../docs/api/components.md) do not fit here: `explain_failures` judges each failed trial on its own, and `harden` copies only the task folder back to the workspace, not the harder `spec.md`.
 
 ## Where we differ from the sources
 
@@ -64,7 +64,7 @@ uvx --python 3.13 py7zr x serverfault.com.7z serverfault/   # or any other progr
 python threads.py serverfault/ threads/                     # one minute; writes threads/<ID>.json
 ```
 
-Then copy the files you like to `items/`, and add them to [`inputs.json`](inputs.json). You can also write such a file by hand.
+Then copy the files you like to `items/`, and add them to [`inputs.json`](inputs.json). You can also write such a file by hand, like [this one](items/month-old-mail.json). Each post needs its `text`, `link`, `author` and `licence`.
 
 Do not take threads from the sites or their API: their [Acceptable Use Policy](https://policies.stackoverflow.co/stack-overflow/acceptable-use-policy/) forbids collecting posts by program to build or test generative AI without written consent. Dumps from July 2024 on are [given only to those](https://www.devclass.com/development/2024/07/30/stack-exchange-restricts-access-to-dump-of-user-contributed-data-critics-complain-this-contradicts-license/1625192) who agree not to train a language model with them.
 

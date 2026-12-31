@@ -323,7 +323,7 @@ ReplyEvent(
 
 What happened in an agent's reply.
 
-- `text`: the agent wrote `text`. A whole message at a time is enough. Word by word, the output of a few hundred agents keeps a processor busy.
+- `text`: the agent wrote `text`. A whole message at a time is enough.
 - `tool`: the agent uses a tool, and `text` describes it.
 - `usage`: what the program says that it spent since the last such event. It counts only if the program did not use `MODEL_URL`, because minicomb sees for itself what went through there.
 - `done`: the reply is over, and `text` is the agent's last message.
@@ -378,7 +378,7 @@ The sandbox to create. Give `image`, a registry reference, or `build`, a local f
 - `SandboxSpec.network: bool`
 - `SandboxSpec.reachable: tuple[str, ...]`: The only hosts that can be reached when `network` is False, over HTTPS. Agents need the services of their models. A provider that cannot do this raises [`SettingsError`](pipelines.md#class-settingserror), rather than open or close the whole network.
 - `SandboxSpec.env: Mapping[str, str]`
-- `SandboxSpec.setup: str`: A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the next sandbox with the same image and script, because hundreds may start at once. The script does not get `env`.
+- `SandboxSpec.setup: str`: A bash script to run on top of the image, as root and with a network. The provider keeps what comes of it for the next sandbox with the same image and script. The script does not get `env`.
 - `SandboxSpec.lifetime_s: float`: The provider stops the sandbox after this long, even if minicomb has died.
 - `SandboxSpec.saved: str | None`: What [`Sandbox.save`](plugins.md#sandboxsave) returned, to start with the folder that it saved. The provider may then keep the image, size and network of the sandbox that was saved. Raise [`SaveGone`](plugins.md#class-savegone) when there is no such save.
 - `SandboxSpec.kept: str | None`: The folder that [`Sandbox.save`](plugins.md#sandboxsave) will be called with. Only the machine of an item has one, on which all its agents work. So there, root has to be able to do all that root may do on a Linux machine, such as mount file systems and make networks and control groups. A sandbox with only `saved` is to read the save, maybe while the machine that made it still runs.

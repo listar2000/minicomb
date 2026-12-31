@@ -58,7 +58,7 @@ Mark a live test as `alone` if it counts all sandboxes, volumes or images, becau
 
 These are the live tests of the `docker` sandbox provider, and those that run the real program of each harness with a scripted model. The [workflow `Docker`](../.github/workflows/docker.yml) runs them when a file that matters to them changes. In a pull request, a test of the provider may run on only one of the two versions of Docker. On `main` and for a release, it runs on both.
 
-**A merge does not wait for this workflow.** So when it runs for your pull request, merge or turn on auto-merge only after it has passed on the latest commit.
+GitHub does not wait for this workflow before a merge, so [you have to](review.md#merging).
 
 ## When to write a test
 

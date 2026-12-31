@@ -1,6 +1,6 @@
 # Write your own harness
 
-For anyone who wants agents to work with another program. A harness only describes that program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else. The reference of [`Harness`](../../api/plugins.md#class-harness) and [`ReplyEvent`](../../api/plugins.md#class-replyevent) has every rule.
+A harness describes the program that your agents work with: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else. The reference of [`Harness`](../../api/plugins.md#class-harness) and [`ReplyEvent`](../../api/plugins.md#class-replyevent) has every rule.
 
 This file is a whole harness. It runs [mini-swe-agent](https://mini-swe-agent.com):
 
@@ -54,8 +54,7 @@ It leaves out what a harness needs in the long run. It assumes that the model ca
 - **The program.** It installs it once for each image, starts `run` for each reply, and stops it when the reply takes too long. When a reply ends, no process of it stays.
 - **The session.** It keeps `$MEMORY` until the session ends. When a reply breaks off, it sends the message again and says why, and that the agent should look at the files first.
 - **The files.** What the agent `sees` is in `/workspace`, and minicomb keeps what it `writes` after each reply. It runs the checks, and sends the problems as the next message. What the pipeline passes as `reading` is in `/reading`, and so is a very long list of problems, so let the agent read files outside its working folder.
-- **Other agents.** Several may work in one sandbox at once, but none finds anything of another. So your scripts may use any port or folder.
-- **The settings.** `run` finds the agent's model and `options`, and the address for its requests, in variables.
+- **The settings.** `run` finds the agent's model and `options`, and the address for its requests, in variables. It may use any port or folder, because no other agent finds them.
 - **The way to the model.** The program sends its requests to `$MODEL_URL`. From there, minicomb passes them on to the provider and adds [the key](README.md#the-key) and [the session's ID](../providers/README.md#one-company-for-each-session). From the answers it knows [what they cost](../providers/README.md#what-it-costs). This works for any API over HTTP that has the usage in its answers as chat completions, Responses or Messages do.
 - **Your own keys.** The variables that [`pass_env`](../../run/settings.md#keys-for-an-agent) names are in the sandbox already. Keys are replaced in what `read` gives, in errors and in the session.
 - **The network.** The provider can be reached even when the sandbox has [no other network](README.md#a-sandbox-without-a-network).
