@@ -118,11 +118,12 @@ printf %s "$MODEL_OPTIONS" > "$PI_CODING_AGENT_DIR/settings.json"
                 case {"type": "tool_execution_start", "toolName": tool, "args": {**given}}:
                     yield ReplyEvent("tool", f"{tool}: {given.get('command') or given.get('path')}")
                 case {"type": "provider_stream_event", "data": answer}:
-                    cost_usd = cost_in(answer)
+                    cost_usd = cost_usd if (cost := cost_in(answer)) is None else cost
                 case {"type": "message_end", "message": reply, "may_pass": may_pass}:
-                    if reply["usage"]["totalTokens"] or reply["stopReason"] not in ("error", "aborted"):
+                    is_answer = reply["stopReason"] not in ("error", "aborted")
+                    if is_answer or reply["usage"]["totalTokens"] or cost_usd is not None:
                         yield ReplyEvent("usage", usage=_usage(reply["usage"], cost_usd))
-                        cost_usd = None
+                    cost_usd = None
                     text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
                     failure = CUT if reply["stopReason"] == "length" else reply.get("errorMessage")
                     if text:

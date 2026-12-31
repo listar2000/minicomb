@@ -74,13 +74,22 @@ async def test_a_reply_reports_text_tools_and_what_each_request_spent():
         (says(HERON, spent=(9, 9, 0, 0), cost=0), [told(9, 9, 0)]),
         (says(HERON), [told(0, 0, None)]),
         (IS_REFUSED, []),
+        (costs(0.25) + IS_REFUSED + says(HERON, spent=(9, 9, 0, 0)), [told(0, 0, 0.25), told(9, 9, None)]),
         (says(HERON, stop="aborted", spent=(9, 1, 0, 0), cost=0.5), [told(9, 1, 0.5)]),
         (
             SUMS_UP + says(HERON, spent=(9, 9, 0, 0), cost=0.5),
             [told(15, 5, None, read=5, written=5), told(9, 9, 0.5)],
         ),
     ],
-    ids=["no word on the cost", "free", "no word at all", "no answer", "stopped", "a summary"],
+    ids=[
+        "no word on the cost",
+        "free",
+        "no word at all",
+        "no answer",
+        "a charge without an answer",
+        "stopped",
+        "a summary",
+    ],
 )
 async def test_a_cost_is_only_told_when_the_service_says_it(printed, spent):
     assert [event.usage for event in await read(printed) if event.kind == "usage"] == spent

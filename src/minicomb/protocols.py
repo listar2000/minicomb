@@ -7,7 +7,9 @@ gets no arguments, because an agent's `options` are for the program that it runs
 
 from __future__ import annotations
 
+import math
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -66,8 +68,12 @@ def cost_in(answer: Mapping[str, Any]) -> float | None:
     """What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`."""
     # Vercel AI Gateway says it beside the `usage`, as a text.
     apart = (answer.get("provider_metadata") or {}).get("gateway") or {}
-    costs = ((answer.get("usage") or {}).get("cost"), apart.get("gatewayCost"), apart.get("cost"))
-    return next((float(cost) for cost in costs if cost is not None), None)
+    costs: tuple[Any, ...] = ((answer.get("usage") or {}).get("cost"), apart.get("gatewayCost"), apart.get("cost"))
+    for cost in costs:
+        with suppress(TypeError, ValueError):  # A proxy may write anything there.
+            if cost is not False and 0 <= float(cost) < math.inf:
+                return float(cost)
+    return None
 
 
 # Sandboxes

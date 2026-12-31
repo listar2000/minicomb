@@ -122,7 +122,10 @@ async def test_a_reply_uses_the_tools_and_shows_each_step(agent):
     assert sum(usage.input_tokens for usage in spent) == 2 * PAID.input_tokens
     assert sum(usage.output_tokens for usage in spent) == 2 * PAID.output_tokens
     costs = [usage.cost_usd for usage in spent]
-    assert costs == [PAID.cost_usd] * 2 or (agent.name == OWN and None in costs), "it is what the service says"
+    if agent.name == OWN:
+        assert None in costs or sum(costs) == 2 * PAID.cost_usd, "a cost that nobody knows is not made up"
+    else:
+        assert costs == [PAID.cost_usd] * 2, "it is what the service says"
     first, second = await agent.requests()
     assert first["model"] == "some/model"
     assert json.dumps(message)[1:-1] in json.dumps(first)

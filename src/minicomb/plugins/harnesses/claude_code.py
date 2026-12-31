@@ -109,18 +109,23 @@ exit "${{PIPESTATUS[1]}}"
             raise SettingsError(f"on Amazon Bedrock, Claude Code works only with Claude models, and not {agent.model}")
 
     async def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
-        error, begun, told = None, {}, Counter[str]()
+        error, told, request, cost_usd = None, Counter[str](), None, None
         async for line in output:
-            match _parsed(line):
-                case {"type": "stream_event", "event": {"type": "message_start", "message": {"usage": begun}}}:
-                    pass
-                case {"type": "stream_event", "event": {"type": "message_delta", "usage": usage} as answer}:
-                    if (cost_usd := cost_in(answer)) is not None:
-                        # Services differ in what they say at the start, and what only at the end.
-                        tokens = Counter({name: usage.get(name) or begun.get(name) or 0 for name in _TOKENS})
-                        told += tokens
-                        yield ReplyEvent("usage", usage=_usage(tokens, cost_usd))
-                case {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent} as said:
+            said = _parsed(line)
+            match said:
+                case {"type": "result"} | {"type": "stream_event", "event": {"type": "message_start" | "message_stop"}}:
+                    if request is not None:  # It is over. If it broke off, only what comes next shows that.
+                        told += request
+                        yield ReplyEvent("usage", usage=_usage(request, cost_usd))
+                        request = cost_usd = None
+            match said:
+                case {"type": "stream_event", "event": {"type": "message_start", "message": {**message}}}:
+                    request = _tokens(message)
+                case {"type": "stream_event", "event": {"type": "message_delta"} as so_far}:
+                    # It counts from the start of the answer. Some services leave out here what they said there.
+                    request = (request or Counter()) | _tokens(so_far)
+                    cost_usd = cost_usd if (cost := cost_in(so_far)) is None else cost
+                case {"type": "assistant", "message": {"content": blocks}, "parent_tool_use_id": parent}:
                     error = said.get("error")
                     for block in blocks:
                         if block["type"] == "tool_use":
@@ -130,7 +135,8 @@ exit "${{PIPESTATUS[1]}}"
                 case {"type": "result", "model_usage_since_last_result": spent} as result:
                     used = Counter({name: sum(each[here] for each in spent.values()) for name, here in _TOKENS.items()})
                     if rest := used - told:
-                        yield ReplyEvent("usage", usage=_usage(rest))
+                        yield ReplyEvent("usage", usage=_usage(rest, is_sum=True))
+                    told.clear()
                     if result["is_error"]:
                         reason = result.get("result") or "; ".join(result.get("errors", ()))
                         yield ReplyEvent("failed", reason, may_pass=_may_pass(result.get("api_error_status"), error))
@@ -152,8 +158,13 @@ def _may_pass(status: int | None, error: str | None) -> bool:
     return status in (408, 429) or status >= 500
 
 
-def _usage(tokens: Counter[str], cost_usd: float | None = None) -> Usage:
-    """`tokens` have the names of `_TOKENS`. Those without a cost are left over from several requests."""
+def _tokens(answer: Mapping[str, Any]) -> Counter[str]:
+    usage = answer.get("usage") or {}
+    return Counter({name: usage.get(name) or 0 for name in _TOKENS})
+
+
+def _usage(tokens: Counter[str], cost_usd: float | None = None, *, is_sum: bool = False) -> Usage:
+    """`tokens` have the names of `_TOKENS`."""
     new, output, read, written = (tokens[name] for name in _TOKENS)
     return Usage(
         input_tokens=new + read + written,
@@ -161,7 +172,7 @@ def _usage(tokens: Counter[str], cost_usd: float | None = None) -> Usage:
         cost_usd=cost_usd,
         cache_read_tokens=read,
         cache_write_tokens=written,
-        is_sum=cost_usd is None,
+        is_sum=is_sum,
     )
 
 
