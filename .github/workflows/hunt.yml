@@ -1,0 +1,22 @@
+# Temporary, and never for main.
+name: Proof
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        repair: ["with", "without"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          uname -r
+          if [ "${{ matrix.repair }}" = without ]; then sed -i 's/await _end_groups(path.name for path in root.glob("mc\/views\/\*"))/pass/' tests/support/fakes.py; git diff --stat; fi
+          scripts/test.sh -n 4 tests/core/test_lost_machines.py tests/core/test_sessions_go_on.py tests/unit/test_interruptions.py

@@ -336,6 +336,11 @@ class FakeSandboxProvider:
         if spec.saved:
             await _copy(*save.iterdir(), root / "mc")
             if spec.kept:
+                for path in root.glob("mc/views/*"):  # PLANTED: as if the earlier machine had ended in the middle of it
+                    group = Path("/sys/fs/cgroup/mc") / path.name
+                    group.mkdir(parents=True, exist_ok=True)
+                    (group / "cgroup.kill").write_text("1")
+            if spec.kept:
                 await _end_groups(path.name for path in root.glob("mc/views/*"))
         sandbox = FakeSandbox(spec, root)
         self._world.sandboxes.append(sandbox)
