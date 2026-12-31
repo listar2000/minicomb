@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import inspect
 import time
+import warnings
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -96,7 +97,10 @@ def doubts_about_saves(settings: Settings, items: Mapping[str, ItemState]) -> li
 
 
 def _names_in(source: Path) -> dict[tuple[str, str], str]:
-    """The file that first names each agent, LLM or decider."""
+    """The file that first names each agent, LLM or decider.
+
+    Follow imports by file stem, with or without one leading dot.
+    """
     found: dict[tuple[str, str], str] = {}
     seen, todo = set(), [source.name]
     while todo:
@@ -105,7 +109,8 @@ def _names_in(source: Path) -> dict[tuple[str, str], str]:
             continue
         seen.add(file)
         try:
-            tree = ast.parse((source.parent / file).read_bytes())
+            with warnings.catch_warnings(action="ignore"):
+                tree = ast.parse((source.parent / file).read_bytes())
         except (OSError, SyntaxError, ValueError, RecursionError):
             continue
         for node in ast.walk(tree):

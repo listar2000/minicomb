@@ -552,8 +552,8 @@ def test_dry_names_each_setting_as_set_takes_it(capsys):
 
 
 def test_what_the_pipeline_will_miss_in_the_settings_is_told_before_it_starts(capsys):
-    Path("judges.py").write_text('from minicomb import LLM\njudge = LLM("judge")\n')
-    Path("reviews.py").write_text("from judges import judge\n")
+    Path("judges.py").write_text('import reviews\nfrom minicomb import LLM\njudge = LLM("judge")\n')
+    Path("reviews.py").write_text("from .judges import judge\n")
     write("misses", '    import reviews\n    from minicomb import Agent\n    writer = Agent("writer")\n')
 
     def told(settings: str | None) -> list[str]:
