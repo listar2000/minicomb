@@ -41,7 +41,7 @@ options = { size = "large" }
 An item has one sandbox for all its agents, its [machine](../glossary.md#machine). It is the one with a `spec.kept`. Your platform has to give two things for it:
 
 - **All that root may do on a Linux machine**, 6.8 or newer: mount file systems, and make networks and control groups. A virtual machine has that, and an ordinary container does not.
-- **Saves.** `save` keeps a copy of a folder on the platform while the commands go on, and `create` starts a sandbox from it. When a machine is lost, the item goes on from its last save, and `minicomb fetch` gets the files from there.
+- **Saves.** `save` keeps a copy of a folder on the platform while the commands go on, and `create` starts a sandbox from it. When a machine is lost, the item goes on from its last save, and `minicomb export` gets the files of a version from there.
 
 ## What takes the most care
 

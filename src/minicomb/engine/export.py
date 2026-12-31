@@ -40,9 +40,11 @@ async def export(record: Record, to: Path, item: str | None = None, version: str
     the item's output, which the input file can give. With a `version` of the `item`, copy all files that it had then,
     however the item stands. `version` is an ID, or a beginning of it that no other has.
 
-    The folders appear when all of them are whole. If anything goes wrong before, or this is cancelled, there is none.
-    What is in `to` already is never changed: raise `SettingsError` when one of the folders is there. Raise
-    `MinicombError` when there is nothing to export."""
+    The folders come to `to` at the end, when all of them are whole. If anything goes wrong before, or this is
+    cancelled, there is none. What is in `to` already is never changed: raise `SettingsError` when one of the folders is
+    there. Raise `MinicombError` when there is nothing to export."""
+    if version is not None and item is None:
+        raise SettingsError("a version goes with an item, because each version belongs to one")
     state = await in_thread(record.state, item)
     items = [record.item(item, state)] if item else [*state.items.values()]
     without = Counter[Status](each.status for each in items if version is None and each.status != "done")
@@ -51,8 +53,12 @@ async def export(record: Record, to: Path, item: str | None = None, version: str
         raise SettingsError(f"{to} is in the record; choose another --to")
     if to.exists() and not to.is_dir():
         raise SettingsError(f"{to} is not a folder; choose another --to")
-    if there := next((to / name for name in names.values() if os.path.lexists(to / name)), None):
-        raise _taken(there)
+    for id, name in [*names.items()]:
+        if os.path.lexists(to / name):
+            if version is not None or await in_thread(_is_free, record, id):
+                raise _taken(to / name)
+            without["running"] += 1  # A command is working on it, so it is left out also if that ends now.
+            del names[id]
 
     left: list[str] = []
     places, was_there, new = asyncio.Semaphore(_AT_ONCE), to.exists(), to / f".export-{uuid4().hex}"
@@ -82,6 +88,11 @@ async def export(record: Record, to: Path, item: str | None = None, version: str
     return Exported({id: to / name for id, name in names.items()}, without, left)
 
 
+def _is_free(record: Record, id: str) -> bool:
+    with record.held(id) as is_held:
+        return is_held
+
+
 def _copy_output(record: Record, id: str, to: Path) -> Status:
     """Copy the output of an item if it is still done, and return its status."""
     with record.held(id) as is_held:
@@ -90,27 +101,35 @@ def _copy_output(record: Record, id: str, to: Path) -> Status:
         status = record.item(id).status
         if status == "done":
             output = record.folders(id).get(OUTPUT)
-            if not output:
+            if not output or output.is_symlink() or not output.is_dir():
                 raise MinicombError(f"the output of {id} is gone from {record.path}")
             copy_folder(output, to)
         return status
 
 
 def _put(moves: Iterable[tuple[Path, Path]]) -> None:
-    """Move each folder to its place, or none if one of the places is taken."""
+    """Move each folder to its place, or none if one of the places is taken. If another program puts something into a
+    place at the same moment, that one and those after it are not moved."""
     made: list[tuple[Path, Path]] = []
     for new, place in moves:
         try:
             place.mkdir()  # Of two exports at once, only one can make it.
         except OSError as error:
             for _, mine in made:
-                mine.rmdir()
+                with suppress(OSError):  # Another program has put something there.
+                    mine.rmdir()
             if isinstance(error, FileExistsError):
                 raise _taken(place) from None
             raise
         made.append((new, place))
-    for new, mine in made:
-        new.rename(mine)
+    for number, (new, mine) in enumerate(made):
+        try:
+            new.rename(mine)
+        except OSError:
+            for _, empty in made[number:]:
+                with suppress(OSError):  # What the other program has put there stays.
+                    empty.rmdir()
+            raise
 
 
 def _clean(new: Path, to: Path | None) -> None:

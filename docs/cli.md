@@ -101,7 +101,7 @@ $ ls guides
 heron  kestrel  osprey  owl  puffin
 ```
 
-The folder has the name that the [input file](#the-input-file) gives as `output`, or else the ID of the item. All of them appear together, once everything is copied. If one of them is there already, or you press Ctrl-C, nothing is copied. An item that a command is working on counts as running.
+The folder has the name that the [input file](#the-input-file) gives as `output`, or else the ID of the item. They get their files at the end, once everything is copied, so wait until the command has finished. If one of them is there already, or you press Ctrl-C while it copies, none of them is made. An item that a command is working on counts as running.
 
 With an `ITEM`, `--version VERSION` copies all files that it had at one [version](glossary.md#version), in the same way. The [page of the item](#the-page-of-an-item) lists the versions, also those that the checks turned down. The beginning of an ID is enough. This also works for an item that is not done.
 

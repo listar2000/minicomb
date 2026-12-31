@@ -1,6 +1,7 @@
 """Copying out of a record while others are at work: every folder is whole or not there, and nobody's files change."""
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from minicomb.engine.events import RunState
 from minicomb.engine.export import export
 from minicomb.engine.record import RecordWriter, open_record
 from minicomb.engine.secrets import Secrets
-from minicomb.errors import SettingsError
+from minicomb.errors import MinicombError, SettingsError
 from tests.support.world import read_files, write_files
 
 ALL = {"a/page.md": "Rain.", "b/page.md": "Rain."}
@@ -82,7 +83,61 @@ async def test_no_command_changes_an_item_while_it_is_copied_and_one_that_a_comm
 
     done = await export(record, tmp_path / "out")
 
-    assert taken == [False]
+    write_files(tmp_path / "again", {"b/page.md": "Of last time."})
+    await export(record, tmp_path / "again")
+
+    assert taken == [False, False]
+    assert read_files(tmp_path / "again") == {"a/page.md": "Rain.", "b/page.md": "Of last time."}
     assert (read_files(tmp_path / "out"), done.without) == ({"a/page.md": "Rain."}, {"running": 1})
     assert other.item("a").take(), "it is free again"
     other.close()
+
+
+async def test_a_folder_that_another_program_fills_at_the_last_moment_stays_and_no_empty_one_is_left(
+    world, tmp_path, monkeypatch
+):
+    def rename(source: Path, target: Path) -> Path:
+        if target == to / "b":
+            (target / "other.md").write_text("Not ours.")
+        return move(source, target)
+
+    move, to = Path.rename, tmp_path / "out"
+    await world.run(pipeline, {"a": {}, "b": {}, "c": {}})
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(OSError, match="not empty"):
+        await export(open_record(world.out), to)
+    assert read_files(to) == {"a/page.md": "Rain.", "b/other.md": "Not ours."}
+    assert sorted(path.name for path in to.iterdir()) == ["a", "b"]
+
+
+def test_a_place_that_is_taken_at_the_last_moment_is_named_and_no_empty_folder_is_left(world, tmp_path, monkeypatch):
+    def mkdir(place: Path, *about, **more) -> None:
+        if place == to / "c" and not more:
+            write_files(to, {"a/other.md": "Not ours.", "c/other.md": "Not ours."})
+        make(place, *about, **more)
+
+    make, to = Path.mkdir, tmp_path / "out"
+    asyncio.run(world.run(pipeline, {"a": {}, "b": {}, "c": {}}))
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    with pytest.raises(SettingsError, match="out/c is there already"):
+        asyncio.run(export(open_record(world.out), to))
+    assert sorted(path.name for path in to.iterdir()) == ["a", "c"]
+
+
+async def test_nothing_from_outside_an_item_is_copied_and_nothing_goes_elsewhere(world, tmp_path):
+    await world.run(pipeline, {"a": {}})
+    record, to = open_record(world.out), tmp_path / "out"
+    with pytest.raises(SettingsError, match="a version goes with an item"):
+        await export(record, to, version="3f")
+
+    output = record.folders("a")["output"]
+    output.rename(tmp_path / "elsewhere")
+    output.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(MinicombError, match="the output of a is gone"):
+        await export(record, to)
+
+    told = record.folder("a") / "item.json"
+    told.write_text(json.dumps(json.loads(told.read_text()) | {"output": "../neighbour"}))
+    with pytest.raises(MinicombError, match="not that of one folder"):
+        await export(record, to)
+    assert not (tmp_path / "neighbour").exists()

@@ -109,7 +109,7 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
             if version["by"] != "input":
                 assert os.access(to / "photos/show", os.X_OK)
             assert (to / "photos/cover").is_symlink() == (version["by"] == "command")
-        assert pages == [None, None, "Rain.\n", last][-len(fetched) :]
+        assert pages == [None, None, "Rain.\n", last][-len(exported) :]
         assert ("output" in record.folders(id)) == (id == "heron")
         capsys.readouterr()
         with capsys.disabled():

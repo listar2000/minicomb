@@ -27,7 +27,7 @@ from uuid import uuid4
 
 from minicomb.engine.events import Event, ItemState, RunState, fold
 from minicomb.engine.home import aside
-from minicomb.engine.inputs import Entry, input_file
+from minicomb.engine.inputs import Entry, input_file, is_name
 from minicomb.engine.kept import Kept
 from minicomb.engine.parts import ItemVersion, Parts
 from minicomb.engine.secrets import Secrets
@@ -69,7 +69,10 @@ class Record:
 
     def output_name(self, id: str) -> str:
         """The name of the folder that an item's output gets outside of the record."""
-        return _read_item(self.path, id)["output"]
+        name = _read_item(self.path, id)["output"]
+        if not is_name(name):
+            raise MinicombError(f'the output of {id} has the name "{name}", which is not that of one folder')
+        return name
 
     @contextmanager
     def held(self, id: str) -> Iterator[bool]:
