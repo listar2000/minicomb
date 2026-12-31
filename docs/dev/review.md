@@ -27,7 +27,7 @@ This is the only approval. After it, the author and the reviewer decide everythi
 
 All review happens on the pull request, where everyone can read it, in as many rounds as the change needs. There is none before it and none after it. So open the pull request early, as a draft, and have each round posted there. Mark it ready (`gh pr ready N`) before you merge it. The reviewer can be an agent of your own team, wherever it runs. Prefer a model from another company than the author's, because it notices other things.
 
-Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If the rounds go on without need, and what is left is not about security, decide yourself: tell the reviewer to let the change pass, and give the reason. The review then says so. Do not bypass the status on GitHub itself.
+Answer each finding with a fix, or with a reason not to. Push fixes as new commits, then ask the same reviewer to look again. If the rounds go on without need, and what is left is not about security, whoever leads the work can tell the reviewer to let the change pass. That is never the author of the change, and the review gives the reason. Do not bypass the status on GitHub itself.
 
 ## The reviewer
 
