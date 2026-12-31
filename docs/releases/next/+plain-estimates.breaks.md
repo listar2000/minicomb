@@ -1,0 +1,1 @@
+What nobody gave a cost for, such as the subagents of Claude Code, is [estimated](/docs/providers/README.md#what-it-costs) from public prices alone. In v0.4.0, such a cost with a `≈` also followed what the service asked for other requests of the run, and that could go far wrong.
