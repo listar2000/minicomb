@@ -1,10 +1,8 @@
 name: Release
 
 # When main has a version without a tag, this runs all tests that need no key, builds the package, and publishes both
-# files as a release on GitHub, which also makes the tag. So a release needs only a pull request that sets the version
-# with `uv version 0.1.0`, names it in the README's install command, and has the notes in docs/releases/v0.1.0.md.
-# docs/dev/writing.md says what goes into them. That pull request must not change a workflow, because GitHub may then
-# refuse to make the tag.
+# files as a release on GitHub, which also makes the tag. So a release needs only a pull request with what
+# scripts/release.sh does, and CI makes sure that it has nothing else. docs/dev/review.md says more.
 #
 # If a test fails, repair it and keep the version: the next merge tries again. A version such as 0.1.1.dev0 is not
 # released, so set one only when the tag of the last version is there.

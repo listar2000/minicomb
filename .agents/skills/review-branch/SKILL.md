@@ -26,6 +26,8 @@ CI reads the commit and the first line of the newest review, and sets the status
 
 When you look again, read what changed since the last SHA you reviewed, and say which findings are settled. Read the whole diff if the base branch changed or the merge base recorded last time is no longer an ancestor of the current base branch. Post a new review for the new SHA or base.
 
+When the pull request is [a release](../../../docs/dev/review.md#a-release), only see that `checks` passed on its last commit and that the number fits what the notes say.
+
 When the pull request brings a branch of many reviewed pull requests to `main`, do not review those again. List the commits with `git log --first-parent origin/main..SHA`. Skip a commit only if it is the `merge_commit_sha` of a pull request whose newest review, from the maintainer's account, is of its last commit and found nothing blocking. Skip a squash only if the merge base recorded in its review is an ancestor of the squash's parent. Skip a merge only if it has exactly two parents and the second is on `main`, and review all that `git show --remerge-diff` shows of it. Review everything else.
 
 ## The review

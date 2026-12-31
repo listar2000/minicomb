@@ -17,7 +17,7 @@ harbor = ["harbor[modal]>=0.31"]
 minicomb = "minicomb.cli:entry"
 
 [dependency-groups]
-dev = ["pre-commit>=4.7", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "pytest-xdist>=3.9", "ruff>=0.17", "ty>=1.5"]
+dev = ["pre-commit>=4.7", "pytest>=8", "pytest-asyncio>=0.24", "pytest-timeout>=2.3", "pytest-xdist>=3.9", "ruff>=0.17", "towncrier>=25.8", "ty>=1.5"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -58,3 +58,16 @@ include = ["src"]
 missing-type-argument = "error"
 possibly-unresolved-reference = "error"
 deprecated = "ignore"  # It also refuses `-> Iterator[X]` for a context manager, which is how we write them.
+
+# scripts/release.sh collects the notes of a version. docs/releases/next/README.md says how to write one.
+[tool.towncrier]
+directory = "docs/releases/next"
+filename = "docs/releases/v{version}.md"
+single_file = false
+title_format = false
+template = "docs/releases/template.md.jinja"
+
+[tool.towncrier.fragment]
+breaks.name = "What works differently"
+new.name = "What is new"
+fixed.name = "What is repaired"

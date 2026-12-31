@@ -37,6 +37,8 @@ A finding names the file and line, says what goes wrong and when, and suggests a
 - **Blocking**: a wrong result, a leak, a broken boundary, a bent core test, or complexity that the next person will have to undo.
 - **Minor**: worth fixing, but the change is better merged than not.
 
+In docs and release notes, a finding is blocking only if someone who follows the sentence would lose work, money or a secret, or if the notes leave out something that breaks. Anything else that is wrong or imprecise there is minor.
+
 A reviewer who finds nothing says so. Do not make up findings to look thorough, and do not block on taste.
 
 The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since. So does another base, because it changes what the pull request brings.
@@ -47,7 +49,7 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 
 | Status | It fails when |
 | --- | --- |
-| `checks` | Formatting, linting, types, unit tests or the package build fail, or the title has the wrong form. |
+| `checks` | Formatting, linting, types, unit tests or the package build fail, the title has the wrong form, a change of `src` has no [release note](writing.md#release-notes), or a release has more than it should. |
 | `core` | A core test fails. |
 | `layers` | A core test or a rule of an item's history fails on a real machine. |
 | `core-suite` | An existing core test or fake was changed without the maintainer's approval, or the description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
@@ -76,6 +78,14 @@ These need the maintainer's approval first:
 Correcting a mistake in the docs, also in this guide or `AGENTS.md`, needs no approval when it changes no rule.
 
 If `main` is broken, fixing or reverting comes before all other work.
+
+## A release
+
+A release has nothing new in it. Run `scripts/release.sh 0.3.0` on a branch from the latest `main`, commit what it changed, and open the pull request. If `main` moves on before the merge, do it again.
+
+CI makes the same release from `main` and compares, so the reviewer only looks at whether `checks` passed on this commit, and whether the number fits. A mistake in the notes is corrected in a pull request of its own, in `docs/releases/next/`, and never in the release.
+
+Merging it publishes the version. If a test fails then, nothing is published. Repair it, keep the version, and the next merge tries again.
 
 ## A change in many parts
 

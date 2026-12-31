@@ -46,6 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2  # A pull request is a merge, whose first parent is the base.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
@@ -54,6 +55,24 @@ jobs:
           cache-suffix: extras
       # The extras let ty see the types of the packages that built-in plug-ins import.
       - run: uv sync --locked --all-extras
+      - name: A change of src has a release note, or the description says why not
+        if: github.event_name == 'pull_request'
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- src || grep -E "^No release note: *[^[:space:]<]" <<< "$BODY"; then exit 0; fi
+          echo "docs/releases/next/README.md says how to add a note. If nobody will notice the change, say so in the"
+          echo "description, in a line that begins with 'No release note:'."
+          uv run towncrier check --compare-with HEAD^1
+      - name: A pull request that sets the version changes nothing but what scripts/release.sh does
+        if: github.event_name == 'pull_request'
+        run: |
+          version=$(uv version --short)
+          if git show HEAD^1:pyproject.toml | grep -Fx "version = \"$version\""; then exit 0; fi
+          git worktree add --quiet ../base HEAD^1
+          ../base/scripts/release.sh "$version"
+          git -C ../base add --all
+          git -C ../base diff --cached --exit-code "$GITHUB_SHA"
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - name: Allow the boxes in which the tests run
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
