@@ -8,13 +8,14 @@ In its first finished task, a manager at a bank asks how much of a $12 million l
 
 ![From a document to a Harbor task: judges sort out documents, the author writes the task, a judge, a filter and attackers send it back, and Harbor and a solver prove it](flow.svg)
 
-One attacker knows the rubric and tries to get the points without the work. Another does the work without the rubric, and lists what is unclear.
+One attacker knows the rubric and tries to get the points without the work. Another does the work without the rubric, and lists what is unclear. The pipeline drops the task if the solver never passes or the model answer fails even once.
 
 ## Roles and models
 
 | Role | What it does | Default model | Setting |
 | --- | --- | --- | --- |
-| Author | Plans the task, and writes the request, all files, the right answer and the rubric | `openai/gpt-6.2-sol` | `[agent.default]`, `[llm.default]` |
+| Writer | Plans the task | `openai/gpt-6.2-sol` | `[llm.default]` |
+| Author | Writes the request, all files, the right answer and the rubric | `openai/gpt-6.2-sol` | `[agent.default]` |
 | Seed judge | Sorts out documents that cannot carry a task | `google/gemini-4-neon` | `[llm.seed_judge]` |
 | Gate judge | Scores the task by nine criteria | `google/gemini-4-neon` | `[agent.judge]` |
 | Filter | Looks for defects, with three votes | `google/gemini-4-neon` | `[agent.filter]` |

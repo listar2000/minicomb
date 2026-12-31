@@ -8,7 +8,7 @@ From a question about a server that kept sending month-old mails, it built the m
 
 ![From a question on a forum to a Harbor task: a judge sorts out questions, the author builds a machine with the problem and three versions of the request, and a solver's tries decide which one stays](flow.svg)
 
-The three requests are for the same machine and the same tests, and each gives fewer hints. The one that is solved least often becomes the task. If all are always solved, the author makes the problem harder, once.
+The three requests are for the same machine and the same tests, and each gives fewer hints. Of the requests left after the investigation, the one that is solved least often becomes the task. If all are always solved, the author makes the problem harder, once.
 
 ## Roles and models
 
@@ -18,6 +18,8 @@ The three requests are for the same machine and the same tests, and each gives f
 | Judge | Labels the question, and scores what the author wrote | `google/gemini-4-neon` | `[llm.judge]` |
 | Investigator | Finds out why the solver failed | `google/gemini-4-neon` | `[agent.investigator]` |
 | Solver | Tries the task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
+
+If the investigator blames the wording, only that request is dropped. If the tests or the machine are at fault, the whole task is dropped.
 
 Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy.
 

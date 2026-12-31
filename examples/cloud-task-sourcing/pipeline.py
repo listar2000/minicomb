@@ -15,6 +15,7 @@ worth_building = Rubric(
     Agent("judge"),
     {
         "clear": "README.md agrees with idea.json, and someone new to this failure can follow it from cause to damage.",
+        # `idea.json` has `open_questions` at the top level and `first_fix` under `task`.
         "true": "Each quote says what its step says. Whatever the sources leave open is in `open_questions`.",
         "hard": "A good engineer might really try `first_fix`, and the idea shows the moment at which it fails.",
         "buildable": "A colleague could build the task from idea.json alone, with the services in emulator.json.",

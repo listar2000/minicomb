@@ -18,7 +18,7 @@ from checks import (
     needs_nothing_private,
     no_copy_is_left,
     original_passes_and_start_fails,
-    reference,
+    reference_files,
     reference_lines,
     rest_still_works,
     statement_only_grows,
@@ -42,9 +42,11 @@ async def rebuild_feature(ws) -> dict:
     await review_tests(ws)
     await clean_environment(ws)
 
-    starts, references = await run_in_fresh_containers(ws)
-    if starts > 0 or references < 4:
-        raise Reject(f"consistency: the starting code passed {starts} of 2 runs, and the reference {references} of 4")
+    start_passes, reference_passes = await run_in_fresh_containers(ws)
+    if start_passes > 0 or reference_passes < 4:
+        raise Reject(
+            f"consistency: the starting code passed {start_passes} of 2 runs, and the reference {reference_passes} of 4"
+        )
     leak = await look_for_leaks(ws)
     if leak["confirmed"]:
         raise Reject(f"leak: {leak['why']}")
@@ -151,8 +153,9 @@ async def run_in_fresh_containers(ws) -> tuple[int, int]:
     await make_task(ws)
     empty = ws.fork()
     await empty.write("task/solution/solve.sh", "#!/bin/sh\n")
-    starts, references = await gather(solve(empty.at("task"), None, times=2), solve(ws.at("task"), None, times=4))
-    return starts.passes, references.passes
+    # `None` runs the task's own solution, which does nothing on the fork.
+    start, reference = await gather(solve(empty.at("task"), None, times=2), solve(ws.at("task"), None, times=4))
+    return start.passes, reference.passes
 
 
 # 4. What solvers do with the task
@@ -186,8 +189,9 @@ async def look_for_leaks(ws) -> dict:
 
 
 async def try_task(ws, times: int, replacements: int) -> tuple[Trials, dict[str, list[str]]]:
-    """Have the solver try the task. The second value has the failed tests of each valid trial, also those without a
-    result, because the solver's code may have crashed or stopped the tests."""
+    """Return the trials and the failed tests of each valid trial. Tests in `silent` printed neither `PASS` nor `FAIL`.
+    Count them as failures because the solver's code may have crashed or stopped the tests. The names in `unknown`
+    have a result but are missing from `coverage.json`."""
     tried = await solve(ws.at("task"), solver, times=times, replacements=replacements)
     failed = {}
     for name in [trial.folder.name for trial in tried.trials if trial.valid]:
@@ -208,11 +212,15 @@ async def audit_tests(ws) -> list[str]:
     each = judges_each.bind(file="audit.json", key="trial", names=list(passed))
     until = [json_matches("audit.json", AUDIT), each]
     audit = await ask_judge(ws, "audit.json", prompt("audit"), until, {"trials": tried.logs})
-    return [
-        f"{found['trial']} is a false {'positive' if passed[found['trial']] else 'negative'}: {found['why']}"
-        for found in audit["trials"]
-        if found["right"] != passed[found["trial"]]
-    ] + [f"the test {found['test']!r} {found['kind']}: {found['why']}" for found in audit["test_faults"]]
+    faults = []
+    for found in audit["trials"]:
+        trial = found["trial"]
+        if found["right"] != passed[trial]:
+            kind = "positive" if passed[trial] else "negative"
+            faults.append(f"{trial} is a false {kind}: {found['why']}")
+    for found in audit["test_faults"]:
+        faults.append(f"the test {found['test']!r} {found['kind']}: {found['why']}")
+    return faults
 
 
 @step(writes="measured.json")
@@ -224,7 +232,7 @@ async def measure(ws) -> tuple[dict, Version]:
         "feature": feature["title"],
         "kind": feature["kind"],
         "reference_lines": await reference_lines(ws),
-        "reference_files": await reference(ws),
+        "reference_files": await reference_files(ws),
         "tests": len(await ws.json("tests/coverage.json")),
         "trials": tried.valid,
         "passed": tried.passes,

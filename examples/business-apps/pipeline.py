@@ -22,6 +22,7 @@ prompt = prompts(HERE / "prompts")
 
 @step(input="scenario.json", writes=["task-*/", "report.json"])
 async def build_app(ws, requests: int = 10, max_failed: float = 0.1, tries: int = 2, at_once: int = 5) -> dict:
+    """`max_failed` is the largest share of SQL statements that may fail to load in each file."""
     await draw_day_and_names(ws)
     await write_requests(ws, requests)
     await build_database(ws, max_failed)
@@ -30,7 +31,8 @@ async def build_app(ws, requests: int = 10, max_failed: float = 0.1, tries: int 
     slots = asyncio.Semaphore(at_once)
 
     async def outcome(number: int, request: dict) -> dict:
-        copy, name = ws.fork(), f"{number:02}-{request['name']}"
+        copy = ws.fork()
+        name = f"{number:02}-{request['name']}"
         try:
             async with slots:
                 made = await make_task(copy, name, request, tries)
@@ -100,6 +102,7 @@ async def build_database(ws, max_failed: float):
     await ws.copy(HERE / "app")
     for name in ("schema", "data"):
         file = f"{name}.sql"
+        # `loads` writes the record counts to `loaded.json` for the interface and the report.
         await author.work(ws, prompt(name), writes=f"app/{file}", until=[loads.bind(file=file, max_failed=max_failed)])
 
 
@@ -114,12 +117,14 @@ async def build_functions(ws):
 @step(writes="task/")
 async def make_task(ws, name: str, request: dict, tries: int) -> dict:
     await ws.write("request.md", "\n".join([request["text"], *answer_wanted(request.get("report"))]) + "\n")
-    app, today = (await ws.json("requests.json"))["app"], (await ws.json("day-and-names.json"))["today"]
+    app = (await ws.json("requests.json"))["app"]
+    today = (await ws.json("day-and-names.json"))["today"]
     await ws.write_json("about.json", {"name": name, "app": app, "today": today})
     await ws.copy(HERE / "task/tests", "tests")
 
     # Whoever writes the solution does not see the verifier, so when both agree, the request was clear.
-    given, scripts = ["app/", "request.md", "about.json"], ["solution/solve.sh", "near-miss.sh"]
+    given = ["app/", "request.md", "about.json"]
+    scripts = ["solution/solve.sh", "near-miss.sh"]
     await asyncio.gather(
         author.work(ws, prompt("verifier"), sees=[*given, "tests/"], writes="tests/verify.py", until=[verifier_runs]),
         author.work(ws, prompt("solution"), sees=given, writes=scripts, until=[scripts_run]),
@@ -128,11 +133,13 @@ async def make_task(ws, name: str, request: dict, tries: int) -> dict:
         ws,
         prompt("repair"),
         writes=["request.md", "tests/verify.py", *scripts],
+        # `packaged` writes `task/`, including `task.toml`, for the Harbor checks.
         until=[verifier_runs, scripts_run, packaged, *proven("task", wrong="near-miss.sh")],
         attempts=1,
-        check_first=True,
+        check_first=True,  # Check first and ask the author for one repair only if a check fails.
     )
-    folder, settings = await name_task(ws, name), await ws.read("task/task.toml")
+    folder = await name_task(ws, name)
+    settings = await ws.read("task/task.toml")
     await ws.write("task/task.toml", settings.replace(f"business-apps/{name}", f"business-apps/{folder}"))
     tried = await solve(ws.at("task"), solver, times=tries, allow_fewer=True)
     return {

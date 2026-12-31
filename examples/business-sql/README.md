@@ -8,7 +8,7 @@ One of the tasks that it made begins like this: "I'm heading into the budget rev
 
 ![From a blueprint to a Harbor task: the author writes, code and a judge can drop the draft, Harbor tries the right and a wrong query, and a solver tries the task](flow.svg)
 
-A blueprint says, for example, which industry the company is in, what is wrong with its data, and what the request only implies. The tests run every query on two copies of the database, because a wrong query can be right on one of them by luck.
+A blueprint says, for example, which industry the company is in, what is wrong with its data, and what the request only implies. The tests run every query on two copies of the database, because a wrong query can be right on one of them by luck. The author can correct the description of the expected result and the second copy of the database, with up to three drafts for each.
 
 ## Roles and models
 
@@ -38,7 +38,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-A finished task is then in a folder such as `tasks/6-course-enrollment/task-course-enrollment-<id>/`. With the default models, one input took 4 minutes and about $0.55.
+A finished task is then in a folder such as `tasks/6-course-enrollment/task-course-enrollment-<id>/`. The pipeline records the solver's result in `record.json` for information only. With the default models, one input took 4 minutes and about $0.55.
 
 ## Source
 

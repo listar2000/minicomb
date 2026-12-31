@@ -17,6 +17,8 @@ A near miss is the same work with one mistake that is easy to make. The tests ha
 | Author | Writes everything: requests, database, app, tests, solutions and near misses | `openai/gpt-6.2-sol` | `[agent.default]` |
 | Solver | Tries the finished tasks | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
+If the final checks fail, the author gets one last session to see and repair the request, the solution, the near miss and the tests together.
+
 There is no judge: code decides all. Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set agent.default.model=vercel:vendor/model`.
 
 ## What else you can change
@@ -39,7 +41,7 @@ minicomb show
 minicomb export --to tasks/
 ```
 
-Each finished task is then a folder such as `tasks/contracts/task-03-<name>-<id>/`, and `report.json` beside them says how the solver did. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
+Each finished task is then a folder such as `tasks/contracts/task-03-<name>-<id>/`, and `report.json` beside them says how the solver did. That result is for information only. With the default models, one app with ten tasks took 23 to 34 minutes and $3 to $3.60.
 
 ## Source
 
