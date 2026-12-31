@@ -1,0 +1,62 @@
+name: Measure
+
+on:
+  push:
+    branches: [ci/measure-times]
+
+permissions:
+  contents: read
+
+jobs:
+  layers:
+    strategy:
+      fail-fast: false
+      matrix:
+        workers: [4, 8, 12]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: true
+          cache-suffix: extras
+      - run: uv sync --locked --all-extras
+      - run: |
+          .venv/bin/python -c "from minicomb.engine.layers import SETUP; print(SETUP)" | sudo bash
+      - run: time sudo MINICOMB_THROWAWAY=1 MINICOMB_SECONDS=30 .venv/bin/python -m pytest -n ${{ matrix.workers }} --durations=60 -k layers tests/core tests/unit
+  docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: ["test_sandbox.py -n 4", "test_harness.py -n 4", "test_docker.py", "test_sandbox.py"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: true
+      - run: uv sync --locked
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: time uv run pytest tests/live/${{ matrix.tests }} -k docker --durations=30
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.6
+          enable-cache: true
+          cache-suffix: extras
+      - run: uv sync --locked --all-extras
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: time uv run pytest -n auto tests/unit --durations=30
