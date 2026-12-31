@@ -307,7 +307,7 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
 
     assert main(["show", "--graph", *records]) == 0
     assert "agent5" in capsys.readouterr().out
-    assert main(["watch", "the-only-run", "--graph", *records]) == 1, "the items were rejected"
+    assert main(["show", "the-only-run", "--follow", "--graph", *records]) == 1, "the items were rejected"
     assert "agent5" in capsys.readouterr().out
     assert main(["show", "item-1", "--graph", *records]) == 2
     assert "item-1 is an item" in capsys.readouterr().err

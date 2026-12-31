@@ -1,0 +1,1 @@
+**You can tell the items of a run apart without opening them.** The [page of a run](/docs/cli.md#the-page-of-a-run) has the name of the file or folder and the beginning of the prompt beside each item, and `minicomb show --all` lists all runs with their time, cost and items.

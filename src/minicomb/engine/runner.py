@@ -136,8 +136,8 @@ def _plan(out: Path, item: str | None, rejected: bool, redo: Collection[str]) ->
 
 
 def _all_in_use(out: Path, ids: Sequence[str]) -> SettingsError:
-    watch = to_paste("watch", out, ids[0] if len(ids) == 1 else out.name)
-    return SettingsError(f"{', '.join(ids)}: in use by another command. To follow that one:\n\n  {watch}")
+    follow = to_paste("show", out, ids[0] if len(ids) == 1 else out.name, "--follow")
+    return SettingsError(f"{', '.join(ids)}: in use by another command. To follow that one:\n\n  {follow}")
 
 
 def _check_saves(state: RunState, ways: Mapping[str, _Way]) -> None:
@@ -331,7 +331,8 @@ async def _queue(run: Run, ways: Mapping[str, _Way], plan: Plan, rejected: bool,
         pipeline = ways[id].pipeline.name
         # Before the event, so that a kill in between loses no `--set`. After one that comes later, `take` clears it.
         await in_thread(item.ask, ways[id].asked)
-        run.publish("item_queued", id, by=record.id, pipeline=pipeline, rejected=rejected, redo=[*redo])
+        about = record.state.items[id].input
+        run.publish("item_queued", id, by=record.id, pipeline=pipeline, input=about, rejected=rejected, redo=[*redo])
         await in_thread(item.clear)
         queued.items.append(id)
         if not item.kept.machines:

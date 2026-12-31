@@ -12,7 +12,7 @@ type Status = Literal["waiting", "running", "done", "rejected", "failed"]
 
 type EventKind = Literal[
     "item_queued",  # by: str, an ID of the command that is going to run it, or empty when the item was made,
-    # pipeline: str, rejected: bool, and redo: list[str], as given
+    # pipeline: str, rejected: bool, and redo: list[str], as given, and input: str, what the item starts from
     "item_started",  # it comes again when the item starts again after `machine_lost`
     "machine_runs",  # id: str, of a sandbox, use: str and options, of its provider
     "machine_stopped",  # id: str
@@ -171,6 +171,8 @@ class ItemState(Spent):
     """Why the item was rejected or failed."""
     ended: Mapping[str, Any] = field(default_factory=dict)
     """What `item_ended` said, unless it runs again since then."""
+    input: str = ""
+    """What it starts from, as `Entry.in_short` gives it."""
     kept: Kept = field(default_factory=Kept)
     reused: int = 0
     """The saved calls it reused."""
@@ -327,6 +329,7 @@ class ItemState(Spent):
         """The same item, waiting to run again: with what it spent, and what its last checks found."""
         waiting = ItemState(
             self.id,
+            input=self.input,
             ran_before=self.ran(at),
             checks=self.checks,
             attempts_used=self.attempts_used,
@@ -407,6 +410,7 @@ class RunState:
                     item.kept.restart(item.status == "rejected" and given["rejected"], given["redo"])
                     item = self.items[item.id] = item._waiting(event.at)
                     item.pipeline, item.queued_by = given["pipeline"], given["by"]
+                    item.input = given.get("input", item.input)
                 elif event.kind == "item_stopped" and item.status == "running":
                     waiting = self.items[item.id] = item._waiting(event.at)
                     waiting.cut_off, waiting.died = item._stopping or item.place, event.data["how"] == "died"

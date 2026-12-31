@@ -1,5 +1,5 @@
 """Follows a run, or one item of it, while it goes on: a page that keeps up with it in a terminal, and lines of plain
-text elsewhere. It draws the run state and reads nothing else, so `watch` shows what `run` shows."""
+text elsewhere. It draws the run state and reads nothing else, so `show --follow` shows what `run` shows."""
 
 from __future__ import annotations
 

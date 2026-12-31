@@ -167,7 +167,7 @@ async def slow(ws):
     assert next(iter(record.state().items.values())).status == "waiting"
 
 
-def test_watch_and_show_tell_that_a_run_died(capsys):
+def test_the_page_tells_that_a_run_died(capsys):
     write("dies", "    await asyncio.sleep(60)\n")
     run = start("dies")
     run.kill()
@@ -175,7 +175,7 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     [name] = last_run().ids()
     add_event(last_run().path, "machine_runs", name, id="box-1", use="docker", options={})
 
-    assert main(["watch"]) == 1
+    assert main(["show", "--follow"]) == 1
     shown = capsys.readouterr().out
     assert "died" in shown
     told = f"These sandboxes may still run: box-1 of {name}, at docker. `minicomb resume {last_run().path.name}` stops"
@@ -184,7 +184,7 @@ def test_watch_and_show_tell_that_a_run_died(capsys):
     assert "waiting" in capsys.readouterr().out, "nothing is running any more"
 
 
-def test_watching_an_item_tells_only_of_it_and_ends_with_it(capsys):
+def test_following_an_item_tells_only_of_it_and_ends_with_it(capsys):
     write(
         "watched",
         """
@@ -205,12 +205,12 @@ async def tick(ws):
     run = start("watched", "items/heron", "items/newt", "items/owl")
     try:
         heron, newt, owl = map(name_of, ("heron", "newt", "owl"))
-        assert main(["watch", newt]) == 1, "it was rejected"
+        assert main(["show", newt, "--follow"]) == 1, "it was rejected"
         told = capsys.readouterr().out
         assert re.search(rf"{newt} +running", told)
         assert "too shy" in told
         assert heron not in told and owl not in told
-        assert main(["watch", heron]) == 0, "whatever the others do"
+        assert main(["show", heron, "--follow"]) == 0, "whatever the others do"
         assert last_run().live, "the run goes on"
     finally:
         run.kill()
@@ -415,10 +415,45 @@ def test_a_mistake_in_a_command_is_answered_with_what_would_work(capsys):
         (["run", "birds.py:pipe", "--records", "--dry"], "--records has no folder after it"),
         (["export", "--to", "files", "--records", ""], "--records has no folder after it"),
         (["run", "birds.py:pipe", "--records", "--dry", "--records", "mine"], "--records is there more than once"),
-        (["watch", heron, "--graph"], f"{heron} is an item"),
+        (["show", heron, "--follow", "--graph"], f"{heron} is an item"),
+        (["show", heron, "2", "--follow"], "--follow draws the page of a run or an item, and goes without 2"),
+        (["show", "--all", "--json"], "--all lists the runs"),
     ):
         assert main(command) == 2
         assert advice in capsys.readouterr().err
+
+
+def test_runs_and_items_are_told_apart_by_what_they_started_from(capsys, monkeypatch):
+    monkeypatch.setenv("FORCE_COLOR", "1")  # As many CI systems set it. What goes to a file is plain all the same.
+    write("poems", "    if 'fox' in prompt:\n        raise Reject('too sly')\n")
+    Path("poems.py").write_text(Path("poems.py").read_text().replace("pipe(ws)", "pipe(ws, prompt)"))
+    write_files(Path(), {"sea/tide.txt": "", "one.json": json.dumps({"items": [{"prompt": "A cat", "folder": "sea"}]})})
+    assert main(["run", "poems.py:pipe", "-i", "one.json"]) == 0
+    first = last_run().path
+    assert main(["run", "poems.py:pipe", "-p", "A cat\non a laptop", "-p", f"A fox {'very ' * 50}far away"]) == 1
+    second = last_run()
+    capsys.readouterr()
+
+    assert main(["show"]) == 0
+    shown = capsys.readouterr().out
+    assert re.search(r"\w+-\w+-\w+ +A cat on a laptop +0:00", shown)
+    assert re.search(r"\w+-\w+-\w+ +A fox very [^\n]*… +0:00 +too sly", shown)
+    assert main(["resume", "--rejected"]) == 1
+    assert "A fox very" in capsys.readouterr().out, "a later command says it too"
+    assert main(["show", first.name]) == 0
+    assert "sea/, A cat" in capsys.readouterr().out
+
+    [old] = first.glob("*/item.json")
+    assert main(["show", "--all"]) == 0
+    rows = capsys.readouterr().out.strip().splitlines()[1:]
+    assert [row.split()[0] for row in rows] == [second.path.name, first.name], "the last one first"
+    assert "✓ 1 done   ✗ 1 rejected" in rows[0]
+    old.write_text(json.dumps(json.loads(old.read_text()) | {"format": 1}))
+    assert main(["show", "--all"]) == 0, "one run of another version hides no other"
+    assert "from another version" in capsys.readouterr().out.strip().splitlines()[-1]
+    (second.path / "input.json").write_text("{}")
+    assert main(["show", "--all"]) == 0, "nor does one that does not say when it was started"
+    assert re.match(rf"{second.path.name} +unknown ", capsys.readouterr().out.strip().splitlines()[-1])
 
 
 def test_a_redo_does_not_undo_what_another_one_did_while_it_checked_the_settings(monkeypatch):
@@ -487,7 +522,13 @@ def test_a_record_in_another_format_is_refused_before_anything_happens(capsys):
     now = json.loads(item.read_text())
     item.write_text(json.dumps(now | {"format": now["format"] + 1, "version": "7.8.9"}))
     before = {file: file.read_bytes() for file in june.rglob("*") if file.is_file()}
-    for command in (["show"], ["watch"], ["export", "--to", "guides"], ["resume"], ["resume", "--redo", "pipe"]):
+    for command in (
+        ["show"],
+        ["show", "--follow"],
+        ["export", "--to", "guides"],
+        ["resume"],
+        ["resume", "--redo", "pipe"],
+    ):
         assert main(command) == 2
         shown = capsys.readouterr()
         assert shown.out == ""

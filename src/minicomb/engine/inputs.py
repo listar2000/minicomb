@@ -41,6 +41,12 @@ class Entry:
     def kind(self) -> _Kind | None:
         return "file" if self.file else "folder" if self.folder else None
 
+    def in_short(self) -> str:
+        """The name of its file or folder and the beginning of its prompt, to tell it from others on a page."""
+        name = f"{self.path.name}{'/' if self.folder else ''}" if self.path else ""
+        prompt = " ".join((self.prompt or "").split())
+        return ", ".join(filter(None, (name, f"{prompt[:99]}…" if len(prompt) > 100 else prompt)))
+
     def as_json(self) -> dict[str, str]:
         """Its fields as in an input file, without those that it does not have."""
         given = {each.name: getattr(self, each.name) for each in fields(self)}

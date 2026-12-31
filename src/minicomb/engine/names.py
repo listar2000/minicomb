@@ -57,12 +57,15 @@ def find(records: Path, name: str | None = None) -> tuple[Path, str | None]:
     a beginning that only one name has. Without a name, it is the run that was started last.
 
     Raise `SettingsError` if nothing or more than one thing has it, or if several runs were started last."""
-    runs = [run for run in _folders((records / RUNS).absolute()) if run.name[0] != "."]
+    runs = _runs(records)
     if name is None:
-        started = {run: _started_at(run) for run in runs if (run / INPUT_FILE).exists()}
+        started = when_started(records)
         if not started:
             raise SettingsError(f"there is no run in {records}")
-        latest = max(started.values())
+        if unknown := [run for run, at in started.items() if at is None]:
+            told = f"{unknown[0] / INPUT_FILE} does not say when the run was started; name the run that you mean"
+            raise SettingsError(told)
+        latest = max(at or 0 for at in started.values())
         last = sorted(run for run, at in started.items() if at == latest)
         if len(last) > 1:  # Such as a run and a copy of it.
             told = " and ".join(run.name for run in last)
@@ -85,13 +88,21 @@ def find(records: Path, name: str | None = None) -> tuple[Path, str | None]:
     return found[0][1:]
 
 
-def _started_at(run: Path) -> float:
+def when_started(records: Path) -> dict[Path, float | None]:
+    """The folder of each run, and when that was started, or None if it does not say so."""
+    return {run: _started_at(run) for run in _runs(records) if (run / INPUT_FILE).exists()}
+
+
+def _runs(records: Path) -> list[Path]:
+    return [run for run in _folders((records / RUNS).absolute()) if run.name[0] != "."]
+
+
+def _started_at(run: Path) -> float | None:
     """Not the time of the file, which a copy of the run would not keep."""
     try:
         return float(json.loads((run / INPUT_FILE).read_bytes())[STARTED_AT])
-    except (ValueError, TypeError, KeyError) as error:
-        told = f"{run / INPUT_FILE} does not say when the run was started; name the run that you mean"
-        raise SettingsError(told) from error
+    except (ValueError, TypeError, KeyError):
+        return None
 
 
 def to_paste(does: str, run: Path, *arguments: str) -> str:
