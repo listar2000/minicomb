@@ -46,10 +46,17 @@ def test_every_link_to_a_file_or_a_heading_leads_somewhere():
     for page in [*ROOT.glob("*.md"), *DOCS.rglob("*.md"), *(ROOT / "examples").rglob("*.md")]:
         for link in re.findall(r"\]\((?!https?:)([^)\s]+)\)", page.read_text()):
             file, _, heading = link.partition("#")
-            target = page.parent / file if file else page
-            if not target.exists() or (heading and heading not in headings(target)):
+            target = (ROOT / file[1:] if file.startswith("/") else page.parent / file) if file else page
+            moves = page.name.startswith("+") and not file.startswith("/")  # A release note ends up on another page.
+            if moves or not target.exists() or (heading and heading not in headings(target)):
                 broken.append(f"{page.relative_to(ROOT)}: {link}")
     assert not broken
+
+
+def test_the_next_release_can_use_every_note():
+    notes = [file for file in (DOCS / "releases/next").iterdir() if file.name != "README.md"]
+    named = re.compile(r"\+[a-z0-9-]+\.(breaks|new|fixed)\.md")
+    assert [file.name for file in notes if not named.fullmatch(file.name) or not file.read_text().strip()] == []
 
 
 def test_the_page_of_examples_lists_them_all():

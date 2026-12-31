@@ -1,0 +1,18 @@
+{% set at = "https://github.com/listar2000/minicomb/blob/v" ~ versiondata.version ~ "/" %}
+```sh
+uv tool install "minicomb[modal] @ git+https://github.com/listar2000/minicomb@v{{ versiondata.version }}"
+```
+
+If you are new to minicomb, follow [A first run]({{ at }}README.md#a-first-run) in the README.
+{% for kind, about in definitions.items() if kind in sections[""] %}
+
+## {{ about["name"] }}
+
+{% for text in sections[""][kind] %}
+- {{ text | replace("](/", "](" ~ at) }}
+{% endfor %}
+{% endfor %}
+
+## How it was tested
+
+Before this version was published, all tests that need no key passed on Linux, also those with Docker. No real models ran for the release itself.

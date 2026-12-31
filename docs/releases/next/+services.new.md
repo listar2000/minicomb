@@ -1,0 +1,1 @@
+**You can connect work outside the sandboxes,** such as a renderer, by writing a subclass of `Service`. A pipeline calls it with a copy of one folder. Minicomb saves the result, tries again after an error that may go away, and checks its settings before a run. See [services](/docs/services.md).

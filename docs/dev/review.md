@@ -46,6 +46,8 @@ A finding names the file and line, says what goes wrong and when, and suggests a
 - **Blocking**: a wrong result, a leak, a broken boundary, or complexity that the next person will have to undo. Never a matter of taste.
 - **Minor**: worth fixing, but the change is better merged than not.
 
+In docs and release notes, a finding is blocking only if someone who follows the sentence would lose work, money or a secret, or if the notes leave out something that breaks. Anything else that is wrong or imprecise there is minor.
+
 The reviewer posts each round with GitHub's reviews. The first line names the commit and says whether anything is blocking, and CI makes the status `review` from it. The status belongs to that commit, so a new push needs another look, at what changed since. So does another base, because it changes what the pull request brings.
 
 All agents use the maintainer's account, so GitHub cannot tell the reviewer from the author. Never write the review of your own change: nothing would stop it. A pull request can also change the job itself, or add another one with its name. So look closely at a change to CI.
@@ -54,7 +56,7 @@ All agents use the maintainer's account, so GitHub cannot tell the reviewer from
 
 | Status | It fails when |
 | --- | --- |
-| `checks` | Formatting, linting, types, unit tests or the package build fail, or the title has the wrong form. |
+| `checks` | Formatting, linting, types, unit tests or the package build fail, the title has the wrong form, a change of `src` has no [release note](writing.md#release-notes), or a release has more than it should. |
 | `core` | A core test fails. |
 | `layers (0)`, `(1)`, `(2)` | A core test or a rule of an item's history fails on a real machine. Each has a third of the tests. |
 | `new-tests` | The description leaves out what [testing](testing.md#when-to-write-a-test) asks for. |
@@ -79,6 +81,16 @@ Auto-merge stays on when you push. So turn it off with `gh pr merge N --disable-
 The file has the commit message. Leave links and comments that only concern the author's tools out of it.
 
 Pull requests go in as they get ready, not one after the other. Wait for another one only if yours needs it. Bring `main` into your branch only to solve a conflict. The reviewer then looks at how you solved it. Two changes that pass alone can break `main` together, so look at CI on `main` after the merge. If `main` is broken, repair or revert that first.
+
+## A release
+
+A release has nothing new in it. Run `scripts/release.sh 0.3.0` on a branch from the latest `main`, commit what it staged, and open the pull request.
+
+CI makes the same release from `main` and compares. The reviewer does so too, because a pull request can change what CI does, and looks at whether the number fits. That is the whole review. A mistake in the notes is corrected in a pull request of its own, in `docs/releases/next/`, and never in the release.
+
+Merge it by hand, never with auto-merge. Run `git fetch origin main` just before, and see that the release still begins at the latest `main`. If not, make it again, or a change that came in between has no note in it.
+
+Merging it publishes the version. If a test fails then, nothing is published. Repair it, keep the version, and the next merge tries again.
 
 ## A change in many parts
 
