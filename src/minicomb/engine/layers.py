@@ -120,7 +120,8 @@ class Layers:
         self._machine: _Machine | None = None
         self._starting, self._giving = asyncio.Lock(), asyncio.Lock()
         self._saving: asyncio.Task[None] | None = None
-        self._is_saved = True
+        self._asked = self._covered = 0
+        """How many saves were asked for so far, and how many of these the last finished one covers."""
         self._next_save = 0.0
         """When another save may begin."""
         self._asked_at = time.monotonic()
@@ -164,7 +165,7 @@ class Layers:
             settling, lost = asyncio.create_task(self._settle()), asyncio.create_task(self.home.lost.wait())
             try:
                 await asyncio.wait({settling, lost}, timeout=LAST_SAVE_LIMIT_S, return_when=asyncio.FIRST_COMPLETED)
-                is_late = self._saving and not self._commits.issubset(self._safe) and not self.home.is_over
+                is_late = self._saving and self._covered < self._asked and not self.home.is_over
             finally:
                 settling.cancel()
                 lost.cancel()
@@ -253,8 +254,7 @@ class Layers:
     async def _settle(self) -> None:
         """Wait for the last save."""
         self._ending.set()
-        if self._machine and not self._is_saved:
-            self.save_soon()
+        self._start_saving()
         if self._saving:
             await asyncio.wait({self._saving})
 
@@ -315,8 +315,11 @@ class Layers:
     def save_soon(self) -> None:
         """Save the machine in the background, once it is quiet. If a save is under way, another one follows it (F2)."""
         self._asked_at = time.monotonic()
-        self._is_saved = not self._provider.saves
-        if not self._is_saved and not self._saving:
+        self._asked += self._provider.saves
+        self._start_saving()
+
+    def _start_saving(self) -> None:
+        if self._covered < self._asked and not self._saving and not self.home.is_over:
             self._saving = self._context.run(asyncio.create_task, self._save())
 
     @asynccontextmanager
@@ -324,7 +327,7 @@ class Layers:
         """Save also what is in no commit yet, while something goes on that takes long."""
 
         async def ask() -> None:
-            while True:
+            while not self.home.is_over:
                 if (wait_s := self._asked_at + WORKING_SAVE_S - time.monotonic()) > 0:
                     await asyncio.sleep(wait_s)
                 else:
@@ -338,7 +341,7 @@ class Layers:
 
     async def _save(self) -> None:
         try:
-            while not self._is_saved:
+            while self._covered < self._asked:
                 machine = await self.running()
                 latest = time.monotonic() + MOST_UNSAVED_S
                 while not self._ending.is_set():
@@ -348,19 +351,20 @@ class Layers:
                         break
                     with suppress(TimeoutError):
                         await asyncio.wait_for(self._ending.wait(), wait_s)
-                self._is_saved = True
+                asked = self._asked
                 safe = (await self.ask("name_safe", commits=[*self._commits]))["commits"]
                 try:
                     saved, seconds = await self.home.repeat(machine.save)
                 except SandboxEnded:
                     raise
-                except MinicombError as error:  # The save before is still there, and the next commit tries again.
-                    self._is_saved = False
+                except MinicombError as error:  # The save before is still there, and whoever asks next tries again.
                     self.home.on_unsaved(str(error))
-                    return
+                    if self._asked == asked:
+                        return
+                    continue
                 self._next_save = time.monotonic() + SAVE_PAUSE * seconds
                 self._on_saved(saved, self._settings, seconds)
-                older, self._saved, self._safe = self._saved, (saved, self._settings), safe
+                older, self._saved, self._safe, self._covered = self._saved, (saved, self._settings), safe, asked
                 if older:
                     with suppress(MinicombError, TimeoutError):  # It ends by itself after KEPT_S.
                         async with asyncio.timeout(STOP_LIMIT_S):

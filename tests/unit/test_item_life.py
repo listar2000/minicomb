@@ -275,40 +275,96 @@ async def test_a_run_that_is_stopped_while_a_lost_item_cleans_up_starts_no_new_m
 
 
 class LongReply:
-    """A harness whose program takes long in its first reply."""
+    """A harness whose program goes on writing in its first reply, and tells in the next one what it finds."""
 
     install = "true"
     session = None
     run = """
         cat > /dev/null
-        if [[ -e $MEMORY/began ]]; then cat page.md; else touch $MEMORY/began; echo Half. > page.md; sleep 60; fi
+        if [[ -e $MEMORY/began ]]; then cat page.md; exit; fi
+        touch $MEMORY/began
+        for number in {1..600}; do echo $number > page.md; sleep 0.1; done
     """
 
     async def read(self, output):
         yield ReplyEvent("done", "".join([line async for line in output]))
 
 
-async def test_a_long_reply_is_saved_while_it_goes_on(world, monkeypatch):
-    monkeypatch.setattr(layers, "WORKING_SAVE_S", 0.5)
+@step
+async def one_long_reply(ws):
+    return await Agent("writer").session(ws).say("Write page.md.")
 
-    @step
-    async def pipeline(ws):
-        return await Agent("writer").session(ws).say("Write page.md.")
 
-    def is_saved():
+async def saved_page(world, after=0):
+    """Wait for a save with a later version of the page, and return its number."""
+    while True:
+        await asyncio.sleep(0.02)
         with suppress(MinicombError):  # There is no record yet.
             kept = open_record(world.out).item("item").kept.save
             views = world.folder / "machines" / "saves" / (kept.id if kept else "none") / "views"
-            return any(views.glob("*/workspace/up/page.md"))
+            for page in views.glob("*/workspace/up/page.md"):
+                if (number := int(page.read_text() or 0)) > after:
+                    return number
+
+
+async def test_a_long_reply_is_saved_again_and_again_while_it_goes_on(world, monkeypatch):
+    monkeypatch.setattr(layers, "WORKING_SAVE_S", 0.5)
+    world.agent("writer", harness=f"{__name__}:LongReply")
 
     async def lose_later():
-        while not is_saved():
-            await asyncio.sleep(0.02)
+        second = await saved_page(world, after=await saved_page(world))
         world.lose_machines()
+        return second
 
-    world.agent("writer", harness=f"{__name__}:LongReply")
     losing = asyncio.create_task(lose_later())
-    item = await world.run_one(pipeline)
-    await losing
+    item = await world.run_one(one_long_reply)
 
-    assert item.value == "Half.", item.reason
+    assert int(item.value) >= await losing, item.reason
+
+
+async def test_a_stop_says_when_the_end_of_a_long_reply_is_in_no_save(world, monkeypatch):
+    """F2. All commits are in the save before, but not what the agent did since."""
+    monkeypatch.setattr(layers, "WORKING_SAVE_S", 0.5)
+    monkeypatch.setattr(layers, "LAST_SAVE_LIMIT_S", 0.5)
+    world.agent("writer", harness=f"{__name__}:LongReply")
+    is_saved = asyncio.Event()
+
+    async def hold_later():
+        await saved_page(world)
+        world.may_save.clear()
+        is_saved.set()
+
+    holding = asyncio.create_task(hold_later())
+    run = await world.start(one_long_reply, {"item": {}}, until=is_saved)
+    run.cancel()
+    await asyncio.wait([run, holding])
+
+    told = [event.data["error"] for event in open_record(world.out).events() if event.kind == "save_failed"]
+    assert told == ["the last save took longer than 0.5 s"]
+
+
+async def test_a_save_that_was_asked_for_while_one_failed_is_made(world, monkeypatch):
+    began, asked, save = asyncio.Event(), asyncio.Event(), OneFolder.save
+
+    async def fail_first(*given):
+        if not began.is_set():
+            began.set()
+            await asked.wait()
+            raise MinicombError("no room for another save")
+        return await save(*given)
+
+    @step
+    async def pipeline(ws):
+        await Agent("writer").work(ws, "Write one.md.")
+        await began.wait()
+        await Agent("writer").work(ws, "Write two.md.")
+        asked.set()
+        async with asyncio.timeout(10):
+            while not open_record(world.out).item("item").kept.save:
+                await asyncio.sleep(0.02)
+
+    monkeypatch.setattr(OneFolder, "save", fail_first)
+    world.agent("writer", writer)
+    item = await world.run_one(pipeline)
+
+    assert item.status == "done", item.reason

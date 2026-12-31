@@ -198,7 +198,7 @@ def _print_changes(earlier: Sequence[Event], only: str | None = None) -> Iterato
             tell(item, event.at, is_news=event.kind != "trials_ended" or event.data["trials"] > 0)
             if event.kind == "machine_lost":
                 why = cut(clean(event.data["error"]), ENDLESS).plain
-                write(item, event.at, f"it lost its machine, so it starts again on another one: {why}")
+                write(item, event.at, f"it lost its machine, so it goes on from what was saved, on another one: {why}")
             if event.kind == "save_failed":
                 write(item, event.at, f"its machine is not saved: {cut(clean(event.data['error']), ENDLESS).plain}")
             if event.kind == "calls_gone":

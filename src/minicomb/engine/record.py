@@ -159,6 +159,8 @@ class ItemWriter:
         self._results = record.path / "results" / id
         self._unused: list[SavedCall] = []
         """The calls that were saved before the item started, and that it has not come to."""
+        self.moved: set[str] = set()
+        """The places of the calls that got the saved one of another place, and those places."""
         self._numbers = itertools.count(1)
 
     @property
@@ -183,7 +185,7 @@ class ItemWriter:
         for folder in self._folder.glob(f"{CALLS}/*"):
             if folder.name not in calls:
                 shutil.rmtree(folder, ignore_errors=True)
-        self._unused = [*calls.values()]
+        self._unused, self.moved = [*calls.values()], set()
         self._numbers = itertools.count(1 + max(map(_number, calls), default=0))
 
     def claim(self, key: str, place: str, holds: Callable[[SavedCall], bool]) -> SavedCall | None:
@@ -195,6 +197,8 @@ class ItemWriter:
         # Equal calls may come in any order, and each should get its own result again.
         chosen = min(fitting, key=lambda call: (call.place != place, call.outcome == "cut off"))
         self._unused.remove(chosen)
+        if chosen.place != place:
+            self.moved |= {place, chosen.place}
         return chosen
 
     def new_call(self, name: str) -> str:

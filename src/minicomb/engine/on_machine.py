@@ -134,7 +134,8 @@ def prepare() -> dict[str, Any]:
         _discard(path)
     for folder in (DATA, COMMITS, WORK, VIEWS, RUN, TRASH, SHOWN):
         os.makedirs(folder, exist_ok=True)
-    _sweep(*_paths(SHOWN))
+    names = {os.path.basename(path) for path in views}  # They get theirs anew below.
+    _sweep(*(path for path in _paths(SHOWN) if os.path.basename(path) not in names))
     try:
         _prepare_networks()
         _try_box()
