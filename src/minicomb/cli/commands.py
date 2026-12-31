@@ -29,8 +29,10 @@ from minicomb.cli.output import (
     Phase,
     describe_item,
     describe_part,
+    describe_pause,
     describe_plan,
     describe_run,
+    describe_runs,
     numbered,
     print_all,
     print_bug,
@@ -46,6 +48,7 @@ from minicomb.engine.export import export
 from minicomb.engine.inputs import input_file, read_entries
 from minicomb.engine.names import RECORDS, find
 from minicomb.engine.parts import Parts
+from minicomb.engine.pause import pause
 from minicomb.engine.plugins import Plugins
 from minicomb.engine.preflight import machines_to_try
 from minicomb.engine.record import Command, Record
@@ -64,6 +67,7 @@ from minicomb.engine.secrets import SECRET
 from minicomb.engine.stages import Stages
 from minicomb.engine.step import needs_of
 from minicomb.errors import MinicombError, SettingsError, told_by
+from minicomb.providers import KINDS
 from minicomb.settings import load_settings
 
 
@@ -235,7 +239,7 @@ def _resume(
 
     NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
 
-    It goes on with each item that was stopped or failed, and makes no finished call again. The pipeline and the
+    It goes on with each item that is waiting, paused or failed, and makes no finished call again. The pipeline and the
     settings are read again from where the run was started, so you can repair them before.
 
     \b
@@ -278,6 +282,48 @@ def _resume(
     _tell_of_trying(different)
     run = functools.partial(resume, record.path, hows, item, rejected=rejected, redo=redo, seen=state)
     return _work(run, lambda: record, item, events)
+
+
+@_cli.command("pause", epilog=_MORE)
+@_NAME
+@_RECORDS
+def _pause(name: str | None, records: Path) -> int:
+    """Pause a run or an item.
+
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
+
+    Each item that has not ended is saved, and its sandboxes stop. An agent may be paused in the middle of a reply. The
+    items go on when you resume them, as after a crash, and their time limit stands still until then.
+
+    \b
+    For example:
+      minicomb pause
+      minicomb pause happy-winter
+
+    The exit code is 0, 1 if something of this did not work, which a note says, and 2 if there is nothing to pause.
+    """
+    record, item = _find(records, name)
+    _load_keys_of(record, [item] if item else record.ids())
+    asked = False
+
+    def on_wait(count: int) -> None:
+        nonlocal asked
+        if not asked:
+            _say(f"Waiting for {count} item{'' if count == 1 else 's'} to stop. A last save can take two minutes.")
+        asked = True
+
+    lines, notes = describe_pause(record, _until_stopped(pause(record.path, item, on_wait)))
+    print_all(*lines)
+    for note in notes:
+        print_note(note)
+    return 1 if notes else 0
+
+
+def _load_keys_of(record: Record, ids: Iterable[str]) -> None:
+    """The keys of the sandbox providers of these items are where the run found them, or here."""
+    folders = [_settings_of(command).parent for id in ids if (command := record.command(id))]
+    for folder in dict.fromkeys([*folders, Path()]):
+        load_keys(folder)
 
 
 def _alike(commands: Mapping[str, Command], ids: Iterable[str]) -> Iterable[tuple[Command, list[str]]]:
@@ -502,26 +548,74 @@ def _find(records: Path, name: str | None, *, graph: bool = False) -> tuple[Reco
     return Record(run), item
 
 
-@_cli.command("watch", epilog=_MORE)
+@_cli.command("show", epilog=_MORE)
 @_NAME
+@click.argument("attempt", required=False)
+@click.option("--follow", is_flag=True, help="Keep up with a run or an item until it ends.")
+@click.option("--all", "every", is_flag=True, help="List all runs.")
 @_GRAPH
 @_RECORDS
-def _watch(name: str | None, graph: bool, records: Path) -> int:
-    """Follow a run or an item as it goes.
+@click.option("--json", "as_json", is_flag=True, help="Print all of it as JSON, for a program.")
+def _show(
+    name: str | None, attempt: str | None, follow: bool, every: bool, graph: bool, records: Path, as_json: bool
+) -> int:
+    """See how a run, an item or an attempt went.
 
-    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last. It
-    works from another terminal, until the run ends. With an item, you see what its agents do. Ctrl-C stops the
-    watching, not the run.
+    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
+
+    With an item, you see each of its attempts, what stopped it, what it returned and where its files are. With an
+    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found, or how the
+    trials of a solver ended and where their files are.
+
+    With --follow, it works from another terminal until the run or the item ends. Of an item, you see what its agents
+    do. Ctrl-C stops only the page.
 
     \b
     For example:
-      minicomb watch
-      minicomb watch brave-silver-otter --graph
-      minicomb watch happy-winter
+      minicomb show
+      minicomb show --all
+      minicomb show brave-silver-otter --follow
+      minicomb show brave-silver-otter --graph
+      minicomb show happy-winter
+      minicomb show happy-winter 2
+      minicomb show --json
 
-    The exit code is that of the run. With an item, it is 0 if that is done and 1 if not.
+    The exit code is 0, or 2 if there is no such run, item or attempt. With --follow, it is 1 if an item is not done.
     """
+    if every:
+        if name or follow or graph or as_json:
+            raise SettingsError("--all lists the runs, and goes only with --records")
+        print_all(*describe_runs(records))
+        return 0
+    if follow and (attempt or as_json):
+        raise SettingsError(f"--follow draws the page of a run or an item, and goes without {attempt or '--json'}")
     record, item = _find(records, name, graph=graph)
+    if attempt and not item:
+        raise SettingsError(f"{record.path.name} is a run, and only an item has attempts")
+    if follow:
+        return _follow_to_the_end(record, item, graph)
+    phase, events, state = _read(record, item)
+    history = Parts(item, events) if item else None
+    if as_json:
+        now = time.time()
+        if history and attempt:
+            data = attempt_data(record, history, numbered(history, attempt))
+        elif history:
+            data = history_data(record, state.items[history.id], history, now)
+        else:
+            data = run_data(record, phase, state, Stages(events), now)
+        print_json(data)
+    elif history and attempt:
+        print_all(*describe_part(record, state, history, attempt))
+    elif history:
+        print_all(*describe_item(record, state, history))
+    else:
+        print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
+    return 0
+
+
+def _follow_to_the_end(record: Record, item: str | None, graph: bool) -> int:
+    """Show how a run or an item goes on in another command, and then how it went. Return its exit code."""
     reader = record.follow(item)
     events = reader.look()
     state = fold(events)
@@ -545,54 +639,6 @@ def _watch(name: str | None, graph: bool, records: Path) -> int:
             _say("The run goes on.")
             raise
     return _finish(record, item, graph=graph)
-
-
-@_cli.command("show", epilog=_MORE)
-@_NAME
-@click.argument("attempt", required=False)
-@_GRAPH
-@_RECORDS
-@click.option("--json", "as_json", is_flag=True, help="Print all of it as JSON, for a program.")
-def _show(name: str | None, attempt: str | None, graph: bool, records: Path, as_json: bool) -> int:
-    """See how a run, an item or an attempt went.
-
-    NAME is that of the run or the item, or the beginning of it. Without one, it is the run that was started last.
-
-    With an item, you see each of its attempts, what stopped it, what it returned and where its files are. With an
-    ATTEMPT, which is a number on the page of the item, you see what the agent did and what the checks found, or how the
-    trials of a solver ended and where their files are.
-
-    \b
-    For example:
-      minicomb show
-      minicomb show brave-silver-otter --graph
-      minicomb show happy-winter
-      minicomb show happy-winter 2
-      minicomb show --json
-
-    The exit code is 0, or 2 if there is no such run, item or attempt.
-    """
-    record, item = _find(records, name, graph=graph)
-    if attempt and not item:
-        raise SettingsError(f"{record.path.name} is a run, and only an item has attempts")
-    phase, events, state = _read(record, item)
-    history = Parts(item, events) if item else None
-    if as_json:
-        now = time.time()
-        if history and attempt:
-            data = attempt_data(record, history, numbered(history, attempt))
-        elif history:
-            data = history_data(record, state.items[history.id], history, now)
-        else:
-            data = run_data(record, phase, state, Stages(events), now)
-        print_json(data)
-    elif history and attempt:
-        print_all(*describe_part(record, state, history, attempt))
-    elif history:
-        print_all(*describe_item(record, state, history))
-    else:
-        print_all(*describe_run(record, phase, state, Stages(events) if graph else None))
-    return 0
 
 
 @_cli.command("export", options_metavar="--to FOLDER [OPTIONS]", epilog=_MORE)
@@ -621,9 +667,7 @@ def _export(name: str | None, to: Path, version: str | None, records: Path) -> i
     """
     record, item = _find(records, name)
     if item and version is not None:
-        if begun := record.command(item):  # The key of the sandbox provider is where the run found it.
-            load_keys(_settings_of(begun).parent)
-        load_keys(Path())
+        _load_keys_of(record, [item])
     done = _until_stopped(export(record, to, item, version))
     if item:
         what = f"The output of {item} is" if version is None else f"The files of {item} are"
@@ -681,12 +725,12 @@ def _providers(context: click.Context) -> int:
 @click.argument("name")
 @click.option("--url", metavar="URL", help="The address of an API like OpenAI's, such as https://plans.example.com/v1.")
 @click.option("--region", metavar="REGION", help="The AWS region, for bedrock.")
-@click.option("--use", metavar="KIND", help="vercel, bedrock or proxy, if the name does not say it.")
+@click.option("--use", metavar="KIND", help=f"One of {', '.join(KINDS)}, if the name does not say it.")
 def _add_provider(name: str, **given: str | None) -> int:
     """Register a provider, or give it another key.
 
-    NAME is what you will write in front of its models, such as proxy. For vercel and bedrock, a key is enough. You are
-    asked for it, and it is not shown. A program can write it to the standard input.
+    NAME is what you will write in front of its models, such as proxy. For a service that minicomb knows, such as
+    vercel, a key is enough. You are asked for it, and it is not shown. A program can write it to the standard input.
     """
     print_all(*add_provider(name, {name: value for name, value in given.items() if value}))
     return 0
@@ -695,7 +739,7 @@ def _add_provider(name: str, **given: str | None) -> int:
 def _read(record: Record, item: str | None = None) -> tuple[Phase, list[Event], RunState]:
     """How a run or an item stands, its events, and the state after them."""
     reader = record.follow(item)
-    events = reader.look()
+    events = reader.look_twice()
     state = fold(events)
     if reader.goes_on(state):
         return "live", events, state

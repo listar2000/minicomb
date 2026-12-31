@@ -404,6 +404,29 @@ async def test_a_trial_says_what_its_solver_spent_as_far_as_harbor_knows(run, ag
         assert trial.usage == usage
 
 
+async def test_a_trial_says_what_the_judges_in_its_tests_spent(run, tmp_path):
+    known = {"input_tokens": 900, "output_tokens": 30, "cache_read_input_tokens": 800, "cost_usd": 0.5}
+    style = {"judge": {"model": "openai/gpt"}, "usage": known}
+    tone = {"judge": {"model": "jev"}, "usage": {"input_tokens": 9, "output_tokens": -3, "cost_usd": 0.0}}
+    parts = [{"name": "tone", "detail": tone}, {"name": "more", "detail": {"judge": {"model": None}}}]
+    (tmp_path / "own.json").write_text(json.dumps({"style": style}))
+    details = json.dumps({"judge": style, "again": style, "all": {"kind": "group", "components": parts}})
+    script = f"""{result({"reward": 1})}
+for trial in folder.glob("task__*"):
+    (trial / "verifier").mkdir()
+    file = trial / "verifier/reward-details.json"
+"""
+
+    [trial, _] = await run(f"{script}    file.write_text({details!r})")
+    [broken, _] = await run(f"{script}    file.write_text({details[:-1]!r})")
+    [linked, _] = await run(f"{script}    file.symlink_to({str(tmp_path / 'own.json')!r})")
+
+    gpt = "openai/gpt", Usage(900, 30, 0.5, is_estimate=True, cache_read_tokens=800, is_sum=True)
+    others = [(model, Usage(tokens, is_estimate=True, is_sum=True)) for model, tokens in (("jev", 9), ("", 0))]
+    assert trial.judged == (gpt, gpt, *others)
+    assert broken.judged == linked.judged == (), "nothing from outside the trial"
+
+
 async def test_a_person_can_follow_how_many_trials_have_ended(run, monkeypatch, tmp_path):
     monkeypatch.setattr("minicomb.plugins.trials.harbor._LOOK_AGAIN_S", 0.05)
     heard, told = tmp_path / "heard", []

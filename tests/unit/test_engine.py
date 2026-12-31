@@ -416,7 +416,8 @@ async def test_the_place_of_an_input_cannot_hold_a_key(world):
     async def pipeline(ws):
         pass
 
-    with pytest.raises(SettingsError, match="the name in `input=` of pipeline holds a key"):
+    pipeline.name = f"draw_{KEY}"
+    with pytest.raises(SettingsError, match=r"the name in `input=` of draw_\[secret\] holds a key"):
         await world.run_one(pipeline, {"bird.md": "An owl"})
     assert not world.out.exists()
 
@@ -816,5 +817,5 @@ async def test_a_run_that_is_stopped_while_a_late_item_cleans_up_does_not_end_th
     await asyncio.wait([run])
 
     assert run.cancelled()
-    assert Record(world.out).state().items["a"].status == "waiting"
+    assert Record(world.out).state().items["a"].status == "paused"
     assert cleaned == [True], "it is not cancelled a second time"

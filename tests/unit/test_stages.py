@@ -221,7 +221,7 @@ async def test_a_run_that_goes_on_in_a_later_round_does_not_count_the_earlier_on
     writer, judge, critic, editor = ("", "writer"), ("", "judge"), ("review", "critic"), ("review", "editor")
 
     await world.interrupt(pipeline, {"heron": {}}, agent="writer", reply=3)
-    assert read(world)[1][writer].items == {"heron": "waiting"}
+    assert read(world)[1][writer].items == {"heron": "paused"}
     await world.run(pipeline, {"heron": {}})
     assert [stage.items for stage in seen[-1].values()] == [{"heron": "running"}, {}, {}, {}], "it comes there again"
     is_fixed = True
@@ -287,7 +287,7 @@ def test_a_card_says_what_is_known_about_its_stage():
     for n, item in enumerate(items):
         events += [event("item_started", 0, item), event("step_started", 0, item)]
         events.append(event("reply_started", 0, item, "painter", n, model="m"))
-    events.append(event("usage", 1, "heron", reply=0, input_tokens=0, output_tokens=0, cost_usd=None))
+    events.append(event("usage", 1, "heron", "painter", 0, input_tokens=0, output_tokens=0, cost_usd=None))
     events.append(event("reply_ended", 60, "heron", "painter", 0, outcome="done", error=None))
     events.append(event("reply_started", 60, "lynx", "writer", 3, model="m"))
     for n, item in enumerate(items[1:], 1):
@@ -307,7 +307,7 @@ async def test_a_run_can_be_followed_and_shown_as_a_graph(world, capsys, monkeyp
 
     assert main(["show", "--graph", *records]) == 0
     assert "agent5" in capsys.readouterr().out
-    assert main(["watch", "the-only-run", "--graph", *records]) == 1, "the items were rejected"
+    assert main(["show", "the-only-run", "--follow", "--graph", *records]) == 1, "the items were rejected"
     assert "agent5" in capsys.readouterr().out
     assert main(["show", "item-1", "--graph", *records]) == 2
     assert "item-1 is an item" in capsys.readouterr().err

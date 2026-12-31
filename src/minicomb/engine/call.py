@@ -35,13 +35,14 @@ from minicomb.engine.line import (
     version_at,
 )
 from minicomb.engine.plugins import Plugins
+from minicomb.engine.prices import Prices
 from minicomb.engine.record import ItemWriter, KeptSession, OwnPath, RecordWriter
 from minicomb.engine.trees import CommitId, Committed
 from minicomb.errors import MinicombError, Reject, SettingsError, TransientError
 from minicomb.folders import new_folder, scratch
 from minicomb.patterns import Patterns
 from minicomb.protocols import Message
-from minicomb.settings import AgentSettings, Settings
+from minicomb.settings import AgentSettings, ModelSettings, Settings
 from minicomb.waiting import in_thread, to_the_end
 from minicomb.workspace import KeptFolder, Version, Workspace, kept_version
 
@@ -58,6 +59,7 @@ class Run:
     plugins: Plugins
     record: RecordWriter
     on_event: Callable[[Event], None] | None
+    prices: Prices = field(default_factory=Prices)
     replies: Iterator[int] = field(default_factory=lambda: count(1))
     """The numbers for `Event.reply`."""
 
@@ -72,7 +74,10 @@ class Run:
         at: float | None = None,
         **data: Any,
     ) -> None:
-        event = self.record.add(Event(kind, at or time.time(), item, step, data, call, reply))
+        self.show(self.record.add(Event(kind, at or time.time(), item, step, data, call, reply)))
+
+    def show(self, event: Event) -> None:
+        """Tell the screen of this command, and not the record."""
         if self.on_event:
             self.on_event(event)
 
@@ -162,6 +167,8 @@ class Call:
     """The call in this one that started last, for each name."""
     saved: SavedCall | None = None
     """What the record has of this call so far."""
+    returned: tuple[Any, ...] = ()
+    """The value, as soon as only cleaning up is left to do."""
     replies: list[SavedReply] = field(default_factory=list)
     """Those of a loop, also from earlier runs."""
     has_calls: bool = False
@@ -280,7 +287,7 @@ class Call:
                     self.emit_commit(await land_commits(ws, self.saved.base, self.saved.end, only=only))
                 return result
 
-        before = self._given_now()
+        before, stopped = self._given_now(), None
         try:
             async with self.running():
                 value = await body(mine, start)
@@ -291,6 +298,10 @@ class Call:
                 if (saved := await self._save_rejection(rejection, left)) is not rejection:
                     raise saved from rejection
             raise
+        except asyncio.CancelledError as error:
+            if not self.returned or error.__cause__:  # The cause is why it could not clean up.
+                raise
+            [value], stopped = self.returned, error
         finally:
             if mine:
                 await end(mine)
@@ -299,6 +310,8 @@ class Call:
             changed = commits(mine) if mine else None
             if await self._save("done", value, changed=changed, until_again=how_long == "until_again"):
                 value = self._as_saved(value)
+        if stopped:
+            raise stopped
         if mine:
             self.emit_commit(await land(mine, ws, only=only))
         return value
@@ -645,7 +658,7 @@ def _version(plugins: Plugins, table: str) -> str | None:
             service = plugins.get("service", name)
             options = service.options
             return _hash([service._source, asdict(options) if is_dataclass(options) else options])
-        used = plugins.settings.agent(name) if kind == "agent" else plugins.settings.llm(name)
+        used: ModelSettings = getattr(plugins.settings, kind)(name)
     except (SettingsError, KeyError):  # The pipeline has no such service any more.
         return None
     limit = used.reply_timeout_s if isinstance(used, AgentSettings) and used.service else None

@@ -10,18 +10,18 @@ from tests.support.world import write_files
 
 
 async def test_a_step_can_fill_a_prompt_without_changing_its_values(world, tmp_path):
-    (tmp_path / "ask.md").write_text('{"name": "$name", "price": "$$$price"}')
+    (tmp_path / "item.md").write_text('{"name": "$name", "price": "$$$price"}')
 
     @step
-    async def read(ws, ask):
+    async def read(ws, prompt):
         item = {"name": "apple", "price": 5, "stock": 10}
-        return ask("ask", item, name="$price")
+        return prompt("item", item, name="$price")
 
     async def use(ws):
-        ask = prompts(tmp_path)
-        assert await read(ws, ask) == '{"name": "$price", "price": "$5"}'
+        prompt = prompts(tmp_path)
+        assert await read(ws, prompt) == '{"name": "$price", "price": "$5"}'
         with pytest.raises(ValueError, match="missing values for price"):
-            ask("ask", {"name": "apple"})
+            prompt("item", {"name": "apple"})
 
     await world.in_step(use)
 
@@ -31,10 +31,10 @@ async def test_a_step_can_fill_a_prompt_without_changing_its_values(world, tmp_p
     [("$count", {}, "count"), ("None", {"size": 2}, "size"), ("Pay $5", {}, r"\$")],
 )
 def test_a_bad_placeholder_or_value_names_the_prompt(tmp_path, text, values, problem):
-    (tmp_path / "ask.md").write_text(text)
-    ask = prompts(tmp_path)
-    with pytest.raises(ValueError, match=rf"ask.md.*{problem}"):
-        ask("ask", **values)
+    (tmp_path / "item.md").write_text(text)
+    prompt = prompts(tmp_path)
+    with pytest.raises(ValueError, match=rf"item.md.*{problem}"):
+        prompt("item", **values)
 
 
 async def test_pack_fills_only_the_template_and_keeps_the_values_intact(world, tmp_path):

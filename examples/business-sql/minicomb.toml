@@ -1,10 +1,6 @@
 [run]
 at_once = 3
 
-[sandbox.default]
-use = "sail"
-image = "python:3.12"
-
 [llm.default]  # the author
 model = "vercel:openai/gpt-6.2-sol"
 options = { reasoning = { effort = "medium" } }
@@ -12,12 +8,6 @@ options = { reasoning = { effort = "medium" } }
 [llm.judge]
 model = "vercel:google/gemini-4-neon"
 options = { reasoning = { effort = "medium" } }
-
-[agent.investigator]
-model = "vercel:google/gemini-4-neon"
-
-[agent.reviser]
-model = "vercel:openai/gpt-6.2-sol"
 
 [agent.solver]
 service = "harbor"

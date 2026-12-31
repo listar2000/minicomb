@@ -76,6 +76,7 @@ One graded try at a Harbor task. It is valid when it has a reward, and `error` s
 - `trial.folder: Path`: Its folder in `Trials.logs`: `result.json`, `agent/` with what the solver did, `verifier/` with what the tests printed, and `artifacts/`. If the task has steps, each has its own three folders in `steps/<name>/`.
 - `trial.error: str | None`
 - `trial.usage: Usage | None`: What the solver spent. None, or a `cost_usd` of None, means that it is unknown, never that it is zero.
+- `trial.judged: tuple[tuple[str, Usage], ...]`: What the judges of Harbor's rewardkit spent in the tests, each with the ID of its model.
 
 ### trial.valid
 

@@ -4,7 +4,7 @@ stand now."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from math import inf
 from typing import Any, Literal
@@ -14,9 +14,9 @@ from minicomb.engine.events import Event, Spent, spent_in
 
 @dataclass
 class Did:
-    """Something that an agent wrote, a tool that it used, or an error that was retried."""
+    """Something that an agent wrote, a tool that it used, what a decider answered, or an error that was retried."""
 
-    kind: Literal["text", "tool", "retry"]
+    kind: Literal["text", "tool", "decision", "retry"]
     text: str
     at: float
     """When it began."""
@@ -24,7 +24,7 @@ class Did:
 
 @dataclass
 class Reply(Spent):
-    """One reply of an agent or an LLM, or one call of a service."""
+    """One reply of an agent or an LLM, one call of a service, or all that a decider answered in a part."""
 
     agent: str
     """For a service, the agent that it runs, or its own name."""
@@ -46,8 +46,8 @@ class Reply(Spent):
 
 @dataclass
 class Part(Spent):
-    """An attempt of a loop with its checks. Outside a loop, it is a reply, a `verify`, or a service. A step in which
-    nothing of this happened is one too, but has no number."""
+    """An attempt of a loop with its checks. Outside a loop, it is a reply, a `verify`, a service, or all that a
+    decider answered in a step. A step in which nothing of this happened is one too, but has no number."""
 
     number: int
     """Counted through the whole item, from 1."""
@@ -59,7 +59,7 @@ class Part(Spent):
     call: str | None = None
     """What `Event.call` says."""
     agent: str = ""
-    """The agent, LLM or solver at work, or nothing for checks alone."""
+    """The agent, LLM, decider or solver at work, or nothing for checks alone."""
     attempt: int = 0
     attempts: int = 0
     """Both are 0 outside a loop."""
@@ -116,7 +116,7 @@ class ItemVersion:
     """What the event says of the files `changed`, `added` and `deleted`: how many there are, and the first names."""
 
 
-type _Key = tuple[str, str | int | None]
+type _Key = tuple[str, str | int | tuple[str, str] | None]
 """A step, and a call or a reply in it."""
 
 
@@ -133,6 +133,8 @@ class Parts:
         self.put_back: dict[str, Mapping[str, Any]] = {}
         """For each step that changed files of the step around it which it does not write, their names. These changes
         ended with it."""
+        self.spent_by: dict[str, Spent] = {}
+        """What each agent, LLM, decider and service spent. What a solver spent is not part of its service."""
         self._versions: dict[str, ItemVersion] = {}
         self._parts: list[Part] = []
         self._run = 0
@@ -173,8 +175,12 @@ class Parts:
         if event.item != self.id:
             return
         step, data = event.step or "", event.data
-        here = step, event.call or event.reply
-        part, reply = self._open.get(here), self._replies.get((step, event.reply))
+        # A decider has no replies, because one that is asked hundreds of times would fill the page with them.
+        own = event.reply
+        if own is None and event.kind in ("decided", "usage"):
+            own = "decider", data.get("agent", "")  # No reply or call has such a name.
+        here = step, event.call or own
+        part, reply = self._open.get(here), self._replies.get((step, own))
         if event.kind == "checks_started":
             self._checking.add(here)
         elif event.kind == "checks_ended":
@@ -212,6 +218,20 @@ class Parts:
                     data["agent"], event.at, data["model"], data.get("message", "")
                 )
                 part.replies.append(self._replies[step, event.reply])
+            case "decided":
+                start = event.at - data["seconds"]
+                part = part or self._begin(event, data["agent"], own=own)
+                if not any(each is reply for each in part.replies):
+                    reply = self._replies[step, own] = Reply(data["agent"], start, data["model"])
+                    part.replies.append(reply)
+                assert reply
+                reply.did.append(Did("decision", data["text"], event.at))
+                for each in (part, reply) if part.is_reply else (reply,):
+                    each.started_at, each.ended_at = min(each.started_at, start), event.at
+                if error := data.get("error"):
+                    reply.error = error
+                    if part.is_reply:
+                        part.outcome, part.error = "failed", error
             case "text" | "tool" | "retry_started" if reply:
                 _add(reply, event)
             case "committed" if reply:
@@ -223,7 +243,7 @@ class Parts:
             case "service_told" if reply:
                 reply.told = data["text"]
             case "usage":
-                for spent in filter(None, (part, reply)):
+                for spent in filter(None, (part, reply, self.spent_by.setdefault(data["agent"], Spent()))):
                     spent.add(spent_in(data))
             case "reply_ended" | "service_ended" if reply:
                 del self._replies[step, event.reply]
@@ -292,13 +312,20 @@ class Parts:
         self._checking.clear()
         self._ended = True
 
-    def _begin(self, event: Event, agent: str = "", attempt: int = 0, attempts: int = 0) -> Part:
+    def _begin(
+        self,
+        event: Event,
+        agent: str = "",
+        attempt: int = 0,
+        attempts: int = 0,
+        own: tuple[str, str] | int | None = None,
+    ) -> Part:
         step = event.step or ""
         self._steps.pop(step, None)
         number = 1 + sum(part.number > 0 for part in self._parts)
         part = Part(number, self._run, step, event.at, call=event.call, agent=agent, attempt=attempt, attempts=attempts)
         self._parts.append(part)
-        self._open[step, event.call or event.reply] = part
+        self._open[step, event.call or (event.reply if own is None else own)] = part
         if event.call:
             self._last[step, event.call] = part
         return part
@@ -330,11 +357,3 @@ def _add(reply: Reply, event: Event) -> None:
             reply.did.append(Did(event.kind, event.data["text"], event.at))
         case "retry_started":
             reply.did.append(Did("retry", event.data["error"], event.at))
-
-
-def spent_by_agent(parts: Sequence[Part]) -> dict[str, Spent]:
-    """What each agent, LLM and solver of an item spent, over all its runs. The task's own solution uses no model."""
-    spent: dict[str, Spent] = {}
-    for reply in (reply for part in parts for reply in part.replies):
-        spent.setdefault(reply.agent, Spent()).add(reply)
-    return {agent: each for agent, each in spent.items() if each != Spent()}

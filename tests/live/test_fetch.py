@@ -12,6 +12,7 @@ import pytest
 
 from minicomb.cli import main
 from minicomb.protocols import SandboxProvider
+from tests.live.needs import leave_nothing
 from tests.support.world import last_run, name_of, write_files
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(900)]
@@ -63,6 +64,7 @@ model = "nobody:obeys"
 """
 
 
+@pytest.mark.long
 def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
     use: str, provider: SandboxProvider, tmp_path, monkeypatch, capsys
 ):
@@ -83,7 +85,7 @@ def test_the_files_of_each_version_can_be_had_when_the_sandboxes_are_gone(
         assert (ended, "1 of 2 done" in told, "Rejected  1" in told) == (1, True, True), told
         look_at_all_versions(photo, provider, capsys)
     finally:
-        asyncio.run(leave_nothing(provider))
+        asyncio.run(leave_nothing(provider, tmp_path / "records"))
 
 
 def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> None:
@@ -115,13 +117,3 @@ def look_at_all_versions(photo: bytes, provider: SandboxProvider, capsys) -> Non
         with capsys.disabled():
             print(page)
     assert last_run().state().machines == {}, "what `export` starts is stopped, and not in the record"
-
-
-async def leave_nothing(provider: SandboxProvider) -> None:
-    record = last_run()
-    for machines in record.state().machines.values():
-        for id in machines:
-            await provider.stop(id)
-    for id in record.ids():
-        if save := record.item(id).kept.save:
-            await provider.forget(save.id)

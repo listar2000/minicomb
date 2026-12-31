@@ -1,12 +1,13 @@
 """What a run says about its cost when the service says nothing, as a proxy in front of a subscription plan does."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from minicomb import LLM, Agent, step
 from minicomb.cli import main
-from minicomb.engine.prices import price_of
+from minicomb.engine.prices import Prices, price_of
 from minicomb.engine.record import Record
 from minicomb.protocols import Completion, ReplyEvent, Usage
 from tests.support.fakes import FakeEndpoint, FakeHarness
@@ -107,6 +108,23 @@ async def test_a_cost_that_the_service_did_not_say_is_an_estimate(world, monkeyp
     assert world.state.without_price == []
 
 
+def test_an_estimate_follows_what_the_provider_asked_so_far():
+    prices, unsaid = Prices(), Usage(1_000_000, 100_000, is_sum=True)
+    small, large = Usage(10_000, 1_000), Usage(30_000, 3_000)
+    public, one = price_of(unsaid, KNOWN), price_of(small, KNOWN)
+    assert public and one
+    assert prices.settled(unsaid, KNOWN, "vercel") == replace(unsaid, cost_usd=public, is_estimate=True)
+    prices.settled(replace(small, cost_usd=2 * one), KNOWN, "vercel")
+    prices.settled(replace(large, cost_usd=10 * one), KNOWN, "vercel")
+    for other in ({"cache_read_tokens": 9_000}, {"is_estimate": True}):
+        said = replace(small, cost_usd=99.0, **other)
+        assert prices.settled(said, KNOWN, "vercel") is said
+    assert prices.settled(unsaid, KNOWN, "vercel").cost_usd == pytest.approx(3 * public)
+    assert prices.settled(unsaid, KNOWN, "proxy").cost_usd == public, "another provider asks something else"
+    other = "claude-opus-5-6"
+    assert prices.settled(unsaid, other, "vercel").cost_usd == price_of(unsaid, other)
+
+
 async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world, monkeypatch, capsys):
     spent = Usage(100, 20, cache_read_tokens=60, cache_write_tokens=30)
 
@@ -134,3 +152,7 @@ async def test_a_model_without_a_price_is_named_and_its_tokens_are_counted(world
     assert main(["show", "--json", "--records", str(world.records)]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert (shown["without_price"], shown["some_cost_estimated"]) == (["painter/bird"], True)
+    for name in world.out.name, "item":
+        assert main(["show", name, "--records", str(world.records)]) == 0
+        told = " ".join(capsys.readouterr().out.split())
+        assert "The + means that more may have been spent: no price is known for painter/bird." in told

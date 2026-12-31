@@ -47,6 +47,7 @@ from minicomb.protocols import CompletionRequest
 from minicomb.providers import ProviderSettings
 from minicomb.settings import (
     AgentSettings,
+    DeciderSettings,
     LLMSettings,
     RunSettings,
     SandboxSettings,
@@ -128,6 +129,8 @@ class World:
         self.may_save.set()
         self._agents: dict[str, AgentSettings] = {}
         self._llms: dict[str, LLMSettings] = {}
+        self._deciders: dict[str, DeciderSettings] = {}
+        self._services: dict[str, ProviderSettings] = {}
         self._scripts: dict[str, Script] = {}
         self._trials: Script = []
         self._replies: list[AgentReply] = []
@@ -157,6 +160,11 @@ class World:
         self._scripts[name] = script
         self._llms[name] = LLMSettings(name=name, **{"model": f"{name}/1", "provider": "fake", **settings})
 
+    def decider(self, name: str, url: str) -> None:
+        """Say where a decider asks. A test has a local service for it, because there is no fake of one."""
+        self._services[name] = ProviderSettings(name, use="proxy", url=url)
+        self._deciders[name] = DeciderSettings(name=name, model="some/model", provider=name)
+
     def trials(self, script: Script) -> None:
         """Say which reward each trial gets."""
         self._trials = script
@@ -176,7 +184,8 @@ class World:
                 **{name: replace(agent, harness=agent.harness or harness) for name, agent in self._agents.items()},
             },
             llms=self._llms,
-            providers={provider.name: provider for provider in providers},
+            deciders=self._deciders,
+            providers={provider.name: provider for provider in providers} | self._services,
             sandboxes={"default": SandboxSettings(use=f"{fake}SandboxProvider", cpus=1, lifetime_s=600)},
             pipeline=self.arguments,
         )

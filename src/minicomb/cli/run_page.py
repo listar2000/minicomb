@@ -1,9 +1,10 @@
 """The pages of a run: how it stands while it goes on, and how its items went. They are made from the run state, so
-`run`, `watch` and `show` all show the same. docs/cli.md describes what they look like."""
+`run` and `show` show the same. docs/cli.md describes what they look like."""
 
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from statistics import median
@@ -13,6 +14,7 @@ from rich.text import Text
 from minicomb.cli.text import (
     MARKS,
     READABLE,
+    about_plus,
     clean,
     cost,
     costs,
@@ -26,7 +28,7 @@ from minicomb.cli.text import (
     stopped_by,
     whole,
 )
-from minicomb.engine.events import ItemState, Place, Plan, RunState, Status, total
+from minicomb.engine.events import ItemState, Place, Plan, RunState, Spent, Status, total
 
 _RETRY = ("↻", "magenta")
 _QUIET = ("◷", "yellow")
@@ -38,8 +40,10 @@ _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _MANY = 20
 """With more items of one status than this, the page says why they stopped and how often, in place of a row for each."""
 _BAR = 60
+_INPUT = 30
+"""How much of what an item starts from is beside its name."""
 ENDED: tuple[Status, ...] = ("done", "rejected", "failed")
-IN_ORDER: tuple[Status, ...] = ("rejected", "failed", "running", "waiting", "done")
+IN_ORDER: tuple[Status, ...] = ("rejected", "failed", "running", "paused", "waiting", "done")
 """What needs a look comes first."""
 
 
@@ -51,7 +55,8 @@ def head(state: RunState, name: str, now: float, width: int) -> list[Text]:
         figures.append(Text(f"{many(lost, 'machine')} lost", "yellow"))
     if unsaved := sum(bool(item.unsaved) for item in state.items.values()):
         figures.append(Text(f"{many(unsaved, 'item')} not saved", "yellow"))
-    return [*flow([Text(name, "bold"), Text(clean(state.pipeline))], width), *flow(figures, width)]
+    named = flow([Text(name, "bold"), Text(clean(state.pipeline))], width)
+    return [*named, *flow(figures, width), *about_plus(state.spent, state.without_price, width)]
 
 
 # While it goes on
@@ -75,18 +80,22 @@ def live_page(state: RunState, name: str, now: float, width: int, height: int) -
         running.sort(key=lambda item: item.last_at or now if item.retrying or quiet_s(item, now) else math.inf)
     page, for_id = above, max(width // 4, 10)
     if running:
-        for for_place in (width, max(width // 8, 8)):  # What an item waits for matters more than a long step.
+        narrow = max(width // 8, 8)
+        # What an item waits for matters more than a long step, and more than its input.
+        for for_place, for_input in ((width, width), (narrow, narrow), (narrow, 0)):
             rows = in_columns(
-                *(_running(item, now, for_id, for_place) for item in running[: max(room, 0)]),
-                names=["  running", "step", "agent", "attempt", "time", ""],
-                right=(3, 4),
+                *(_running(item, now, for_id, for_place, for_input) for item in running[: max(room, 0)]),
+                names=["  running", "input", "step", "agent", "attempt", "time", ""],
+                right=(4, 5),
                 width=width * 10,  # Each stays on its line, which is cut below.
             )
             if max(row.cell_len for row in rows) <= width:
                 break
         page += [Text(), rows[0], *_as_many(rows[1:], len(running), room - for_stopped)]
     if stopped:
-        rows = in_columns(*([_beginning(item, for_id), stopped_by(item)] for item in stopped), width=width * 10)
+        rows = in_columns(
+            *([_beginning(item, for_id), _input(item, for_id), stopped_by(item)] for item in stopped), width=width * 10
+        )
         page += [Text(), Text("Stopped", "dim"), *_as_many(rows, len(stopped), for_stopped)]
     return [cut(line, width) for line in [*page, Text(), *below]][:height]
 
@@ -103,13 +112,18 @@ def _beginning(item: ItemState, width: int, mark: tuple[str, str] | None = None)
     return Text.assemble(mark or MARKS[item.status], " ", cut(clean(item.id), width))
 
 
-def _running(item: ItemState, now: float, for_id: int, for_place: int) -> list[Text | str]:
+def _input(item: ItemState, width: int = _INPUT) -> Text:
+    return cut(clean(item.input), min(width, _INPUT)) if item.input and width else Text()
+
+
+def _running(item: ItemState, now: float, for_id: int, for_place: int, for_input: int) -> list[Text | str]:
     mark = _RETRY if item.retrying else _QUIET if quiet_s(item, now) else (_SPINNER[int(now * 10) % 10], "cyan")
     step, agent = place_of(item)
     attempt = f"{item.attempt}/{item.attempts}" if item.attempt else ""
     note = Text(retry_or_told(item), _RETRY[1] if item.retrying else "dim")
     return [
         _beginning(item, for_id, mark),
+        _input(item, for_input),
         cut(step, for_place),
         cut(agent, for_place),
         attempt,
@@ -153,24 +167,42 @@ def final_page(state: RunState, name: str, now: float, width: int) -> list[Text]
             rows += _figures(group, now) if status == "done" else _by_reason(group, now, width)
             continue
         for item in group:
-            time = duration(item.seconds(now)) if item.started_at or item.ran_before else ""
+            took = duration(item.seconds(now)) if item.started_at or item.ran_before else ""
             why = Text(_why(item, now), no_wrap=True, overflow="ellipsis")
-            rows.append([whole(f"  {clean(item.id)}"), time, cells[item.id], why])
-    return [*head(state, name, now, width), *in_columns(*rows, right=(1, 2), width=width)]
+            rows.append([whole(f"  {clean(item.id)}"), _input(item), took, cells[item.id], why])
+    return [*head(state, name, now, width), *in_columns(*rows, right=(2, 3), width=width)]
+
+
+def all_runs_page(runs: Sequence[tuple[str, float | None, RunState | None]], now: float, width: int) -> list[Text]:
+    """A line for each run, with its name and when it was started. Without a state, another version wrote it."""
+    rows, spent = [], costs(state.spent if state else Spent() for _, _, state in runs)
+    for (name, started, state), cell in zip(runs, spent, strict=True):
+        when = "unknown" if started is None else time.strftime("%Y-%m-%d %H:%M", time.localtime(started))
+        row = [whole(clean(name)), when]
+        if state is None:
+            rows.append([*row, "", "", "", Text("from another version", "dim")])
+            continue
+        by_status = {status: state.count(status) for status in MARKS}
+        running = [item for item in state.items.values() if item.status == "running"]
+        told = Text("   ").join(counts(by_status, running, now))
+        rows.append([*row, clean(state.pipeline), duration(state.seconds(now)), cell, told])
+    return in_columns(*rows, names=["run", "started", "pipeline", "time", "cost", "items"], right=(3, 4), width=width)
 
 
 def _why(item: ItemState, now: float) -> str:
     """Why an item is not done yet, in a few words."""
     if item.status == "running":
         return "  ".join(filter(None, (retry_or_told(item), quiet_for(item, now).plain, at_work(item))))
-    return cut_off_at(item) if item.cut_off else "" if item.status in ("waiting", "done") else stopped_by(item)
+    if item.cut_off:
+        return cut_off_at(item)
+    return stopped_by(item) if item.status in ("rejected", "failed") else ""
 
 
 def _by_reason(items: Iterable[ItemState], now: float, width: int) -> list[Text]:
     """How many items have each reason, and which."""
     reasons: dict[str, list[str]] = {}
     for item in items:
-        reasons.setdefault(_why(item, now), []).append(clean(item.id))
+        reasons.setdefault(_why(item, now), []).append("  ".join(filter(None, (clean(item.id), _input(item).plain))))
     lines = []
     widest = max(Text(why).cell_len for why in reasons)
     for why, ids in sorted(reasons.items(), key=lambda each: -len(each[1])):

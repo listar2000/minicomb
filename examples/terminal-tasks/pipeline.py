@@ -18,13 +18,13 @@ from checks import (
 )
 
 from minicomb import Agent, Reject, Version, Work, Workspace, step, verify
-from minicomb.components import prompts
+from minicomb.components import name_task, prompts
 from minicomb.harbor import noop_fails, oracle_passes, solve, valid
 
 HERE = Path(__file__).parent
 VARIANTS = (1, 2, 3)  # from the most hints to the fewest
-VERDICTS = ["flaw_in_task", "flaw_in_wording", "hard"]  # why a variant failed, as prompts/failures.md explains them
-VERDICT = {
+VERDICTS = ["flaw_in_task", "flaw_in_wording", "hard"]  # why a variant failed, as prompts/why_it_failed.md explains
+VERDICT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["why", "verdict"],
@@ -34,29 +34,31 @@ VERDICT = {
 author = Agent("author")
 solver = Agent("solver")
 investigator = Agent("investigator")
-
 prompt = prompts(HERE / "prompts")
 
 
-@step(input="./", writes=["task/", "variants/", "difficulty.json"])
+@step(input="thread.json", writes=["task-*/", "variants/", "difficulty.json"])
 async def terminal_task(ws: Workspace, tries: int = 4, rounds: int = 2) -> dict:
     if missing := unfit(await annotate(ws)):
         raise Reject(f"annotation: {'; '.join(missing)}")
     await rewrite(ws)
-    for number in range(1, rounds + 1):
+    for round_number in range(1, rounds + 1):
         tiers = await verify(ws, [in_the_top_two_tiers])
         tiers.require()
+        # A score of 2 out of 3 passes, but the judge still has gaps to point out.
         built = await build(ws, remarks(tiers))
         evolved = await evolve(ws, remarks(built.report))
-        made = {"round": number, "build_attempts": built.attempts, "evolve_attempts": evolved.attempts}
-        difficulty, trials = await calibrate(ws, tries, made)
+        made = {"round": round_number, "build_attempts": built.attempts, "evolve_attempts": evolved.attempts}
+        difficulty, logs = await calibrate(ws, tries, made)
         if difficulty["chosen"] is None:
             raise Reject("difficulty: solvers failed at each variant because of a flaw in its wording")
         if difficulty["pass_rate"] < 1:
+            # A solver may see the name of its task, and the title of the thread can name the cause.
+            await ws.copy("task", await name_task(ws, "terminal"))
             return difficulty
-        if number < rounds:
-            await harden(ws, trials, remarks(evolved.report))
-            await ws.remove("variants/")
+        if round_number < rounds:
+            await make_harder(ws, logs, remarks(evolved.report))
+            await ws.remove("variants/")  # Otherwise the next author sees requests for the easier task.
     raise Reject("difficulty: every fair variant was solved every time, so the task is too simple")
 
 
@@ -80,13 +82,13 @@ async def rewrite(ws: Workspace) -> None:
 
 
 @step(writes="task/")
-async def build(ws: Workspace, remarks: str) -> Work:
-    """Have the environment, the tests and a solution made and repaired. `remarks` are the judge's on `spec.md`."""
+async def build(ws: Workspace, feedback: str) -> Work:
+    """Build the environment, tests and solution using the judge's feedback on `spec.md`."""
     await ws.copy(HERE / "template", "task")
     await ws.write("task/SOURCE.md", source(await ws.json("thread.json")))
     return await author.work(
         ws,
-        prompt("build") + remarks,
+        prompt("build") + feedback,
         writes=["task/", "!task/task.toml", "!task/tests/test.sh", "!task/SOURCE.md"],
         until=[
             (valid.at("task"), is_plain_text.at("task"), has_five_to_ten_tests.at("task")),
@@ -97,12 +99,12 @@ async def build(ws: Workspace, remarks: str) -> Work:
 
 
 @step(writes=["task/tests/", "variants/"])
-async def evolve(ws: Workspace, remarks: str) -> Work:
+async def evolve(ws: Workspace, feedback: str) -> Work:
     """Take the hints out of the instruction, step by step, and make one test suite that suits all variants."""
     await ws.copy("task/instruction.md", "variants/1.md")
     return await author.work(
         ws,
-        prompt("evolve") + remarks,
+        prompt("evolve") + feedback,
         writes=["task/tests/test_outputs.py", *(f"variants/{number}.md" for number in VARIANTS)],
         until=[
             (is_plain_text.at("task"), has_five_to_ten_tests.at("task")),
@@ -114,43 +116,46 @@ async def evolve(ws: Workspace, remarks: str) -> Work:
 
 @step(writes=["task/instruction.md", "difficulty.json"])
 async def calibrate(ws: Workspace, tries: int, made: dict) -> tuple[dict, Version | None]:
-    """Let a solver try each variant, and put the hardest fair one into the task. Return its trials too."""
-    tried, logs = [], {}
+    """Try each variant. Keep the hardest fair one in the task. Return the difficulty and its trial logs."""
+    tried, logs_by_variant = [], {}
     for number in VARIANTS:
         variant = ws.fork()
         await variant.copy(f"variants/{number}.md", "task/instruction.md")
         trials = await solve(variant.at("task"), solver, times=tries, replacements=tries)
-        logs[number] = trials.logs
+        logs_by_variant[number] = trials.logs
         tried.append({"variant": number, "passes": trials.passes, "tries": trials.valid, "pass_rate": trials.pass_rate})
         if trials.passes < trials.valid:
-            found = await investigate(variant, trials.logs)
+            found = await why_it_failed(variant, trials.logs)
             if found["verdict"] == "flaw_in_task":
                 raise Reject(f"difficulty: the tests or the environment have a flaw: {found['why']}")
             tried[-1] |= {"failures": found["verdict"], "why": found["why"]}
     best = choose(tried)
-    if best:
-        await ws.copy(f"variants/{best['variant']}.md", "task/instruction.md")
+    chosen = pass_rate = None
+    if best is not None:
+        chosen, pass_rate = best["variant"], best["pass_rate"]
+        await ws.copy(f"variants/{chosen}.md", "task/instruction.md")
     difficulty = {
-        "chosen": best and best["variant"],
-        "pass_rate": best and best["pass_rate"],
+        "chosen": chosen,
+        "pass_rate": pass_rate,
         "variants": tried,
         **made,
     }
     await ws.write_json("difficulty.json", difficulty)
-    return difficulty, logs.get(difficulty["chosen"])
+    return difficulty, logs_by_variant.get(chosen)
 
 
 @step
-async def investigate(ws: Workspace, trials: Version) -> dict:
-    """Why trials of this variant failed: because it is hard, or because of a flaw, and where that is."""
-    return await investigator.session(ws, writes=(), reading={"trials": trials}).say(prompt("failures"), schema=VERDICT)
+async def why_it_failed(ws: Workspace, logs: Version) -> dict:
+    """Return the investigator's verdict on this variant and the reason for it."""
+    session = investigator.session(ws, writes=(), reading={"trials": logs})
+    return await session.say(prompt("why_it_failed"), schema=VERDICT_SCHEMA)
 
 
 @step(writes="spec.md")
-async def harden(ws: Workspace, trials: Version, remarks: str) -> None:
-    """Every solver got through, so have the author make the specification harder. Then all is built again from it."""
+async def make_harder(ws: Workspace, logs: Version, feedback: str) -> None:
+    """Make the problem in `spec.md` harder for the next round to rebuild."""
     until = [is_rewritten.bind(before=await ws.read("spec.md"))]
-    await author.work(ws, prompt("harden") + remarks, writes="spec.md", until=until, reading={"trials": trials})
+    await author.work(ws, prompt("make_harder") + feedback, writes="spec.md", until=until, reading={"trials": logs})
 
 
 def source(thread: dict) -> str:
@@ -167,6 +172,6 @@ def source(thread: dict) -> str:
         f"It is under {linked('CC BY-SA 4.0')}. The posts:\n"
     ]
     for post in (thread["question"], *thread["answers"]):
-        author = f"[{post['author']}]({post['author_link']})" if "author_link" in post else post["author"]
-        lines.append(f"- {post['link']} by {author}, {linked(post['licence'])}")
+        post_author = f"[{post['author']}]({post['author_link']})" if "author_link" in post else post["author"]
+        lines.append(f"- {post['link']} by {post_author}, {linked(post['licence'])}")
     return "\n".join(lines) + "\n"

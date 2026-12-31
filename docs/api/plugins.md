@@ -131,6 +131,7 @@ CompletionRequest(
     messages: tuple[Message, ...],
     schema: Mapping[str, Any] | None = None,
     options: Mapping[str, Any] = {},
+    session: str = "",
 )
 ```
 
@@ -140,6 +141,69 @@ What an endpoint is asked: the messages of a session, of which the last one want
 - `CompletionRequest.messages: tuple[Message, ...]`
 - `CompletionRequest.schema: Mapping[str, Any] | None`: A JSON Schema the reply should match. The endpoint asks for it; minicomb checks the reply itself.
 - `CompletionRequest.options: Mapping[str, Any]`: Extra request fields from the settings, such as `temperature` or `reasoning`.
+- `CompletionRequest.session: str`: An ID that all requests of the session share, and no other session has. A service that has several companies behind it can then keep the session on the one whose cache has it.
+
+## cost_in
+
+```python
+from minicomb.protocols import cost_in
+
+cost_in(answer: Mapping[str, Any]) -> float | None
+```
+
+What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`.
+
+## class DecisionEndpoint
+
+```python
+from minicomb.protocols import DecisionEndpoint
+```
+
+A service with decision models. The class may be an [`Endpoint`](plugins.md#class-endpoint) too, if the service also has other models.
+
+- `DecisionEndpoint.url: str`
+- `DecisionEndpoint.key: str | None`
+
+### DecisionEndpoint.decide
+
+```python
+async def decide(self, request: DecisionRequest) -> Decisions: ...
+```
+
+Answer all questions of one request. The errors are those of [`Endpoint.complete`](plugins.md#endpointcomplete).
+
+## class DecisionRequest
+
+```python
+from minicomb.protocols import DecisionRequest
+
+DecisionRequest(
+    model: str,
+    about: str | Mapping[str, Any],
+    questions: Mapping[str, YesNo | Choice | Score],
+    options: Mapping[str, Any] = {},
+)
+```
+
+What an endpoint is asked for a decider.
+
+- `DecisionRequest.model: str`
+- `DecisionRequest.about: str | Mapping[str, Any]`: What the questions are about: a text, or JSON.
+- `DecisionRequest.questions: Mapping[str, Question]`: By the name that each answer gets too.
+- `DecisionRequest.options: Mapping[str, Any]`: Extra request fields from the settings.
+
+## class Decisions
+
+```python
+from minicomb.protocols import Decisions
+
+Decisions(answers: Mapping[str, Answer], usage: Usage = Usage())
+```
+
+What an endpoint answers for a decider.
+
+- `decisions.answers: Mapping[str, Answer]`: By the names of the questions. One that the model refused is missing, and then minicomb raises an error.
+- `decisions.usage: Usage`
 
 ## class Endpoint
 
@@ -189,7 +253,7 @@ from minicomb.protocols import Harness
 
 A program that lets a model work inside a sandbox, such as Claude Code.
 
-A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes the calls to the model. It knows the providers and their models, signs in, writes the requests, and says what they cost.
+A harness only describes its program: how to install it, how to run it for one reply, and how to read what it prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes the calls to the model. It knows the providers and their models, signs in, and writes the requests.
 
 All sessions of a run use the same object, so it must not remember anything about one of them.
 
@@ -197,7 +261,7 @@ All sessions of a run use the same object, so it must not remember anything abou
 - `Harness.run: str`: A bash script for one reply. It gets the message as its standard input, and starts in [`WORKSPACE`](plugins.md#workspace). It has these variables:
 
   - `MODEL`, the ID of the model
-  - `MODEL_PROVIDER`, the service that has the model: `vercel` or `bedrock`, which a program may know by itself, or nothing for any other, which has only an address
+  - `MODEL_PROVIDER`, the service that has the model, if it is a built-in provider such as `vercel`. The program may know it by itself. It is nothing for any other, which has only an address
   - `MODEL_REGION`, the region of `bedrock`, or nothing
   - `MODEL_URL`, the address of the service
   - `MODEL_KEY`, its key, or nothing when it has none
@@ -217,7 +281,7 @@ All sessions of a run use the same object, so it must not remember anything abou
 def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]: ...
 ```
 
-Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives, without its end.
+Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives, without its end. When something kills the program, the output ends anywhere, also within a line.
 
 When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the program printed as standard error.
 

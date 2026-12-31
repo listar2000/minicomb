@@ -12,6 +12,7 @@ import traceback
 from collections.abc import Coroutine
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
+from math import inf
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ from minicomb.engine.line import commit_of, main_workspace
 from minicomb.engine.record import LAST_ATTEMPT, OUTPUT, WORKSPACE, ItemWriter, readable
 from minicomb.engine.step import Step, needs_of
 from minicomb.engine.trees import committed, kinds_of, new_id
-from minicomb.errors import Reject, told_by
+from minicomb.errors import Reject, TransientError, told_by
 from minicomb.folders import copy_folder, new_folder, scratch
 from minicomb.settings import DEFAULT, load_plugin
 from minicomb.waiting import in_thread, to_the_end
@@ -39,16 +40,23 @@ _PATIENCE = 3
 """An item gives up after so many starts, one after the other, that found no more to reuse than the one before."""
 
 
-async def stop_left_machines(run: Run, item: ItemWriter) -> None:
-    """Stop the sandboxes that an earlier run left when it was killed. One that cannot be stopped stays in the record,
-    so that the page of the run can name it."""
+async def stop_left_machines(run: Run, item: ItemWriter, limit_s: float = inf) -> None:
+    """Stop the sandboxes that an earlier run left when it was killed. One that cannot be stopped in two minutes, or in
+    `limit_s`, stays in the record, so that the page of the run can name it."""
     repeat = repeating(Call(run, Life(item)))
 
     async def stop(id: str, machine: Machine) -> None:
         with suppress(Exception):
             provider = load_plugin("sandbox", machine.use, machine.options)
-            async with asyncio.timeout(_STOP_LIMIT_S):
-                await repeat(lambda: provider.stop(id))
+
+            async def stop_once() -> None:
+                try:
+                    await provider.stop(id)
+                except TransientError:  # Its text may hold a key, and `run` need not know the keys of this item.
+                    raise TransientError(f"{machine.use} could not stop the sandbox") from None
+
+            async with asyncio.timeout(min(limit_s, _STOP_LIMIT_S)):
+                await repeat(stop_once)
             run.publish("machine_stopped", item.id, id=id)
 
     await asyncio.gather(*(stop(id, machine) for id, machine in item.kept.machines.items()))
@@ -90,7 +98,8 @@ class _Item:
         """How many finished calls and replies each start found."""
         self._why_lost = ""
         limit_s = run.settings.run.item_timeout_s
-        self._until = None if limit_s is None else asyncio.get_running_loop().time() + limit_s
+        used_s = run.record.state.items[item.id].used_s
+        self._until = None if limit_s is None else asyncio.get_running_loop().time() + limit_s - used_s
         """When its time is up, by the clock of the event loop."""
 
     async def run(self) -> None:

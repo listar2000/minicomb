@@ -8,7 +8,7 @@ From a question about a server that kept sending month-old mails, it built the m
 
 ![From a question on a forum to a Harbor task: a judge sorts out questions, the author builds a machine with the problem and three versions of the request, and a solver's tries decide which one stays](flow.svg)
 
-The three requests are for the same machine and the same tests, and each gives fewer hints. The one that is solved least often becomes the task. If all are always solved, the author makes the problem harder, once.
+The three requests are for the same machine and the same tests, and each gives fewer hints. Of the requests left after the investigation, the one that is solved least often becomes the task. If all are always solved, the author makes the problem harder, once.
 
 ## Roles and models
 
@@ -19,26 +19,30 @@ The three requests are for the same machine and the same tests, and each gives f
 | Investigator | Finds out why the solver failed | `google/gemini-4-neon` | `[agent.investigator]` |
 | Solver | Tries the task | `deepseek/deepseek-v4.1-flash-1214` | `[agent.solver]` |
 
+If the investigator blames the wording, only that request is dropped. If the tests or the machine are at fault, the whole task is dropped.
+
 Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set llm.judge.model=vercel:vendor/model`. The solver decides which tasks are too easy.
 
 ## What else you can change
 
-- **Inputs.** An input is one `thread.json` with a question and its answers, and two are here. [The notes](NOTES.md#where-the-threads-come-from) say how to get 2,979 more from a public dump of the site.
+- **Inputs.** An input is a file with a question and its answers. Two are here, listed in [`inputs.json`](inputs.json). [The notes](NOTES.md#where-the-threads-come-from) say how to get 2,979 more from a public dump of the site.
 - **Tries for each request.** `--set pipeline.tries=8`.
 - **Rounds.** With `--set pipeline.rounds=1`, a task that is always solved is dropped at once.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. Our last run was on Modal. We have not tried Docker here.
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Install minicomb as `minicomb[harbor,sail]`, and with `--with "harbor[sail]"`. Then, from this folder:
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
 
 ```sh
+uv tool install "../..[harbor,sail]" --with "harbor[sail]"
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:terminal_task items/*/
+minicomb run pipeline.py:terminal_task -i inputs.json
 minicomb show
+minicomb export --to tasks/
 ```
 
-A finished task is in `records/runs/<run>/<item>/output/task/`. Beside it are all three requests, and how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, because its first task was too easy and got a harder version.
+A finished task is then in a folder such as `tasks/old-release/task-terminal-<id>/`. Beside it, `variants/` has all three requests, and `difficulty.json` how often each was solved. `month-old-mail` took 1 hour 39 minutes and about $10, because its first task was too easy and got a harder version.
 
 ## Source
 

@@ -262,7 +262,10 @@ class HarborRunner:
         results = sorted(out.glob("*/result.json"))
         if len(results) != times:
             raise TransientError(f"Harbor wrote {len(results)} results for {times} trials: {printed}")
-        trials = [_read_trial(result.parent, has_solver=solver is not None) for result in results]
+        trials = [
+            replace(_read_trial(result.parent, has_solver=solver is not None), judged=_judged(result.parent))
+            for result in results
+        ]
         if any(_NO_COMPOSE in (trial.error or "") for trial in trials):  # Nobody who repairs the task could change it.
             raise SettingsError(f"{_COMPOSE}, and this machine does not have it")
         trials = await _with_build_logs(trials, variables)
@@ -512,6 +515,40 @@ def _usage(steps: Sequence[Mapping[str, Any]]) -> Usage | None:
         cost_usd=total([_cost(step) for step in steps]),
         is_estimate=True,  # Harbor looks up what the company that made the model asks.
         cache_read_tokens=sum(step.get("n_cache_tokens") or 0 for step in steps),
+        is_sum=True,
+    )
+
+
+def _judged(trial: Path) -> tuple[tuple[str, Usage], ...]:
+    """What Harbor's rewardkit says about each judge. The tests write its file, so anything can be in there."""
+    files = (*trial.glob("verifier/reward-details.json"), *trial.glob("steps/*/verifier/reward-details.json"))
+    # With `auto_mounting`, the tests can leave a link there to any file of this machine.
+    own = (file for file in files if file.is_file() and file.resolve().is_relative_to(trial.resolve()))
+    return tuple(judge for file in own for judge in _judges_in(file))
+
+
+def _judges_in(file: Path) -> Sequence[tuple[str, Usage]]:
+    parts: list[Mapping[str, Any]] = []
+    try:
+        json.loads(file.read_text(), object_hook=lambda part: parts.append(part) or part)
+    except (OSError, ValueError, RecursionError):
+        return []
+    judges = [part for part in parts if isinstance(part.get("judge"), dict) and "model" in part["judge"]]
+    return [(str(part["judge"]["model"] or ""), _judge_usage(part.get("usage"))) for part in judges]
+
+
+def _judge_usage(spent: Any) -> Usage:
+    def number(name: str) -> Any:
+        told = spent.get(name) if isinstance(spent, dict) else 0
+        return told if type(told) in (int, float) and 0 <= told < 1e12 else 0
+
+    return Usage(
+        number("input_tokens"),
+        number("output_tokens"),
+        cost_usd=number("cost_usd") or None,  # It says 0 for a model without a price.
+        is_estimate=True,  # Mostly it looks up what the company that made the model asks.
+        cache_read_tokens=number("cache_read_input_tokens"),
+        cache_write_tokens=number("cache_creation_input_tokens"),
         is_sum=True,
     )
 

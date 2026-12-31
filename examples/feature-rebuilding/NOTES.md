@@ -49,7 +49,7 @@ An earlier version did not look at failures. It kept two tasks that were hard on
 
 ## The inputs
 
-An item is a `source.json` with a repository, a commit, and the address and SHA-256 of GitHub's archive of it. The pipeline downloads it and checks the hash, so no foreign code lies here.
+An input is a file in `items/` with a repository, a commit, and the address and SHA-256 of GitHub's archive of it. The pipeline downloads it and checks the hash, so no foreign code lies here.
 
 | Item | Codebase | Language | Licence |
 | --- | --- | --- | --- |
@@ -60,4 +60,4 @@ An item is a `source.json` with a repository, a commit, and the address and SHA-
 
 The paper does not list its codebases. These three occur in [the tasks that Xiaomi released](https://huggingface.co/datasets/XiaomiMiMo/MiMo-V2.6-RL-oss). We chose the commits.
 
-To add one, write another `source.json`. Every check builds the project again, so it should build and pass its tests offline within a few minutes on two CPUs. [`base/Dockerfile`](base/Dockerfile) has Go, Node.js, Python and C++. Add there what else a project needs. A finished task contains the code of its project, so the project's licence holds for it. `task.toml` names it.
+To add one, write another file and add it to [`inputs.json`](inputs.json). Every check builds the project again, so it should build and pass its tests offline within a few minutes on two CPUs. [`base/Dockerfile`](base/Dockerfile) has Go, Node.js, Python and C++. Add there what else a project needs. A finished task contains the code of its project, so the project's licence holds for it. `task.toml` names it.

@@ -15,35 +15,7 @@ An item is a blueprint: 13 values, such as the sector, the SQL technique, the fl
 
 The task's tests compare the rows of the solver's query and of the right one on both copies, so a query of any shape can pass.
 
-## Revising a task
-
-With `pipeline.rounds` above 1, [`harden`](../../docs/pipelines.md#revising-a-task) keeps the first task that the solver sometimes passes and sometimes fails, provided the investigator blames every failure on the solver's work. If no round qualifies, the item is rejected. Set `pipeline.tries` to at least 2.
-
-Each round pays for the solver's trials and, if any fail, an investigator who reads them. Between rounds the [reviser](prompts/harder.md) reads the trials and adjusts the request, database and query. Each attempt faces the same checks and five judges as a new draft.
-
-In `to_find.txt` the reviser lists what the analyst has to work out and where to find it. The author gets this list and any faults the investigator found in the task. It repeats steps 4 and 5, leaving these inferences to the analyst and writing queries that miss them. Harbor checks the task again before the next trials. The solver never sees the list.
-
-`record.json` gives the request, scores and solver result for the chosen task. It also lists the passes, valid trials and causes of failure in each round. The investigator's reasons could give away the solution, so they stay out of this file.
-
-**More rules alone did not make this solver fail.** Both items were rejected after three rounds.
-
-| | `6-course-enrollment` | `13-portfolio-management` |
-| --- | --- | --- |
-| Prompts | Without the list | With the list |
-| Trials passed by round | 4/4, 4/4, 3/4 | 4/4, 4/4, 4/4 |
-| Time | 18½ minutes | 14 minutes |
-| Five judges | $1.50 for four drafts | $1.11 |
-| Author | $0.32 | $0.33 |
-| Reviser | $0.32 for three attempts | $0.29 |
-| Investigator | $0.61 for one failure | No failures |
-| Solver | $0.09 | $0.08 |
-| Estimated total | $2.84 | $1.81 |
-
-We estimated the solver's cost from its tokens at the model's public price.
-
-For course enrollment, six sentences in the result description spelled out nearly the whole query. The solver failed once by returning course names as stored. The tests expected surrounding spaces removed, but the description said only “Course name.” The investigator blamed the task.
-
-We drew item 13 with the same seed, 2026. Its blueprint called for Advanced SQL with frame clauses. Each revision added work, from a reporting calendar per portfolio to revised returns with a cutoff and then a rolling average across the year boundary. We found nothing unfair in the three tasks. The result description settled no rules in round 2 and five in round 3, most of them on the list. The task stayed too easy.
+`record.json` gives the blueprint, the request, the judges' scores and how many valid trials passed.
 
 ## Where we differ from the source
 
@@ -63,7 +35,7 @@ NVIDIA explains the process in [a post](https://docs.nvidia.com/nemo/datadesigne
 
 All eight items, on 2026-12-29, with Claude Opus 5.6 as the author, GPT-6.2 Sol as the judge and DeepSeek V4.1 Flash as the solver, for $6.69. Five of the eight were done, two of them only after we had corrected two sentences for the judge. Items 2 and 8 were rejected because the request leaves too much open, and item 7 because the work of its query grows faster than the rows.
 
-With the default models and one round, we ran item 6 twice, for about $0.60 and $0.55. The solver passed 1 of 4 tries on the first task and all 4 on the second.
+With the default models, we ran item 6 twice, for about $0.60 and $0.55. The solver passed 1 of 4 tries on the first task and all 4 on the second.
 
 - **The tasks are valid, and easy.** The solver passed all 20 tries on the five tasks, with queries of other shapes than ours.
 - **The outcome is not steady.** Only judges rejected an item, and an earlier run rejected item 1 and kept item 2. NVIDIA kept 32% of 300,000.

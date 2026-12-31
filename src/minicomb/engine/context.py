@@ -25,7 +25,6 @@ from minicomb.engine.kept import SavedReply
 from minicomb.engine.line import Command, run_command
 from minicomb.engine.plugins import spec_of as spec_of
 from minicomb.engine.preflight import check_agent
-from minicomb.engine.prices import price_of
 from minicomb.engine.secrets import Secrets
 from minicomb.engine.trees import Committed
 from minicomb.errors import MinicombError, Reject, TransientError, told_by
@@ -33,19 +32,20 @@ from minicomb.patterns import Patterns
 from minicomb.protocols import (
     Completion,
     CompletionRequest,
-    Endpoint,
+    DecisionRequest,
+    Decisions,
     Harness,
     Message,
     SandboxProvider,
     Usage,
 )
-from minicomb.settings import AgentSettings, LLMSettings, Settings
+from minicomb.settings import AgentSettings, DeciderSettings, LLMSettings, ModelSettings, Settings
 from minicomb.waiting import Repeat, in_thread
 from minicomb.workspace import Ran, Workspace
 
 
 def settings() -> Settings:
-    """The run's settings, for the `run` and `sandbox` tables. For an agent or an LLM, use the two functions below."""
+    """The run's settings, for the `run` and `sandbox` tables. For a model, use the functions below."""
     return current_call().run.settings
 
 
@@ -84,10 +84,16 @@ def llm_settings(name: str) -> LLMSettings:
     return settings().llm(name)
 
 
+def decider_settings(name: str) -> DeciderSettings:
+    """The same for `Settings.decider`."""
+    current_call().uses.add(f"decider.{name}")
+    return settings().decider(name)
+
+
 @overload
 def plugin(kind: Literal["sandbox"], name: str) -> SandboxProvider: ...
 @overload
-def plugin(kind: Literal["provider"], name: str) -> Endpoint: ...
+def plugin(kind: Literal["provider"], name: str) -> _RetryingEndpoint: ...
 @overload
 def plugin(kind: Literal["harness"], name: str) -> Harness: ...
 @overload
@@ -96,10 +102,10 @@ def plugin(kind, name):
     """A plug-in, made once and then used for the whole run.
 
     `name` is the settings table of a sandbox, what `AgentSettings.harness` says for a harness, and what `provider` says
-    in the settings of an agent or an LLM.
+    in the settings of an agent, an LLM or a decider.
     Raise `SettingsError` when it cannot be made.
 
-    The completions of a provider are retried already. Nothing else is, so call it through `retrying`.
+    The requests to a provider are retried already. Nothing else is, so call it through `retrying`.
     """
     made = current_call().run.plugins.get(kind, name)
     return _RetryingEndpoint(made) if kind == "provider" else made
@@ -118,7 +124,7 @@ async def saved_call[T](
     """Make a call and save it, or reuse the saved one. docs/record.md says when a saved call is reused.
 
     `name` is its name in the record, such as `writer.work`. `arguments` holds everything that the result depends on
-    besides the files. Leave out the settings that `agent_settings` and `llm_settings` take care of, but not the
+    besides the files. Leave out the settings that `agent_settings` and the like take care of, but not the
     `reply_timeout_s` of a solver. Both `arguments` and the value must be something that `codec.encode` takes. `sees`
     and `writes` say which files the call sees and may write, each list judged by itself. Raise `WorkspaceBusy` when a
     call that runs may write the same ones.
@@ -189,6 +195,11 @@ async def save_start(value: Any) -> None:
     await current_call().save_start(value)
 
 
+def has_returned(value: Any) -> None:
+    """Say that the current call has its value, so that it is saved also if it is cancelled from here on."""
+    current_call().returned = (value,)
+
+
 def started() -> Any:
     """What `save_start` saved last in the current call, or None."""
     return current_call().started()
@@ -230,7 +241,11 @@ async def kept_folder(group: str, name: str, again: Path | None = None) -> Async
     finally:
         try:
             await in_thread(call.run.record.secrets.clean_files, folder)
-        except OSError as error:
+        except (OSError, asyncio.CancelledError) as error:
+            if not isinstance(error, asyncio.CancelledError) or error.__cause__:  # The cause is why it failed.
+                call.returned = ()  # What it returned may have files with a key.
+            if isinstance(error, asyncio.CancelledError):
+                raise
             raise MinicombError(f"{folder} may still hold a key, because minicomb cannot clean it: {error}") from error
 
 
@@ -279,22 +294,22 @@ def emit(kind: EventKind, **data: Any) -> None:
     current_call().emit(kind, data)
 
 
-def emit_usage(agent: AgentSettings | LLMSettings, usage: Usage) -> None:
-    """Add a `usage` event for what an agent, LLM or solver spent, with an estimate when nobody said what it cost."""
-    cost_usd, is_estimate = usage.cost_usd, usage.is_estimate
-    if cost_usd is None:
-        cost_usd = price_of(usage, agent.model, settings().provider(agent.provider).service)
-        is_estimate = cost_usd is not None
+def emit_usage(of: ModelSettings | str, usage: Usage, service: str = "") -> None:
+    """Add a `usage` event for what an agent, LLM, decider or solver spent, with an estimate when nobody
+    said what it cost. A `service` that spent something without an agent says of which model."""
+    name, model = (service, of) if isinstance(of, str) else (of.name, of.model)
+    provider = () if isinstance(of, str) else (of.provider, settings().provider(of.provider).service)
+    usage = current_call().run.prices.settled(usage, model, *provider)
     emit(
         "usage",
-        agent=agent.name,
-        model=agent.model,
+        agent=name,
+        model=model,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cache_read_tokens,
         cache_write_tokens=usage.cache_write_tokens,
-        cost_usd=cost_usd,
-        estimated=is_estimate,
+        cost_usd=usage.cost_usd,
+        estimated=usage.is_estimate and usage.cost_usd is not None,
     )
 
 
@@ -368,12 +383,15 @@ def _was_given_up(error: BaseException | None, handled: BaseException | None) ->
 
 
 class _RetryingEndpoint:
-    """An endpoint whose completions are retried."""
+    """An endpoint whose requests are retried."""
 
-    def __init__(self, endpoint: Endpoint) -> None:
+    def __init__(self, endpoint: Any) -> None:
         self.url = endpoint.url
         self.key = endpoint.key
         self._endpoint = endpoint
 
     async def complete(self, request: CompletionRequest, *, on_text: Callable[[str], None] | None = None) -> Completion:
         return await retrying(lambda: self._endpoint.complete(request, on_text=on_text))
+
+    async def decide(self, request: DecisionRequest) -> Decisions:
+        return await retrying(lambda: self._endpoint.decide(request))

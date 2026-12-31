@@ -84,7 +84,7 @@ Start with something small: an agent plans a trip, code checks that no stop is m
 **1. Install the `minicomb` command.** It is on GitHub only.
 
 ```sh
-uv tool install "minicomb @ git+https://github.com/listar2000/minicomb@v0.3.0"
+uv tool install "minicomb @ git+https://github.com/listar2000/minicomb@v0.4.0"
 ```
 
 **2. Write the pipeline.** Save this as `trips.py` in an empty folder:
@@ -169,6 +169,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 | [Pipelines](docs/pipelines.md) | Steps, loops, checks and rubrics, and how they work together. |
 | [Examples](examples/README.md) | A catalog of whole pipelines, and where each process comes from. |
 | [API reference](docs/api/README.md) | Every call: what it takes, what it costs and when it raises an error. |
+| [Deciders](docs/deciders.md) | Cheap, fast answers to fixed questions, for sorting and filtering many texts. |
 | [Services](docs/services.md) | Work outside the sandboxes that you connect yourself, such as a renderer. |
 | [Glossary](docs/glossary.md) | The one name we use for each concept. |
 
@@ -177,7 +178,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 | Guide | What it covers |
 | --- | --- |
 | [Settings](docs/settings.md) | `minicomb.toml`, and what overrides what. |
-| [Command line](docs/cli.md) | `run`, `resume`, `watch`, `show`, `export` and `providers`, and how to read their pages. |
+| [Command line](docs/cli.md) | `run`, `resume`, `pause`, `show`, `export` and `providers`, and how to read their pages. |
 | [Record](docs/record.md) | What a run saves, and the exact rules of resuming. |
 | [Harbor](docs/harbor.md) | Running solvers at Harbor tasks. |
 
@@ -185,7 +186,7 @@ To run the pipeline at the top, follow [Your first task](docs/harbor.md#your-fir
 
 | Guide | What it covers |
 | --- | --- |
-| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
+| [Providers](docs/providers/README.md) | The services that have the models: Vercel AI Gateway, OpenRouter, Amazon Bedrock, your [subscription plans](docs/providers/plans.md), or another proxy. |
 | [Harnesses](docs/harnesses/README.md) | The programs that agents work with: Pi or Claude Code. |
 | [Sandboxes](docs/sandboxes/README.md) | Where agents work: Docker, Modal or Sail. |
 | [Plug-ins](docs/plugins.md) | How minicomb finds one of your own. |

@@ -1,0 +1,4 @@
+{"items": [
+  {"file": "items/month-old-mail.json", "output": "month-old-mail"},
+  {"file": "items/old-release.json", "output": "old-release"}
+]}

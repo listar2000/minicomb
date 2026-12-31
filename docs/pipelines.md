@@ -198,6 +198,10 @@ A careful judge finds some small fault in almost everything, so with one point, 
 
 `await verify(ws, [(quality,) * 3])` asks the judge three times at once, each time in a new session. The report passes if all three do. If two are enough, count them in its [`results`](api/pipelines.md#class-report), which also have the judge's scores and reasons. After a loop, `work.report` is the last report.
 
+## Deciders
+
+To sort, filter or route many texts, ask a [`Decider`](api/pipelines.md#class-decider). It answers questions such as "Can a script solve it?" with a probability, for far less than an LLM costs. [Deciders](deciders.md) says how to use one.
+
 ## Sessions
 
 [`agent.session(ws)`](api/pipelines.md#agentsession) and [`llm.session()`](api/pipelines.md#llmsession) open a session that you drive with `await session.say(...)`. [`llm.ask(...)`](api/pipelines.md#llmask) is for one question. Pass `schema=` to get JSON back.
@@ -219,12 +223,13 @@ A service does work outside the item's sandboxes, on a copy of one folder, such 
 Import what you need from [`minicomb.components`](api/components.md), or copy [a function](../src/minicomb/components/) into your pipeline and change it. See [Business apps](../examples/business-apps/pipeline.py) for an example.
 
 ```python
-from minicomb.components import pack, prompts
+from minicomb.components import name_task, pack, prompts
 from minicomb.components.harbor import explain_failures, proven
 ```
 
-- With `ask = prompts(HERE / "prompts")`, `ask("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`.
+- With `prompt = prompts(HERE / "prompts")`, `prompt("requests", count=10)` reads `prompts/requests.md` and puts `10` in each `$count`. If the pipeline [takes a prompt](#inputs), call the reader `prompt_from` as in [Thread mining](../examples/thread-mining/pipeline.py).
 - `await pack(ws, HERE / "template", "task", fill={"name": name}, files={"solution": "draft"})` replaces `task/` with the template, fills `$name` in `instruction.md` and `task.toml`, then copies `draft` to `task/solution` unchanged.
+- `await ws.copy("task", await name_task(ws, "Course Enrollment"))` copies the finished task to a folder such as `task-course-enrollment-1a2b3c4d`. Choose a title that gives nothing away if the solver can see the folder name.
 - `until=proven("task", wrong="near-miss.sh")` gives you the [Harbor checks](#harbor-tasks). Put your own beside them, as in `until=[packaged, *proven("task")]`.
 - After `solve`, `why = await explain_failures(ws, trials, judge)` asks an agent about each valid trial of `task/` that failed. For example, `why["trial-2"]` might be `{"cause": "task", "why": "test_order requires a sort order the instruction leaves open."}`. Never show the reasons to a solver. They can give the solution away.
 

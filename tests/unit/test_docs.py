@@ -157,7 +157,7 @@ print("Saved.")
 
 async def test_the_harness_in_the_guide_works(world, save_example, tmp_path, monkeypatch):
     save_example("harnesses/custom.md")
-    path = {"PATH": "/workspace/bin:/usr/bin:/bin"}
+    path = {"PATH": "/workspace/bin:/usr/local/bin:/usr/bin:/bin"}
     world.agent("writer", harness="my_plugins:MiniSweAgent", options={"effort": "low"}, env=path)
 
     @step

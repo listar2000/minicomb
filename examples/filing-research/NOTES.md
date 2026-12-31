@@ -58,7 +58,7 @@ What to know about these tasks:
 
 ## Add a company
 
-If it is in [`companies.json`](companies.json), copy a folder in `items/` and change its `company.json`. `seed` decides the random start, so another seed gives another task about the same company.
+If it is in [`companies.json`](companies.json), copy a file in `items/`, change it, and add it to [`inputs.json`](inputs.json). `seed` decides the random start, so another seed gives another task about the same company.
 
 For a new one, add its name and its SEC number (`cik`) to `companies.json` with an empty `sha256`, and run `uv run index.py` again. It prints the hash to write there. The filings have to include an annual report of 2025.
 

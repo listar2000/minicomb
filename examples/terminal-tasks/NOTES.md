@@ -9,8 +9,10 @@ For a reader who wants more than [the overview](README.md): each step, where we 
 3. **Rewrite.** The author turns them into [a specification](prompts/rewrite.md), with one part for the solver and one for the builder. The cause gets another shape, and one or two more faults join it. The judge puts it into one of four tiers for each of testability, completeness and clarity. Only the top two go on. From here on, what the judge finds goes to the author's next step, also when the task passes.
 4. **Build.** The author [makes the environment, the tests and a solution](prompts/build.md). Harbor runs the tests with that solution and with an empty one, and the judge reads the task. What they find goes back to the author, for up to five attempts.
 5. **Evolve.** The author writes [two more variants of the instruction](prompts/evolve.md), each with fewer hints, and changes the tests until one suite is fair to all three and still strict.
-6. **Calibrate.** A solver tries each variant four times. If a try failed, [an investigator](prompts/failures.md) reads what happened. A variant whose wording is at fault is dropped. A fault in the tests or the machine is in all variants, so the thread is rejected. Of the variants that are left, the one that is solved least often becomes the task, and of equals the one with fewer hints.
-7. **Harden.** If every fair variant was solved every time, the author reads the tries and [makes the specification harder](prompts/harden.md), and it is graded and built again. If that task is always solved too, the thread is rejected.
+6. **Calibrate.** A solver tries each variant four times. If any trial fails, the investigator [explains why](prompts/why_it_failed.md). A variant whose wording is at fault is dropped. A fault in the tests or the machine is in all variants, so the thread is rejected. Of the variants that are left, the one that is solved least often becomes the task, and of equals the one with fewer hints.
+7. **Make harder.** If every fair variant was solved every time, the author reads the tries and [makes the specification harder](prompts/make_harder.md), and it is graded and built again. If that task is always solved too, the thread is rejected.
+
+Two [shared functions](../../docs/api/components.md) would lose information here. `explain_failures` judges each failed trial on its own. Our investigator compares all trials of a variant to tell a hard task from a flaw in its wording, tests or environment. All rounds of `harden` share one fork. When `harden` returns, it copies only the task folder back to the workspace, leaving the harder `spec.md` on the fork.
 
 ## Where we differ from the sources
 
@@ -28,7 +30,7 @@ The steps are those of MiniMax. Where its report has no detail, we follow [SETA]
 
 The limits, such as five attempts for a build and four tries for each variant, are ours too.
 
-SETA's prompts are under the Apache License 2.0. `rewrite.md`, `build.md`, `failures.md` and `harden.md` in `prompts/` and [`template/tests/test.sh`](template/tests/test.sh) are adapted from them, and say so at the top.
+SETA's prompts are under the Apache License 2.0. `rewrite.md`, `build.md`, `why_it_failed.md` and `make_harder.md` in `prompts/` and [`template/tests/test.sh`](template/tests/test.sh) are adapted from them, and say so at the top.
 
 ## What our runs made
 
@@ -59,10 +61,10 @@ To look at the others, download `serverfault.com.7z` (860 MB) from that page int
 
 ```sh
 uvx --python 3.13 py7zr x serverfault.com.7z serverfault/   # or any other program for 7z; needs 4.3 GB
-python threads.py serverfault/ threads/                     # one minute; writes threads/<ID>/thread.json
+python threads.py serverfault/ threads/                     # one minute; writes threads/<ID>.json
 ```
 
-Then copy the folders you like to `items/`. The pipeline reads the title, the tags and of each post `link`, `author`, `licence` and `text`, and `author_link` if there is one, so you can also write a `thread.json` by hand.
+Then copy the files you like to `items/`, and add them to [`inputs.json`](inputs.json). The pipeline reads the title, the tags and of each post `link`, `author`, `licence` and `text`, and `author_link` if there is one, so you can also write such a file by hand.
 
 Do not take threads from the sites or their API: their [Acceptable Use Policy](https://policies.stackoverflow.co/stack-overflow/acceptable-use-policy/) forbids collecting posts by program to build or test generative AI without written consent. Dumps from July 2024 on are [given only to those](https://www.devclass.com/development/2024/07/30/stack-exchange-restricts-access-to-dump-of-user-contributed-data-critics-complain-this-contradicts-license/1625192) who agree not to train a language model with them.
 

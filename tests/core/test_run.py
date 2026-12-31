@@ -301,7 +301,7 @@ async def test_cancelling_a_run_stops_every_sandbox_and_ends_the_record(world):
     assert world.open_sandboxes == 0
     record = Record(world.out)
     assert not record.live
-    assert record.events()[-1].data == {"how": "stopped"}
+    assert record.events()[-1].data == {"how": "paused"}
 
 
 async def test_the_settings_give_a_pipeline_its_arguments(world):
@@ -370,7 +370,7 @@ async def test_the_record_shows_what_happens_as_it_happens(world):
     seen = []
 
     def look():
-        """What `minicomb watch` has to show now."""
+        """What `minicomb show --follow` has to show now."""
         item = Record(world.out).state().items["item"]
         seen.append((item.steps[-1], item.attempt, item.text, item.problems))
 

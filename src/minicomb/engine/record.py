@@ -37,7 +37,7 @@ from minicomb.protocols import Message
 from minicomb.settings import Settings
 from minicomb.workspace import Version
 
-FORMAT = 12
+FORMAT = 14
 """The number of the record's format. Raise it with any change after which older records cannot be read, or are read
 wrongly."""
 
@@ -110,7 +110,7 @@ class Record:
 
     def events(self, id: str | None = None) -> list[Event]:
         """Every event so far, of all items or of one. Raise `SettingsError` if the record has another format."""
-        return self.follow(id).look()
+        return self.follow(id).look_twice()
 
     def state(self, id: str | None = None) -> RunState:
         return fold(self.events(id))
@@ -125,6 +125,11 @@ class Record:
 
     def ids(self) -> list[str]:
         return sorted(path.parent.name for path in self.path.glob(f"*/{_EVENTS}"))
+
+    def ask_to_pause(self, id: str, queued_by: str) -> None:
+        """Ask the command that `queued_by` names to pause an item. It does so before the item starts, or while it runs.
+        No other command heeds the request, so one that comes too late changes nothing."""
+        (self.folder(id) / _PAUSE).write_text(queued_by)
 
     def folder(self, id: str) -> Path:
         """The folder of an item, with all that belongs to it."""
@@ -170,7 +175,7 @@ class _Place:
         file.seek(self.at)
         whole = file.read(end - self.at).rpartition(b"\n")[0]
         events = []
-        for line in whole.split(b"\n") if whole else ():
+        for line in whole.split(b"\n") if whole else []:
             self.lines += 1
             event = Event(**_from_json(line, f"{name}, line {self.lines},"))
             if event.kind in ("item_started", "item_ended", "item_stopped"):
@@ -208,6 +213,10 @@ class Follower:
         # Not sorted, because a clock can be set back, and the events of an item have to stay in their order.
         return [*heapq.merge(*new, key=lambda event: event.at)]
 
+    def look_twice(self) -> list[Event]:
+        """The same, with what happened to the first items while the others were read. The second look is short."""
+        return [*self.look(), *self.look()]
+
     def goes_on(self, state: RunState) -> bool:
         """Whether more is to come for `state`, which has the events up to the last look. A record goes on while a
         command does, and an item while it runs or such a command has it in line."""
@@ -215,7 +224,8 @@ class Follower:
             return bool(self.live or self.commands)
         # The command may have begun and queued it during the last look.
         going = self.commands | self._record.commands()
-        return any(not each.ended and (self.live or each.queued_by in going) for each in state.items.values())
+        left = [each for each in state.items.values() if not each.ended]
+        return any(self.live or (each.queued_by in going and each.status != "paused") for each in left)
 
     def _look(self, id: str) -> list[Event]:
         if id not in self._places:
@@ -265,8 +275,8 @@ class OwnPath(NamedTuple):
 
 
 class ItemWriter:
-    """One item's folder in the record. Nothing is written there but between `take` and `close`. What it needs of the
-    folder is named from there, so that the folder can be moved."""
+    """One item's folder in the record. Nothing is written there but between `take` and `close`, except for a request to
+    pause it. What it needs of the folder is named from there, so that the folder can be moved."""
 
     def __init__(self, record: RecordWriter, id: str) -> None:
         self.id = id
@@ -278,6 +288,10 @@ class ItemWriter:
         """What `item.json` says of what was asked for, from `take` on."""
         self._numbers = itertools.count(1)
         self._events: BinaryIO | None = None
+        self._texts: dict[tuple[object, ...], Event] = {}
+        """What was written in each reply since the last event that is in the file."""
+        self._text_until = 0.0
+        """Until when more text waits for the next event."""
 
     def take(self) -> bool:
         """Keep every other command from the item until `close`, or until this process ends. Read its state again, and
@@ -290,7 +304,8 @@ class ItemWriter:
             raise SettingsError(f"{path.parent} cannot be written: {error.strerror}") from error
         # Whoever reads the events takes the lock for a moment, so one refusal does not mean that a run has it.
         if not any(_lock(self._events, fcntl.LOCK_EX) or time.sleep(0.02) for _ in range(3)):
-            self.close()
+            self._events.close()
+            self._events = None
             return False
         place = _Place()
         events = place.read(self._events, path, live=False, end=_size(self._events))
@@ -309,9 +324,36 @@ class ItemWriter:
         return True
 
     def write(self, event: Event) -> Event:
-        """Write an event, and return it without keys."""
-        assert self._events
+        """Write an event, and return it without keys. A stream of text becomes one event for each second of it, with
+        the time at which that began. What is left waits for the next event, and is written before that."""
         event = replace(event, data=self._record.secrets.clean(event.data))
+        if event.kind != "text":
+            self._write_texts()
+            self._append(event)
+            self._text_until = 0
+            return event
+        until = self._text_until
+        waits = is_early = until - _TEXT_S <= event.at <= until  # A clock can be set back.
+        if not is_early:
+            waits = bool(self._texts) and until < event.at <= until + _TEXT_S
+            self._write_texts()
+        if waits:
+            of = event.step, event.call, event.reply
+            before = self._texts.get(of, replace(event, data={"text": ""}))
+            self._texts[of] = replace(before, data={"text": before.data["text"] + event.data["text"]})
+        else:
+            self._append(event)  # After a break, a person sees it at once.
+        if not is_early:
+            self._text_until = event.at + _TEXT_S
+        return event
+
+    def _write_texts(self) -> None:
+        for of in list(self._texts):
+            self._append(self._texts[of])
+            del self._texts[of]  # Only now, so that the next event writes it if this could not.
+
+    def _append(self, event: Event) -> None:
+        assert self._events
         line = _to_bytes(vars(event)) + b"\n"
         end = _size(self._events)
         try:
@@ -320,12 +362,21 @@ class ItemWriter:
         except OSError:
             self._events.truncate(end)  # So that the next event starts on a new line.
             raise
-        return event
+        if event.kind in ("item_queued", "item_stopped", "item_ended"):  # That answers a request to pause it.
+            (self._folder / _PAUSE).unlink(missing_ok=True)
 
     def close(self) -> None:
         """Let others take it."""
         if self._events:
             self._events.close()
+            self._events = None
+
+    def is_to_pause(self) -> bool:
+        """Whether someone asked this command to pause the item."""
+        try:
+            return (self._folder / _PAUSE).read_text() == self._record.id
+        except FileNotFoundError:
+            return False
 
     @property
     def kept(self) -> Kept:
@@ -512,6 +563,10 @@ OUTPUT, WORKSPACE, LAST_ATTEMPT, CALLS = "output", "workspace", "last-attempt", 
 """The folders of an item: three in which its files come home, and one with its saved calls."""
 
 _INPUT, _HISTORY, _EVENTS, _ITEM = "input", "history", "events.jsonl", "item.json"
+_PAUSE = ".pause"
+"""A request to pause the item: the `queued_by` of the command that is asked."""
+_TEXT_S = 1
+"""How much text of a reply becomes one event, in seconds."""
 _ASKED = ("format", "version", "name", "run", "pipeline", "command", "settings", "input", "output")
 """What `item.json` says of an item before it starts, and after its end too."""
 _RUNNING = ".running-"
@@ -609,7 +664,8 @@ def make_item(
     output = given.pop("output", folder.name)
     names = {"name": folder.name, "run": folder.parent.name.removeprefix(STARTING)}
     _write_json(folder / _ITEM, {**asked, **names, "input": given, "output": output})
-    data = {"by": "", "pipeline": asked["pipeline"], "rejected": False, "redo": []}
+    about = {"pipeline": asked["pipeline"], "input": Entry.of(given).in_short()}
+    data = {"by": "", **about, "rejected": False, "redo": []}
     queued = Event("item_queued", time.time(), folder.name, data=data)
     (folder / _EVENTS).write_bytes(_to_bytes(vars(queued)) + b"\n")
     return queued

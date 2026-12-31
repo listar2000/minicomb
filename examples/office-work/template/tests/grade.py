@@ -121,7 +121,8 @@ def judge(criteria: list[dict], files: list[Path], logs: Path) -> tuple[dict[str
         system_prompt=(HERE / "judge.md").read_text(),
     )
     scores = reward.run()
-    (logs / "judge-usage.json").write_text(json.dumps(reward.usage, indent=1))
+    details = {"work": {"judge": {"model": os.environ["JUDGE"]}, "usage": reward.usage}}
+    (logs / "reward-details.json").write_text(json.dumps(details, indent=1))
     if failed := [score.error for score in scores if score.error]:
         raise RuntimeError(failed[0])  # Without a reward, the trial does not count.
     guard = reward.guard_score

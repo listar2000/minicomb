@@ -30,9 +30,9 @@ def blueprint(dice: random.Random) -> dict[str, str]:
 
 if __name__ == "__main__":
     folder, count, seed = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+    folder.mkdir(parents=True)
     dice = random.Random(seed)
     for number in range(1, count + 1):
         drawn = blueprint(dice)
-        item = folder / f"{number}-{drawn['topic'].lower().replace(' ', '-')}"
-        item.mkdir(parents=True)
-        (item / "blueprint.json").write_text(json.dumps(drawn, indent=2) + "\n")
+        name = f"{number}-{drawn['topic'].lower().replace(' ', '-')}.json"
+        (folder / name).write_text(json.dumps(drawn, indent=2) + "\n")

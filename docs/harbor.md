@@ -129,7 +129,7 @@ OPENAI_API_KEY = "${AI_GATEWAY_API_KEY}"
 
 Harbor only gets that key if you name `AI_GATEWAY_API_KEY` in [`pass_env`](#keys), also when your solver uses the same one. The tests run in the solver's sandbox, so a process that the solver left there may be able to read the key. With `environment_mode = "separate"` under `[verifier]` they get a sandbox of their own. Harbor then copies the solver's work there if you name it at the top of `task.toml`, as in `artifacts = ["/app"]`.
 
-What this judge spends is not in the tokens and the cost that minicomb shows. Rewardkit writes both to `verifier/reward-details.json` in the folder of each trial. If the cost there is 0 or missing, it does not know the price.
+What this judge spends is [in the cost of the run](#cost).
 
 `oracle_passes`, `noop_fails`, `solution_fails` and `pass_rate` all compare the reward with 1, and a judge rarely gives all points, even to good work. So a good solution fails, a bad one is not noticed if it gets 0.9, and every solver seems to fail. For such a task, look at the rewards in `trials.trials`, and write checks of your own. This one says which reward is enough, and one for a wrong solution says which is too much:
 
@@ -157,10 +157,10 @@ The steps of a solver appear when its trial has ended. To follow them earlier, a
 
 The trials that have ended are kept, and `minicomb resume` runs only the others. This holds after Ctrl-C, a crash, and when the item's machine is lost. Harbor starts all trials of a call again if you changed the address of the solver's provider, its key or one in `pass_env`, if you moved the record, or if Harbor cannot go on with what it left. In a check, such as `oracle_passes`, they always start again.
 
-When only minicomb was killed, its Harbor goes on. `minicomb resume` waits for it, and uses what it made. But if a key changed, it starts its own trials in a new folder at once, so both Harbors run and cost money.
+When only minicomb was killed, its Harbor goes on until its trials have ended, and `show` and `minicomb pause` say that it may still be working. `minicomb resume` waits for it, and uses what it made. But if a key changed, it says so and starts its own trials in a new folder at once, so both Harbors run and cost money.
 
 Keys in Harbor's files are replaced when Harbor has ended. If Harbor was cut off, because you stopped the run or the item failed or ran out of time, a key may be left and nothing tells you. So look for keys then before you pass the record on. After a change of a key, the folder from before stays as it was left, and may hold the old one.
 
 ## Cost
 
-The cost of a solver is what Harbor reports, and otherwise [an estimate](providers/README.md#what-it-costs). If `retry` repeated a trial, both are unknown for that `solve`, because Harbor deletes what it knew about the first try.
+The cost of a solver is what Harbor reports, and that of a judge is what rewardkit writes to `verifier/reward-details.json` in the folder of the trial. In a task with steps, that is `steps/<name>/verifier/reward-details.json`. Both mostly come from lists of prices, so they are wrong if [a company behind your provider](providers/README.md#what-it-costs) asks more or less. For a model that is in none of them, minicomb [estimates the cost](providers/README.md#what-it-costs) from the tokens. A judge that your tests call in some other way counts only if they write such a file. If `retry` repeated a trial, what was spent before is not counted, because Harbor deletes what it knew about the first try. For a solver, the cost of that `solve` is then unknown.

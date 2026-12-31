@@ -27,6 +27,7 @@ MARKS: dict[Status, tuple[str, str]] = {
     "failed": ("!", "red"),
     "running": ("▸", "cyan"),
     "waiting": ("·", "dim"),
+    "paused": ("‖", "blue"),
 }
 """The mark and the colour of each status. Its name is always there too, so nobody has to see the colour."""
 
@@ -81,6 +82,15 @@ def cost(spent: Spent) -> str:
         return f"{about}<$0.001"
     digits = 3 if 0.0005 <= usd < 0.0995 else 2
     return f"{about}${usd:,.{digits}f}{'+' if spent.some_cost_unknown else ''}"
+
+
+def about_plus(spent: Spent, without_price: Sequence[str], width: int) -> list[Text]:
+    """What the plus of a `cost` stands for, if it has one."""
+    if not cost(spent).endswith("+"):
+        return []
+    models = listed({"first": without_price, "count": len(without_price)})
+    why = f"no price is known for {models}" if models else "the cost of a part was not reported"
+    return [Text(line, "dim") for line in paragraphs(f"The + means that more may have been spent: {why}.", width)]
 
 
 def costs(column: Iterable[Spent]) -> list[str]:

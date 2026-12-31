@@ -1,0 +1,4 @@
+{"items": [
+  {"file": "items/csvq.json", "output": "csvq"},
+  {"file": "items/regexp-tree.json", "output": "regexp-tree"}
+]}

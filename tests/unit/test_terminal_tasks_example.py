@@ -103,8 +103,8 @@ def test_terminal_tasks_picks_threads_from_a_dump(tmp_path, pipeline):
 
     importlib.import_module("threads").main(tmp_path, tmp_path / "threads")
 
-    [file] = tmp_path.glob("threads/*/thread.json")
-    assert file.parent.name == "30"
+    [file] = tmp_path.glob("threads/*.json")
+    assert file.name == "30.json"
     thread = json.loads(file.read_text())
     link = "https://serverfault.com/questions/30/why-wont-it-stop"
     assert thread["question"] == {

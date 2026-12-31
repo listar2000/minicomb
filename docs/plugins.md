@@ -5,7 +5,7 @@ Minicomb reaches everything outside it through plug-ins, and you choose them in 
 | Kind | What it does | Built in | Write your own |
 | --- | --- | --- | --- |
 | [Harness](harnesses/README.md) | Lets a model work in a sandbox. | [`pi`](harnesses/pi.md), [`claude-code`](harnesses/claude-code.md) | [Guide](harnesses/custom.md) |
-| [Endpoint](providers/README.md) | Sends an LLM's requests to a provider. | One for any OpenAI-compatible API, which [`vercel`](providers/vercel.md), [`bedrock`](providers/bedrock.md) and [`proxy`](providers/proxy.md) use | [Guide](providers/custom.md) |
+| [Endpoint](providers/README.md) | Sends the requests of LLMs and deciders to a provider. | One for any OpenAI-compatible API, which serves [every kind of provider](providers/README.md) | [Guide](providers/custom.md) |
 | [Sandbox provider](sandboxes/README.md) | Creates sandboxes that run commands and copy folders. | [`docker`](sandboxes/docker.md), [`modal`](sandboxes/modal.md), [`sail`](sandboxes/sail.md) | [Guide](sandboxes/custom.md) |
 
 A pipeline never names a plug-in, and the rest of minicomb works the same with each. What is special about one is on its own page.

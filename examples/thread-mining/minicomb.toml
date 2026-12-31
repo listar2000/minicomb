@@ -1,0 +1,21 @@
+# The machines run at Sail. docs/sandboxes says how to use Docker or Modal instead.
+
+[run]
+at_once = 20  # threads
+attempts = 4  # of the builder, until its scripts pass the checks
+
+[sandbox.default]
+use = "sail"
+image = "ubuntu:24.04"
+cpus = 2
+memory_mb = 4096
+
+[decider.default]  # triage, which reads every thread, and the judge of what the builder made
+model = "vercel:typesafe-ai/jev-1.16.0"
+
+[llm.second_reader]  # reads only those that the decider is not sure of
+model = "vercel:google/gemini-4-neon"
+
+[agent.builder]  # rebuilds the problems that are worth it
+model = "vercel:openai/gpt-6.2-sol"
+options = { defaultThinkingLevel = "medium" }

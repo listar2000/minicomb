@@ -8,7 +8,7 @@ harness = "claude-code"
 model = "vercel:anthropic/claude-opus-5.5"
 ```
 
-The [provider](../providers/README.md) is `vercel`, `bedrock`, or a [proxy](../providers/proxy.md) that also answers Anthropic's Messages API at its address, as OpenRouter does.
+The [provider](../providers/README.md) is a built-in one, or a [proxy](../providers/proxy.md) that also answers Anthropic's Messages API at its address.
 
 What it has in common with the other harnesses is on [their page](README.md).
 
@@ -33,6 +33,6 @@ Check their names, because Claude Code ignores one that it does not know. The re
 
 ## Limits
 
-- Tokens and cost are known only when a reply ends. Claude Code works out the cost from its own list of prices, which has only Claude models. For others, minicomb [estimates it](../providers/README.md#what-it-costs).
+- What subagents spent is known only when a reply ends, and its cost is [an estimate](../providers/README.md#what-it-costs).
 - The key is a variable in the sandbox, and a command that the agent runs sees it too.
 - Claude Code may send a failed request up to three more times before the reply fails. The page of the run does not show that.

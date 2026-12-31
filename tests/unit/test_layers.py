@@ -55,6 +55,7 @@ async def maker(tmp_path_factory):
 SECONDS = float(os.environ.get("MINICOMB_SECONDS", 4))
 
 
+@pytest.mark.long
 @pytest.mark.timeout(SECONDS + 200)
 async def test_random_work_follows_the_rules(maker, tmp_path):
     print(await work_at_random(maker, tmp_path, int(os.environ.get("MINICOMB_SEED", 1)), SECONDS))
@@ -319,9 +320,11 @@ for do in ("open_view", "run", "commit", "take", "move", "close"):
 """
 
 
+@pytest.mark.long
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("killed", ["even", "odd"])
-async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, killed):
+@pytest.mark.parametrize("at_steps", ["even", "odd"])  # Apart, so that CI can give them to different machines.
+async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, killed, at_steps):
     """F1 and F6: whatever it was doing, asking again gives what it would have given, and so do the replies after it.
 
     Each try kills every second operation, so what one leaves behind meets one that nobody kills."""
@@ -391,16 +394,18 @@ async def test_a_helper_may_be_killed_at_each_step_of_its_work(maker, tmp_path, 
     right, _ = await work(None)
     steps = Counter[int]()
 
-    async def every_fourth(first: int) -> None:
-        for step in itertools.count(first, 4):
+    async def every_eighth(first: int) -> None:
+        for step in itertools.count(first, 8):
             seen, had_it = await work(step)
             assert seen == right, f"step {step} of the operations {had_it}"
             if not had_it:
                 return
             steps.update(had_it)
 
-    await asyncio.gather(*map(every_fourth, range(1, 5)))
-    assert all(steps[number] >= 5 for number in operations), f"this tests too little: {steps}"
+    await asyncio.gather(*map(every_eighth, range(1 if at_steps == "odd" else 2, 9, 2)))
+    assert all(steps[number] >= (3 if at_steps == "odd" else 2) for number in operations), (
+        f"this tests too little: {steps}"
+    )
     await history.close()
 
 

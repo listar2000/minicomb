@@ -9,7 +9,7 @@ Where each part of minicomb lives, and what may depend on what. Read it before y
 3. A step works on a line of its own, from the commit where it starts. Each change makes a commit on that line. At the end, what the step may write lands on the line of its caller.
 4. A loop opens a view of a commit, which is a folder in a sandbox where the harness's program runs for a reply. After that, what the agent may write becomes the next commit. The checks look at that commit, and the loop sends the problems back.
 5. When a call finishes, it is saved to the record with the commits before and after it. On a rerun, the saved call is used instead, if the history still has them. At the end, the files that the item delivers come to the record.
-6. Everything that happens to an item is an event. The record stores the events of each item in its folder. Whoever writes there holds the lock on them, so several commands can work in one record. The run state is folded from them, and the page of the run draws the run state.
+6. Everything that happens to an item is an event. The record stores the events of each item in its folder. Whoever writes there holds the lock on them, so several commands can work in one record. To stop an item that another command has, `engine/pause.py` leaves a request that names that command. It looks for one before the item starts and then every second, and no other command heeds it. The run state is folded from them, and the page of the run draws the run state.
 
 ## The folders
 
@@ -46,7 +46,7 @@ These keep the parts replaceable. The reviewer checks them.
 - **A plug-in of minicomb says itself what it cannot work with,** in its method `check`. `engine/preflight.py` has only the rules about several plug-ins, so it stays small.
 - **Nothing in `src` depends on `examples/`.** An example is a pipeline like any user's, so it uses only the public names of `minicomb`.
 - **Nothing outside `settings.py` and `providers.py` names a built-in plug-in.** If code asks which sandbox provider it has, the protocol is missing something.
-- **`cli/display.py` and the three pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `watch` shows what `run` shows.
+- **`cli/display.py` and the three pages, such as `cli/run_page.py`, draw only what the events say.** They import nothing else from `engine/` than `events.py`, `parts.py`, `stages.py` and `shortfall.py`, so `show --follow` shows what `run` shows.
 - **`workspace.py` knows nothing of runs, agents or sandboxes.** It says what it needs of a line in a small protocol, and `engine/line.py` has the line.
 - **Only `layers.py` and `on_machine.py` know where the views are.** Everything else uses the [history](history.md) and its rules.
 - **Only `engine/names.py` knows what a name means.** Every command gives it what was typed and gets the folder of a run, and the item if there is one. It reads only the names of folders, and in `input.json` when a run was started.

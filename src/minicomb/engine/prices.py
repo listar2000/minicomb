@@ -1,14 +1,17 @@
-"""What tokens cost by public prices, for a service that does not say it.
+"""What a request cost when its service does not say it: the public price of its tokens, or as much more or less as the
+provider asked for other requests to the model.
 
-The prices are those of genai-prices, a package that knows how each company writes the names of its models. It finds
-some by how a name begins, and then `claude-opus-5.5-batch` would get the price of `claude-opus-5.5`. So a price counts
-only if the package lists the model by exactly that name, or if the two names mean the same.
+The public prices are those of genai-prices, a package that knows how each company writes the names of its models. It
+finds some by how a name begins, and then `claude-opus-5.5-batch` would get the price of `claude-opus-5.5`. So a price
+counts only if the package lists the model by exactly that name, or if the two names mean the same.
 """
 
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from contextlib import suppress
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from minicomb.protocols import Usage
@@ -30,6 +33,24 @@ _VERSION = re.compile(r"-v?\d+:\d+$|-v\d+$")
 """What Amazon puts around the name of a model."""
 _SAME = re.compile(r"(-(\d{4}|\d{8}|\d{4}-\d\d-\d\d|latest|preview|instruct))+$")
 """What a model may or may not have at the end of its name, such as a date."""
+
+
+class Prices:
+    """What each provider asked in a run, beside the public prices of the same requests."""
+
+    def __init__(self) -> None:
+        self._asked = defaultdict[tuple[str, str], list[float]](lambda: [0.0, 0.0])
+
+    def settled(self, usage: Usage, model: str, provider: str = "", service: str = "") -> Usage:
+        """`usage` with an estimate if nobody said what it cost. `service` is as in `price_of`."""
+        public, asked = price_of(usage, model, service), self._asked[provider, model]
+        if usage.cost_usd is None and public is not None:
+            return replace(usage, cost_usd=public * (asked[0] / asked[1] if asked[1] else 1), is_estimate=True)
+        # Companies differ most in what they ask for tokens in their cache, and a long session reads mostly those.
+        if provider and usage.cost_usd and public and not usage.is_estimate and not usage.cache_read_tokens:
+            asked[0] += usage.cost_usd
+            asked[1] += public
+        return usage
 
 
 def price_of(usage: Usage, model: str, service: str = "") -> float | None:

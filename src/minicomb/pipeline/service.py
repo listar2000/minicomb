@@ -21,6 +21,7 @@ from minicomb.engine.context import (
     agent_settings,
     emit,
     emit_usage,
+    has_returned,
     kept_folder,
     outlives_machine,
     plugin,
@@ -75,17 +76,21 @@ class Job:
         self._owed.append(settings)
         return settings, plugin("provider", settings.provider)
 
-    def spent(self, agent: AgentSettings, *usages: Usage | None) -> None:
-        """Add to the cost of the run what an agent spent since one `model`. None means that nobody knows, and so
-        does a `model` without a `spent`."""
-        del self._owed[-1:]
+    def spent(self, *usages: Usage | None, of: AgentSettings | str = "") -> None:
+        """Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. Minicomb adds it to the cost of the
+        run as it is. None means that nobody knows.
+
+        `of` is the agent that spent it since one `model`, or the ID of another model. If the service knows only the
+        tokens, minicomb estimates what they cost with that model. A `model` without a `spent` has an unknown cost."""
+        if not isinstance(of, str):
+            del self._owed[-1:]
         for usage in usages:
-            emit_usage(agent, usage or Usage())
+            emit_usage(of, usage or Usage(), self._service)
 
     def _settle(self) -> None:
         """Each `model` that got no `spent` has an unknown cost, and the run says so."""
         while self._owed:
-            self.spent(self._owed[-1], None)
+            self.spent(None, of=self._owed[-1])
 
     def tell(self, line: str) -> None:
         """Show a line about how it goes, in place of the last one. The final one stays on the pages of the run."""
@@ -216,13 +221,13 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
         raise TypeError(f"{name} can run only one agent in a call, and has to get it as an argument")
     agent = agents[0] if agents else None
     settings = agent_settings(agent.name) if agent else None
-    reusable = True
+    reusable, returned = True, False
 
     async def once(copy: Path) -> Any:
-        nonlocal reusable
+        nonlocal reusable, returned
         folder = await kept_version(copy).fetch()  # `run` may have changed the last one.
         group, who = f"services/{name}", agent.name if agent else "call"
-        before = keys = None
+        before = keys = left = None
         if does.resumes:
             endpoint = plugin("provider", settings.provider) if settings else None
             keys = json.dumps([endpoint and endpoint.key, sorted(does.env.items())])
@@ -230,13 +235,17 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             if isinstance(left, tuple) and await in_thread(is_trace_of, left[1], keys):
                 before = left[0].source.path
         async with kept_folder(group, who, before) as out:
-            emit("service_files", folder=f"{group}/{out.name}")
             if keys is not None and not before:
                 await save_start((kept_version(out), await in_thread(trace_of, keys)))
+                if left:
+                    emit("service_told", text=f"a key has changed, so it starts anew in {out.name}")
+            emit("service_files", folder=f"{group}/{out.name}", resumes=started() is not None)
             job = Job(folder, out, name, agent)
             is_over = True
             try:
-                result = _without_keys(name, await does.run(job, *args, **kwargs))
+                result = await does.run(job, *args, **kwargs)
+                returned = True
+                result = _without_keys(name, result)
                 is_over = not job.reusable
             except (TransientError, asyncio.CancelledError):
                 is_over = False
@@ -245,7 +254,8 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
                 job._settle()
                 if is_over:  # The next start would only find again what was not good enough.
                     await save_start(None)
-            reusable = job.reusable
+            if reusable := job.reusable:
+                has_returned(result)
             return result
 
     async def body(*_: object) -> Any:
@@ -262,7 +272,7 @@ async def _call(service: Any, files: Workspace | Version | Path, *args: Any, **k
             outlives_machine()  # So nothing after this may ask it for anything.
             return await retrying(partial(once, copy))
         finally:
-            emit("service_ended")
+            emit("service_ended", returned=returned)
 
     arguments = {"files": sent, "arguments": dict(given)}
     return await saved_call(name, None, arguments, body, sees=(), reuse=lambda _: "always" if reusable else "never")

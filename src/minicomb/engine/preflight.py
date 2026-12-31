@@ -33,7 +33,7 @@ async def check_settings(all_plugins: Sequence[Plugins], *, may_start: bool) -> 
         if machines := machines_to_try(plugins):
             await try_machine(machines, plugins.spec_for_agents())
     for plugins in all_plugins:
-        await _check_llms(plugins)
+        await _check_models(plugins)
 
 
 async def _check_tables(plugins: Plugins) -> None:
@@ -42,19 +42,32 @@ async def _check_tables(plugins: Plugins) -> None:
         plugins.get("service", name)
     for name in dict.fromkeys((DEFAULT, *settings.sandboxes)):
         _check_provider(name, plugins)
+    for kind, tables in (("agent", settings.agents), ("llm", settings.llms)):
+        for name, table in tables.items():
+            if table.model and (provider := settings.provider(table.provider)).only_decides:
+                raise SettingsError(f"{kind}.{name}: {provider.use} has only decision models, for a [decider.{name}]")
     for agent in settings.agents.values():
         if agent.model:
             await _check_agent(agent, plugins)
+    for decider in settings.deciders.values():
+        if decider.model:
+            provider = settings.provider(decider.provider)
+            if not provider.decisions_url and not _is_own(provider.use):
+                raise SettingsError(
+                    f"decider.{decider.name}: {provider.use} has no decision models; docs/deciders.md says which "
+                    "providers have them"
+                )
 
 
-async def _check_llms(plugins: Plugins) -> None:
-    """Only the requests of LLMs come from this machine, so only these can be tried here. One may ask for a word."""
+async def _check_models(plugins: Plugins) -> None:
+    """Only the requests of LLMs and deciders come from this machine, so only these can be tried here. This may ask a
+    model for a word, or a decision model a question."""
     settings = plugins.settings
-    llms: dict[str, list[LLMSettings]] = {}
-    for llm in settings.llms.values():
-        if llm.model and not _is_own(settings.provider(llm.provider).use):
-            llms.setdefault(llm.provider, []).append(llm)
-    for alias, asking in llms.items():
+    used: dict[str, list[LLMSettings]] = {}
+    for table in (*settings.llms.values(), *settings.deciders.values()):
+        if table.model and not _is_own(settings.provider(table.provider).use):
+            used.setdefault(table.provider, []).append(table)
+    for alias, asking in used.items():
         provider = plugins.get("provider", alias)
         try:
             await provider.check(asking)

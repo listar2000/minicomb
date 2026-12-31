@@ -8,7 +8,7 @@ import io
 import sys
 import time
 import traceback
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -17,7 +17,7 @@ from rich.text import Text
 
 from minicomb.cli.graph_page import graph_page
 from minicomb.cli.item_page import files_in_short, item_page, made_by, part_page, short_ids
-from minicomb.cli.run_page import IN_ORDER, final_page, left_alone, no_more
+from minicomb.cli.run_page import ENDED, IN_ORDER, all_runs_page, final_page, left_alone, no_more
 from minicomb.cli.text import (
     ENDLESS,
     READABLE,
@@ -33,13 +33,13 @@ from minicomb.cli.text import (
     typed,
     whole,
 )
-from minicomb.engine.events import RunState
-from minicomb.engine.kept import Machine
-from minicomb.engine.names import to_paste
+from minicomb.engine.events import ItemState, RunState
+from minicomb.engine.names import to_paste, when_started
 from minicomb.engine.parts import Part, Parts
+from minicomb.engine.pause import Pause
 from minicomb.engine.record import CALLS, LAST_ATTEMPT, OUTPUT, WORKSPACE, Record
 from minicomb.engine.stages import Stages
-from minicomb.errors import MinicombError
+from minicomb.errors import MinicombError, SettingsError
 from minicomb.settings import SandboxSettings, Settings
 
 type Phase = Literal["live", "ended", "died"]
@@ -94,7 +94,11 @@ def print_bug(error: Exception) -> None:
 
 
 def _console(*, stderr: bool = False) -> Console:
-    return Console(stderr=stderr, highlight=False, markup=False, emoji=False)
+    # With FORCE_COLOR, as many CI systems set it, rich takes any output for a terminal.
+    in_terminal = (sys.stderr if stderr else sys.stdout).isatty()
+    return Console(
+        stderr=stderr, highlight=False, markup=False, emoji=False, force_terminal=None if in_terminal else False
+    )
 
 
 def width_here() -> int:
@@ -111,6 +115,7 @@ def describe_plan(name: str, items: int, settings: Settings) -> list[Text]:
     for kind, named in (
         ("agent", settings.agents),
         ("llm", settings.llms),
+        ("decider", settings.deciders),
         ("sandbox", settings.sandboxes),
         ("provider", settings.providers),
         ("service", settings.services),
@@ -156,11 +161,28 @@ def describe_run(record: Record, phase: Phase, state: RunState, stages: Stages |
         notes.append(Text("The process of this run died. The record keeps what was finished.", "red"))
     elif phase == "ended" and state.no_more:
         notes += [Text(line, "yellow") for line in paragraphs(no_more(state), width)]
-    if phase != "live" and state.machines:
-        notes += map(Text, paragraphs(_left_behind(record, state.machines), width))
+    left = _still_at_work(record, state.items)
+    if phase != "live":
+        left += _left_behind(record, state.items)
+    notes += [Text(line) for note in left for line in paragraphs(note, width)]
     first = next((item.id for status in IN_ORDER for item in state.items.values() if item.status == status), "")
     lines = [Text(), *page, *([Text(), *notes] if notes else [])]
     return lines if stages or not first else [*lines, Text(), _more("One item", record, first)]
+
+
+def describe_runs(records: Path) -> list[Text]:
+    """All runs in this folder of records, the last one first."""
+    started = when_started(records)
+    if not started:
+        raise SettingsError(f"there is no run in {records}")
+    runs: list[tuple[str, float | None, RunState | None]] = []
+    for run in sorted(started, key=lambda run: started[run] or 0, reverse=True):
+        try:
+            state = Record(run).state()
+        except SettingsError:  # Another version wrote it.
+            state = None
+        runs.append((run.name, started[run], state))
+    return [Text(), *all_runs_page(runs, time.time(), width_here())]
 
 
 def _more(what: str, record: Record, *of_it: str) -> Text:
@@ -168,18 +190,86 @@ def _more(what: str, record: Record, *of_it: str) -> Text:
     return Text(f"{what}:  {to_paste('show', record.path, *of_it)}", "dim")
 
 
-def _left_behind(record: Record, machines: Mapping[str, Mapping[str, Machine]]) -> str:
-    """The sandboxes that nobody has stopped, so that a person can do it."""
-    told = [f"{id} of {clean(item)}, at {m.use}" for item, some in machines.items() for id, m in some.items()]
-    show = to_paste("show", record.path, record.path.name, "--json")
-    resume = to_paste("resume", record.path, record.path.name)
-    more = f"; and {len(told) - 10} more, which `{show}` names" if told[10:] else ""
-    hours = SandboxSettings.lifetime_s / 3600
-    return (
-        f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `{resume}` stops them. "
-        "Otherwise each stops by itself when its `lifetime_s` is over, which is "
-        f"{hours:g} hours if the settings do not say otherwise."
-    )
+def _left_behind(record: Record, items: Mapping[str, ItemState]) -> list[str]:
+    """The sandboxes that nobody has stopped, so that a person can do it. `pause` does it without starting anything, but
+    not for items that have ended."""
+    notes, run = [], record.path.name
+    show, hours = to_paste("show", record.path, run, "--json"), SandboxSettings.lifetime_s / 3600
+    for command, ended in (("pause", False), ("resume", True)):
+        left = [id for id, item in items.items() if item.kept.machines and bool(item.ended) == ended]
+        told = [f"{id} of {clean(item)}, at {m.use}" for item in left for id, m in items[item].kept.machines.items()]
+        more = f"; and {len(told) - 10} more, which `{show}` names" if told[10:] else ""
+        stop = to_paste(command, record.path, left[0] if len(left) == 1 and not ended else run)
+        if told:
+            notes.append(
+                f"These sandboxes may still run: {'; '.join(told[:10])}{more}. `{stop}` stops them. "
+                "Otherwise each stops by itself when its `lifetime_s` is over, which is "
+                f"{hours:g} hours if the settings do not say otherwise."
+            )
+    return notes
+
+
+def _still_at_work(record: Record, items: Mapping[str, ItemState]) -> list[str]:
+    """The services that a command had started when it was killed, and for which no other one waits now."""
+    found: dict[tuple[str, str], dict[str, None]] = {}
+    for id, item in items.items():
+        for folder, resumes in item.on_their_own().items():
+            then = ""
+            if item.status in ("paused", "waiting"):
+                then = "goes on with that work if the call and its settings are the same, or else may pay for it again"
+                then = then if resumes else "starts that work again"
+            found.setdefault((folder.split("/")[1], then), {})[id] = None
+    notes = []
+    for (name, then), ids in found.items():
+        resume = to_paste("resume", record.path, next(iter(ids)) if len(ids) == 1 else record.path.name)
+        notes.append(
+            f"The service {name} worked for {listed({'first': [*ids], 'count': len(ids)}, 10)} when the command that "
+            "started it was killed. It may still be working, and cost money until it has ended by itself."
+            + (f" `{resume}` {then}." if then else "")
+        )
+    return notes
+
+
+def describe_pause(record: Record, paused: Pause) -> tuple[list[Text], list[str]]:
+    """What a pause did, and what of it did not work."""
+
+    def who(ids: Collection[str]) -> str:
+        return clean(next(iter(ids))) if len(ids) == 1 else many(len(ids), "item")
+
+    at_rest = {id: item for id, item in paused.items.items() if item.status == "paused"}
+    unsaved = {id: item.unsaved for id, item in paused.items.items() if item.unsaved}
+    died = [id for id, item in at_rest.items() if id in paused.ran and item.died]
+    not_saved = {*unsaved, *died, *(id for id, item in at_rest.items() if item.kept.machines)}
+    saved = [id for id in at_rest if id in paused.ran and id not in not_saved]
+    others = [id for id in at_rest if id not in saved]
+
+    lines, notes = [], []
+    if saved:
+        has = "is saved, and no sandbox of it" if len(saved) == 1 else "are saved, and no sandbox of them"
+        lines.append(Text(f"{who(saved)} {has} runs."))
+    if others:
+        lines.append(Text(f"{who(others)} {'is' if len(others) == 1 else 'are'} paused."))
+    if cut_off := [id for id, item in at_rest.items() if item.died and id not in paused.ran]:
+        go_on = "it goes" if len(cut_off) == 1 else "they go"
+        lines.append(
+            Text(f"The command that ran {who(cut_off)} had died, so {go_on} on from the last save before that.")
+        )
+    for status in ENDED:
+        if ended := [id for id, item in paused.items.items() if item.status == status]:
+            lines.append(Text(f"{who(ended)} ended before that: {status}."))
+    if late := paused.late:
+        names = listed({"first": late, "count": len(late)}, 10)
+        its_command = f"the command that runs {'it' if len(late) == 1 else 'them'}"
+        notes.append(f"not paused yet: {names}; {its_command} has been asked to do that")
+    if taken := paused.taken:
+        notes.append(f"another command has gone on with {who(taken)} since then")
+    if died:
+        lost = "so what came after the last save may be lost"
+        notes.append(f"the command that ran {who(died)} died before the pause was complete, {lost}")
+    for why in dict.fromkeys(unsaved.values()):
+        ids = [id for id, told in unsaved.items() if told == why]
+        notes.append(f"the last save of {who(ids)} failed, so what came after the one before is lost: {why}")
+    return lines, notes + _still_at_work(record, paused.items) + _left_behind(record, paused.items)
 
 
 def describe_item(record: Record, state: RunState, history: Parts, *, taken: bool = False) -> list[Text]:
@@ -188,6 +278,8 @@ def describe_item(record: Record, state: RunState, history: Parts, *, taken: boo
     id, parts = history.id, history.parts
     item, folders = state.items[id], {} if taken else record.folders(id)
     facts: list[tuple[str, str | Text]] = [("run", record.path.name)]
+    if item.input:
+        facts.append(("input", clean(item.input)))
     if (value := item.ended.get("value")) is not None:
         pairs = value.items() if isinstance(value, dict) else ()
         told = ", ".join(f"{clean(str(name))}: {as_json(each)}" for name, each in pairs)
@@ -200,7 +292,10 @@ def describe_item(record: Record, state: RunState, history: Parts, *, taken: boo
     for step, names in history.put_back.items():
         facts.append(("put back", f"{listed(names)}, because {clean(step)} changed what its `writes` does not cover"))
 
-    page = item_page(item, parts, time.time(), width_here(), versions=history.versions, facts=facts)
+    width = width_here()
+    page = item_page(item, parts, time.time(), width, versions=history.versions, facts=facts)
+    if left := _still_at_work(record, {id: item}):
+        page += [Text(), *(Text(line) for note in left for line in paragraphs(note, width))]
     numbers = [part.number for part in parts if part.number]
     failed = [part.number for part in parts if part.number and part.status in ("rejected", "failed")]
     more = [Text(), _more("One attempt", record, id, str((failed or numbers)[-1]))] if numbers else []

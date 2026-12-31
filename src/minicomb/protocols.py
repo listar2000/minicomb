@@ -7,7 +7,9 @@ gets no arguments, because an agent's `options` are for the program that it runs
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping
+import math
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -18,6 +20,9 @@ __all__ = [
     "WORKSPACE",
     "Completion",
     "CompletionRequest",
+    "DecisionEndpoint",
+    "DecisionRequest",
+    "Decisions",
     "Endpoint",
     "ExecResult",
     "Harness",
@@ -27,6 +32,7 @@ __all__ = [
     "SandboxProvider",
     "SandboxSpec",
     "Usage",
+    "cost_in",
 ]
 
 WORKSPACE = "/workspace"
@@ -56,6 +62,18 @@ class Usage:
     """How many of the `input_tokens` it stored for a later request. For some models they cost more."""
     is_sum: bool = False
     """Whether it adds up several requests. Many models cost more for a long request, and a sum looks like one."""
+
+
+def cost_in(answer: Mapping[str, Any]) -> float | None:
+    """What a service says that an answer of a model cost, or None. `answer` is the JSON that has its `usage`."""
+    # Vercel AI Gateway says it beside the `usage`, as a text.
+    apart = (answer.get("provider_metadata") or {}).get("gateway") or {}
+    costs: tuple[Any, ...] = ((answer.get("usage") or {}).get("cost"), apart.get("gatewayCost"), apart.get("cost"))
+    for cost in costs:
+        with suppress(TypeError, ValueError):  # A proxy may write anything there.
+            if not isinstance(cost, bool) and 0 <= float(cost) < math.inf:
+                return float(cost)
+    return None
 
 
 # Sandboxes
@@ -204,6 +222,9 @@ class CompletionRequest:
     """A JSON Schema the reply should match. The endpoint asks for it; minicomb checks the reply itself."""
     options: Mapping[str, Any] = field(default_factory=dict)
     """Extra request fields from the settings, such as `temperature` or `reasoning`."""
+    session: str = ""
+    """An ID that all requests of the session share, and no other session has. A service that has several companies
+    behind it can then keep the session on the one whose cache has it."""
 
 
 @dataclass(frozen=True)
@@ -230,6 +251,117 @@ class Endpoint(Protocol):
         stalls, so that nothing arrives for a while. Raise another `MinicombError` when the request is refused. Neither
         may show the key.
         """
+        ...
+
+
+# Deciders
+
+
+@dataclass(frozen=True)
+class YesNo:
+    """A question that is answered with yes or no, such as "Can a script solve it?"."""
+
+    question: str
+    yes: str = ""
+    """When it is a yes, if the question does not make that clear."""
+    no: str = ""
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A question with a fixed set of answers, of which one is right."""
+
+    question: str
+    options: Mapping[str, str] | Sequence[str]
+    """The answers, each with what it means, or only their names. A last one such as "none of these" gives a text that
+    fits nowhere a place to go."""
+
+    def __post_init__(self) -> None:
+        if not self.options or isinstance(self.options, str):
+            raise ValueError("a Choice needs a list or a dictionary of options")
+
+
+@dataclass(frozen=True)
+class Score:
+    """A question about how much or how well, on a scale of your own."""
+
+    question: str
+    levels: Sequence[str]
+    """What each level means, from the lowest to the highest, at least two."""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.levels, str) or len(self.levels) < 2:
+            raise ValueError("a Score needs a list of at least two levels, from the lowest to the highest")
+
+
+type Question = YesNo | Choice | Score
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a decider answers to one question. Read `yes`, `choice` or `score`, whichever fits the question."""
+
+    kind: Literal["yes", "choice", "score"]
+    """Which of the three it has."""
+    value: float | str
+    """What that one gives, for code that treats all questions alike."""
+    probabilities: Mapping[str, float] = field(default_factory=dict)
+    """For a `Choice`, how likely each option is, and for a `Score`, each level. Empty for a `YesNo`, where `yes`
+    says it all, and when the service does not tell."""
+
+    @property
+    def yes(self) -> float:
+        """For a `YesNo`: how likely a yes is, from 0 to 1."""
+        return self._read("yes")
+
+    @property
+    def choice(self) -> str:
+        """For a `Choice`: the name of the most likely option."""
+        return self._read("choice")
+
+    @property
+    def score(self) -> float:
+        """For a `Score`: from 0 for the first level to 1 for the second, and so on. It is the average over all levels,
+        so it can lie between two."""
+        return self._read("score")
+
+    def _read(self, kind: str) -> Any:
+        if kind != self.kind:
+            raise TypeError(f"this answer has a `{self.kind}` and no `{kind}`, because of the kind of its question")
+        return self.value
+
+
+@dataclass(frozen=True)
+class DecisionRequest:
+    """What an endpoint is asked for a decider."""
+
+    model: str
+    about: str | Mapping[str, Any]
+    """What the questions are about: a text, or JSON."""
+    questions: Mapping[str, Question]
+    """By the name that each answer gets too."""
+    options: Mapping[str, Any] = field(default_factory=dict)
+    """Extra request fields from the settings."""
+
+
+@dataclass(frozen=True)
+class Decisions:
+    """What an endpoint answers for a decider."""
+
+    answers: Mapping[str, Answer]
+    """By the names of the questions. One that the model refused is missing, and then minicomb raises an error."""
+    usage: Usage = Usage()
+
+
+@runtime_checkable
+class DecisionEndpoint(Protocol):
+    """A service with decision models. The class may be an `Endpoint` too, if the service also has other models."""
+
+    url: str
+    key: str | None
+
+    async def decide(self, request: DecisionRequest) -> Decisions:
+        """Answer all questions of one request. The errors are those of `Endpoint.complete`."""
         ...
 
 
@@ -264,8 +396,7 @@ class Harness(Protocol):
     A harness only describes its program: how to install it, how to run it for one reply, and how to read what it
     prints. Minicomb does everything else around the reply, and in the same way for each: it starts and stops the
     program, copies the workspace, sends a message again, keeps the session and replaces keys. The program itself makes
-    the calls to the model. It knows the providers and their models, signs in, writes the requests, and
-    says what they cost.
+    the calls to the model. It knows the providers and their models, signs in, and writes the requests.
 
     All sessions of a run use the same object, so it must not remember anything about one of them.
     """
@@ -279,8 +410,8 @@ class Harness(Protocol):
     variables:
 
     - `MODEL`, the ID of the model
-    - `MODEL_PROVIDER`, the service that has the model: `vercel` or `bedrock`, which a program may know by itself, or
-      nothing for any other, which has only an address
+    - `MODEL_PROVIDER`, the service that has the model, if it is a built-in provider such as `vercel`. The program may
+      know it by itself. It is nothing for any other, which has only an address
     - `MODEL_REGION`, the region of `bedrock`, or nothing
     - `MODEL_URL`, the address of the service
     - `MODEL_KEY`, its key, or nothing when it has none
@@ -304,7 +435,7 @@ class Harness(Protocol):
 
     def read(self, output: AsyncIterator[str]) -> AsyncIterator[ReplyEvent]:
         """Turn what `run` prints into events, usually as an async generator. `output` gives each line as it arrives,
-        without its end.
+        without its end. When something kills the program, the output ends anywhere, also within a line.
 
         When neither a `done` nor a `failed` comes of it, the reply has failed, and the error shows the end of what the
         program printed as standard error.

@@ -13,8 +13,49 @@ from urllib.parse import urlsplit
 
 from minicomb.errors import SettingsError
 
-BUILT_IN = ("vercel", "bedrock")
-"""The aliases that every machine has. They need only a key."""
+
+@dataclass(frozen=True)
+class _Service:
+    """A service that minicomb knows, so that it needs only a key. Its API is OpenAI-compatible, but for a decider."""
+
+    url: str
+    key_env: str
+    """The usual variable for its key."""
+    region: str = ""
+    """The one it has if nobody says another, for a service whose `url` has a place for it."""
+    decisions_url: str = ""
+    """Where its decision models are, if it has any."""
+    has_others: bool = True
+    """Whether it has models that write, for agents and LLMs."""
+
+
+_SERVICES = {
+    "vercel": _Service(
+        "https://ai-gateway.vercel.sh/v1",
+        "AI_GATEWAY_API_KEY",
+        decisions_url="https://ai-gateway.vercel.sh/typesafe/v1/systemone",
+    ),
+    "openrouter": _Service(
+        "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", decisions_url="https://openrouter.ai/api/v1/systemone"
+    ),
+    "bedrock": _Service(
+        "https://bedrock-runtime.{region}.amazonaws.com/openai/v1", "AWS_BEARER_TOKEN_BEDROCK", region="us-east-1"
+    ),
+    "typesafe": _Service(
+        "https://api.typesafe.ai/v1",
+        "TYPESAFE_API_KEY",
+        decisions_url="https://api.typesafe.ai/v1/systemone",
+        has_others=False,
+    ),
+}
+"""To add one, a line here is enough. If the program of a harness knows the service too, its `run` can say so. If
+several companies run its models, look whether a session stays with one of them, as docs/dev/testing.md says."""
+
+BUILT_IN = tuple(_SERVICES)
+"""The aliases that every machine has."""
+
+KINDS = (*BUILT_IN, "proxy")
+"""What a provider can `use`, besides a plug-in of someone's own."""
 
 _ALIAS = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 
@@ -26,18 +67,32 @@ class ProviderSettings:
     name: str
     """Its alias, which is what the settings write in front of a model."""
     use: str = ""
-    """`vercel`, `bedrock`, `proxy`, or a plug-in as `package.module:Class`. An alias that is one of the first two needs
-    none, and any other is a proxy without it."""
+    """One of `KINDS`, or a plug-in as `package.module:Class`. An alias in `BUILT_IN` needs none, and any other is a
+    proxy without it."""
     url: str = ""
     region: str = ""
-    """Only for `bedrock`."""
+    """Only for a service that has regions, as `bedrock` does."""
     key_env: str | None = None
     options: Mapping[str, Any] = field(default_factory=dict)
     """Arguments of a plug-in."""
 
     @property
+    def decisions_url(self) -> str:
+        """Where deciders send their requests, or nothing if a provider of minicomb's own has no decision models. A
+        plug-in of someone's own knows it by itself."""
+        if service := _SERVICES.get(self.use):
+            return service.decisions_url
+        return f"{self.url.rstrip('/')}/systemone" if self.use == "proxy" else ""
+
+    @property
+    def only_decides(self) -> bool:
+        """Whether it has only decision models, so that no agent or LLM can use it."""
+        return self.use in _SERVICES and not _SERVICES[self.use].has_others
+
+    @property
     def service(self) -> str:
-        """`vercel` or `bedrock`, for a program that knows these. Otherwise nothing, and there is only the address."""
+        """Which of `BUILT_IN` it is, for a program that knows them too. Otherwise nothing, and there is only the
+        address."""
         return self.use if self.use in BUILT_IN else ""
 
     @property
@@ -54,20 +109,18 @@ class ProviderSettings:
         """With what goes without saying: the address of a service that has only one, its region, and the usual variable
         for its key. Raise `SettingsError` for something that this kind of provider lacks or cannot have."""
         use = self.use or (self.name if self.name in BUILT_IN else "proxy")
-        if use in BUILT_IN and self.url:
+        service = _SERVICES.get(use)
+        if service and self.url:
             raise SettingsError(f'provider.{self.name}.url: {use} has its own; for another address, use = "proxy"')
-        if use != "bedrock" and self.region:
-            raise SettingsError(f"provider.{self.name}.region: only bedrock has regions; leave it out")
+        if self.region and not (service and service.region):
+            raise SettingsError(f"provider.{self.name}.region: {use} has no regions; leave it out")
         if use == "proxy" and not self.url:
             raise SettingsError(f'provider.{self.name}: it has no url; add one, such as url = "https://host/v1"')
-        if use == "vercel":
-            key_env = self.key_env or "AI_GATEWAY_API_KEY"
-            return replace(self, use=use, url="https://ai-gateway.vercel.sh/v1", key_env=key_env)
-        if use == "bedrock":
-            region = self.region or "us-east-1"
-            url = f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1"
-            return replace(self, use=use, url=url, region=region, key_env=self.key_env or "AWS_BEARER_TOKEN_BEDROCK")
-        return replace(self, use=use)
+        if not service:
+            return replace(self, use=use)
+        region = self.region or service.region
+        url = service.url.format(region=region)
+        return replace(self, use=use, url=url, region=region, key_env=self.key_env or service.key_env)
 
 
 def is_alias(name: str) -> bool:

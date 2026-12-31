@@ -1,6 +1,6 @@
 [project]
 name = "minicomb"
-version = "0.3.0"
+version = "0.4.0"
 description = "Turn ideas into RL environments, benchmarks and datasets, with AI agents and your own checks."
 readme = "README.md"
 license = "Apache-2.0"
@@ -36,6 +36,7 @@ timeout = 30
 markers = [
     "live: needs keys and spends money; run within an approved budget",
     "alone: counts all sandboxes, volumes or images, so nothing else may make some meanwhile",
+    "long: takes ten seconds or more, so it begins before the others",
 ]
 
 [tool.ruff]

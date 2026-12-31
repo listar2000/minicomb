@@ -31,19 +31,26 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`LLM(name)`](pipelines.md#class-llm) | A model called without a sandbox. |
 | [`llm.ask(message, ...)`](pipelines.md#llmask) | One message and its reply, as `session.say` gives it. |
 | [`llm.session()`](pipelines.md#llmsession) | Open a session, in which the LLM remembers what was said. |
+| [`Decider(name)`](pipelines.md#class-decider) | A decision model, which answers fixed questions about a text and writes nothing. |
+| [`decider.ask(about, questions)`](pipelines.md#deciderask) | Ask all questions about a text, or about JSON, in one request. |
 | [`@check`](pipelines.md#check) | Turn a function into a `Check`. |
 | [`verify(ws, checks)`](pipelines.md#verify) | Run checks once, outside a loop, and report. |
 | [`Rubric(judge, criteria, ...)`](pipelines.md#class-rubric) | Named criteria judged by an agent or an LLM. |
 | [`rubric.sees`](pipelines.md#rubricsees) | The patterns for the only files that the judge gets. |
 | [`rubric.at(folder)`](pipelines.md#rubricat) | The same rubric for a subfolder. |
+| [`Answer`](pipelines.md#class-answer) | What a decider answers to one question. |
+| [`answer.yes`](pipelines.md#answeryes) | For a `YesNo`: how likely a yes is, from 0 to 1. |
+| [`answer.choice`](pipelines.md#answerchoice) | For a `Choice`: the name of the most likely option. |
+| [`answer.score`](pipelines.md#answerscore) | For a `Score`: from 0 for the first level to 1 for the second, and so on. |
 | [`Check`](pipelines.md#class-check) | A check made from a function by `check`. |
 | [`check.at(folder)`](pipelines.md#checkat) | The same check for a subfolder, as in `until=[valid.at("task")]`. |
 | [`check.bind(**arguments)`](pipelines.md#checkbind) | The same check with some of the function's keyword arguments set. |
 | [`CheckResult(name, passed, ...)`](pipelines.md#class-checkresult) | What one check found. |
+| [`Choice(question, options)`](pipelines.md#class-choice) | A question with a fixed set of answers, of which one is right. |
 | [`FileProblem(reason, ...)`](pipelines.md#class-fileproblem) | A workspace file is missing or unreadable, a Dockerfile in it does not build, or a sandbox lacks a folder to download. |
 | [`Job`](pipelines.md#class-job) | One call of a service, for the class that does the work. |
 | [`job.model(agent)`](pipelines.md#jobmodel) | What an agent's table says, and the address and key of its model, for a program that runs the agent. |
-| [`job.spent(agent, *usages)`](pipelines.md#jobspent) | Add to the cost of the run what an agent spent since one `model`. |
+| [`job.spent(*usages, ...)`](pipelines.md#jobspent) | Say what the service spent, such as `job.spent(Usage(cost_usd=0.02))`. |
 | [`job.tell(line)`](pipelines.md#jobtell) | Show a line about how it goes, in place of the last one. |
 | [`job.retrying(part)`](pipelines.md#jobretrying) | Repeat only this part after a `TransientError`, and not what was done and paid for before it. |
 | [`json_matches(name, schema)`](pipelines.md#json_matches) | A check that a file is JSON that matches a JSON Schema, with one problem for each mismatch. |
@@ -56,6 +63,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`report.problems`](pipelines.md#reportproblems) | All problems that the checks found, in order. |
 | [`report.as_json()`](pipelines.md#reportas_json) | The report as a JSON value: `passed`, and `results` with each check's fields. |
 | [`report.require()`](pipelines.md#reportrequire) | Raise `Reject` with the problems unless the report passed. |
+| [`Score(question, levels)`](pipelines.md#class-score) | A question about how much or how well, on a scale of your own. |
 | [`Service`](pipelines.md#class-service) | Work that a pipeline has done outside its sandboxes, on a copy of some files. |
 | [`Service.check()`](pipelines.md#servicecheck) | Raise `SettingsError` for `options` and `env` that cannot work. |
 | [`Service.check_agent(agent, provider)`](pipelines.md#servicecheck_agent) | Raise `SettingsError` for an agent that this service cannot run. |
@@ -78,6 +86,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`version.fork()`](pipelines.md#versionfork) | A workspace that starts with these files. |
 | [`Work`](pipelines.md#class-work) | How a loop ended when it passed. |
 | [`WorkspaceBusy(text)`](pipelines.md#class-workspacebusy) | Two calls that run at the same time may change the same file, or did. |
+| [`YesNo(question, ...)`](pipelines.md#class-yesno) | A question that is answered with yes or no, such as "Can a script solve it?". |
 
 ## Harbor tasks
 
@@ -104,6 +113,7 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`explain_failures(ws, trials, judge, ...)`](components.md#explain_failures) | Ask `judge` to explain the failed trials from `solve`. |
 | [`hard_but_fair(now)`](components.md#hard_but_fair) | Some valid trials passed and some failed. |
 | [`harden(ws, solver, revise, ...)`](components.md#harden) | Try a task and revise it until `until(now)` holds. |
+| [`name_task(ws, title, ...)`](components.md#name_task) | Return a folder name for the finished task in `task`. |
 | [`pack(ws, template, task, ...)`](components.md#pack) | Replace `task` in the workspace with the folder `template` on this computer. |
 | [`prompts(folder)`](components.md#prompts) | Return a prompt reader that a step can take as an argument. |
 | [`proven(...)`](components.md#proven) | Return checks for the task in `task`. |
@@ -128,6 +138,11 @@ Every public call of minicomb, with what it takes, what it costs and when it rai
 | [`SandboxProvider.forget(saved)`](plugins.md#sandboxproviderforget) | Delete a save. |
 | [`Completion(text, ...)`](plugins.md#class-completion) | What an endpoint answers. |
 | [`CompletionRequest(model, messages, ...)`](plugins.md#class-completionrequest) | What an endpoint is asked: the messages of a session, of which the last one wants a reply. |
+| [`cost_in(answer)`](plugins.md#cost_in) | What a service says that an answer of a model cost, or None. |
+| [`DecisionEndpoint`](plugins.md#class-decisionendpoint) | A service with decision models. |
+| [`DecisionEndpoint.decide(request)`](plugins.md#decisionendpointdecide) | Answer all questions of one request. |
+| [`DecisionRequest(model, about, questions, ...)`](plugins.md#class-decisionrequest) | What an endpoint is asked for a decider. |
+| [`Decisions(answers, ...)`](plugins.md#class-decisions) | What an endpoint answers for a decider. |
 | [`Endpoint`](plugins.md#class-endpoint) | A service that answers completion requests, such as Vercel AI Gateway. |
 | [`Endpoint.complete(request, ...)`](plugins.md#endpointcomplete) | Answer one request, passing text to `on_text` as it arrives. |
 | [`ExecResult(exit_code, stdout, stderr)`](plugins.md#class-execresult) | How a command ended. |

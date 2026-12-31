@@ -8,13 +8,14 @@ In its first finished task, a manager at a bank asks how much of a $12 million l
 
 ![From a document to a Harbor task: judges sort out documents, the author writes the task, a judge, a filter and attackers send it back, and Harbor and a solver prove it](flow.svg)
 
-One attacker knows the rubric and tries to get the points without the work. Another does the work without the rubric, and lists what is unclear.
+One attacker knows the rubric and tries to get the points without the work. Another does the work without the rubric, and lists what is unclear. The pipeline drops the task if the solver never passes or the model answer fails even once.
 
 ## Roles and models
 
 | Role | What it does | Default model | Setting |
 | --- | --- | --- | --- |
-| Author | Plans the task, and writes the request, all files, the right answer and the rubric | `openai/gpt-6.2-sol` | `[agent.default]`, `[llm.default]` |
+| Writer | Plans the task | `openai/gpt-6.2-sol` | `[llm.default]` |
+| Author | Writes the request, all files, the right answer and the rubric | `openai/gpt-6.2-sol` | `[agent.default]` |
 | Seed judge | Sorts out documents that cannot carry a task | `google/gemini-4-neon` | `[llm.seed_judge]` |
 | Gate judge | Scores the task by nine criteria | `google/gemini-4-neon` | `[agent.judge]` |
 | Filter | Looks for defects, with three votes | `google/gemini-4-neon` | `[agent.filter]` |
@@ -27,22 +28,24 @@ Change a model in [`minicomb.toml`](minicomb.toml), or for one run with `--set a
 
 ## What else you can change
 
-- **Inputs.** An input is an `item.json` with the occupation, the style of the request, and where the document comes from. Two are here. [The notes](NOTES.md#add-an-input) say how to add one.
+- **Inputs.** An input is a folder with the document and an `item.json`, which has the occupation, the style of the request, and where the document comes from. Two are here, listed in [`inputs.json`](inputs.json). [The notes](NOTES.md#add-an-input) say how to add one.
 - **Numbers.** `--set pipeline.rounds=4` for the rounds at the gate, and `--set pipeline.tries=5` for the solver.
 - **Where it runs.** On Sail by default. For Docker or Modal, change `[sandbox.default]` and `[service.harbor.options]`, and take `SAIL_API_KEY` out of `pass_env`. We have not tried them here.
 
 ## Run it
 
-You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Install minicomb as `minicomb[harbor,sail]`, and with `--with "harbor[sail]"`. Then, from this folder:
+You need a key for [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) and one for [Sail](../../docs/sandboxes/sail.md). Run these commands from this folder.
 
 ```sh
+uv tool install "../..[harbor,sail]" --with "harbor[sail]"
 uv run fetch.py        # once: downloads the documents into items/
 export AI_GATEWAY_API_KEY=... SAIL_API_KEY=...
-minicomb run pipeline.py:office_work items/*/
+minicomb run pipeline.py:office_work -i inputs.json
 minicomb show
+minicomb export --to tasks/
 ```
 
-A finished task is in `records/runs/<run>/<item>/output/task/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
+A finished task is then in a folder with the name of the occupation, such as `tasks/contract-files-audit/task-accountants-and-auditors-<id>/`. `community-bank-peers` took 57 minutes and about $11.70 in one run. In another it took 86 minutes and about $21.60, because the filter sent the first task back.
 
 ## Source
 

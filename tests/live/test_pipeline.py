@@ -62,8 +62,8 @@ model = "{service.provider.name}:{service.model}"
     state = record.state()
     assert state.items[bonn].ended["value"]["attempts"] >= 2
     assert state.tokens > 0
-    assert state.cost_usd > 0, "Pi knows the prices"
-    assert state.spent.some_cost_estimated != service.says_cost, "the editor is no agent, so only the service can tell"
+    assert state.cost_usd > 0
+    assert state.spent.some_cost_estimated == (not service.says_cost)
 
     assert main(["resume"]) == 0
     assert last_run().state().tokens == state.tokens, "nothing is done again"
