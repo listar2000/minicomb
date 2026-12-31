@@ -63,7 +63,7 @@ async def issue_fixing(
         solver_timeout_s=solver_timeout_s,
     )
     await prepare(ws, policy)
-    await author.work(ws, prompt("author").removesuffix("\n"), writes=WORK, until=gate(policy))
+    await author.work(ws, prompt("author"), writes=WORK, until=gate(policy))
     decision, rounds = await harden(ws, policy)
     return await deliver(ws, decision, rounds, policy)
 
@@ -177,7 +177,7 @@ async def sit(ws: Workspace, probed: dict, policy: Policy) -> tuple[dict | None,
         last=f"{left} round(s) remain after this one."
         if left
         else "This is the last round: judge it; no revision will be probed.",
-    ).removesuffix("\n")
+    )
     judged = judges_every_failure.bind(probe=probed)
     revised = revision_passes_gate.bind(probe=probed, policy=policy)
     worded = revision_gives_nothing_away.bind(probe=probed, policy=policy)

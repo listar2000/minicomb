@@ -7,7 +7,7 @@ from checks import Policy
 
 from minicomb.components import prompts
 
-prompt = prompts(Path(__file__).parent / "prompts")
+_read_prompt = prompts(Path(__file__).parent / "prompts")
 REQUIRED = (
     "seed_id",
     "source",
@@ -18,6 +18,10 @@ REQUIRED = (
     "approximation",
     "limitations",
 )
+
+
+def prompt(name: str, **values: object) -> str:
+    return _read_prompt(name, **values).removesuffix("\n")
 
 
 def missing_fields(report: dict) -> list[str]:
@@ -60,7 +64,7 @@ def render_brief(report: dict, policy: Policy) -> str:
         archetypes_declined=_bullets(
             report.get("archetypes_declined", []), lambda a: f"{a.get('archetype', '')} — {a.get('reason', '')}"
         ),
-    ).removesuffix("\n")
+    )
 
 
 def _opportunity(row: dict) -> str:
@@ -95,7 +99,7 @@ def _opportunity(row: dict) -> str:
         ),
         generator_guidance=_bullets(row.get("generator_guidance", [])),
         non_goals=_bullets(row.get("non_goals", [])),
-    ).removesuffix("\n")
+    )
 
 
 def _bullets(items: list, render: Callable[[dict], str] = str) -> str:
